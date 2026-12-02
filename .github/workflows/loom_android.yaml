@@ -1,0 +1,100 @@
+# Loom's Android build: a sideloadable release APK, signed with the Loom key.
+# Runs only on PetalNet's self-hosted builder, never on GitHub-hosted runners.
+# The runner is NixOS with nix-ld, JDK 17 and rustup;
+# the official Flutter and Android SDKs are downloaded into its tool cache, which outlives each job.
+name: Loom Android
+
+# Never add pull_request or pull_request_target: this job runs on a self-hosted runner, and fork code
+# must not reach it.
+on:
+  push:
+    branches: [main]
+    tags: ["loom-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: loom-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  build_apk:
+    runs-on: [self-hosted, petalnet, worker]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Flutter and the Android SDK
+        run: |
+          TOOLS="$RUNNER_TOOL_CACHE/loom"
+          flutter_version=$(python3 -c 'import json; print(json.load(open(".fvmrc"))["flutter"])')
+          mkdir -p "$TOOLS"
+          if [ "$(cat "$TOOLS/flutter.version" 2>/dev/null)" != "$flutter_version" ]; then
+            rm -rf "$TOOLS/flutter"
+            curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${flutter_version}-stable.tar.xz" | tar -xJ -C "$TOOLS"
+            echo "$flutter_version" > "$TOOLS/flutter.version"
+          fi
+          if [ ! -x "$TOOLS/android-sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL -o "$RUNNER_TEMP/clt.zip" https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            rm -rf "$RUNNER_TEMP/clt" "$TOOLS/android-sdk/cmdline-tools/latest"
+            unzip -q "$RUNNER_TEMP/clt.zip" -d "$RUNNER_TEMP/clt"
+            mkdir -p "$TOOLS/android-sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/clt/cmdline-tools" "$TOOLS/android-sdk/cmdline-tools/latest"
+          fi
+          export ANDROID_HOME="$TOOLS/android-sdk"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;36.1.0" > /dev/null
+          rustup set profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+            echo "FLUTTER_ROOT=$TOOLS/flutter"
+          } >> "$GITHUB_ENV"
+          echo "$TOOLS/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Write the signing config
+        env:
+          LOOM_KEYSTORE_B64: ${{ secrets.LOOM_KEYSTORE_B64 }}
+          LOOM_KEYSTORE_PASSWORD: ${{ secrets.LOOM_KEYSTORE_PASSWORD }}
+        run: |
+          : "${LOOM_KEYSTORE_B64:?}" "${LOOM_KEYSTORE_PASSWORD:?}"
+          umask 077
+          echo "$LOOM_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/loom.jks"
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=loom\nstoreFile=%s\n' \
+            "$LOOM_KEYSTORE_PASSWORD" "$LOOM_KEYSTORE_PASSWORD" "$RUNNER_TEMP/loom.jks" > android/key.properties
+
+      - name: Build the release APK
+        run: |
+          flutter config --no-analytics
+          flutter pub get
+          # Above FluffyChat's 3580, which local Phase 0 builds carry, so CI builds install as upgrades.
+          flutter build apk --release --build-number "$((10000 + ${{ github.run_number }}))"
+          cp build/app/outputs/flutter-apk/app-release.apk "loom-${{ github.run_number }}.apk"
+
+      - name: Remove the signing config
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/loom.jks"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: loom-apk
+          path: loom-${{ github.run_number }}.apk
+
+      - name: Attach to a release
+        if: startsWith(github.ref, 'refs/tags/loom-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "loom-${{ github.run_number }}.apk" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "loom-${{ github.run_number }}.apk" --prerelease --generate-notes
+          fi
