@@ -4,6 +4,8 @@
 # the official Flutter and Android SDKs are downloaded into its tool cache, which outlives each job.
 name: Loom Android
 
+# Never add pull_request or pull_request_target: this job runs on a self-hosted runner, and fork code
+# must not reach it.
 on:
   push:
     branches: [main]
