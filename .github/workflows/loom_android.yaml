@@ -1,6 +1,6 @@
 # Loom's Android build: a sideloadable release APK, signed with the Loom key.
-# Runs only on the lab builder's Actions runner, never on GitHub-hosted runners or .14.
-# The runner is NixOS with nix-ld, JDK 17 and rustup (petalnet-infra proxmox/nix-builder/android-build.nix);
+# Runs only on PetalNet's self-hosted builder, never on GitHub-hosted runners.
+# The runner is NixOS with nix-ld, JDK 17 and rustup;
 # the official Flutter and Android SDKs are downloaded into its tool cache, which outlives each job.
 name: Loom Android
 
