@@ -2,10 +2,12 @@ import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../control.dart";
 import "../../conversation.dart";
 import "../../inbox.dart";
 import "../../providers.dart";
 import "../../style.dart";
+import "../features/openbubbles/application/alerts.dart";
 
 // Until #291 lands, conversation.dart imports this form from here; #296
 // step 10.7 removes it.
@@ -22,6 +24,10 @@ class Shell extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    useIMessageAlerts(
+      ref.watch(controlProvider(session)),
+      preview: ref.watch(offlinePreviewProvider),
+    );
     final width = useState<double>(384);
     final sidebarNav = useMemoized(GlobalKey<NavigatorState>.new);
     final expanded = context.isWide;

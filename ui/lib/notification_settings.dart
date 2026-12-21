@@ -7,6 +7,8 @@ import "package:shared_preferences/shared_preferences.dart";
 import "control.dart";
 import "providers.dart";
 import "push.dart";
+import "src/features/openbubbles/application/alerts.dart";
+import "src/features/openbubbles/application/network.dart";
 import "style.dart";
 import "web_notify.dart";
 
@@ -144,8 +146,13 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
   Widget build(BuildContext context) {
     final prefs = ref.watch(controlProvider(widget.session));
     final scope = widget.scope;
+    final apple = scope == localApple;
     final preview = NoticePreview.parse(
-      prefs.value("notificationPreview", "full", scope: scope),
+      prefs.value(
+        "notificationPreview",
+        apple ? "private" : "full",
+        scope: scope,
+      ),
     );
     final browser = notifyPermission();
     final available = pushSupported || (kIsWeb && browser != null);
@@ -155,26 +162,35 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            SettingsGroup("Alerts", [
-              SettingsRow(
-                "Message alerts",
-                detail: scope == null
-                    ? "Default for this login on this device"
-                    : "Applies to this selection on this device",
-                value: prefs.value("notifications", true, scope: scope),
-                onChanged: (v) => prefs.set("notifications", v, scope: scope),
-              ),
-              if (scope != null && prefs.local("notifications", scope) != null)
+            if (apple)
+              IMessageDelivery(session: widget.session)
+            else
+              SettingsGroup("Alerts", [
                 SettingsRow(
-                  "Use inherited alerts",
-                  onTap: () => prefs.set("notifications", null, scope: scope),
+                  "Message alerts",
+                  detail: scope == null
+                      ? "Default for this login on this device"
+                      : "Applies to this selection on this device",
+                  value: prefs.value("notifications", true, scope: scope),
+                  onChanged: (v) => prefs.set("notifications", v, scope: scope),
                 ),
-              const SettingsRow(
-                "Chat mute",
-                detail: "Long-press a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
-              ),
-            ]),
+                if (scope != null &&
+                    prefs.local("notifications", scope) != null)
+                  SettingsRow(
+                    "Use inherited alerts",
+                    onTap: () => prefs.set("notifications", null, scope: scope),
+                  ),
+                const SettingsRow(
+                  "Chat mute",
+                  detail: "Long-press a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
+                ),
+              ]),
             SettingsGroup("Notification previews", [
+              if (apple)
+                const SettingsRow(
+                  "Local iMessage",
+                  detail: "Background alerts always hide sender and message. In Loom, previews stay private until you choose a local or global setting.",
+                ),
               for (final p in NoticePreview.values)
                 SettingsRow(
                   p.label,
@@ -215,31 +231,36 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
                   },
                   onTap: () => _open("notifications"),
                 ),
-                SettingsRow(
-                  "Background activity",
-                  detail: switch (_status["restricted"]) {
-                    true => "Restricted · Check App info → Battery",
-                    false => "No app restriction reported",
-                    null => "Unknown",
-                  },
-                  onTap: () => _open("battery"),
-                ),
-                SettingsRow(
-                  "Battery optimization",
-                  detail: switch (_status["optimized"]) {
-                    true => "On · May delay alerts",
-                    false => "Exempt",
-                    null => "Unknown",
-                  },
-                  onTap: () => _open("battery"),
-                ),
-                SettingsRow("UnifiedPush registration", detail: _registration),
-                SettingsRow(
-                  "Retry registration",
-                  detail: "Requires a distributor such as ntfy",
-                  onTap: _register,
-                ),
-                SettingsRow("Last remote push received", detail: _received),
+                if (!apple) ...[
+                  SettingsRow(
+                    "Background activity",
+                    detail: switch (_status["restricted"]) {
+                      true => "Restricted · Check App info → Battery",
+                      false => "No app restriction reported",
+                      null => "Unknown",
+                    },
+                    onTap: () => _open("battery"),
+                  ),
+                  SettingsRow(
+                    "Battery optimization",
+                    detail: switch (_status["optimized"]) {
+                      true => "On · May delay alerts",
+                      false => "Exempt",
+                      null => "Unknown",
+                    },
+                    onTap: () => _open("battery"),
+                  ),
+                  SettingsRow(
+                    "UnifiedPush registration",
+                    detail: _registration,
+                  ),
+                  SettingsRow(
+                    "Retry registration",
+                    detail: "Requires a distributor such as ntfy",
+                    onTap: _register,
+                  ),
+                  SettingsRow("Last remote push received", detail: _received),
+                ],
                 SettingsRow("Refresh status", onTap: _refresh),
               ]),
             if (kIsWeb)
@@ -277,7 +298,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
                     },
                   ),
               ]),
-            if (available)
+            if (available && !apple)
               SettingsGroup("Presentation", [
                 SettingsRow(
                   "Send local test",
@@ -290,5 +311,226 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
         ),
       ),
     );
+  }
+}
+
+/// Local delivery has its own Android service and no UnifiedPush endpoint.
+class IMessageDelivery extends ConsumerStatefulWidget {
+  const new({required this.session, this.showPreferences = false, super.key});
+  final LoomSession? session;
+  final bool showPreferences;
+
+  @override
+  ConsumerState<IMessageDelivery> createState() => _IMessageDeliveryState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("hasSession", value: session != null, ifTrue: "yes"))
+      ..add(
+        FlagProperty("showPreferences", value: showPreferences, ifTrue: "yes"),
+      );
+  }
+}
+
+class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
+    with WidgetsBindingObserver {
+  static const _system = MethodChannel("dev.petalnet.loom/alerts");
+  bool? _optimized;
+  bool? _restricted;
+  IMessageAlerts? _state;
+  bool _running = false;
+  bool _saving = false;
+  String? _message;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _network = ref.read(openBubblesProvider)..addListener(_connectionChanged);
+    unawaited(_refresh());
+  }
+
+  late final OpenBubblesNetwork _network;
+  bool? _connected;
+  void _connectionChanged() {
+    final active = _network.connected;
+    if (active == _connected) return;
+    _connected = active;
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _network.removeListener(_connectionChanged);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState next) {
+    if (next == AppLifecycleState.resumed) unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final current = ++_revision;
+    try {
+      final next = await iMessageAlertSettings();
+      final active = await iMessageBackgroundRunning();
+      Map<String, bool?>? battery;
+      try {
+        battery = await _system.invokeMapMethod<String, bool?>("status");
+      } on Object {
+        // Some Android builds don't report background restrictions.
+      }
+      if (!mounted || _revision != current) return;
+      setState(() {
+        _state = next;
+        _running = active;
+        _optimized = battery?["optimized"];
+        _restricted = battery?["restricted"];
+      });
+    } on Object {
+      if (mounted && _revision == current) {
+        setState(
+          () => _message = "Couldn’t check local delivery. Tap to retry.",
+        );
+      }
+    }
+  }
+
+  Future<void> _save(Future<void> Function() change) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await change();
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _message = "Couldn’t update delivery. Check notification permission and the iMessage connection.",
+        );
+      }
+    } finally {
+      if (mounted) {
+        await _refresh();
+        if (mounted) setState(() => _saving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final controls = session == null
+        ? null
+        : ref.watch(controlProvider(session));
+    final active = _network.connected;
+    final current = _state;
+    final background = current?.background == true || _running;
+    final ready = !_saving && current != null;
+    Future<void> alerts(bool? enabled) async {
+      if (controls == null) return;
+      if (enabled == true && !await requestIMessagePermission()) {
+        throw StateError("Notification permission denied");
+      }
+      if (!mounted) return;
+      await controls.set("notifications", enabled, scope: localApple);
+      await syncIMessageAlerts(controls);
+    }
+
+    return SettingsGroup("Local delivery", [
+      SettingsRow(
+        "Receive in background",
+        leading: const Icon(Symbols.sync_rounded),
+        detail: current == null
+            ? "Checking Android service…"
+            : _running
+            ? "Running with an ongoing notification. Loom will try to reconnect after a restart or app update."
+            : background
+            ? "Paused · Reconnect iMessage to resume"
+            : active
+            ? "Keep an ongoing notification and reconnect after a restart or app update. Uses battery."
+            : "Connect iMessage to enable background delivery",
+        value: background,
+        onChanged: !ready || (!active && !background)
+            ? null
+            : (on) => _save(() => changeIMessageBackground(on)),
+      ),
+      SettingsRow(
+        "Battery optimization",
+        leading: const Icon(Symbols.battery_saver_rounded),
+        detail: _restricted == true
+            ? "Restricted · Open Battery and allow background activity"
+            : switch (_optimized) {
+                true => "On · Open Battery and choose Unrestricted if alerts are late",
+                false => "Exempt from battery optimization",
+                null => "Status unknown · Check App info → Battery",
+              },
+        onTap: () async {
+          try {
+            if (await _system.invokeMethod<bool>("battery") ?? false) return;
+          } on Object {
+            // Some manufacturers omit this settings shortcut.
+          }
+          if (mounted) {
+            setState(
+              () => _message = "Open Android Settings → Apps → Loom → Battery.",
+            );
+          }
+        },
+      ),
+      if (controls != null) ...[
+        SettingsRow(
+          "Message alerts",
+          leading: const Icon(Symbols.notifications_rounded),
+          detail: "Silent while you’re viewing this chat. Background alerts always hide the sender and message.",
+          value: controls.value("notifications", true, scope: localApple),
+          onChanged: !ready ? null : (on) => _save(() => alerts(on)),
+        ),
+        if (controls.local("notifications", localApple) != null)
+          SettingsRow(
+            "Use inherited alerts",
+            onTap: _saving ? null : () => _save(() => alerts(null)),
+          ),
+      ],
+      if (current?.permission == false)
+        SettingsRow(
+          "Allow notifications",
+          detail: "Check Loom and its Messages channel in Android settings.",
+          onTap: () => _save(() async {
+            if (!await requestIMessagePermission()) {
+              await const MethodChannel("dev.petalnet.loom/alerts")
+                  .invokeMethod<bool>("notifications");
+            }
+          }),
+        ),
+      if (widget.showPreferences && session != null)
+        SettingsRow(
+          "Notification previews",
+          detail: NoticePreview.parse(
+            controls!.value(
+              "notificationPreview",
+              "private",
+              scope: localApple,
+            ),
+          ).label,
+          onTap: () => context.openPage<void>(
+            NotificationSettings(session: session, scope: localApple),
+          ),
+        ),
+      if (_message case final text?)
+        SettingsRow(
+          text,
+          onTap: () {
+            setState(() => _message = null);
+            unawaited(_refresh());
+          },
+        ),
+    ]);
   }
 }

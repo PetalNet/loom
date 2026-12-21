@@ -69,6 +69,16 @@ class _FailedLogin extends _Session {
 }
 
 void main() {
+  test("background restore cannot initialize an unapproved account", () async {
+    var opened = false;
+    final adapter = OpenBubblesAdapter(backgroundAllowed: () async => false, open: () async {
+      opened = true;
+      throw StateError("must not open");
+    });
+    final result = jsonDecode(await adapter.request('{"type":"restore_background"}')) as Json;
+    expect(result["errorCode"], "background_disabled");
+    expect(opened, isFalse);
+  });
   test("reset clears staging before replacing the account scope", () async {
     final directory = await Directory.systemTemp.createTemp("loom-staging-");
     addTearDown(() => directory.delete(recursive: true));
@@ -167,7 +177,8 @@ void main() {
       () => book.prepare(command),
       throwsA(isA<OpenBubblesSessionException>()),
     );
-    final remote = DirectMessages()..handles = [peer];
+    final alerts = <Map<String,Object?>>[];
+    final remote = DirectMessages(onIncoming: alerts.add)..handles = [peer];
     remote
       ..receive(msg)
       ..receive(msg);
@@ -181,6 +192,10 @@ void main() {
     msg.conversation!.participants.add("tel:+15555551111");
     remote.receive(msg);
     expect(remote.rows, isEmpty);
+    expect(alerts.single["id"], id);
+    expect(alerts.single["local"], peer);
+    expect(alerts.single["chat"], mine);
+    expect(alerts.single["text"], "hi 👋");
   });
   test("sender must be registered and destination must be remote", () {
     final book = DirectMessages()..handles = [peer];

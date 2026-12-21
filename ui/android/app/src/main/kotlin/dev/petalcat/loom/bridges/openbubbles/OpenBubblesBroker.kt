@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -58,6 +59,59 @@ class OpenBubblesBroker(context: Context) {
 
     init { check(!isWorkerProcess(this.context)) { "worker_cannot_own_core" } }
 
+    private var connected = false
+    private var storageError = false
+    internal val online get() = connected && ready && !failed && !stopping
+    internal fun restoreBackground(): CompletableFuture<String>? {
+        if (stopping || failed || requests.isNotEmpty() || !backgroundRunning()) return null
+        return request("""{"type":"restore_background"}""", WorkerFrames.MAX_TIMEOUT_MS)
+    }
+    internal fun saveBackground(value: String) { persist?.invoke(value) }
+
+    private var lastActivity = 0L
+    private var persist: ((String) -> Unit)? = null
+
+    // The callback only receives a poll, never a pending command from Dart.
+    fun setPersistenceHandler(handler: (String) -> Unit) { persist = handler }
+
+    fun backgroundRunning(): Boolean = LocalMessagingService.running(this)
+
+    fun background(enabled: Boolean): CompletableFuture<Boolean> {
+        if (!enabled) {
+            LocalMessagingService.stop(this)
+            return CompletableFuture.completedFuture(false)
+        }
+        if (backgroundRunning()) return CompletableFuture.completedFuture(true)
+        if (!connected || !ready || failed || stopping || peer?.binder?.isBinderAlive != true) {
+            return CompletableFuture.completedFuture(false)
+        }
+        return LocalMessagingService.start(context, this)
+    }
+
+    internal fun backgroundStatus(): String = when {
+        storageError -> "Couldn’t save messages. Open Loom to check."
+        !connected -> "Waiting for the connection"
+        else -> "Running on this device. Open Loom to manage."
+    }
+
+    fun observed(online: Boolean, unavailable: Boolean) {
+        if (!ready || failed || stopping) return
+        connected = online
+        storageError = unavailable
+        LocalMessagingService.refresh(this)
+    }
+
+    internal fun persistIfIdle() {
+        if (!ready || failed || stopping || !backgroundRunning() || requests.isNotEmpty() ||
+            SystemClock.elapsedRealtime() - lastActivity < 5_000L) return
+        val epoch = session
+        request("""{"type":"poll"}""", WorkerFrames.MAX_TIMEOUT_MS).whenComplete { value, error ->
+            if (session == epoch && !stopping && !failed && error == null && backgroundRunning()) {
+                persist?.invoke(value)
+            }
+        }
+    }
+
     /** Handler must validate schema, selected backend, instance and generation before any mutation. */
     fun setCoreHandler(handler: (String) -> CompletableFuture<String>) { coreHandler = handler }
 
@@ -76,6 +130,7 @@ class OpenBubblesBroker(context: Context) {
                 result.completeExceptionally(failure(if (stopping) "worker_stopping" else if (failed) "worker_restart_required" else "worker_unavailable"))
                 return@post
             }
+            lastActivity = SystemClock.elapsedRealtime()
             val id = UUID.randomUUID().toString()
             val timer = Runnable { finish(id, Result.failure(failure("worker_request_timeout"))) }
             requests[id] = Pending(result, payload, timer)
@@ -94,6 +149,7 @@ class OpenBubblesBroker(context: Context) {
                 current.whenComplete { _, error -> if (error == null) result.complete(Unit) else result.completeExceptionally(failure("worker_stop_failed")) }
                 return@post
             }
+            LocalMessagingService.stop(this)
             stopping = true
             coreAllowed = false
             stopResult = result
@@ -273,8 +329,17 @@ class OpenBubblesBroker(context: Context) {
         }
         if (stopping) { finishStop(); return }
         requests.keys.toList().forEach { finish(it, Result.failure(failure("worker_died"))) }
-        resetTransport()
-        reportFailure("worker_died", deathConfirmed)
+        // Only a confirmed death or a never-admitted binding can get here.
+        // Release the transport and all previous request IDs. Recovery may
+        // only request a fresh, guarded restore, never replay a payload.
+        val recover = backgroundRunning()
+        resetTransport(keepService = recover)
+        failed = false
+        failureReported = false
+        deathReported = false
+        coreAllowed = true
+        disconnectHandler?.invoke("worker_died", deathConfirmed)
+        if (recover) LocalMessagingService.refresh(this)
     }
 
     private fun finishStop() {
@@ -292,6 +357,7 @@ class OpenBubblesBroker(context: Context) {
 
     private fun reportFailure(code: String, deathConfirmed: Boolean = false) {
         if (stopping) return
+        LocalMessagingService.stop(this)
         failed = true
         coreAllowed = false
         if (failureReported && (!deathConfirmed || deathReported)) return
@@ -300,7 +366,10 @@ class OpenBubblesBroker(context: Context) {
         try { disconnectHandler?.invoke(code, deathConfirmed) } catch (_: Exception) { }
     }
 
-    private fun resetTransport() {
+    private fun resetTransport(keepService: Boolean = false) {
+        if (!keepService) LocalMessagingService.stop(this)
+        connected = false
+        storageError = false
         ready = false
         death?.let { try { peer?.binder?.unlinkToDeath(it, 0) } catch (_: Exception) { } }
         death = null

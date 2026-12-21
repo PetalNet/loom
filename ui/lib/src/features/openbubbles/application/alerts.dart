@@ -1,0 +1,210 @@
+import "dart:async";
+
+import "package:flutter/services.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:flutter_local_notifications/flutter_local_notifications.dart";
+
+import "../../../../control.dart";
+import "../../../../push.dart";
+import "../../../../style.dart";
+
+const _alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+const _bridge = MethodChannel("dev.petalnet.loom/local_imessage");
+
+typedef IMessageAlerts = ({
+  bool background,
+  bool enabled,
+  bool permission,
+  NoticePreview preview,
+});
+
+Future<IMessageAlerts> _settings([Map<String, Object>? change]) async {
+  final state = await _alerts.invokeMapMethod<String, Object?>(
+    change == null ? "alertsSettings" : "alertsConfigure",
+    change,
+  );
+  if (state == null) throw StateError("No iMessage settings");
+  return (
+    background: state["background"] == true,
+    enabled: state["enabled"] == true,
+    permission: state["permission"] == true,
+    preview: NoticePreview.parse(state["preview"] as String? ?? "private"),
+  );
+}
+
+Future<IMessageAlerts> iMessageAlertSettings() => _settings();
+
+Future<bool> iMessageBackgroundEnabled() async {
+  if (!pushSupported) return false;
+  try {
+    return (await _settings()).background;
+  } on Object {
+    return false;
+  }
+}
+
+Future<bool> iMessageBackgroundRunning() async =>
+    await _bridge.invokeMethod<bool>("backgroundRunning") ?? false;
+
+Future<bool> setIMessageBackground(bool enabled) async =>
+    await _bridge.invokeMethod<bool>("setBackground", enabled) ?? false;
+
+Future<bool> requestIMessagePermission() async {
+  if (!pushSupported) return false;
+  if ((await _settings()).permission) return true;
+  return await FlutterLocalNotificationsPlugin()
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission() ??
+      false;
+}
+
+Future<void> changeIMessageBackground(bool enabled) async {
+  if (enabled) {
+    if (!await requestIMessagePermission()) {
+      throw StateError("Permission denied");
+    }
+    if (!await setIMessageBackground(true)) throw StateError("Service stopped");
+    try {
+      if (!(await _settings({"background": true})).background) {
+        throw StateError("Not saved");
+      }
+    } on Object {
+      await setIMessageBackground(false);
+      rethrow;
+    }
+  } else {
+    await _settings({"background": false});
+    if (await setIMessageBackground(false)) {
+      throw StateError("Service still running");
+    }
+  }
+}
+
+Future<void> syncIMessageAlerts(Control control) async {
+  if (!pushSupported) return;
+  final enabled =
+      control.valid && control.value("notifications", true, scope: localApple);
+  // Local iMessage starts private even when an existing Matrix account never
+  // selected a preview. Explicit global or local preferences take precedence.
+  final preview = control.valid
+      ? NoticePreview.parse(
+          control.value("notificationPreview", "private", scope: localApple),
+        )
+      : NoticePreview.private;
+  await _settings({"enabled": enabled, "preview": preview.name});
+}
+
+Future<void> _sync(Control control) async {
+  try {
+    await syncIMessageAlerts(control);
+  } on Object {
+    // Older builds lack the channel. Try again on resume.
+  }
+}
+
+/// The Android worker expires this lease after 45 seconds even on abrupt exit.
+/// Only one current route may suppress alerts. No chat identifiers go to disk
+/// on the Flutter side.
+final _visibility = _Visibility();
+
+class _Visibility {
+  int owners = 0;
+  Timer? timer;
+  AppLifecycleListener? listener;
+  Object? owner;
+  String? sender;
+  String? peer;
+  bool foreground = false;
+
+  void attach() {
+    if (owners++ > 0) return;
+    listener = AppLifecycleListener(onStateChange: update);
+    update(WidgetsBinding.instance.lifecycleState);
+  }
+
+  void detach() {
+    if (--owners > 0) return;
+    listener?.dispose();
+    listener = null;
+    update(null);
+  }
+
+  void update(AppLifecycleState? state) {
+    foreground = state == AppLifecycleState.resumed;
+    timer?.cancel();
+    if (foreground) {
+      timer = Timer.periodic(
+        const Duration(seconds: 20),
+        (_) => unawaited(report()),
+      );
+    }
+    unawaited(report());
+  }
+
+  Future<void> report() async {
+    try {
+      await _alerts.invokeMethod<void>("alertsVisible", {
+        "foreground": foreground,
+        "local": foreground ? sender : null,
+        "chat": foreground ? peer : null,
+      });
+    } on Object {
+      // Expiration makes notifications resume even if a clear call is lost.
+    }
+  }
+}
+
+void useIMessageAlerts(Control control, {required bool preview}) {
+  useEffect(() {
+    if (!pushSupported || preview) return null;
+    _visibility.attach();
+    void sync() => unawaited(_sync(control));
+    final resume = AppLifecycleListener(onResume: sync);
+    var last = (
+      control.valid,
+      control.value("notifications", true, scope: localApple),
+      control.value("notificationPreview", "private", scope: localApple),
+    );
+    void changed() {
+      final current = (
+        control.valid,
+        control.value("notifications", true, scope: localApple),
+        control.value("notificationPreview", "private", scope: localApple),
+      );
+      if (last == current) return;
+      last = current;
+      sync();
+    }
+
+    control.addListener(changed);
+    sync();
+    return () {
+      control.removeListener(changed);
+      resume.dispose();
+      _visibility.detach();
+    };
+  }, [control, preview]);
+}
+
+void useVisibleIMessage(BuildContext context, String sender, String? peer) {
+  final current = ModalRoute.isCurrentOf(context) == true;
+  useEffect(() {
+    if (!pushSupported || !current || peer == null) return null;
+    final owner = Object();
+    _visibility
+      ..owner = owner
+      ..sender = sender
+      ..peer = peer;
+    if (_visibility.foreground) unawaited(_visibility.report());
+    return () {
+      if (_visibility.owner != owner) return;
+      _visibility
+        ..owner = null
+        ..sender = null
+        ..peer = null;
+      if (_visibility.foreground) unawaited(_visibility.report());
+    };
+  }, [current, sender, peer]);
+}
