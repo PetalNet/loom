@@ -21,12 +21,13 @@ an uncertain operation. Submission is separate from delivery and read receipts.
 
 ## Android delivery
 
-Turn on **Receive in background** in the local iMessage account while
-connected. Android shows an ongoing notification. The setting is pinned to the
-current login. Reboot, an app update and process recovery can restore that
-registration after unlock. Android restrictions, denied notifications or a
-login challenge can still interrupt it. Stopping the bridge turns off automatic
-recovery. Background recovery never submits queued text or repeats a send.
+A registered local account receives in the background by default. Manage
+it in **Settings → Background delivery**. The service posts an ongoing
+notification. Reboot, an app update and process recovery can restore a
+registration after unlock. Android restrictions or a login challenge can
+interrupt recovery. Stopping the connection pauses recovery until you
+reconnect. An explicit delivery opt-out stays off across reconnects.
+Background recovery never submits queued text or repeats a send.
 
 A verified incoming direct message can alert from the private worker without
 waiting for the UI poll. History, outgoing echoes, duplicates and the visible

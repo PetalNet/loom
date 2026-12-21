@@ -32,7 +32,7 @@ class LocalMessagingReceiver : BroadcastReceiver() {
  * Foreground lifetime belongs to the broker process. Keeping only the bound
  * child alive would lose its binder owner when the activity process dies.
  * Service intents carry no credentials or payload. Boot and OS restarts
- * require persisted permission for this exact login before opening a worker.
+ * require a registered login with local background delivery enabled.
  */
 class LocalMessagingService : Service() {
     companion object {
@@ -48,7 +48,6 @@ class LocalMessagingService : Service() {
         internal fun resume(context: Context) {
             if (!IMessageAlerts.backgroundEnabled(context) || active != null || pending != null) return
             try {
-                if (!visible(context)) return
                 val intent = Intent(context, LocalMessagingService::class.java).setAction(RESUME)
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
                 else context.startService(intent)
@@ -59,16 +58,8 @@ class LocalMessagingService : Service() {
 
         internal fun running(broker: OpenBubblesBroker): Boolean = owner === broker && active != null
 
-        private fun visible(context: Context): Boolean {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            if (!manager.areNotificationsEnabled()) return false
-            if (Build.VERSION.SDK_INT >= 26) {
-                val channel = manager.getNotificationChannel(CHANNEL)
-                if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
-            }
-            return true
-        }
-
+        // Android still requires startForeground when alerts are blocked.
+        // POST_NOTIFICATIONS controls message alerts independently of sync.
         internal fun start(context: Context, broker: OpenBubblesBroker): CompletableFuture<Boolean> {
             if (owner != null && owner !== broker) return CompletableFuture.completedFuture(false)
             if (running(broker)) return CompletableFuture.completedFuture(true)
@@ -77,7 +68,7 @@ class LocalMessagingService : Service() {
             owner = broker
             pending = result
             try {
-                check(visible(context))
+                check(IMessageAlerts.backgroundEnabled(context))
                 val intent = Intent(context, LocalMessagingService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
                 else context.startService(intent)
@@ -146,8 +137,7 @@ class LocalMessagingService : Service() {
         override fun run() {
             val broker = owner ?: return
             if (active !== this@LocalMessagingService) return
-            if (!visible(this@LocalMessagingService) ||
-                !IMessageAlerts.backgroundEnabled(this@LocalMessagingService)) {
+            if (!IMessageAlerts.backgroundEnabled(this@LocalMessagingService)) {
                 stop(broker)
                 return
             }
@@ -167,7 +157,7 @@ class LocalMessagingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val automatic = intent == null || intent.action == RESUME
-        if (automatic && owner == null && visible(this) && IMessageAlerts.backgroundEnabled(this)) {
+        if (automatic && owner == null && IMessageAlerts.backgroundEnabled(this)) {
             owner = LocalIMessageChannel.shared(applicationContext)
         }
         val broker = owner
@@ -182,7 +172,7 @@ class LocalMessagingService : Service() {
                         .apply { setShowBadge(false) },
                 )
             }
-            check(visible(this))
+            check(IMessageAlerts.backgroundEnabled(this))
             val notice = notification(broker)
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -230,7 +220,7 @@ class LocalMessagingService : Service() {
     private fun update(broker: OpenBubblesBroker) {
         if (lastText == broker.backgroundStatus()) return
         try {
-            check(visible(this))
+            check(IMessageAlerts.backgroundEnabled(this))
             getSystemService(NotificationManager::class.java).notify(ID, notification(broker))
         } catch (_: Exception) {
             stop(broker)

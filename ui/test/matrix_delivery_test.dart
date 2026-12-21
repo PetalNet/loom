@@ -1,7 +1,16 @@
+import "dart:io";
+
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_spike/src/rust/api/loom.dart" as rust;
+import "package:loom_ui_shell/live.dart";
 import "package:loom_ui_shell/matrix_delivery.dart";
+
+class _Session extends Fake implements rust.LoomSession {
+  @override
+  String userId() => "@one:example.org";
+}
 
 void main() {
   test("delivery belongs to both the login and its device", () {
@@ -12,7 +21,7 @@ void main() {
     check(RegExp(r"^[0-9a-f]{64}$").hasMatch(id)).isTrue();
   });
   testWidgets(
-    "stale readiness never suppresses fallback and sign-out asks Android to stop",
+    "stale readiness never suppresses fallback and explicit off stops Android",
     (t) async {
       const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
       final messenger = t.binding.defaultBinaryMessenger;
@@ -30,4 +39,47 @@ void main() {
       check(stopped).isTrue();
     },
   );
+  testWidgets("restore, explicit choice and sign-out use distinct operations", (
+    t,
+  ) async {
+    const service = MethodChannel("dev.petalnet.loom/matrix_delivery");
+    const paths = MethodChannel("plugins.flutter.io/path_provider");
+    final messenger = t.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(service, (call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() {
+      messenger
+        ..setMockMethodCallHandler(service, null)
+        ..setMockMethodCallHandler(paths, null);
+    });
+    await t.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp("delivery");
+      try {
+        messenger.setMockMethodCallHandler(paths, (_) async => dir.path);
+        await Directory("${dir.path}/loom").create();
+        await File("${dir.path}/loom/session.json").writeAsString(
+          '{"user_id":"@one:example.org","device_id":"A","homeserver":"https://example.org","access_token":"fixture"}',
+        );
+        final session = LiveSession(_Session());
+        await resumeMatrixDelivery(session);
+        await resumeMatrixDelivery(session, current: () => false);
+        await enableMatrixDelivery(session);
+        await stopMatrixDelivery(signingOut: session);
+        await resumeMatrixDelivery(session);
+        final stale = LiveSession.restoring(
+          "@one:example.org",
+          "B",
+          () async => _Session(),
+        )..resumeAfterPaint();
+        await resumeMatrixDelivery(stale);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+    expect(calls.map((c) => c.method), ["autoEnable", "enable", "signOut"]);
+    expect(calls.first.arguments, matrixDeliveryScope("@one:example.org", "A"));
+  });
 }

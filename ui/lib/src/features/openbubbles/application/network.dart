@@ -112,7 +112,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   int _attempts = 0;
 
   // The worker may outlive the UI. Attach first, and restore only a
-  // previously opted-in registration. Never replay an outbound request.
+  // registered login with delivery enabled. Never replay an outbound request.
   Future<void> resumeBackground() async {
     if (_resuming || busy || _closed || _stoppedByUser || !localAndroid) return;
     _resuming = true;
@@ -336,6 +336,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           next["historyUnavailable"] == true) {
         chats.clear();
       }
+      final newlyConnected = !connected || scope != _scope;
       _scope = scope;
       state = next;
       if (code != null) {
@@ -387,6 +388,20 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (connected) {
         _attempts = 0;
         _reconnect?.cancel();
+        if (newlyConnected &&
+            localAndroid &&
+            !_resuming &&
+            !_stoppedByUser &&
+            scope != null &&
+            state["challengeId"] == null) {
+          try {
+            await connectIMessageBackground(scope);
+          } on Object {
+            // A failed service start must not invalidate a live connection.
+            error ??= "Check iMessage in Background delivery.";
+          }
+          if (_closed) return false;
+        }
       } else if (code == "runtime_failed" ||
           code == "native_owner_restart_required") {
         _retryConnection();

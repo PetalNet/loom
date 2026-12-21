@@ -94,7 +94,9 @@ class LocalIMessagePage extends HookConsumerWidget {
             else
               const BackupSection(),
             if (localAndroid)
-              IMessageDelivery(session: session, showPreferences: true),
+              SettingsGroup("Notifications", [
+                backgroundDeliveryRow(c, session),
+              ]),
             if (network.chats.isNotEmpty)
               SettingsGroup("Direct messages", [
                 for (final route in network.chats.keys.toList().reversed)
@@ -408,10 +410,10 @@ class _Connection extends HookConsumerWidget {
                     // save or report its background delivery preference.
                     final stopped = n.request("stop");
                     try {
-                      await changeIMessageBackground(false);
+                      await pauseIMessageBackground();
                     } on Object {
                       if (c.mounted) {
-                        problem.value = "Couldn’t confirm background delivery is off. Check notification settings.";
+                        problem.value = "Couldn’t confirm background delivery is off. Check Background delivery.";
                       }
                     }
                     await stopped;

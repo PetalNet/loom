@@ -22,6 +22,18 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CompletableFuture
 
+// A missing scope means no session has enrolled yet. Only an explicit user
+// preference disables automatic enrollment, including after a fresh login.
+internal data class MatrixDeliveryPreference(val scope: String?, val disabled: Boolean) {
+    fun enroll(requested: String, automatic: Boolean): MatrixDeliveryPreference? {
+        if (automatic && disabled) return null
+        if (scope != null && scope != requested) return null
+        return MatrixDeliveryPreference(requested, false)
+    }
+
+    fun stop(signOut: Boolean) = MatrixDeliveryPreference(null, disabled || !signOut)
+}
+
 class MatrixDeliveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
@@ -31,7 +43,7 @@ class MatrixDeliveryReceiver : BroadcastReceiver() {
 }
 
 /**
- * Main-process Flutter engine for user-enabled Matrix delivery. The platform
+ * Main-process Flutter engine for background Matrix delivery. The platform
  * stores an opaque account fingerprint only. Dart must verify this against
  * its current account before requesting sync or publishing a notification.
  */
@@ -66,16 +78,25 @@ class MatrixDeliveryService : Service() {
         private fun foreground() = screens.values.any { it.resumed && !it.activity.isFinishing }
         private fun preferences(context: Context) =
             context.getSharedPreferences("loom_matrix_delivery", Context.MODE_PRIVATE)
+        private fun preference(context: Context) = with(preferences(context)) {
+            MatrixDeliveryPreference(
+                getString("scope", null)?.takeIf { it.matches(validScope) },
+                getBoolean("disabled", false),
+            )
+        }
+
+        private fun save(context: Context, value: MatrixDeliveryPreference) =
+            preferences(context).edit().putString("scope", value.scope)
+                .putBoolean("disabled", value.disabled).commit()
+
         private fun scope(context: Context): String? = runCatching {
-            preferences(context).getString("scope", null)?.takeIf { it.matches(validScope) }
+            preference(context).takeUnless { it.disabled }?.scope
         }.getOrNull()
 
+        // Android still requires startForeground and its ongoing notification
+        // when message alerts are blocked. Alert permission only controls display.
         private fun allowed(context: Context): Boolean = runCatching {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            context.getSystemService(UserManager::class.java).isUserUnlocked &&
-                manager.areNotificationsEnabled() &&
-                (Build.VERSION.SDK_INT < 26 ||
-                    manager.getNotificationChannel(NOTICES)?.importance != NotificationManager.IMPORTANCE_NONE)
+            context.getSystemService(UserManager::class.java).isUserUnlocked
         }.getOrDefault(false)
 
         private fun status(context: Context): Map<String, Any?> {
@@ -104,26 +125,27 @@ class MatrixDeliveryService : Service() {
                 when (call.method) {
                     "status" -> result.success(status(app))
                     "foregroundStartAllowed" -> result.success(foreground() && allowed(app))
-                    "enable" -> {
+                    "enable", "autoEnable" -> {
                         val requested = call.arguments as? String
                         if (requested == null || !requested.matches(validScope) || !foreground() ||
-                            !allowed(app) || active?.closing == true ||
-                            (scope(app) != null && scope(app) != requested)) {
+                            !allowed(app) || active?.closing == true) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val current = preference(app)
+                        val next = current.enroll(requested, automatic = call.method == "autoEnable")
+                        if (next == null || (current != next && !save(app, next))) {
                             result.success(false)
                         } else {
-                            val first = scope(app) == null
-                            if (first && !preferences(app).edit().putString("scope", requested).commit()) {
-                                result.success(false)
-                            } else start(app).whenComplete { success, _ ->
-                                if (first && success != true && scope(app) == requested) {
-                                    preferences(app).edit().remove("scope").commit()
-                                }
-                                result.success(success == true)
+                            // Keep enrollment on transient start failure so resume
+                            // can retry. Concurrent callers join the same start.
+                            start(app).whenComplete { success, _ ->
+                                result.success(success == true && scope(app) == requested)
                             }
                         }
                     }
-                    "disable" -> {
-                        val cleared = preferences(app).edit().remove("scope").commit()
+                    "disable", "signOut" -> {
+                        val cleared = save(app, preference(app).stop(signOut = call.method == "signOut"))
                         completeStart(false)
                         val service = active
                         if (service == null) result.success(cleared)
@@ -152,7 +174,7 @@ class MatrixDeliveryService : Service() {
 
         private fun start(app: Context): CompletableFuture<Boolean> {
             pending?.let { return it }
-            active?.let { return CompletableFuture.completedFuture(!it.closing && it.engine != null) }
+            active?.let { return CompletableFuture.completedFuture(it.authorized() && it.engine != null) }
             val result = CompletableFuture<Boolean>()
             pending = result
             try {
@@ -232,8 +254,8 @@ class MatrixDeliveryService : Service() {
                                 main.post { close() }
                             } else if (next != state) {
                                 state = checkNotNull(next)
+                                // A blocked status update must not terminate sync.
                                 runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification()) }
-                                    .onFailure { main.post { close() } }
                             }
                         }
                     }

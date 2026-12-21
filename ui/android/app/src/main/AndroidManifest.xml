@@ -22,7 +22,7 @@
         <service android:name=".MatrixDeliveryService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs user-enabled continuous encrypted Matrix sync for local message alerts independently of a push distributor." />
+                android:value="Runs continuous encrypted Matrix sync for local message alerts independently of a push distributor." />
         </service>
         <receiver android:name=".MatrixDeliveryReceiver" android:exported="false">
             <intent-filter>
@@ -34,7 +34,7 @@
         <service android:name="dev.petalcat.loom.bridges.openbubbles.LocalMessagingService"
             android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintains an opt-in direct connection to Apple Push Notification service for end-to-end encrypted iMessage delivery on this device." />
+                android:value="Maintains a direct connection to Apple Push Notification service for end-to-end encrypted iMessage delivery on this device." />
         </service>
         <receiver android:name="dev.petalcat.loom.bridges.openbubbles.LocalMessagingReceiver"
             android:exported="false">

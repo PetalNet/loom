@@ -340,7 +340,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         if (!mounted) return;
         setState(() => _signingOut = true);
         try {
-          await stopMatrixDelivery();
+          await stopMatrixDelivery(signingOut: _live);
         } on Object {
           // Never strand a user in a session. The service also checks scope.
         }
@@ -348,6 +348,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         _remoteDone = true;
       } on Object {
         _signingOut = false;
+        recoverMatrixDelivery(_live);
         _info = "The server hasn’t confirmed sign-out. Check your connection and retry.";
         return;
       }

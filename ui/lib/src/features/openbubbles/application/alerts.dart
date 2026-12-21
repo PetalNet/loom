@@ -60,25 +60,31 @@ Future<bool> requestIMessagePermission() async {
       false;
 }
 
+Future<void> pauseIMessageBackground() async {
+  await _settings({"pause": true});
+  if (await setIMessageBackground(false)) {
+    throw StateError("Service still running");
+  }
+}
+
+/// A verified explicit reconnect clears Stop connection, never a switch-off.
+/// The native owner validates the scope and rechecks policy on service start.
+Future<void> connectIMessageBackground(String scope) async {
+  final settings = await _settings({"connectedScope": scope});
+  if (settings.background &&
+      !await iMessageBackgroundRunning() &&
+      !await setIMessageBackground(true)) {
+    throw StateError("Service stopped");
+  }
+}
+
 Future<void> changeIMessageBackground(bool enabled) async {
-  if (enabled) {
-    if (!await requestIMessagePermission()) {
-      throw StateError("Permission denied");
-    }
-    if (!await setIMessageBackground(true)) throw StateError("Service stopped");
-    try {
-      if (!(await _settings({"background": true})).background) {
-        throw StateError("Not saved");
-      }
-    } on Object {
-      await setIMessageBackground(false);
-      rethrow;
-    }
-  } else {
-    await _settings({"background": false});
-    if (await setIMessageBackground(false)) {
-      throw StateError("Service still running");
-    }
+  // Save first so worker restarts and the Android service see the same policy.
+  if ((await _settings({"background": enabled})).background != enabled) {
+    throw StateError("Not saved");
+  }
+  if (await setIMessageBackground(enabled) != enabled) {
+    throw StateError("Service did not change state");
   }
 }
 

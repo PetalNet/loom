@@ -43,6 +43,12 @@ internal object IMessageAlerts {
         false
     }
 
+    // A scope is minted only for a registered login. Imported backup history
+    // alone must never launch the worker. Keep a prior explicit off (including
+    // 212/213) separate from pausing the connection until the next sign-in.
+    internal fun delivery(scope: String?, enabled: Boolean?, paused: Boolean): Boolean =
+        scope != null && enabled != false && !paused
+
     internal fun currentScope(root: File): String? {
         val file = File(root, "local-bridges/openbubbles/$INSTANCE/loom-history-scope")
         return if (file.length() == 32L) file.readText().takeIf {
@@ -56,7 +62,7 @@ internal object IMessageAlerts {
     fun run(context: Context, call: MethodCall): Any? {
         val root = context.noBackupFilesDir
         return RandomAccessFile(File(root, "local-alerts.lock"), "rw").use { lock ->
-            lock.channel.lock().use {
+            lock.channel.lock().use locked@{
                 val base = File(root, "local-alerts.json")
                 val file = AtomicFile(base)
                 val state = if (base.exists() || File(root, "local-alerts.json.bak").exists())
@@ -99,20 +105,23 @@ internal object IMessageAlerts {
                     (Build.VERSION.SDK_INT < 26 ||
                         manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
 
-                fun scopeDigest() = currentScope(root)?.let { digest("background", it) }
-                fun optedIn() = state.opt("background") == true &&
-                    state.has("backgroundScope") && state.getString("backgroundScope") == scopeDigest()
+                val registration = currentScope(root)
+                fun receive() = delivery(
+                    registration,
+                    if (state.has("background")) state.optBoolean("background", false) else null,
+                    state.optBoolean("paused", false),
+                )
                 fun boot() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
 
                 fun settings() = mapOf(
-                    "background" to optedIn(),
+                    "background" to receive(),
                     "enabled" to state.optBoolean("enabled", true),
                     "preview" to state.optString("preview", "private"),
                     "permission" to allowed(),
                 )
 
                 when (call.method) {
-                    "backgroundEnabled" -> optedIn() && allowed()
+                    "backgroundEnabled" -> receive()
                     "alertsSettings" -> settings()
                     "alertsConfigure" -> {
                         val before = settings()
@@ -120,7 +129,15 @@ internal object IMessageAlerts {
                             call.argument<Boolean>(key)?.let { flag -> state.put(key, flag) }
                         }
                         call.argument<Boolean>("background")?.let { flag ->
-                            state.put("backgroundScope", if (flag) requireNotNull(scopeDigest()) else null)
+                            if (flag) requireNotNull(registration)
+                            state.remove("paused")
+                            state.remove("backgroundScope") // Legacy opt-in marker.
+                        }
+                        if (call.argument<Boolean>("pause") == true) state.put("paused", true)
+                        call.argument<String>("connectedScope")?.let { scope ->
+                            require(scope == registration)
+                            if (!state.has("paused")) return@locked settings()
+                            state.remove("paused")
                         }
                         call.argument<String>("preview")?.let { value ->
                             require(value in setOf("full", "sender", "private"))
@@ -163,7 +180,7 @@ internal object IMessageAlerts {
                         val notify = shouldPost(
                             enabled = state.optBoolean("enabled", true),
                             permitted = allowed(),
-                            background = optedIn(),
+                            background = receive(),
                             foreground = foreground,
                             visible = route == state.optString("visible"),
                         )
