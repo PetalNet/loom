@@ -28,6 +28,16 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
             try {
                 synchronized(lock) {
                     when (call.method) {
+                        "count", "discardAll" -> {
+                            // One Matrix login per installation. Never touch iMessage files.
+                            val pattern = Regex("draft-[a-f0-9]{64}(?:[.](?:new|bak))?")
+                            val files = checkNotNull(directory.listFiles()).filter { pattern.matches(it.name) }
+                            if (call.method == "discardAll") {
+                                for (file in files) check(file.delete() || !file.exists())
+                                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+                            }
+                            result.success(files.size)
+                        }
                         "load" -> result.success(load(call.arguments as String))
                         "save" -> {
                             val args = call.arguments as List<*>

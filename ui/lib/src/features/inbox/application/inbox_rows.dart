@@ -1,6 +1,7 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../../control.dart";
 import "../../../../providers.dart";
 import "../../../../style.dart";
 import "../../session/domain/session.dart";
@@ -42,6 +43,7 @@ AsyncValue<IList<ThreadRow>> inboxRows(
       );
     }
   }
+  final control = ref.watch(controlProvider(session));
   final hidden = {
     if (all)
       for (final n in Network.values)
@@ -52,11 +54,16 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   final reads = ref.watch(roomReadsProvider(session));
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
     var list = rs.unlock;
-    if (hidden.isNotEmpty) {
+    if (all) {
       final excluded = {
         for (final p in book.directory(list))
           for (final r in p.routes)
-            if (hidden.contains(r.network)) r.roomId,
+            if (!control.value(
+              "inAll",
+              !hidden.contains(r.network),
+              scope: roomScope(r.roomId),
+            ))
+              r.roomId,
       };
       list = list.where((r) => !excluded.contains(r.id)).toList();
     }

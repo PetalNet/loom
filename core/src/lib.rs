@@ -4,6 +4,7 @@
 //! `TimelineEntry`) plus callbacks that receive full snapshots. The FFI crate
 //! (`app/rust`) turns the callbacks into Dart streams.
 
+pub mod account;
 pub mod actions;
 pub mod beeper;
 pub mod bridged;
@@ -135,6 +136,7 @@ pub struct RoomSummary {
     /// The bridge's protocol ID from `m.bridge` (gvoice, instagramgo,
     /// googlechat, whatsapp, ...), or "matrix" for an unbridged room.
     pub network: String,
+    pub bridge_account: Option<String>,
     /// The bridged person's handles (`tel:+1555…`, `mailto:…`) from the DM
     /// ghost's `com.beeper.bridge.identifiers`; empty for groups and Matrix.
     pub dm_identifiers: Vec<String>,
@@ -1973,6 +1975,7 @@ pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::Ha
 /// Bridge metadata from room state: the network (`m.bridge` protocol ID),
 /// whether the bridge calls the room a DM, and the DM ghost's handles.
 struct Bridge {
+    account: Option<String>,
     network: String,
     direct: Option<bool>,
     name: Option<String>,
@@ -2003,6 +2006,7 @@ async fn bridge_info(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> B
     // the last resort when the portal gives only an account UUID and the
     // roster isn't scanned (#102).
     let mut bot_network = None;
+    let mut owners = std::collections::BTreeSet::new();
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         for e in raw_state(room, kind).await {
             let c = &e["content"];
@@ -2038,6 +2042,28 @@ async fn bridge_info(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> B
             let account = c["com.beeper.bridge_name"]
                 .as_str()
                 .and_then(|k| accounts["bridges"].get(k));
+            // Only join an account when the receiver is unambiguous in our own bridge state.
+            if let (Some(name), Some(states)) = (
+                c["com.beeper.bridge_name"].as_str(),
+                account.and_then(|a| a["remoteState"].as_object()),
+            ) {
+                let ids: std::collections::BTreeSet<_> = states
+                    .values()
+                    .filter_map(|s| s["remote_id"].as_str())
+                    .filter(|id| !id.is_empty())
+                    .collect();
+                let receiver = c["channel"]["fi.mau.receiver"]
+                    .as_str()
+                    .filter(|s| !s.is_empty());
+                let id = match receiver {
+                    Some(id) if ids.contains(id) => Some(id),
+                    None if ids.len() == 1 => ids.first().copied(),
+                    _ => None,
+                };
+                if let Some(id) = id {
+                    owners.insert(serde_json::json!([name, id]).to_string());
+                }
+            }
             // Beeper's per-account rooms carry a bridge UUID, not a protocol.
             let id = c["protocol"]["id"]
                 .as_str()
@@ -2221,6 +2247,11 @@ async fn bridge_info(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> B
         None
     };
     Bridge {
+        account: if owners.len() == 1 {
+            owners.pop_first()
+        } else {
+            None
+        },
         network: network
             .or(bot_network)
             .unwrap_or_else(|| if bridged { "bridge" } else { "matrix" }.to_owned()),
@@ -2539,6 +2570,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         unread: room.num_unread_messages(),
         encrypted: room.encryption_state().is_encrypted(),
         network,
+        bridge_account: bridge.account,
         dm_identifiers,
         is_direct,
         marked_unread: room.is_marked_unread(),

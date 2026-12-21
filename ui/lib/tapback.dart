@@ -51,6 +51,7 @@ class Tapbacks extends StatelessWidget {
     required this.own,
     required this.label,
     required this.onToggle,
+    required this.onInspect,
     super.key,
   });
   final List<TapbackEntry> entries;
@@ -59,6 +60,7 @@ class Tapbacks extends StatelessWidget {
   final bool own;
   final String Function(String key) label;
   final ValueChanged<String> onToggle;
+  final ValueChanged<String> onInspect;
 
   static const box = 35.0;
   static const step = 26.0;
@@ -83,6 +85,7 @@ class Tapbacks extends StatelessWidget {
                 tailLeft: own,
                 label: label(t.key),
                 onTap: () => onToggle(t.key),
+                onInspect: () => onInspect(t.key),
               ),
             ),
         ],
@@ -97,6 +100,9 @@ class Tapbacks extends StatelessWidget {
       ..add(IterableProperty<TapbackEntry>("entries", entries))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(ObjectFlagProperty<String Function(String)>.has("label", label))
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
+      )
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onToggle", onToggle));
   }
 }
@@ -107,11 +113,13 @@ class _One extends StatelessWidget {
     required this.tailLeft,
     required this.label,
     required this.onTap,
+    required this.onInspect,
   });
   final TapbackEntry entry;
   final bool tailLeft;
   final String label;
   final VoidCallback onTap;
+  final VoidCallback onInspect;
 
   @override
   Widget build(BuildContext c) {
@@ -125,8 +133,11 @@ class _One extends StatelessWidget {
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onInspect,
+        onSecondaryTap: onInspect,
         child: Semantics(
           button: true,
+          onLongPressHint: "Show who reacted",
           label:
               "$label ${entry.count}${mine ? ", yours, ${s ?? "sent"}" : ""}",
           child: CustomPaint(
@@ -195,6 +206,7 @@ class _One extends StatelessWidget {
       ..add(DiagnosticsProperty<TapbackEntry>("entry", entry))
       ..add(DiagnosticsProperty<bool>("tailLeft", tailLeft))
       ..add(StringProperty("label", label))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onInspect", onInspect))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }

@@ -4,11 +4,29 @@ import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../../../chat_preferences.dart";
+import "../../../../control.dart";
+import "../../../../ghost.dart";
+import "../../../../identity.dart";
+import "../../../../providers.dart" show accountProvider;
+import "../../../../reaction_people.dart";
 import "../../../../style.dart";
 import "../application/network.dart";
 import "../data/mac_code.dart";
 import "backup_section.dart";
 import "message_actions.dart";
+
+LoomSession? _current(WidgetRef ref) =>
+    ref.watch(accountProvider.exists) ? ref.watch(accountProvider).value : null;
+
+Widget _badge(LoomSession? session) => session == null
+    ? const Mark(Network.imessage, size: 34)
+    : AccountMark(
+        session: session,
+        network: Network.imessage,
+        scope: localApple,
+        size: 34,
+      );
 
 class LocalIMessagePage extends HookConsumerWidget {
   const new({super.key});
@@ -16,19 +34,26 @@ class LocalIMessagePage extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final network = useListenable(ref.watch(openBubblesProvider));
+    final session = _current(ref);
     return Scaffold(
-      appBar: AppBar(title: const Text("iMessage"), centerTitle: true),
+      appBar: AppBar(
+        title: const Text("iMessage"),
+        centerTitle: true,
+        actions: [
+          if (session != null) GhostChip(session: session, scope: localApple),
+        ],
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(28, 12, 28, 4),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 12, 28, 4),
               child: Row(
                 spacing: 14,
                 children: [
-                  Mark(Network.imessage, size: 44),
-                  Expanded(
+                  _badge(session),
+                  const Expanded(
                     child: Text(
                       "OpenBubbles chats stay on this phone, separate from Matrix and Beeper.",
                     ),
@@ -363,15 +388,15 @@ class _Connection extends HookConsumerWidget {
   }
 }
 
-class LocalChatRow extends StatelessWidget {
+class LocalChatRow extends ConsumerWidget {
   const new({required this.route, super.key});
   final Direct route;
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     return SettingsRow(
       appleHandleLabel(route.peer),
       detail: "iMessage · ${appleHandleLabel(route.sender)}",
-      leading: const Mark(Network.imessage, size: 34),
+      leading: _badge(_current(ref)),
       onTap: () =>
           c.openPage<void>(DirectPage(sender: route.sender, peer: route.peer)),
     );
@@ -395,6 +420,8 @@ class DirectPage extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final n = useListenable(ref.watch(openBubblesProvider));
     final target = useState(peer);
+    final session = _current(ref);
+    final pendingFavorites = useMemoized(() => <(String, String)>{});
     final to = useTextEditingController();
     final draft = useTextEditingController();
     final invalid = useState(false);
@@ -418,10 +445,32 @@ class DirectPage extends HookConsumerWidget {
     final online =
         n.connected && n.handles.contains(sender) && n.historyScope == scope;
 
-    Future<void> act(Wire row) async {
+    Future<void> act(
+      Wire row, {
+      String? explicit,
+      bool favorite = false,
+    }) async {
       if (sending.value || !online || !canRespond(row)) return;
       final id = row["id"]! as String;
-      final action = await messageMenu(c, row, sender);
+      final settings = reactionsFor(ref, session, localApple);
+      var choice = explicit;
+      if (favorite) {
+        if (settings.favorite.isEmpty) return;
+        final key = tapbacks.entries
+            .where((e) => e.value == settings.favorite)
+            .firstOrNull
+            ?.key;
+        final mine =
+            (n.chats[route]?[id]?["reactions"] as Wire?)?[route.sender];
+        if (key != null && mine == key) return;
+        if (mine == null && key != null) {
+          if (!pendingFavorites.add((id, key))) return;
+          choice = key;
+        }
+      }
+      final action =
+          choice ??
+          await messageMenu(c, row, sender, shortcuts: settings.quick);
       if (!c.mounted || action == null || n.historyScope != scope) return;
       problem.value = null;
       if (action == "reply") {
@@ -438,6 +487,9 @@ class DirectPage extends HookConsumerWidget {
       if (!c.mounted || n.historyScope != scope || sending.value) return;
       sending.value = true;
       final reaction = tapbacks.containsKey(action);
+      if (reaction && (!favorite || choice == null)) {
+        pendingFavorites.removeWhere((item) => item.$1 == id);
+      }
       final success = await n.changeMessage(
         route,
         id,
@@ -455,6 +507,7 @@ class DirectPage extends HookConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         actions: [
+          if (session != null) GhostChip(session: session, scope: localApple),
           if (otherHistory case final open?)
             TextButton(
               onPressed: () {
@@ -503,9 +556,18 @@ class DirectPage extends HookConsumerWidget {
                   final row = rows[i];
                   final mine = row["mine"] == true;
                   final unsent = row["unsent"] == true;
-                  final responses =
-                      (row["reactions"] as Wire?)?.values ?? const [];
+                  final responses = <String, List<String>>{};
+                  if (row["reactions"] case final Wire reactions when !unsent) {
+                    for (final entry in reactions.entries) {
+                      if (tapbacks[entry.value] case final emoji?) {
+                        (responses[emoji] ??= []).add(entry.key);
+                      }
+                    }
+                  }
                   return GestureDetector(
+                    onDoubleTap: online && canRespond(row)
+                        ? () => act(row, favorite: true)
+                        : null,
                     onLongPress: online && canRespond(row)
                         ? () => act(row)
                         : null,
@@ -550,12 +612,51 @@ class DirectPage extends HookConsumerWidget {
                                 mine ? colors.onPrimary : colors.onSurface,
                               ),
                             ),
-                            if (!unsent && responses.isNotEmpty)
-                              Text(
-                                [
-                                  for (final reaction in responses)
-                                    ?tapbacks[reaction],
-                                ].join(" "),
+                            if (responses.isNotEmpty)
+                              Wrap(
+                                children: [
+                                  for (final group in responses.entries)
+                                    GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: online && canRespond(row)
+                                          ? () => act(
+                                              row,
+                                              explicit: tapbacks.entries
+                                                  .firstWhere(
+                                                    (e) => e.value == group.key,
+                                                  )
+                                                  .key,
+                                            )
+                                          : null,
+                                      onSecondaryTap: () => showReactionPeople(
+                                        c,
+                                        emoji: group.key,
+                                        senders: group.value,
+                                        self: route.sender,
+                                      ),
+                                      onLongPress: () => showReactionPeople(
+                                        c,
+                                        emoji: group.key,
+                                        senders: group.value,
+                                        self: route.sender,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(6),
+                                        child: Text(
+                                          group.value.length == 1
+                                              ? group.key
+                                              : "${group.key} ${group.value.length}",
+                                          style: type(
+                                            14,
+                                            FontWeight.w500,
+                                            mine
+                                                ? colors.onPrimary
+                                                : colors.onSurface,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
 
                             Text(

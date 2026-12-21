@@ -97,14 +97,20 @@ Future<MessageChoice?> showMessageMenu(
 
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
+  List<String> shortcuts = quickReactions,
 }) => showGeneralDialog<MessageChoice>(
   context: context,
   barrierDismissible: true,
   barrierLabel: "Close message menu",
   barrierColor: Colors.transparent,
   transitionDuration: context.motion,
-  pageBuilder: (c, _, _) =>
-      _MessageMenu(event: event, own: own, from: from, reactions: reactions),
+  pageBuilder: (c, _, _) => _MessageMenu(
+    event: event,
+    own: own,
+    from: from,
+    reactions: reactions,
+    shortcuts: shortcuts,
+  ),
   transitionBuilder: (c, a, _, child) =>
       FadeTransition(opacity: a, child: child),
 );
@@ -115,11 +121,13 @@ class _MessageMenu extends StatefulWidget {
     required this.own,
     required this.from,
     required this.reactions,
+    required this.shortcuts,
   });
   final Event event;
   final bool own;
   final Rect from;
   final bool reactions;
+  final List<String> shortcuts;
 
   @override
   State<_MessageMenu> createState() => _MessageMenuState();
@@ -131,6 +139,7 @@ class _MessageMenu extends StatefulWidget {
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<Rect>("from", from))
+      ..add(IterableProperty<String>("shortcuts", shortcuts))
       ..add(DiagnosticsProperty<bool>("reactions", reactions));
   }
 }
@@ -245,7 +254,7 @@ class _MessageMenuState extends State<_MessageMenu> {
               mainAxisSize: MainAxisSize.min,
               spacing: 2,
               children: [
-                for (final r in quickReactions)
+                for (final r in widget.shortcuts)
                   _Cell(
                     label: "React $r",
                     onTap: () => pick(ReactWith(r)),

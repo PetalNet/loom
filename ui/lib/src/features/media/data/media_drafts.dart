@@ -90,6 +90,9 @@ final class MediaDrafts {
     return result;
   }
 
+  static Future<int> count() => _queue._run(storage.countDrafts);
+  static Future<void> discardAll() => _queue._run(storage.discardDrafts);
+
   static Future<List<DraftItem>> load(String user, String room) =>
       _queue._run(() async {
         final data = await storage.readDraft(_scope(user, room));

@@ -1,0 +1,176 @@
+import "dart:convert";
+import "dart:ui" as ui;
+
+import "package:flutter/foundation.dart";
+import "package:material_symbols_icons/symbols.dart";
+
+import "../../../../control.dart";
+import "../../session/domain/session.dart";
+
+enum NoticePreview {
+  full("Full", "Show sender, message and available media"),
+  sender("Sender only", "Hide text, captions, attachments and reply history"),
+  private("Private", "Show only Loom and “New message”");
+
+  new(this.label, this.description);
+  final String label;
+  final String description;
+  static NoticePreview parse(String name) =>
+      values.where((p) => p.name == name).firstOrNull ?? private;
+}
+
+/// Resolve from disk in background isolates and when another tab may have
+/// changed a preference. Never display account identifiers while uncertain.
+class NoticePolicy {
+  const new({
+    required this.enabled,
+    required this.preview,
+    required this.allowRead,
+    this.privateReceipt = false,
+    this.label,
+    this.artwork,
+  });
+
+  static const unknown = NoticePolicy(
+    enabled: true,
+    preview: NoticePreview.private,
+    allowRead: false,
+  );
+
+  final bool enabled;
+  final NoticePreview preview;
+  final bool allowRead;
+  final bool privateReceipt;
+  final String? label;
+  final Uint8List? artwork;
+
+  static Future<NoticePolicy> load(
+    LoomSession session,
+    String id, {
+    RoomSummary? room,
+    bool automatic = false,
+  }) async {
+    try {
+      final prefs = await Control.load(session.userId());
+      if (room != null) {
+        prefs.observe(room);
+      } else if (!prefs.knows(id)) {
+        final rooms = await session.rooms().first.timeout(
+          const Duration(seconds: 3),
+        );
+        final match = rooms.where((r) => r.id == id).firstOrNull;
+        if (match != null) prefs.observe(match);
+      }
+      return await _resolve(prefs, id, automatic: automatic);
+    } on Object {
+      return unknown;
+    }
+  }
+}
+
+Future<NoticePolicy> _resolve(
+  Control prefs,
+  String id, {
+  required bool automatic,
+}) async {
+  final scope = roomScope(id);
+  if (!prefs.valid) return NoticePolicy.unknown;
+  final service = prefs.service(id);
+  final uncertain =
+      prefs.account(id) == null &&
+      prefs.savedAccounts.any(
+        (account) => service == null || account.startsWith("account:$service:"),
+      );
+  final enabled =
+      prefs.value("notifications", true, scope: scope) &&
+      !(uncertain &&
+          prefs.savedAccounts.any(
+            (account) =>
+                (service == null || account.startsWith("account:$service:")) &&
+                prefs.local("notifications", account) == false,
+          ));
+  final known = prefs.knows(id);
+  final preview = known && enabled && !uncertain
+      ? NoticePreview.parse(
+          prefs.value("notificationPreview", "full", scope: scope),
+        )
+      : NoticePreview.private;
+  final canIdentify = preview != NoticePreview.private;
+  final icon = canIdentify ? prefs.icon(id) : null;
+  final label = canIdentify ? prefs.label(id, "") : "";
+  final subtext = [
+    if (icon != null && icon.startsWith("emoji:")) icon.substring(6),
+    if (label.isNotEmpty) label,
+  ].join(" ");
+  Uint8List? image;
+  if (icon != null && icon.startsWith("image:")) {
+    try {
+      image = base64Decode(icon.substring(6));
+    } on FormatException {
+      // An invalid account picture should not prevent a notification.
+    }
+  }
+  if (icon != null && icon.startsWith("symbol:")) {
+    try {
+      image = await _symbol(icon);
+    } on Object {
+      // Some headless runtimes lack an available font or raster surface.
+    }
+  }
+  return NoticePolicy(
+    enabled: enabled,
+    preview: preview,
+    allowRead:
+        known &&
+        !prefs.protected(id) &&
+        (!automatic || prefs.allowAutomatic(id, null)),
+    privateReceipt: prefs.value("privateReceipts", false, scope: scope),
+    label: subtext.isEmpty ? null : subtext,
+    artwork: image,
+  );
+}
+
+Future<Uint8List?> _symbol(String data) async {
+  final parts = data.split(":");
+  if (parts.length != 3) return null;
+  final code = int.tryParse(parts[1]);
+  final color = int.tryParse(parts[2]);
+  if (code == null || code < 0 || code > 0x10ffff || color == null) return null;
+  const sample = Symbols.work_rounded;
+  final font = sample.fontPackage == null
+      ? sample.fontFamily
+      : "packages/${sample.fontPackage}/${sample.fontFamily}";
+  final glyph =
+      (ui.ParagraphBuilder(
+              ui.ParagraphStyle(
+                fontFamily: font,
+                fontSize: 68,
+                textAlign: ui.TextAlign.center,
+              ),
+            )
+            ..pushStyle(ui.TextStyle(color: const ui.Color(0xffffffff)))
+            ..addText(String.fromCharCode(code)))
+          .build()
+        ..layout(const ui.ParagraphConstraints(width: 96));
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawCircle(
+      const ui.Offset(48, 48),
+      48,
+      ui.Paint()..color = ui.Color(color),
+    )
+    ..drawParagraph(glyph, ui.Offset(0, (96 - glyph.height) / 2));
+  final picture = recorder.endRecording();
+  glyph.dispose();
+  try {
+    final image = await picture.toImage(96, 96);
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      return bytes?.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    picture.dispose();
+  }
+}

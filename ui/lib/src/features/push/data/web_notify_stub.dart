@@ -13,6 +13,9 @@ String? showNotice({
   required String room,
   required String tag,
   required void Function() onClick,
+  String? artwork,
 }) => "no browser notifications here";
 
 void closeNotices(String room, {int? startedAtMs}) {}
+
+void closeAllNotices() {}

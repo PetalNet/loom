@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
@@ -74,7 +75,7 @@ class LoomApp extends HookConsumerWidget {
       // The core only watches for notices while someone listens. Off the
       // web the switch stays off and showNotice shows nothing.
       if (s == null || !(notify || verbose)) return null;
-      final sub = s.notices.listen((n) {
+      final sub = s.notices.listen((n) async {
         void log(String outcome) => trace("notification ${n.roomId}: $outcome");
         final m = switch (n.preview) {
           final rust.PushPreview_Message m => m,
@@ -88,21 +89,29 @@ class LoomApp extends HookConsumerWidget {
             .value
             ?.where((r) => r.id == n.roomId)
             .firstOrNull;
-        final network = room == null ? null : networkOf(room.network);
-        if (network != null &&
-            !ref
-                .read(networkOptionsProvider(network))
-                .contains(NetworkOption.notifications)) {
-          return log("${network.label} notifications are off");
+        if (room != null && room.muted) return log("muted");
+        final policy = await NoticePolicy.load(s, n.roomId, room: room);
+        if (!c.mounted ||
+            !identical(ref.read(accountProvider).value, s) ||
+            !ref.read(webNotificationsProvider) ||
+            !tabInBackground) {
+          return;
         }
+        if (!policy.enabled) return log("disabled");
         final (title, body) = noticeText(
           m,
           room: ref.read(roomNameProvider(s, n.roomId)),
           direct: room?.isDirect,
+          preview: policy.preview,
         );
         log(
           showNotice(
-                title: title,
+                title: policy.label == null
+                    ? title
+                    : "$title · ${policy.label}",
+                artwork: policy.artwork == null
+                    ? null
+                    : "data:image/png;base64,${base64Encode(policy.artwork!)}",
                 body: body,
                 room: n.roomId,
                 tag: n.eventId,

@@ -99,6 +99,12 @@
         await window.wasm_bindgen({module_or_path: module ?? root + '_bg.wasm'});
       };
     }
+    // When another tab signs out, release its SDK handles and stale views.
+    window.addEventListener('storage', event => {
+      if (event.key === 'loom/session.json' && event.newValue === null) {
+        window.location.reload();
+      }
+    });
     // Unsent attachments stay in IndexedDB, separate from the startup cache.
     // Keep this helper in index.html so offline shells get matching code.
     window.loomMediaDrafts = (() => {
@@ -143,6 +149,16 @@
         return {db, key, id, additionalData};
       };
       return {
+        async count() {
+          const {db} = await context('');
+          return Math.max(0, await transaction(db, 'readonly', s => s.count()) - 1);
+        },
+        async discardAll() {
+          const {db} = await context('');
+          await transaction(db, 'readwrite', s => s.clear());
+          db.close();
+          pending = null;
+        },
         async write(scope, data) {
           const {db, key, id, additionalData} = await context(scope);
           if (data == null) {

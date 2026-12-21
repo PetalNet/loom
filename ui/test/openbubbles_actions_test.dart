@@ -105,6 +105,67 @@ void main() {
   );
 
   testWidgets(
+    "holding a shared tapback shows both people without changing it",
+    (t) async {
+      final chat = _Chat();
+      chat.rows.last["reactions"] = {
+        route.sender: "heart",
+        route.peer: "heart",
+      };
+      await chat.open(t);
+      await menu(t, "❤️ 2");
+      check(find.text("You")).findsOne();
+      check(find.text(route.peer)).findsOne();
+      check(find.text("Reply")).findsNothing();
+      check(chat.calls).isEmpty();
+    },
+  );
+
+  testWidgets("holding a restored tapback shows only that emoji’s sender", (
+    t,
+  ) async {
+    final chat = _Chat();
+    chat.rows.last["actionable"] = false;
+    chat.rows.last["reactions"] = {route.sender: "heart", route.peer: "like"};
+    await chat.open(t);
+    await menu(t, "👍");
+    check(find.text(route.peer)).findsOne();
+    check(find.text("You")).findsNothing();
+    check(chat.calls).isEmpty();
+  });
+
+  testWidgets(
+    "double tap adds love once without re-toggling on a stale snapshot",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(t);
+      for (var pair = 0; pair < 2; pair++) {
+        await t.tap(find.text("Theirs"));
+        await t.pump(const Duration(milliseconds: 80));
+        await t.tap(find.text("Theirs"));
+        await t.pumpAndSettle();
+      }
+      check(chat.calls.single["reaction"]).equals("heart");
+      check(chat.calls.single["enable"]).equals(true);
+    },
+  );
+
+  testWidgets(
+    "double tap offers choices before replacing an existing tapback",
+    (t) async {
+      final chat = _Chat();
+      chat.rows.last["reactions"] = {route.sender: "like"};
+      await chat.open(t);
+      await t.tap(find.text("Theirs"));
+      await t.pump(const Duration(milliseconds: 80));
+      await t.tap(find.text("Theirs"));
+      await t.pumpAndSettle();
+      check(find.byTooltip("Remove like")).findsOne();
+      check(chat.calls).isEmpty();
+    },
+  );
+
+  testWidgets(
     "tapback toggles by own handle and uncertain changes never retry",
     (t) async {
       final chat = _Chat();

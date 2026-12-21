@@ -38,6 +38,7 @@ String? showNotice({
   required String room,
   required String tag,
   required void Function() onClick,
+  String? artwork,
 }) {
   if (notifyPermission() case final p when p != "granted") {
     return "browser permission is ${p ?? "unsupported"}";
@@ -48,7 +49,7 @@ String? showNotice({
       web.NotificationOptions(
         body: body,
         tag: tag,
-        icon: "icons/Icon-192.png",
+        icon: artwork ?? "icons/Icon-192.png",
       ),
     );
     (_open[room] ??= {})[n] = DateTime.now().millisecondsSinceEpoch;
@@ -79,4 +80,8 @@ void closeNotices(String room, {int? startedAtMs}) {
     entry.key.close();
   }
   if (notices.isEmpty) _open.remove(room);
+}
+
+void closeAllNotices() {
+  _open.keys.toList().forEach(closeNotices);
 }

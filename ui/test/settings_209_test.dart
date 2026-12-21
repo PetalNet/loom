@@ -1,0 +1,190 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/chat_preferences.dart";
+import "package:loom_ui_shell/mock.dart";
+import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
+import "package:loom_ui_shell/style.dart";
+
+class _Logins extends MockLoom {
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value([
+    for (final id in ["work", "personal", "unknown"])
+      RoomSummary(
+        id: "!$id:server",
+        name: "Secret room $id",
+        lastMessage: "Secret preview",
+        unread: BigInt.zero,
+        faces: const [],
+        reactions: true,
+        previewSettled: true,
+        lastRead: false,
+        encrypted: true,
+        network: id == "unknown" ? "snapchat" : "discord",
+        bridgeAccount: id == "unknown" ? null : '["bridge","$id"]',
+        dmIdentifiers: const [],
+        isDirect: true,
+        markedUnread: false,
+        invite: false,
+        isSpace: false,
+        isChannel: false,
+        isBridgeBot: false,
+        favourite: false,
+        lowPriority: false,
+        muted: false,
+        archived: false,
+      ),
+  ]);
+}
+
+Future<void> _settings(WidgetTester tester, {double width = 390}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(width, 844);
+  addTearDown(tester.view.reset);
+  final session = _Logins();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: previewOverrides(session),
+      child: MaterialApp(home: SettingsPage(session: session)),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, String text) async {
+  await tester.tap(find.text(text).first);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    "Settings search uses feature aliases and services, never messages",
+    (t) async {
+      await _settings(t);
+      for (final entry in {
+        "invisible": "Privacy & security",
+        "read receipts": "Privacy & security",
+        "Tapback": "Reactions",
+        "Snapchat": "Chat accounts",
+        "swipe": "Swipe actions",
+        "Secret preview": "No matching settings",
+        "Secret room": "No matching settings",
+      }.entries) {
+        await t.enterText(find.byType(TextField).first, entry.key);
+        await t.pumpAndSettle();
+        check(find.text(entry.value).evaluate()).isNotEmpty();
+      }
+    },
+  );
+
+  testWidgets(
+    "Wide settings keeps categories and highlights the selected one",
+    (t) async {
+      await _settings(t, width: 1150);
+      await _tap(t, "Appearance");
+      check(find.text("Dark appearance").evaluate()).isNotEmpty();
+      check(find.text("Settings").evaluate()).isNotEmpty();
+      check(
+        t
+            .widget<ListTile>(find.widgetWithText(ListTile, "Appearance"))
+            .selected,
+      ).isTrue();
+      await _tap(t, "Chats");
+      check(find.text("Swipe actions").evaluate()).isNotEmpty();
+    },
+  );
+
+  testWidgets(
+    "Phone navigation follows Chats and Swipe actions back to settings",
+    (t) async {
+      await _settings(t);
+      await _tap(t, "Chats");
+      await _tap(t, "Swipe actions");
+      check(find.text("Swipe left").evaluate()).isNotEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.text("Read behavior").evaluate()).isNotEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.text("Settings").evaluate()).isNotEmpty();
+    },
+  );
+
+  testWidgets(
+    "Separate account cards keep bridge identity and unresolved rooms",
+    (t) async {
+      await _settings(t);
+      await _tap(t, "Chat accounts");
+      check(find.text("Discord · work").evaluate()).isNotEmpty();
+      check(find.text("Discord · personal").evaluate()).isNotEmpty();
+      check(find.text("Unassigned chats").evaluate()).isNotEmpty();
+      await _tap(t, "Discord · work");
+      check(find.text("Edit name and icon").evaluate()).isNotEmpty();
+      check(find.text("Discord · personal").evaluate()).isEmpty();
+    },
+  );
+
+  testWidgets(
+    "First swipe reveals a gear, tap opens real settings, Back returns to inbox",
+    (t) async {
+      final session = _Logins();
+      final actions = <SwipeChoice>[];
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(session),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => SwipeRow(
+                  left: SwipeChoice.setup,
+                  right: SwipeChoice.setup,
+                  run: (action) async {
+                    actions.add(action);
+                    await c.openPage<void>(
+                      SettingsPage(session: session, initialPage: "swipes"),
+                    );
+                  },
+                  child: const ListTile(title: Text("Inbox row")),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.drag(find.text("Inbox row"), const Offset(-110, 0));
+      await t.pumpAndSettle();
+      check(actions).isEmpty();
+      await t.tap(find.byTooltip("Set up swipe actions"));
+      await t.pumpAndSettle();
+      check(actions).deepEquals([SwipeChoice.setup]);
+      await _tap(t, "Swipe left");
+      await _tap(t, "Ghost Mode");
+      check(find.byTooltip("Reset swipe left").evaluate()).isNotEmpty();
+      check(find.text("Set up").evaluate()).length.equals(1);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.text("Inbox row").evaluate()).isNotEmpty();
+    },
+  );
+
+  testWidgets("Back follows Account icons to Appearance", (t) async {
+    await _settings(t);
+    await _tap(t, "Appearance");
+    await _tap(t, "Account icons");
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("Dark appearance").evaluate()).isNotEmpty();
+  });
+  testWidgets("Back restores Settings search", (t) async {
+    await _settings(t);
+    await t.enterText(find.byType(TextField).first, "invisible");
+    await t.pumpAndSettle();
+    await _tap(t, "Privacy & security");
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(t.widget<TextField>(find.byType(TextField).first).controller?.text)
+        .equals("invisible");
+  });
+}

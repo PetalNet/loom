@@ -3,6 +3,8 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../control.dart";
+import "../../identity.dart";
 import "../../providers.dart";
 import "../app/theme.dart";
 import "../features/session/domain/session.dart";
@@ -42,23 +44,31 @@ class Avatar extends ConsumerWidget {
       "gear": "chelsea",
       "screenings": "deep-field",
     }[p.id];
-    final routes =
-        [
-              ...p.routes.where((r) => r.roomId != active).toList().reversed,
-              ...p.routes.where((r) => r.roomId == active),
-            ]
-            .where(
-              (r) => ref
-                  .watch(networkOptionsProvider(r.network))
-                  .contains(NetworkOption.icon),
-            )
-            .toList();
+    final session = ref.watch(accountProvider).value;
+    final control = session == null
+        ? null
+        : ref.watch(controlProvider(session));
+    bool enabled(Endpoint r, NetworkOption key) {
+      final initial = ref
+          .watch(networkOptionsProvider(r.network))
+          .contains(key);
+      return control?.value(key.name, initial, scope: roomScope(r.roomId)) ??
+          initial;
+    }
+
+    final routes = [
+      ...p.routes.where((r) => r.roomId != active).toList().reversed,
+      ...p.routes.where((r) => r.roomId == active),
+    ].where((r) => enabled(r, NetworkOption.icon)).toList();
     // One badge per network (merged contacts often have several rooms on
     // the same network), the active one in front. Past three, show two
     // marks and a +N pill so the fan stays inside the avatar.
-    final nets = <Network>[];
+    final nets = <Endpoint>[];
+    final identities = <String>{};
     for (final r in routes.reversed) {
-      if (!nets.contains(r.network)) nets.add(r.network);
+      if (identities.add(control?.account(r.roomId) ?? r.network.name)) {
+        nets.add(r);
+      }
     }
     final extra = nets.length > 3 ? nets.length - 2 : 0;
     final shown = (extra > 0 ? nets.take(2) : nets).toList().reversed.toList();
@@ -72,7 +82,7 @@ class Avatar extends ConsumerWidget {
     // initial (review 12-03); desktop9's 16 dp mark only fits by
     // overhanging the circle, which round 3 ruled out.
     // A live room's own avatar, or its DM partner's.
-    final session = ref.watch(accountProvider).value;
+
     final rooms = session == null || photo != null
         ? null
         : ref.watch(roomListProvider(session)).value;
@@ -95,11 +105,11 @@ class Avatar extends ConsumerWidget {
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
     final step = mark * .75;
-    Widget badge(Network network) {
-      final icon = Mark(network, size: mark, element: p.id == "theo");
-      if (ref
-          .watch(networkOptionsProvider(network))
-          .contains(NetworkOption.colour)) {
+    Widget badge(Endpoint r) {
+      final icon = p.id == "theo"
+          ? Mark(r.network, size: mark, element: true)
+          : customMark(control?.icon(r.roomId) ?? "", r.network, mark);
+      if (enabled(r, NetworkOption.colour)) {
         return icon;
       }
       // Map RGB to luminance while keeping transparency and the avatar intact.
