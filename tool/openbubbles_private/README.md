@@ -15,11 +15,42 @@ Import does not contact Apple. Start setup separately to register the Mac,
 sign in and verify the account.
 
 The worker runs in its own process under the app UID. Its bindings and
-Android Keystore namespace are separate from the Matrix client. Only
-one-to-one live text is currently supported. The live view is transient.
-A submitted message does not establish recipient delivery. The bridge never
-automatically resends an uncertain message. Device testing is required for
-registration and live messaging. There is no relay to Matrix.
+Android Keystore namespace are separate from the Matrix client. The worker operates locally. There is no relay to Matrix. Registration and
+live messaging need device testing. The bridge never automatically resends
+an uncertain operation. Submission is separate from delivery and read receipts.
+
+## Operations and limits
+
+The worker reports a versioned capabilities object on each response. Commands
+are connection-specific. Only verified direct chats expose replies, the six
+classic reactions, editing and unsending. Changes target a single text part
+in the live worker window. Restored historical rows are read-only. Typing
+and read commands require a fresh timestamp and explicit sharing consent.
+Inbound typing expires in memory. No read event follows from polling.
+
+The Android host stores observed messages under a random login scope using
+a Keystore-backed encrypted snapshot. Reconnect restores the same scope.
+An explicit new login starts a new scope. A previous scope cannot be found
+by guessing a phone number. Clear live history before switching if you want
+the old snapshot deleted. A snapshot is bounded by 8 MiB and 20,000 rows.
+An error is visible if storage fails. This is not a durable delivery queue.
+Events outside a worker response can be missed.
+
+The worker exposes FaceTime session and link operations and call signaling
+separately from media. Commands require the current scope and mutations
+require confirmation and a unique request UUID. There is no in-app call UI,
+camera, audio or ringing implementation. Game invitations retain bounded
+inert session data. No extension code is invoked.
+
+Group changes, prepared photo and voice messages, and read-only cloud
+pagination have independent typed helpers and synthetic tests. They are
+not advertised as live commands. Each requires a trusted caller to supply
+its verified group, uploaded media or account-specific history journal.
+The history reader requires existing trust and cannot change that trust.
+
+Run `flutter pub get` then `flutter test` from this directory to check the
+adapter independently of the main UI suite. Use the included path packages
+without dependency overrides. Tests must not contact Apple.
 
 ## Source provenance
 

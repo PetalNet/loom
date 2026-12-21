@@ -1,4 +1,5 @@
 import "dart:convert";
+import "dart:io";
 
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_openbubbles_engine/loom_openbubbles_bridge.dart";
@@ -56,7 +57,35 @@ class _Session implements OpenBubblesSession {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FailedLogin extends _Session {
+  _FailedLogin(this.scope);
+  final HistoryScope scope;
+  bool? cleared;
+  @override
+  Future<void> signIn(String username, String password) async {
+    cleared = await scope.registered(newLogin: false) == null;
+    throw const OpenBubblesSessionException("login_failed");
+  }
+}
+
 void main() {
+  test("failed login cannot restore the previous account's history", () async {
+    final directory = await Directory.systemTemp.createTemp("loom-login-");
+    addTearDown(() => directory.delete(recursive: true));
+    final scope = HistoryScope(directory.path);
+    final previous = await scope.registered(newLogin: true);
+    final session = _FailedLogin(scope);
+    final worker = OpenBubblesAdapter(open: () async => session, scope: scope);
+    await worker.request('{"type":"configure","hardware":"AQID"}');
+    final reply = await worker.request(
+      '{"type":"sign_in","username":"example","password":"example"}',
+    );
+    expect(session.cleared, true);
+    expect(reply, isNot(contains(previous!)));
+    expect(jsonDecode(reply)["errorCode"], "login_failed");
+    expect(await scope.registered(newLogin: false), isNull);
+    await worker.request('{"type":"stop"}');
+  });
   test(
     "offline hardware, explicit login, challenge fencing, serialized stop",
     () async {
