@@ -2,10 +2,7 @@ import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
-import "../app/theme.dart";
-
-/// Settings (stock3, 9): an accent header over a grouped tonal card with
-/// 24 dp corners; rows split by hairlines. No stock ListTile look.
+/// Grouped Material surfaces with a shared shape and 48 dp minimum controls.
 class SettingsGroup extends StatelessWidget {
   const new(this.title, this.rows, {super.key});
   final String title;
@@ -13,41 +10,47 @@ class SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(title, style: type(13, FontWeight.w600, s.primary)),
-          ),
-          // The card is the Material the rows' ink paints on, so hover and
-          // press layers clip to its 24 dp corners, top and bottom rows
-          // included.
-          Material(
-            color: s.surfaceContainerHigh,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (i, r) in rows.indexed) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 1,
-                      indent: 16,
-                      endIndent: 16,
-                      color: s.outlineVariant.withValues(alpha: .5),
+    final theme = Theme.of(c);
+    final s = theme.colorScheme;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 12, 9),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: s.primary,
+                      fontWeight: FontWeight.w600,
                     ),
-                  r,
-                ],
-              ],
-            ),
+                  ),
+                ),
+              ),
+              for (final (i, r) in rows.indexed)
+                Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 2),
+                  child: Material(
+                    color: s.surfaceContainer,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(i == 0 ? 22 : 5),
+                        bottom: Radius.circular(i == rows.length - 1 ? 22 : 5),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: r,
+                  ),
+                ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -87,9 +90,9 @@ class SettingsRow extends StatelessWidget {
     return InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
+        constraints: BoxConstraints(minHeight: detail == null ? 56 : 72),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           child: Row(
             spacing: 14,
             children: [
@@ -99,12 +102,21 @@ class SettingsRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(title, style: type(15, FontWeight.w400, s.onSurface)),
-                    if (detail case final d?)
+                    Text(
+                      title,
+                      style: Theme.of(c).textTheme.bodyLarge?.copyWith(
+                        color: s.onSurface,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (detail case final d?) ...[
+                      const SizedBox(height: 3),
                       Text(
                         d,
-                        style: type(12.5, FontWeight.w400, s.onSurfaceVariant),
+                        style: Theme.of(c).textTheme.bodyMedium
+                            ?.copyWith(color: s.onSurfaceVariant),
                       ),
+                    ],
                   ],
                 ),
               ),

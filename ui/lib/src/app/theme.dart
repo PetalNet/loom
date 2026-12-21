@@ -1,4 +1,5 @@
 import "dart:async";
+
 import "package:flutter/foundation.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -16,6 +17,7 @@ const figures = TextStyle(
   fontFamily: textFamily,
   fontFeatures: [FontFeature.tabularFigures()],
 );
+
 /// M3's expanded width class: from here on the inbox and the conversation sit
 /// side by side. Narrower windows (phones, or a desktop browser resized narrow
 /// for testing) get the phone UI.
@@ -158,14 +160,24 @@ ThemeData theme({required bool night}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 48),
         shape: const StadiumBorder(),
-        textStyle: type(15, FontWeight.w600),
+        textStyle: const TextStyle(
+          fontFamily: textFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.43,
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: const Size(64, 48),
         shape: const StadiumBorder(),
-        textStyle: type(15, FontWeight.w600),
+        textStyle: const TextStyle(
+          fontFamily: textFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.43,
+        ),
       ),
     ),
     // Selection as in smartcopy2: a primary wash and primary handles.
@@ -186,6 +198,7 @@ TextStyle type(
   FontWeight weight = FontWeight.w400,
   Color? color,
 ]) => TextStyle(fontSize: size, fontWeight: weight, color: color, height: 1.24);
+
 /// The network's brand colour, used only for its name in the composer label
 /// (D4, locked 12-02 23:58); everything else uses ColorScheme roles.
 Color ink(Network n) => switch (n) {

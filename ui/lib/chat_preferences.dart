@@ -26,24 +26,77 @@ enum SwipeChoice {
 SwipeChoice swipeChoice(String value) =>
     SwipeChoice.values.asNameMap()[value] ?? SwipeChoice.setup;
 
+Widget _settingsList(List<Widget> children) => SafeArea(
+  top: false,
+  child: Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 660),
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: children,
+      ),
+    ),
+  ),
+);
+
+Widget _note(BuildContext context, IconData icon, String text) {
+  final theme = Theme.of(context);
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 19, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class SwipeSettings extends ConsumerWidget {
   const new({required this.session, super.key});
   final LoomSession session;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final prefs = ref.watch(controlProvider(session));
+    final theme = Theme.of(c);
+    final colors = theme.colorScheme;
     Widget direction(String side, IconData arrow) {
       final key = "swipe.$side";
       final choice = swipeChoice(prefs.value<String>(key, ""));
       return ListTile(
-        leading: Icon(arrow),
-        title: Text("Swipe $side"),
-        subtitle: Text(choice.label),
+        leading: CircleAvatar(
+          radius: 19,
+          backgroundColor: colors.secondaryContainer,
+          foregroundColor: colors.onSecondaryContainer,
+          child: Icon(arrow, size: 21),
+        ),
+        title: Text("Swipe $side", style: theme.textTheme.titleSmall),
+        subtitle: Text(
+          choice.label,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: choice == SwipeChoice.none
+                ? colors.onSurfaceVariant
+                : colors.primary,
+          ),
+        ),
         trailing: choice == SwipeChoice.setup
-            ? const Icon(Symbols.chevron_right)
-            : IconButton(
+            ? Icon(
+                Symbols.chevron_right_rounded,
+                color: colors.onSurfaceVariant,
+              )
+            : IconButton.filledTonal(
                 tooltip: "Reset swipe $side",
-                icon: const Icon(Symbols.restore),
+                icon: const Icon(Symbols.restore_rounded),
                 onPressed: () => prefs.set(key, null),
               ),
         onTap: () async {
@@ -51,14 +104,20 @@ class SwipeSettings extends ConsumerWidget {
             context: c,
             builder: (context) => SimpleDialog(
               title: Text("Swipe $side"),
+              contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
               children: [
                 for (final action in SwipeChoice.values.skip(1))
                   ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    selectedTileColor: colors.secondaryContainer,
+                    selectedColor: colors.onSecondaryContainer,
                     selected: choice == action,
                     leading: Icon(action.icon),
                     title: Text(action.label),
                     trailing: choice == action
-                        ? const Icon(Symbols.check)
+                        ? const Icon(Symbols.check_rounded)
                         : null,
                     onTap: () => Navigator.pop(context, action),
                   ),
@@ -72,23 +131,37 @@ class SwipeSettings extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text("Swipe actions")),
-      body: ListView(
-        children: [
-          const ListTile(
-            title: Text("On this device"),
-            subtitle: Text(
-              "Unassigned swipes reveal a settings gear. Choose None to disable a direction. With a row focused, use Alt and the left or right arrow.",
-            ),
-          ),
+      body: _settingsList([
+        SettingsGroup("On this device", [
           direction("left", Symbols.arrow_back_rounded),
           direction("right", Symbols.arrow_forward_rounded),
-          const ListTile(
-            subtitle: Text(
-              "Ghost Mode protects the current routes until you turn it off. Swipe again to remove this row’s rule. Other actions can change chats on your other devices.",
-            ),
+        ]),
+        _note(
+          c,
+          Symbols.settings_rounded,
+          "Unassigned swipes show a gear. Choose None to disable a direction.",
+        ),
+        if ([
+          "left",
+          "right",
+        ].any((side) => prefs.value<String>("swipe.$side", "") == "ghost"))
+          _note(
+            c,
+            Symbols.visibility_off_rounded,
+            "Swipe once to protect the current chats. Swipe again to remove that rule.",
           ),
-        ],
-      ),
+        _note(
+          c,
+          Symbols.sync_rounded,
+          "Read, archive, pin, mute and priority changes can sync across devices.",
+        ),
+        if (kIsWeb || MediaQuery.sizeOf(c).width >= 600)
+          _note(
+            c,
+            Symbols.keyboard_rounded,
+            "Focus a chat and press Alt + ← or Alt + →.",
+          ),
+      ]),
     );
   }
 
@@ -151,9 +224,9 @@ class ReactionSettings extends ConsumerWidget {
 
     Widget? reset(String key, String label) => prefs.local(key, scope) == null
         ? null
-        : IconButton(
+        : IconButton.filledTonal(
             tooltip: "Reset $label",
-            icon: const Icon(Symbols.restore),
+            icon: const Icon(Symbols.restore_rounded),
             onPressed: () => prefs.set(key, null, scope: scope),
           );
     String source(String key) {
@@ -190,14 +263,27 @@ class ReactionSettings extends ConsumerWidget {
             bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
           child: local
-              ? Wrap(
-                  children: [
-                    for (final emoji in tapbacks.values)
-                      IconButton(
-                        icon: Text(emoji),
-                        onPressed: () => Navigator.pop(context, emoji),
-                      ),
-                  ],
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final entry in tapbacks.entries)
+                        IconButton.filledTonal(
+                          tooltip: entry.key,
+                          icon: Text(
+                            entry.value,
+                            style: const TextStyle(
+                              fontFamily: emojiFamily,
+                              fontSize: 24,
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(context, entry.value),
+                        ),
+                    ],
+                  ),
                 )
               : SizedBox(
                   height: panelHeight,
@@ -222,42 +308,68 @@ class ReactionSettings extends ConsumerWidget {
       }
     }
 
+    final theme = Theme.of(c);
+    final colors = theme.colorScheme;
+    final unsupported =
+        local && favorite.isNotEmpty && !tapbacks.containsValue(favorite);
     return Scaffold(
       appBar: AppBar(title: const Text("Reactions")),
-      body: ListView(
-        children: [
-          const ListTile(
-            title: Text("On this device"),
-            subtitle: Text(
-              "Double-tap a message to add your favorite. Tap an existing reaction to toggle it or hold it to see who reacted.",
-            ),
-          ),
-          SwitchListTile(
-            title: const Text("Double-tap to react"),
+      body: _settingsList([
+        SettingsGroup("On this device", [
+          SettingsRow(
+            "Double-tap to react",
+            leading: Icon(Symbols.touch_app_rounded, color: colors.primary),
             value: favorite.isNotEmpty,
             onChanged: (value) =>
                 prefs.set(_favorite, value ? "❤️" : "", scope: scope),
           ),
           ListTile(
-            title: Text(favorite.isEmpty ? "Disabled" : "Favorite  $favorite"),
+            leading: Icon(Symbols.favorite_rounded, color: colors.primary),
+            title: Text(
+              favorite.isEmpty ? "Disabled" : "Favorite  $favorite",
+              style: theme.textTheme.titleSmall,
+            ),
             subtitle: Text(
-              local && favorite.isNotEmpty && !tapbacks.containsValue(favorite)
+              unsupported
                   ? "Unsupported by iMessage. Double-tap opens the picker."
                   : source(_favorite),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: unsupported ? colors.error : colors.onSurfaceVariant,
+              ),
             ),
-            trailing: reset(_favorite, "favorite"),
+            trailing:
+                reset(_favorite, "favorite") ??
+                Icon(
+                  Symbols.chevron_right_rounded,
+                  color: colors.onSurfaceVariant,
+                ),
             onTap: () => choose(null),
           ),
-          const Divider(),
+        ]),
+        SettingsGroup("Quick reactions", [
           ListTile(
-            title: const Text("Quick reactions"),
+            title: Text(source(_quick), style: theme.textTheme.titleSmall),
             subtitle: Text(
-              "${source(_quick)} · Tap to replace or use the arrows to reorder.",
+              "Tap to replace. Use the arrows to reorder.",
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
             trailing: reset(_quick, "quick reactions"),
           ),
           for (final (index, emoji) in quick.indexed)
             ListTile(
+              contentPadding: const EdgeInsetsDirectional.only(
+                start: 16,
+                end: 8,
+              ),
+              leading: Text(
+                "${index + 1}",
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              minLeadingWidth: 16,
               title: Text(
                 emoji,
                 style: const TextStyle(fontSize: 24, fontFamily: emojiFamily),
@@ -269,10 +381,11 @@ class ReactionSettings extends ConsumerWidget {
                   for (final delta in [-1, 1])
                     IconButton(
                       tooltip: "Move $emoji ${delta < 0 ? "up" : "down"}",
+                      color: colors.primary,
                       icon: Icon(
                         delta < 0
-                            ? Symbols.arrow_upward
-                            : Symbols.arrow_downward,
+                            ? Symbols.arrow_upward_rounded
+                            : Symbols.arrow_downward_rounded,
                       ),
                       onPressed:
                           index + delta < 0 || index + delta >= quick.length
@@ -286,8 +399,13 @@ class ReactionSettings extends ConsumerWidget {
                 ],
               ),
             ),
-        ],
-      ),
+        ]),
+        _note(
+          c,
+          Symbols.group_rounded,
+          "Tap a reaction to add or remove yours. Hold it to see who reacted.",
+        ),
+      ]),
     );
   }
 

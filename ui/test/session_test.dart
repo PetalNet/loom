@@ -299,6 +299,8 @@ void main() {
     second.status.complete(status("second", false));
     await tester.pump();
     check(find.text("Unlock your messages")).findsOne();
+    await tester.ensureVisible(find.text("Skip for now"));
+    await tester.pump();
     await tester.tap(find.text("Skip for now"));
     await tester.pump();
     check(find.text("inbox")).findsOne();

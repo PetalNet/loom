@@ -51,7 +51,7 @@ Future<void> showReactionPeople(
                   trailing: IconButton(
                     onPressed: () => Navigator.pop(c),
                     tooltip: "Close",
-                    icon: const Icon(Symbols.close),
+                    icon: const Icon(Symbols.close_rounded),
                   ),
                 );
               }
@@ -60,7 +60,10 @@ Future<void> showReactionPeople(
               return ListTile(
                 leading: CircleAvatar(
                   backgroundColor: nameHue(id),
-                  child: const Icon(Symbols.person, color: Colors.white),
+                  child: const Icon(
+                    Symbols.person_rounded,
+                    color: Colors.white,
+                  ),
                 ),
                 title: Text(name == null || name.trim().isEmpty ? id : name),
                 subtitle:
