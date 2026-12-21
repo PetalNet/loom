@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
@@ -28,15 +29,13 @@ class LocalIMessagePage extends HookConsumerWidget {
                   Mark(Network.imessage, size: 44),
                   Expanded(
                     child: Text(
-                      privateEngine
-                          ? "OpenBubbles runs on this phone. Your chats stay separate from Matrix and Beeper."
-                          : "Read OpenBubbles history on this phone. Live messaging requires the private Android build.",
+                      "OpenBubbles chats stay on this phone, separate from Matrix and Beeper.",
                     ),
                   ),
                 ],
               ),
             ),
-            if (privateEngine) const _Connection(),
+            if (localAndroid) const _EngineSetup(),
             if (network.historyFailed)
               SettingsGroup("Saved history", [
                 SettingsRow(
@@ -56,6 +55,127 @@ class LocalIMessagePage extends HookConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// Checking the local file and importing it never start the Apple worker.
+/// Only the setup button in [_Connection] requests a connection.
+class _EngineSetup extends StatefulWidget {
+  const new();
+
+  @override
+  State<_EngineSetup> createState() => _EngineSetupState();
+}
+
+enum _Engine { checking, missing, importing, ready, unsupported, failed }
+
+class _EngineSetupState extends State<_EngineSetup> {
+  static const _channel = MethodChannel("dev.petalnet.loom/engine_file");
+  static const _file = "OpenBubbles-1.15.0-arm64.loomengine";
+  _Engine _state = _Engine.checking;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_check());
+  }
+
+  Future<void> _check({bool afterImport = false}) async {
+    try {
+      final status = await _channel.invokeMethod<String>("status");
+      if (!mounted) return;
+      setState(() {
+        _state = switch (status) {
+          "ready" => _Engine.ready,
+          "missing" => _Engine.missing,
+          "unsupported" => _Engine.unsupported,
+          _ => _Engine.failed,
+        };
+        if (afterImport && _state == _Engine.missing) {
+          _error =
+              "Loom couldn’t verify the saved file. Try importing it again.";
+        }
+      });
+    } on Object {
+      if (mounted) setState(() => _state = _Engine.failed);
+    }
+  }
+
+  Future<void> _pick() async {
+    if (_state != _Engine.missing) return;
+    setState(() {
+      _state = _Engine.importing;
+      _error = null;
+    });
+    try {
+      final imported = await _channel.invokeMethod<bool>("import");
+      if (!mounted) return;
+      if (imported == true) {
+        await _check(afterImport: true);
+      } else {
+        setState(() => _state = _Engine.missing);
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _state = _Engine.missing;
+        _error = error is PlatformException && error.code == "wrong_engine"
+            ? "That file doesn’t match the required OpenBubbles engine. Choose the file named above."
+            : "Loom couldn’t import the engine. Check the file and try again.";
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_state == _Engine.ready) return const _Connection();
+    return SettingsGroup("Live messaging", [
+      switch (_state) {
+        _Engine.unsupported => const SettingsRow(
+          "Live messaging requires an ARM64 Android phone",
+          detail: "You can still read chat backups here.",
+        ),
+        _Engine.failed => SettingsRow(
+          "Couldn’t check the OpenBubbles engine",
+          detail: "Tap to retry.",
+          onTap: () {
+            setState(() => _state = _Engine.checking);
+            unawaited(_check());
+          },
+        ),
+        _Engine.missing => SettingsRow(
+          "Import OpenBubbles engine",
+          detail:
+              "Choose $_file on this phone. Loom verifies and saves it for future use. You can read backups without it.",
+          onTap: _pick,
+        ),
+        _ => SettingsRow(
+          _state == _Engine.importing
+              ? "Importing engine…"
+              : "Checking engine…",
+          leading: const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      },
+      if (_error case final message? when _state == _Engine.missing)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              message,
+              style: type(
+                14,
+                FontWeight.w500,
+                Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 

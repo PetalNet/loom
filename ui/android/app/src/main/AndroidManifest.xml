@@ -12,6 +12,8 @@
         android:label="Loom"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <service android:name="dev.petalcat.loom.bridges.openbubbles.OpenBubblesWorkerService"
+            android:exported="false" android:process=":openbubbles" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

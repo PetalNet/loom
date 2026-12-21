@@ -1,0 +1,145 @@
+package dev.petalnet.loom_ui_shell
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Process
+import android.system.Os
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+/** Only the known ARM64 library that matches the compiled FRB and UniFFI bindings. */
+internal object EngineFile {
+    private const val SIZE = 36744984L
+    private const val DIGEST = "d8e7fc7f7a56d93634b7fe827ae7f2a8be3a39dd29d4a200a81cb7d959c110da"
+    private val expected = DIGEST.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    fun supported() = Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a"
+
+    private fun location(context: Context) =
+        File(context.noBackupFilesDir, "openbubbles-$DIGEST.so")
+
+    fun verify(input: InputStream, copy: FileOutputStream? = null) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65536)
+        var bytes = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            bytes += n
+            require(n > 0 && bytes <= SIZE)
+            digest.update(buffer, 0, n)
+            copy?.write(buffer, 0, n)
+        }
+        require(bytes == SIZE && MessageDigest.isEqual(digest.digest(), expected))
+    }
+
+    fun verified(context: Context): File {
+        check(supported())
+        val file = location(context)
+        check(file.canonicalFile == file && file.isFile && file.length() == SIZE && !file.canWrite())
+        file.inputStream().use { verify(it) }
+        return file
+    }
+
+    fun install(context: Context, input: InputStream) {
+        check(supported())
+        val target = location(context)
+        val tmp = File.createTempFile("engine-", ".tmp", context.noBackupFilesDir)
+        try {
+            FileOutputStream(tmp).use { out ->
+                check(tmp.setReadOnly())
+                verify(input, out)
+                out.fd.sync()
+            }
+            Os.rename(tmp.path, target.path)
+        } finally {
+            tmp.delete()
+        }
+    }
+}
+
+/** No path comes from Dart or the document's name. Import never starts the worker. */
+internal class EnginePicker(private val activity: Activity) {
+    private var channel: MethodChannel? = null
+    private var waiting: MethodChannel.Result? = null
+
+    fun register(messenger: BinaryMessenger) {
+        channel = MethodChannel(messenger, "dev.petalnet.loom/engine_file").also { bridge ->
+            bridge.setMethodCallHandler { call, response ->
+                when (call.method) {
+                    "status" -> io.execute {
+                        val status = when {
+                            !EngineFile.supported() -> "unsupported"
+                            runCatching { EngineFile.verified(activity) }.isSuccess -> "ready"
+                            else -> "missing"
+                        }
+                        response.success(status)
+                    }
+                    "import" -> {
+                        if (waiting != null || !EngineFile.supported()) {
+                            response.error("unavailable", null, null)
+                            return@setMethodCallHandler
+                        }
+                        waiting = response
+                        try {
+                            activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                                type = "*/*"
+                            }, REQUEST)
+                        } catch (_: Exception) {
+                            waiting = null
+                            response.error("picker_unavailable", null, null)
+                        }
+                    }
+                    else -> response.notImplemented()
+                }
+            }
+        }
+    }
+
+    fun onActivityResult(code: Int, result: Int, data: Intent?): Boolean {
+        if (code != REQUEST) return false
+        val reply = waiting ?: return true
+        waiting = null
+        val uri = data?.data
+        if (result != Activity.RESULT_OK || uri == null) {
+            reply.success(false)
+            return true
+        }
+        val context = activity.applicationContext
+        io.execute {
+            try {
+                require(uri.scheme == "content")
+                requireNotNull(context.contentResolver.openInputStream(uri)).use {
+                    EngineFile.install(context, it)
+                }
+                reply.success(true)
+            } catch (_: IllegalArgumentException) {
+                reply.error("wrong_engine", null, null)
+            } catch (_: Exception) {
+                reply.error("engine_unavailable", null, null)
+            }
+        }
+        return true
+    }
+
+    fun detach() {
+        channel?.setMethodCallHandler(null)
+        channel = null
+        waiting?.success(false)
+        waiting = null
+    }
+
+    companion object {
+        private const val REQUEST = 6149
+        private val io = Executors.newSingleThreadExecutor()
+    }
+}
