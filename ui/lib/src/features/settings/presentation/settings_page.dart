@@ -6,6 +6,8 @@ import "../../../../style.dart";
 import "../../../app/build_info.dart";
 import "../../../components/photo.dart";
 import "../../auth/presentation/login_page.dart";
+import "../../openbubbles/application/network.dart";
+import "../../openbubbles/presentation/local_page.dart";
 import "../../push/data/web_notify.dart";
 import "../../verification/presentation/verification_page.dart";
 
@@ -15,6 +17,11 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final preview = ref.watch(offlinePreviewProvider);
+    final networks = preview ? Network.values : <Network>{
+      Network.matrix,
+      for (final room in ref.watch(roomListProvider(session)).value ?? <RoomSummary>[])
+        networkOf(room.network),
+    }.toList();
     final prefs = ref.watch(preferencesProvider);
     final actions = ref.read(preferencesProvider.notifier);
     return Scaffold(
@@ -94,12 +101,17 @@ class SettingsPage extends ConsumerWidget {
             SettingsGroup(
               !preview ? "Networks" : "Preview networks",
               [
-                for (final n
-                    in !preview
-                        ? [Network.matrix]
-                        : Network.values)
+                if (!preview && localAndroid)
+                  SettingsRow(
+                    "iMessage",
+                    detail: "OpenBubbles · On this phone",
+                    leading: const Mark(Network.imessage, size: 28),
+                    onTap: () => c.openPage<void>(const LocalIMessagePage()),
+                  ),
+                for (final n in networks)
                   SettingsRow(
                     n.label,
+                    detail: !preview && n == Network.imessage ? "Via Matrix" : null,
                     leading: Mark(n, size: 28),
                     onTap: () => c.openPage<void>(NetworkPage(n)),
                   ),
@@ -186,7 +198,7 @@ class NetworkPage extends ConsumerWidget {
                 NetworkOption.notifications,
                 "Notifications",
                 detail:
-                    "Saved on this device. Push delivery is not connected yet.",
+                    "Controls alerts while Loom is open on this device.",
               ),
             ]),
           ],

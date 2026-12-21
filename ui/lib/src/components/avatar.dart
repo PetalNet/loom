@@ -95,6 +95,41 @@ class Avatar extends ConsumerWidget {
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
     final step = mark * .75;
+    Widget badge(Network network) {
+      final icon = Mark(network, size: mark, element: p.id == "theo");
+      if (ref
+          .watch(networkOptionsProvider(network))
+          .contains(NetworkOption.colour)) {
+        return icon;
+      }
+      // Map RGB to luminance while keeping transparency and the avatar intact.
+      return ColorFiltered(
+        colorFilter: const ColorFilter.matrix([
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ]),
+        child: icon,
+      );
+    }
+
     final bg = Theme.of(c).scaffoldBackgroundColor;
     return SizedBox(
       width: size,
@@ -151,7 +186,7 @@ class Avatar extends ConsumerWidget {
                               mark * .35 + ring,
                             ),
                           ),
-                          child: Mark(n, size: mark, element: p.id == "theo"),
+                          child: badge(n),
                         ),
                       ),
                     // The +N pill draws last, on top of the fan, so a mark

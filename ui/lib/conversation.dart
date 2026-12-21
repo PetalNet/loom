@@ -563,6 +563,10 @@ class _ConversationState extends ConsumerState<Conversation> {
   void _holdBottom() {
     if (!_pinned || !scroll.hasClients) return;
     final p = scroll.position;
+    // A drag starts before bounce physics moves the first pixel. During
+    // that window _pinned is still true. Jumping to a new extent (a message
+    // or typing bubble) would cancel the gesture and move the page under it.
+    if (p.isScrollingNotifier.value) return;
     if ((p.pixels - p.minScrollExtent).abs() > .5) scroll.jumpTo(p.minScrollExtent);
   }
   Map<(String, String), GlobalKey> _rows = {};
