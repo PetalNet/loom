@@ -8,11 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import dev.petalcat.loom.openbubbles.IMessageAlerts
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var localAlerts: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
     private val localIMessage = LocalIMessageChannel(this)
     private val engines = EnginePicker(this)
@@ -23,6 +26,20 @@ class MainActivity : FlutterActivity() {
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        localAlerts = MethodChannel(messenger, "dev.petalnet.loom/imessage_alerts",
+            StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method !in setOf("alertsSettings", "alertsConfigure", "alertsVisible")) {
+                    result.notImplemented()
+                } else {
+                    try {
+                        result.success(IMessageAlerts.run(applicationContext, call))
+                    } catch (_: Exception) {
+                        result.error("alerts_unavailable", "Cannot update local alerts.", null)
+                    }
+                }
+            }
+        }
         diagnostics = MethodChannel(messenger, "dev.petalnet.loom/alerts").also { channel ->
             channel.setMethodCallHandler { call, reply ->
                 val app = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
@@ -83,6 +100,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        localAlerts?.setMethodCallHandler(null)
+        localAlerts = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
         engines.detach()

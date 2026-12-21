@@ -1,0 +1,161 @@
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/control.dart";
+import "package:loom_ui_shell/notification_settings.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/style.dart";
+
+void main() {
+  const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+  const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
+  const peer = "mailto:peer@example.org";
+  const local = "mailto:me@example.org";
+  var running = false;
+  final prefs = <String, Object?>{};
+  final visible = <Map<Object?, Object?>>[];
+  setUp(() {
+    running = false;
+    prefs
+      ..clear()
+      ..addAll({
+        "permission": true,
+        "enabled": true,
+        "background": false,
+        "preview": "private",
+      });
+    visible.clear();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          ..setMockMethodCallHandler(alerts, (call) async {
+            if (call.method == "alertsVisible") {
+              visible.add(call.arguments! as Map<Object?, Object?>);
+              return null;
+            }
+            if (call.method == "alertsConfigure") {
+              prefs.addAll((call.arguments! as Map).cast<String, Object?>());
+            }
+            return prefs;
+          })
+          ..setMockMethodCallHandler(bridge, (call) async {
+            if (call.method == "setBackground") {
+              running = call.arguments == true;
+            }
+            return running;
+          });
+    addTearDown(() {
+      messenger
+        ..setMockMethodCallHandler(alerts, null)
+        ..setMockMethodCallHandler(bridge, null);
+    });
+  });
+  testWidgets(
+    "local delivery reports battery limits and opens Android settings",
+    (t) async {
+      const system = MethodChannel("dev.petalnet.loom/alerts");
+      final network = OpenBubblesNetwork();
+      final messenger = t.binding.defaultBinaryMessenger;
+      var opened = false;
+      messenger.setMockMethodCallHandler(system, (call) async {
+        if (call.method == "status") {
+          return {"optimized": true, "restricted": false};
+        }
+        if (call.method == "battery") opened = true;
+        return opened;
+      });
+      addTearDown(() {
+        network.dispose();
+        messenger.setMockMethodCallHandler(system, null);
+      });
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [openBubblesProvider.overrideWithValue(network)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: IMessageDelivery(session: null),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.textContaining("Unrestricted").evaluate()).length.equals(1);
+      await t.tap(find.text("Battery optimization"));
+      await t.pump();
+      check(opened).isTrue();
+      check(running).isFalse();
+    },
+  );
+
+  testWidgets("background delivery requires opt-in and can be fully disabled", (
+    t,
+  ) async {
+    check(await iMessageBackgroundEnabled()).isFalse();
+    check(running).isFalse();
+    await changeIMessageBackground(true);
+    check(await iMessageBackgroundEnabled()).isTrue();
+    check(await iMessageBackgroundRunning()).isTrue();
+    await changeIMessageBackground(false);
+    check(await iMessageBackgroundEnabled()).isFalse();
+    check(running).isFalse();
+  });
+  testWidgets(
+    "local alerts follow explicit preview settings and visible chat only while resumed",
+    (t) async {
+      final control = Control("test", null);
+      addTearDown(control.dispose);
+      final nav = GlobalKey<NavigatorState>();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: HookBuilder(
+            builder: (c) {
+              useIMessageAlerts(control, preview: false);
+              useVisibleIMessage(c, local, peer);
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(visible.last["local"]).equals(local);
+      check(visible.last["chat"]).equals(peer);
+      check(prefs["preview"]).equals("private");
+      await control.set("notificationPreview", "full");
+      await t.pump();
+      check(prefs["preview"]).equals("full");
+      await control.set("notificationPreview", "sender", scope: localApple);
+      await control.set("notifications", false, scope: localApple);
+      await t.pump();
+      check(prefs["preview"]).equals("sender");
+      check(prefs["enabled"]).equals(false);
+      check(running).isFalse();
+      final before = visible.length;
+      await t.pump(const Duration(seconds: 20));
+      check(visible.length).isGreaterThan(before);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      check(visible.last["foreground"]).equals(false);
+      check(visible.last["chat"]).isNull();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      check(visible.last["chat"]).equals(peer);
+      nav.currentState!.push<void>(
+        MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+      );
+      await t.pumpAndSettle();
+      check(visible.last["chat"]).isNull();
+      check(visible.last["foreground"]).equals(true);
+      nav.currentState!.pop();
+      await t.pumpAndSettle();
+      check(visible.last["chat"]).equals(peer);
+      await t.pumpWidget(const SizedBox());
+      check(visible.last["foreground"]).equals(false);
+    },
+  );
+}

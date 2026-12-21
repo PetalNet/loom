@@ -4,10 +4,12 @@ import "dart:math";
 
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
+import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../data/backup.dart";
 import "../data/store.dart";
+import "alerts.dart";
 
 bool get localAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -15,7 +17,16 @@ bool get localAndroid =>
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
   final network = OpenBubblesNetwork();
   ref.onDispose(network.dispose);
-  if (localAndroid) unawaited(network.loadHistory());
+  if (localAndroid) {
+    unawaited(network.loadHistory());
+    final listener = AppLifecycleListener(
+      onResume: () => unawaited(network.resumeBackground()),
+    );
+    ref.onDispose(listener.dispose);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(network.resumeBackground()),
+    );
+  }
   return network;
 });
 
@@ -95,6 +106,73 @@ class OpenBubblesNetwork extends ChangeNotifier {
   bool _closed = false;
   int _revision = 0;
   Timer? _poll;
+  Timer? _reconnect;
+  bool _resuming = false;
+  bool _stoppedByUser = false;
+  int _attempts = 0;
+
+  // The worker may outlive the UI. Attach first, and restore only a
+  // previously opted-in registration. Never replay an outbound request.
+  Future<void> resumeBackground() async {
+    if (_resuming || busy || _closed || _stoppedByUser || !localAndroid) return;
+    _resuming = true;
+    try {
+      bool allowed() =>
+          !_closed &&
+          !_stoppedByUser &&
+          !busy &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      if (!allowed() || !await iMessageBackgroundEnabled() || !allowed()) {
+        return;
+      }
+      if (state["challengeId"] != null) return;
+      await request("poll");
+      if (!allowed() || state["challengeId"] != null) return;
+      if (state["errorCode"] == "runtime_failed" ||
+          state["errorCode"] == "native_owner_restart_required") {
+        if (!await _request("stop", const {}, recovering: true) || !allowed()) {
+          return;
+        }
+      }
+      if (!connected &&
+          (stage == "stopped" ||
+              stage == "needs_hardware" ||
+              stage == "ready_to_restore")) {
+        if (!await iMessageBackgroundEnabled() || !allowed()) return;
+        await request("restore_background");
+      }
+      if (connected &&
+          allowed() &&
+          !await iMessageBackgroundRunning() &&
+          await iMessageBackgroundEnabled() &&
+          allowed()) {
+        if (!await setIMessageBackground(true)) {
+          throw StateError("background unavailable");
+        }
+      }
+    } on Object {
+      if (!_closed && !_stoppedByUser) {
+        error = "Couldn’t resume background iMessage. Check the connection in Chat accounts.";
+        notifyListeners();
+      }
+    } finally {
+      _resuming = false;
+    }
+  }
+
+  void _retryConnection() {
+    if (_closed ||
+        _stoppedByUser ||
+        _attempts >= 3 ||
+        _reconnect?.isActive == true) {
+      return;
+    }
+    _reconnect = Timer(
+      Duration(seconds: 5 << _attempts++),
+      () => unawaited(resumeBackground()),
+    );
+  }
+
   String? _lastResponse;
   Wire state = const {};
   String? error;
@@ -192,8 +270,20 @@ class OpenBubblesNetwork extends ChangeNotifier {
     return await request(action, fields);
   }
 
-  Future<bool> request(String type, [Wire fields = const {}]) async {
+  Future<bool> request(String type, [Wire fields = const {}]) =>
+      _request(type, fields);
+  Future<bool> _request(
+    String type,
+    Wire fields, {
+    bool recovering = false,
+  }) async {
     if (_closed || busy || (type == "clearHistory" && !connected)) return false;
+    if (type == "stop" && !recovering) {
+      _stoppedByUser = true;
+      _reconnect?.cancel();
+    } else if (type == "restore" || type == "configure") {
+      _stoppedByUser = false;
+    }
     final mutation = const {
       "send",
       "edit",
@@ -223,6 +313,17 @@ class OpenBubblesNetwork extends ChangeNotifier {
       _lastResponse = value;
       final code = next["errorCode"];
       final scope = next["historyScope"] as String?;
+      if (next["lifecycle"] == "connecting" &&
+          next["stage"] == "registered" &&
+          code == null) {
+        // A temporary transport outage is not a different login.
+        state = next;
+        _poll = Timer(
+          const Duration(seconds: 2),
+          () => unawaited(request("poll")),
+        );
+        return true;
+      }
       if (_scope != scope ||
           next["historyRestored"] == true ||
           type == "stop" ||
@@ -283,6 +384,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
         (chats[route] ??= {})[row["id"]! as String] = row;
       }
       if (type == "stop") chats.clear();
+      if (connected) {
+        _attempts = 0;
+        _reconnect?.cancel();
+      } else if (code == "runtime_failed" ||
+          code == "native_owner_restart_required") {
+        _retryConnection();
+      }
       if (connected ||
           const ["registering", "recovering"].contains(state["lifecycle"]) ||
           stage == "registered" && code == null) {
@@ -296,6 +404,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     } on Object {
       publish = true;
       state = const {"stage": "unavailable"};
+      if (poll) _retryConnection();
       error = mutation
           ? "Send unconfirmed. Check the chat before trying again."
           : "The local worker is unavailable. Stop it and reconnect.";
@@ -309,6 +418,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    _reconnect?.cancel();
     _poll?.cancel();
     super.dispose();
   }

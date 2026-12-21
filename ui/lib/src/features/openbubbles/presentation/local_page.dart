@@ -9,11 +9,13 @@ import "../../../../chat_preferences.dart";
 import "../../../../control.dart";
 import "../../../../ghost.dart";
 import "../../../../identity.dart";
+import "../../../../notification_settings.dart";
 import "../../../../providers.dart" show accountProvider;
 import "../../../../reaction_people.dart";
 import "../../../../style.dart";
 import "../../conversation/presentation/chat_visuals.dart";
 import "../../conversation/presentation/jump_controls.dart";
+import "../application/alerts.dart";
 import "../application/contacts.dart";
 import "../application/network.dart";
 import "../data/mac_code.dart";
@@ -91,6 +93,8 @@ class LocalIMessagePage extends HookConsumerWidget {
               ])
             else
               const BackupSection(),
+            if (localAndroid)
+              IMessageDelivery(session: session, showPreferences: true),
             if (network.chats.isNotEmpty)
               SettingsGroup("Direct messages", [
                 for (final route in network.chats.keys.toList().reversed)
@@ -374,7 +378,8 @@ class _Connection extends HookConsumerWidget {
         if (n.connected)
           SettingsRow(
             "Clear connection history",
-            detail: "Remove live and recovered iCloud messages from this phone.",
+            detail:
+                "Remove live and recovered iCloud messages from this phone.",
             onTap: n.busy
                 ? null
                 : () async {
@@ -393,13 +398,23 @@ class _Connection extends HookConsumerWidget {
             detail: "Closes live chats. Your registration, encrypted messages and imported history stay on this phone.",
             onTap: n.busy
                 ? null
-                : () {
+                : () async {
                     password.clear();
                     key.clear();
                     code.clear();
                     user.clear();
                     problem.value = null;
-                    unawaited(n.request("stop"));
+                    // Stop polling immediately, including when Android cannot
+                    // save or report its background delivery preference.
+                    final stopped = n.request("stop");
+                    try {
+                      await changeIMessageBackground(false);
+                    } on Object {
+                      if (c.mounted) {
+                        problem.value = "Couldn’t confirm background delivery is off. Check notification settings.";
+                      }
+                    }
+                    await stopped;
                   },
           ),
       ],
@@ -470,6 +485,7 @@ class DirectPage extends HookConsumerWidget {
     final scope = useMemoized(() => n.historyScope, [n]);
     final recipient = target.value;
     final route = (sender: sender, peer: recipient ?? "");
+    useVisibleIMessage(c, sender, scope == n.historyScope ? recipient : null);
     if (scope != n.historyScope) {
       return Scaffold(
         appBar: AppBar(title: const Text("iMessage")),

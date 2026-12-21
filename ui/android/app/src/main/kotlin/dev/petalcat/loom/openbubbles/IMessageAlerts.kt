@@ -1,0 +1,228 @@
+package dev.petalcat.loom.openbubbles
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.os.UserManager
+import android.provider.Settings
+import android.util.AtomicFile
+import dev.petalnet.loom_ui_shell.MainActivity
+import dev.petalnet.loom_ui_shell.R
+import io.flutter.plugin.common.MethodCall
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/** Local incoming messages only. No phone numbers, Apple IDs or message text
+ * are written to preferences, notification keys or launch intents. */
+internal object IMessageAlerts {
+    private const val ACTION = "dev.petalnet.loom.LOCAL_MESSAGE"
+    private const val CHANNEL = "messages"
+    private const val TAG = "loom-local"
+    private const val ID = 212
+    private const val LIMIT = 128
+
+    // Same single bridge instance as the private adapter. The registration
+    // scope changes independently on every login, including replacements.
+    private const val INSTANCE = "4a647738-8024-4208-9114-d81159fc0409"
+
+    fun backgroundEnabled(context: Context): Boolean = try {
+        context.getSystemService(UserManager::class.java).isUserUnlocked &&
+            run(context, MethodCall("backgroundEnabled", null)) == true
+    } catch (_: Exception) {
+        false
+    }
+
+    internal fun currentScope(root: File): String? {
+        val file = File(root, "local-bridges/openbubbles/$INSTANCE/loom-history-scope")
+        return if (file.length() == 32L) file.readText().takeIf {
+            it.matches(Regex("[a-f0-9]{32}"))
+        } else null
+    }
+
+    // Only UI and worker callers share this file. Serialize both within this
+    // process and across processes. Never use a process-local preferences cache.
+    @Synchronized
+    fun run(context: Context, call: MethodCall): Any? {
+        val root = context.noBackupFilesDir
+        return RandomAccessFile(File(root, "local-alerts.lock"), "rw").use { lock ->
+            lock.channel.lock().use {
+                val base = File(root, "local-alerts.json")
+                val file = AtomicFile(base)
+                val state = if (base.exists() || File(root, "local-alerts.json.bak").exists())
+                    JSONObject(String(file.readFully(), Charsets.UTF_8))
+                else JSONObject()
+                val manager = context.getSystemService(NotificationManager::class.java)
+                val now = SystemClock.elapsedRealtime()
+                fun persist() {
+                    val output = file.startWrite()
+                    try {
+                        output.write(state.toString().toByteArray())
+                        output.fd.sync()
+                        file.finishWrite(output)
+                    } catch (e: Exception) {
+                        file.failWrite(output)
+                        throw e
+                    }
+                }
+
+                fun digest(vararg values: String): String {
+                    if (!state.has("salt")) {
+                        state.put("salt", hex(ByteArray(32).also { SecureRandom().nextBytes(it) }))
+                    }
+                    val hash = MessageDigest.getInstance("SHA-256")
+                    hash.update(state.getString("salt").toByteArray())
+                    hash.update(JSONArray(values.toList()).toString().toByteArray())
+                    return hex(hash.digest())
+                }
+
+                fun route(): String? {
+                    val peer = call.argument<String>("chat")?.takeIf { it.isNotBlank() } ?: return null
+                    val local = call.argument<String>("local")?.takeIf { it.isNotBlank() } ?: return null
+                    return digest("route", local, peer)
+                }
+
+                fun allowed() = manager.areNotificationsEnabled() &&
+                    (Build.VERSION.SDK_INT < 33 ||
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                            PackageManager.PERMISSION_GRANTED) &&
+                    (Build.VERSION.SDK_INT < 26 ||
+                        manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+
+                fun scopeDigest() = currentScope(root)?.let { digest("background", it) }
+                fun optedIn() = state.opt("background") == true &&
+                    state.has("backgroundScope") && state.getString("backgroundScope") == scopeDigest()
+                fun boot() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+
+                fun settings() = mapOf(
+                    "background" to optedIn(),
+                    "enabled" to state.optBoolean("enabled", true),
+                    "preview" to state.optString("preview", "private"),
+                    "permission" to allowed(),
+                )
+
+                when (call.method) {
+                    "backgroundEnabled" -> optedIn() && allowed()
+                    "alertsSettings" -> settings()
+                    "alertsConfigure" -> {
+                        val before = settings()
+                        for (key in listOf("background", "enabled")) {
+                            call.argument<Boolean>(key)?.let { flag -> state.put(key, flag) }
+                        }
+                        call.argument<Boolean>("background")?.let { flag ->
+                            state.put("backgroundScope", if (flag) requireNotNull(scopeDigest()) else null)
+                        }
+                        call.argument<String>("preview")?.let { value ->
+                            require(value in setOf("full", "sender", "private"))
+                            state.put("preview", value)
+                        }
+                        val after = settings()
+                        if (before != after) {
+                            manager.cancel(TAG, ID)
+                            state.remove("posted")
+                        }
+                        persist()
+                        after
+                    }
+                    "alertsVisible" -> {
+                        val foreground = call.argument<Boolean>("foreground") == true
+                        val visible = if (foreground) route() else null
+                        state.put("seenAt", if (foreground) now else -1L)
+                        state.put("boot", boot())
+                        state.put("visible", visible)
+                        if (visible != null && visible == state.optString("posted")) {
+                            manager.cancel(TAG, ID)
+                            state.remove("posted")
+                        }
+                        persist()
+                        null
+                    }
+                    "alertsIncoming" -> {
+                        val id = requireNotNull(call.argument<String>("id"))
+                        require(id.isNotBlank())
+                        val route = requireNotNull(route())
+                        val fingerprint = digest("event", route, id)
+                        val recent = state.optJSONArray("recent") ?: JSONArray()
+                        if ((0 until recent.length()).any { index -> recent.getString(index) == fingerprint })
+                            return false
+                        if (recent.length() >= LIMIT) recent.remove(0)
+                        state.put("recent", recent.put(fingerprint))
+                        val boot = boot()
+                        val foreground = boot >= 0 && boot == state.optInt("boot", -1) &&
+                            foreground(now, state.optLong("seenAt", -1L))
+                        val notify = shouldPost(
+                            enabled = state.optBoolean("enabled", true),
+                            permitted = allowed(),
+                            background = optedIn(),
+                            foreground = foreground,
+                            visible = route == state.optString("visible"),
+                        )
+                        if (notify) state.put("posted", route)
+                        persist()
+                        if (notify) {
+                            val preview = if (foreground) state.optString("preview", "private") else "private"
+                            val (title, text) = content(preview, call.argument("sender"), call.argument("text"))
+                            post(context, manager, title, text)
+                        }
+                        notify
+                    }
+                    else -> throw IllegalArgumentException("Unknown local alert operation")
+                }
+            }
+        }
+    }
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") {
+        (it.toInt() and 255).toString(16).padStart(2, '0')
+    }
+
+    internal fun foreground(now: Long, seenAt: Long) = seenAt >= 0 && now - seenAt in 0L..45_000L
+
+    internal fun shouldPost(enabled: Boolean, permitted: Boolean, background: Boolean,
+                            foreground: Boolean, visible: Boolean) =
+        enabled && permitted && (foreground || background) && !(foreground && visible)
+
+    internal fun content(preview: String, sender: String?, body: String?): Pair<String, String> {
+        val title = sender?.trim()?.removePrefix("tel:")?.removePrefix("mailto:")
+            ?.takeIf { it.isNotBlank() }?.take(128) ?: "Loom"
+        return when (preview) {
+            "sender" -> title to "New message"
+            "full" -> title to (body?.takeIf { it.isNotBlank() }?.take(512) ?: "New message")
+            else -> "Loom" to "New message"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun post(context: Context, manager: NotificationManager, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (manager.getNotificationChannel(CHANNEL) == null) manager.createNotificationChannel(NotificationChannel(
+                CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH
+            ))
+        }
+        val open = Intent(context, MainActivity::class.java).apply {
+            action = ACTION
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tap = PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE)
+        fun builder() = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL)
+                         else Notification.Builder(context))
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setSmallIcon(R.drawable.loom_icon)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+        val redacted = builder().setContentTitle("Loom").setContentText("New message").build()
+        val notification = builder().setContentTitle(title).setContentText(text)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(redacted).build()
+        manager.notify(TAG, ID, notification)
+    }
+}

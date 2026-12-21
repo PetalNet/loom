@@ -194,8 +194,9 @@ class _Row {
 /// Transient private worker projection. Never replays sends, acknowledges
 /// delivery, or treats a successful native send job as recipient delivery.
 class DirectMessages {
-  DirectMessages({int Function()? now})
+  DirectMessages({int Function()? now, this.onIncoming})
     : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
+  final void Function(Json)? onIncoming;
   final int Function() _now;
   final _messages = <String, _Row>{};
   final _submitted = <String>{};
@@ -323,6 +324,14 @@ class DirectMessages {
         if (game == null && faceTimeLink(buffer.toString()) != null)
           "faceTimeInvitation": true,
       });
+      // This path accepts only newly received, verified direct messages.
+      // Never derive alerts from poll snapshots, sent echoes or history.
+      if (!mine) {
+        onIncoming?.call({
+          "id": id, "chat": sender, "sender": sender, "local": peer,
+          "text": buffer.toString(),
+        });
+      }
     } else {
       final change = _decode(event.message, sender, time);
       if (change == null) return;
@@ -546,14 +555,17 @@ class OpenBubblesAdapter {
   OpenBubblesAdapter({
     Future<OpenBubblesSession> Function()? open,
     HistoryScope? scope,
-  }) : _scope = scope {
+    this.backgroundAllowed,
+    void Function(Json)? onIncoming,
+  }) : _scope = scope, _messages = DirectMessages(onIncoming: onIncoming) {
     _open = open ?? _native;
   }
+  final Future<bool> Function()? backgroundAllowed;
   HistoryScope? _scope;
   String? _historyScope;
   bool _newLogin = false;
   late final Future<OpenBubblesSession> Function() _open;
-  final _messages = DirectMessages();
+  final DirectMessages _messages;
   OpenBubblesSession? _session;
   OpenBubblesRuntime? _runtime;
   CallOperations? _calls;
@@ -600,6 +612,13 @@ class OpenBubblesAdapter {
       final type = action["type"];
       if (type == "stop") {
         await _stop();
+      } else if (type == "restore_background") {
+        if (await backgroundAllowed?.call() != true) {
+          throw const OpenBubblesSessionException("background_disabled");
+        }
+        if (_runtime == null && _failed == null) {
+          await _dispatch(const {"type": "restore_background"});
+        }
       } else if (type is String && type.startsWith("cloud.")) {
         final scope = _historyScope;
         if (!_connected || scope == null) throw HistoryFailure.inactive;
@@ -709,7 +728,7 @@ class OpenBubblesAdapter {
     }
     if (_session == null) {
       if (type == "poll") return;
-      if (type != "restore" && type != "configure")
+      if (type != "restore" && type != "restore_background" && type != "configure")
         throw const FormatException();
       final session = _session = await _open();
       try {
@@ -743,6 +762,14 @@ class OpenBubblesAdapter {
         } finally {
           bytes.fillRange(0, bytes.length, 0);
         }
+      case "restore_background":
+        if (pending || snapshot.stage != "ready_to_restore" ||
+            await _scope?.registered(newLogin: false) == null ||
+            await backgroundAllowed?.call() != true) {
+          throw const OpenBubblesSessionException("background_not_registered");
+        }
+        await session.start();
+        await session.restoreRegistration();
       case "restore":
         if (snapshot.stage == "ready_to_restore" && !pending) {
           await session.start();
@@ -787,6 +814,10 @@ class OpenBubblesAdapter {
     }
     if (session.snapshot.stage == "registered") {
       _historyScope = await _scope?.registered(newLogin: _newLogin);
+      if (type == "restore_background" &&
+          (_historyScope == null || await backgroundAllowed?.call() != true)) {
+        throw const OpenBubblesSessionException("background_disabled");
+      }
       // A registration made before live history existed starts a fresh scope.
       if (!_newLogin && _historyScope == null) {
         _historyScope = await _scope?.registered(newLogin: true);

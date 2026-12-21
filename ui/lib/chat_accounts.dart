@@ -668,14 +668,13 @@ class _AccountPage extends HookConsumerWidget {
                   ReactionSettings(session: session, scope: scope),
                 ),
               ),
-              if (!apple)
-                SettingsRow(
-                  "Notifications",
-                  leading: const Icon(Symbols.notifications_rounded),
-                  onTap: () => c.openPage<void>(
-                    NotificationSettings(session: session, scope: scope),
-                  ),
+              SettingsRow(
+                "Notifications",
+                leading: const Icon(Symbols.notifications_rounded),
+                onTap: () => c.openPage<void>(
+                  NotificationSettings(session: session, scope: scope),
                 ),
+              ),
               SettingsRow(
                 "Message support",
                 detail: capabilities,

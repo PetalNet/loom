@@ -30,6 +30,17 @@ class LoomOpenBubblesPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "alertsIncoming" || call.method == "alertsBackgroundEnabled") {
+            NativeSession.worker.execute {
+                val posted = runCatching {
+                    check(dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker.isWorkerProcess(context))
+                    if (call.method == "alertsBackgroundEnabled") IMessageAlerts.backgroundEnabled(context)
+                    else IMessageAlerts.run(context, call)
+                }.getOrDefault(false)
+                main.post { result.success(posted) }
+            }
+            return
+        }
         if (call.method.startsWith("history")) {
             NativeSession.worker.execute {
                 try {
