@@ -11,7 +11,6 @@ import "../data/store.dart";
 
 bool get localAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-const privateEngine = bool.fromEnvironment("LOOM_OPENBUBBLES");
 
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
   final network = OpenBubblesNetwork();
