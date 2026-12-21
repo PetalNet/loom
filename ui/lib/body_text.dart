@@ -141,11 +141,11 @@ bool isTracker(String name) {
 
 // A pasted URL can contain a partial escape or invalid UTF-8. Leave
 // that parameter alone and continue checking the rest of the query.
+final _invalidQueryKey = RegExp(r"[^\x00-\x7f]|%(?![a-fA-F0-9]{2})");
 String _queryName(String raw) {
+  if (_invalidQueryKey.hasMatch(raw)) return raw;
   try {
     return Uri.decodeQueryComponent(raw);
-  } on ArgumentError {
-    return raw;
   } on FormatException {
     return raw;
   }

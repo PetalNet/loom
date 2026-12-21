@@ -15,8 +15,18 @@ GeoPoint? parseGeo(String? uri) {
   final lat = double.parse(m[1]!);
   final lon = double.parse(m[2]!);
   if (lat.abs() > 90 || lon.abs() > 180) return null;
-  final u = RegExp(r";u=(\d+(?:\.\d+)?)").firstMatch(m[3] ?? "");
-  return (lat: lat, lon: lon, accuracy: u == null ? null : double.parse(u[1]!));
+  final u = RegExp(
+    r";u=(\d+(?:\.\d+)?)(?:;|$)",
+    caseSensitive: false,
+  ).firstMatch(m[3] ?? "");
+  // An oversized decimal can parse as infinity, which cannot be rounded
+  // for the location bubble. Keep the pin without an accuracy label.
+  final accuracy = u == null ? null : double.parse(u[1]!);
+  return (
+    lat: lat,
+    lon: lon,
+    accuracy: accuracy != null && accuracy.isFinite ? accuracy : null,
+  );
 }
 
 String geoUri(GeoPoint p) =>

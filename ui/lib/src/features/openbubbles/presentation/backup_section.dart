@@ -23,7 +23,18 @@ Future<Backup?> pickOpenBubblesBackup({required bool Function() active}) async {
   if (await _picker.invokeMethod<bool>("pick") != true) return null;
   try {
     if (!active()) return null;
-    return await readBackup(_chunks(active));
+    final backup = await readBackup(_chunks(active));
+    if (backup.chats.isEmpty) {
+      // Chats with no importable messages are omitted by the decoder.
+      final skipped = backup.skipped;
+      throw FormatException(
+        skipped == 0
+            ? "No iMessage history to import."
+            : "No iMessage history to import. "
+                  "$skipped ${skipped == 1 ? 'message was' : 'messages were'} skipped.",
+      );
+    }
+    return backup;
   } finally {
     await _picker.invokeMethod<void>("release");
   }
@@ -51,10 +62,6 @@ class BackupSection extends HookConsumerWidget {
             ? null
             : await pickOpenBubblesBackup(active: () => c.mounted);
         if (!c.mounted || (!clear && next == null)) return;
-        if (next != null && next.chats.isEmpty) {
-          problem.value = "This backup has no iMessage chats.";
-          return;
-        }
         if (backup != null) {
           final confirmed = await showDialog<bool>(
             context: c,
