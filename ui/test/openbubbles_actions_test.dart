@@ -38,7 +38,18 @@ class _Chat {
   ];
 
   Future<void> open(WidgetTester t) async {
-    final messenger = t.binding.defaultBinaryMessenger;
+    const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+    final messenger = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(
+        alerts,
+        (_) async => {
+          "background": false,
+          "enabled": true,
+          "permission": false,
+          "preview": "private",
+        },
+      );
+    addTearDown(() => messenger.setMockMethodCallHandler(alerts, null));
     addTearDown(() {
       messenger.setMockMethodCallHandler(channel, null);
       network.dispose();

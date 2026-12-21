@@ -13,6 +13,7 @@ const _bridge = MethodChannel("dev.petalnet.loom/local_imessage");
 
 typedef IMessageAlerts = ({
   bool background,
+  bool globalEnabled,
   bool enabled,
   bool permission,
   NoticePreview preview,
@@ -26,6 +27,7 @@ Future<IMessageAlerts> _settings([Map<String, Object>? change]) async {
   if (state == null) throw StateError("No iMessage settings");
   return (
     background: state["background"] == true,
+    globalEnabled: state["globalEnabled"] != false,
     enabled: state["enabled"] == true,
     permission: state["permission"] == true,
     preview: NoticePreview.parse(state["preview"] as String? ?? "private"),
@@ -37,7 +39,8 @@ Future<IMessageAlerts> iMessageAlertSettings() => _settings();
 Future<bool> iMessageBackgroundEnabled() async {
   if (!pushSupported) return false;
   try {
-    return (await _settings()).background;
+    final settings = await _settings();
+    return settings.globalEnabled && settings.background;
   } on Object {
     return false;
   }
@@ -71,19 +74,23 @@ Future<void> pauseIMessageBackground() async {
 /// The native owner validates the scope and rechecks policy on service start.
 Future<void> connectIMessageBackground(String scope) async {
   final settings = await _settings({"connectedScope": scope});
-  if (settings.background &&
+  if (settings.globalEnabled &&
+      settings.background &&
       !await iMessageBackgroundRunning() &&
-      !await setIMessageBackground(true)) {
+      !await setIMessageBackground(true) &&
+      await iMessageBackgroundEnabled()) {
     throw StateError("Service stopped");
   }
 }
 
 Future<void> changeIMessageBackground(bool enabled) async {
   // Save first so worker restarts and the Android service see the same policy.
-  if ((await _settings({"background": enabled})).background != enabled) {
+  final settings = await _settings({"background": enabled});
+  if (settings.background != enabled) {
     throw StateError("Not saved");
   }
-  if (await setIMessageBackground(enabled) != enabled) {
+  final effective = enabled && settings.globalEnabled;
+  if (await setIMessageBackground(effective) != effective) {
     throw StateError("Service did not change state");
   }
 }

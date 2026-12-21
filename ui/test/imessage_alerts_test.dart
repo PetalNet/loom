@@ -53,11 +53,24 @@ void main() {
     });
   });
   testWidgets(
-    "local delivery reports battery limits and opens Android settings",
+    "device delivery reports battery limits and opens Android settings",
     (t) async {
       const system = MethodChannel("dev.petalnet.loom/alerts");
       final network = OpenBubblesNetwork();
       final messenger = t.binding.defaultBinaryMessenger;
+      const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
+      var enabled = true;
+      running = true;
+      prefs["background"] = true;
+      messenger.setMockMethodCallHandler(gate, (call) async {
+        if (call.method == "globalEnabled") return enabled;
+        if (call.method == "setGlobalEnabled") {
+          enabled = call.arguments == true;
+          return true;
+        }
+        throw MissingPluginException();
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(gate, null));
       var opened = false;
       messenger.setMockMethodCallHandler(system, (call) async {
         if (call.method == "status") {
@@ -80,8 +93,13 @@ void main() {
       );
       await t.pumpAndSettle();
       check(find.text("Background delivery").evaluate()).length.equals(1);
-      check(find.text("Receive in background").evaluate()).length.equals(1);
-      check(find.text("Keep connected").evaluate()).isEmpty();
+      check(find.text("Receive in background").evaluate()).isEmpty();
+      check(find.text("Keep Matrix connected").evaluate()).isEmpty();
+      await t.tap(find.text("Keep accounts connected"));
+      await t.pumpAndSettle();
+      check(enabled).isFalse();
+      check(running).isFalse();
+      check(prefs["background"]).equals(true);
       await t.scrollUntilVisible(find.text("Battery optimization"), 150);
       await t.pumpAndSettle();
       check(find.textContaining("Unrestricted").evaluate()).length.equals(1);
@@ -92,18 +110,50 @@ void main() {
     },
   );
 
-  testWidgets("disabled background delivery can be turned on and off explicitly", (
+  testWidgets("Global pause keeps iMessage preferences and links to delivery", (
     t,
   ) async {
-    check(await iMessageBackgroundEnabled()).isFalse();
-    check(running).isFalse();
-    await changeIMessageBackground(true);
-    check(await iMessageBackgroundEnabled()).isTrue();
-    check(await iMessageBackgroundRunning()).isTrue();
-    await changeIMessageBackground(false);
-    check(await iMessageBackgroundEnabled()).isFalse();
+    const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
+    final network = OpenBubblesNetwork();
+    final messenger = t.binding.defaultBinaryMessenger;
+    prefs["background"] = true;
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    addTearDown(() {
+      network.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [openBubblesProvider.overrideWithValue(network)],
+        child: const MaterialApp(
+          home: Scaffold(body: IMessageDelivery(session: null)),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text("Receive in background").evaluate()).isEmpty();
+    await t.tap(find.text("Background delivery"));
+    await t.pumpAndSettle();
+    check(find.text("Keep accounts connected").evaluate()).length.equals(1);
+    check(prefs["background"]).equals(true);
     check(running).isFalse();
   });
+
+  testWidgets(
+    "disabled background delivery can be turned on and off explicitly",
+    (
+      t,
+    ) async {
+      check(await iMessageBackgroundEnabled()).isFalse();
+      check(running).isFalse();
+      await changeIMessageBackground(true);
+      check(await iMessageBackgroundEnabled()).isTrue();
+      check(await iMessageBackgroundRunning()).isTrue();
+      await changeIMessageBackground(false);
+      check(await iMessageBackgroundEnabled()).isFalse();
+      check(running).isFalse();
+    },
+  );
   testWidgets(
     "local alerts follow explicit preview settings and visible chat only while resumed",
     (t) async {

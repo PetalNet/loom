@@ -10,8 +10,10 @@ import "chat_preferences.dart";
 import "control.dart";
 import "ghost.dart";
 import "identity.dart";
+import "live.dart";
 import "notification_settings.dart";
 import "providers.dart";
+import "push.dart" show pushSupported;
 import "src/features/conversation/application/outgoing_typing.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/presentation/local_page.dart";
@@ -646,6 +648,9 @@ class _AccountPage extends HookConsumerWidget {
                       : "${_count(local.chats.length)} · ${local.backup == null ? "No backup open" : "Backup available"}",
                 ),
               ]),
+            if (pushSupported && apple) IMessageDelivery(session: session),
+            if (pushSupported && matrix && session is LiveSession)
+              MatrixDeliveryControls(session: session as LiveSession),
             SettingsGroup("Messaging", [
               if (bridged)
                 SettingsRow(
@@ -668,13 +673,14 @@ class _AccountPage extends HookConsumerWidget {
                   ReactionSettings(session: session, scope: scope),
                 ),
               ),
-              SettingsRow(
-                "Notifications",
-                leading: const Icon(Symbols.notifications_rounded),
-                onTap: () => c.openPage<void>(
-                  NotificationSettings(session: session, scope: scope),
+              if (!apple || !pushSupported)
+                SettingsRow(
+                  "Notifications",
+                  leading: const Icon(Symbols.notifications_rounded),
+                  onTap: () => c.openPage<void>(
+                    NotificationSettings(session: session, scope: scope),
+                  ),
                 ),
-              ),
               SettingsRow(
                 "Message support",
                 detail: capabilities,

@@ -108,13 +108,26 @@ class OpenBubblesNetwork extends ChangeNotifier {
   Timer? _poll;
   Timer? _reconnect;
   bool _resuming = false;
+  bool _pendingResume = false;
   bool _stoppedByUser = false;
   int _attempts = 0;
+
+  // A switch change can race a poll or a previous resume. Recheck policy
+  // after that operation without ever resubmitting its payload.
+  void _drainResume() {
+    if (!_pendingResume || busy || _resuming) return;
+    _pendingResume = false;
+    unawaited(resumeBackground());
+  }
 
   // The worker may outlive the UI. Attach first, and restore only a
   // registered login with delivery enabled. Never replay an outbound request.
   Future<void> resumeBackground() async {
-    if (_resuming || busy || _closed || _stoppedByUser || !localAndroid) return;
+    if (_closed || _stoppedByUser || !localAndroid) return;
+    if (_resuming || busy) {
+      _pendingResume = true;
+      return;
+    }
     _resuming = true;
     try {
       bool allowed() =>
@@ -146,7 +159,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
           !await iMessageBackgroundRunning() &&
           await iMessageBackgroundEnabled() &&
           allowed()) {
-        if (!await setIMessageBackground(true)) {
+        if (!await setIMessageBackground(true) &&
+            await iMessageBackgroundEnabled()) {
           throw StateError("background unavailable");
         }
       }
@@ -157,6 +171,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       }
     } finally {
       _resuming = false;
+      _drainResume();
     }
   }
 
@@ -427,6 +442,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     } finally {
       busy = false;
       if (!_closed && publish) notifyListeners();
+      _drainResume();
     }
   }
 

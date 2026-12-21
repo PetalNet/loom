@@ -53,7 +53,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Preview sign-in"
             : "Profile, sessions and verification",
         icon: Symbols.manage_accounts_rounded,
-        aliases: "profile avatar edit rename revoke logout sign out recovery devices trust",
+        aliases: "profile avatar edit rename revoke logout sign out recovery devices trust matrix push ntfy unifiedpush delivery retry registration",
       ),
       (
         id: "networks",
@@ -87,7 +87,7 @@ class SettingsPage extends HookConsumerWidget {
           title: "Background delivery",
           detail: "Connections, permissions and battery",
           icon: Symbols.sync_rounded,
-          aliases: "background battery push permission alerts test matrix imessage openbubbles ntfy unifiedpush diagnostics sync reconnect",
+          aliases: "background battery permission test diagnostics sync keep connected",
         ),
       (
         id: "privacy",
