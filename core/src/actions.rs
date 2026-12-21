@@ -370,7 +370,7 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Sends a photo, video or file through the SDK's send queue (local echo,
+    /// Sends a photo, video, audio clip or file through the SDK queue (local echo,
     /// upload, encryption, retry). `width`/`height` describe an image.
     pub async fn send_media(
         &self,
@@ -403,6 +403,8 @@ impl LoomClient {
                 size,
                 ..Default::default()
             })
+        } else if mime.type_() == mime::AUDIO {
+            audio_metadata(size, duration_ms)
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
         };
@@ -883,4 +885,105 @@ async fn latest_order(room: &matrix_sdk::Room) -> Result<u64> {
         v["unsigned"]["com.beeper.hs.order"].as_u64()
     });
     Ok(order.unwrap_or(1).max(1))
+}
+
+/// The composer supplies an audio duration only for recordings. Picking an
+/// existing file, even one named voice.m4a, must not mark it as a voice note.
+fn audio_metadata(
+    size: Option<matrix_sdk::ruma::UInt>,
+    duration_ms: Option<u64>,
+) -> matrix_sdk::attachment::AttachmentInfo {
+    use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
+
+    let duration = duration_ms
+        .filter(|ms| *ms > 0)
+        .map(std::time::Duration::from_millis);
+    let info = BaseAudioInfo {
+        size,
+        duration,
+        waveform: None,
+    };
+    if duration.is_some() {
+        AttachmentInfo::Voice(info)
+    } else {
+        AttachmentInfo::Audio(info)
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod audio_metadata_tests {
+    use matrix_sdk::{
+        ruma::room_id, send_queue::LocalEchoContent, test_utils::mocks::MatrixMockServer,
+    };
+
+    use super::audio_metadata;
+    use matrix_sdk::{attachment::AttachmentInfo, ruma::events::room::message::AudioInfo};
+
+    // Check the event content the real SDK queue retains before upload.
+    #[tokio::test]
+    async fn audio_metadata_survives_the_send_queue() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server
+            .sync_joined_room(&client, room_id!("!audio:loom.test"))
+            .await;
+        let queue = room.send_queue();
+        queue.set_enabled(false);
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        for duration in [Some(1234), None] {
+            loom.send_media(
+                room.room_id().as_str(),
+                vec![1, 2, 3],
+                "voice.m4a",
+                "audio/mp4",
+                None,
+                None,
+                None,
+                duration,
+            )
+            .await
+            .unwrap();
+        }
+        let (echoes, _) = queue.subscribe().await.unwrap();
+        assert_eq!(echoes.len(), 2);
+        for (echo, voice) in echoes.iter().zip([true, false]) {
+            let LocalEchoContent::Event {
+                serialized_event, ..
+            } = &echo.content
+            else {
+                panic!("missing audio event");
+            };
+            let content: serde_json::Value =
+                serde_json::from_str(serialized_event.raw().0.json().get()).unwrap();
+            assert_eq!(content["msgtype"], "m.audio");
+            assert_eq!(content["info"]["size"], 3);
+            assert_eq!(content["info"]["mimetype"], "audio/mp4");
+            assert_eq!(content["org.matrix.msc3245.voice"].is_object(), voice);
+            if voice {
+                assert_eq!(content["info"]["duration"], 1234);
+            } else {
+                assert!(content["info"]["duration"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn recording_keeps_voice_type_and_serializes_duration_and_size() {
+        let info = audio_metadata(Some(4000u32.into()), Some(1234));
+        assert!(matches!(info, AttachmentInfo::Voice(_)));
+        let serialized = serde_json::to_value(AudioInfo::from(info)).unwrap();
+        assert_eq!(serialized["duration"], 1234);
+        assert_eq!(serialized["size"], 4000);
+    }
+
+    #[test]
+    fn ordinary_audio_does_not_claim_voice_or_zero_duration() {
+        for duration in [None, Some(0)] {
+            let info = audio_metadata(Some(512u32.into()), duration);
+            assert!(matches!(info, AttachmentInfo::Audio(_)));
+            let audio = AudioInfo::from(info);
+            assert_eq!(audio.size, Some(512u32.into()));
+            assert!(audio.duration.is_none());
+        }
+    }
 }

@@ -19,6 +19,8 @@ import "package:loom_ui_shell/style.dart";
 /// Records media sends instead of refusing them like the preview does.
 class _Sends extends MockLoom {
   final sent = <(String, String?)>[];
+  final attempts = <(String, String?)>[];
+  final failOnce = <String>{};
 
   @override
   Future<void> sendMedia({
@@ -30,7 +32,11 @@ class _Sends extends MockLoom {
     int? width,
     int? height,
     int? durationMs,
-  }) async => sent.add((filename, caption));
+  }) async {
+    attempts.add((filename, caption));
+    if (failOnce.remove(filename)) throw StateError("Upload failed");
+    sent.add((filename, caption));
+  }
 }
 
 /// A real 1×1 PNG, so thumbnails and the send path can decode it.
@@ -106,6 +112,82 @@ void main() {
     check(session.sent).deepEquals([("a.png", "trip"), ("c.png", null)]);
     check(staged).findsNothing();
   });
+
+  testWidgets(
+    "a failed upload keeps its caption and only that file retries after reorder",
+    (t) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      final session = _Sends();
+      session.failOnce.add("a.pdf");
+      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...previewOverrides(session),
+            mergedConversationProvider(
+              session,
+              person.id,
+            ).overrideWithValue(const AsyncData(IListConst([]))),
+          ],
+          child: MaterialApp(
+            home: Conversation(
+              session: session,
+              person: person,
+              initialRoom: person.routes.first.roomId,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      (t.state(find.byType(Conversation)) as dynamic).addPhotos([
+        for (final name in ["a.pdf", "b.pdf", "c.pdf"])
+          XFile.fromData(
+            Uint8List(1),
+            path: name,
+            name: name,
+            mimeType: "application/pdf",
+          ),
+      ]);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), "First");
+      await t.tap(find.byTooltip("Review attachments"));
+      await t.pumpAndSettle();
+      final captions = find.descendant(
+        of: find.byType(ReorderableListView),
+        matching: find.byType(TextField),
+      );
+      await t.enterText(captions.at(1), "Second");
+      await t.enterText(captions.at(2), "Third");
+      await t.tap(find.byTooltip("Move b.pdf up"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Done"));
+      await t.pumpAndSettle();
+
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      const first = ("a.pdf", "First");
+      const second = ("b.pdf", "Second");
+      const third = ("c.pdf", "Third");
+      check(session.attempts).deepEquals([second, first, third]);
+      check(session.sent).deepEquals([second, third]);
+      check(t.widget<TextField>(find.byType(TextField)).controller!.text)
+          .equals("First");
+      check(t.widget<StagedPicks>(find.byType(StagedPicks)).picks.single.name)
+          .equals("a.pdf");
+
+      final retry = find.text("Retry failed attachments");
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      check(session.attempts).deepEquals([second, first, third, first]);
+      check(session.sent).deepEquals([second, third, first]);
+      check(retry).findsNothing();
+      check(find.byType(StagedPicks)).findsNothing();
+    },
+  );
 
   // #328: a pick that can't be read before its upload said only
   // "Attachment not sent."; the console now says which file and why.

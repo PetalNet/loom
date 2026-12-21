@@ -19,6 +19,7 @@ import "package:unifiedpush/unifiedpush.dart";
 
 import "../../../../debug.dart";
 import "../../../../live.dart";
+import "../../session/domain/session.dart" show LoomSession;
 
 bool get pushSupported =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -27,22 +28,25 @@ final _notes = FlutterLocalNotificationsPlugin();
 
 /// Reply inline, Mark as read and Mute (#123). They run without opening the
 /// app; the system may add smart replies to the inline reply.
-const _actions = [
+const messageActions = [
   AndroidNotificationAction(
     "reply",
     "Reply",
     inputs: [AndroidNotificationActionInput(label: "Message")],
     allowGeneratedReplies: true,
+    cancelNotification: false,
     semanticAction: SemanticAction.reply,
   ),
   AndroidNotificationAction(
     "read",
     "Mark as read",
+    cancelNotification: false,
     semanticAction: SemanticAction.markAsRead,
   ),
   AndroidNotificationAction(
     "mute",
     "Mute",
+    cancelNotification: false,
     semanticAction: SemanticAction.mute,
   ),
 ];
@@ -130,10 +134,16 @@ Future<void> _onMessage(Uint8List content) async {
   } on Object {
     return;
   }
-  final n = body["notification"] as Map<String, Object?>? ?? body;
-  final roomId = n["room_id"] as String?;
-  final eventId = n["event_id"] as String?;
-  if (roomId == null || eventId == null) return;
+  final n = body["notification"] ?? body;
+  if (n is! Map<String, Object?>) return;
+  final roomId = n["room_id"];
+  final eventId = n["event_id"];
+  if (roomId is! String ||
+      roomId.isEmpty ||
+      eventId is! String ||
+      eventId.isEmpty) {
+    return;
+  }
   final prefs = await SharedPreferences.getInstance();
   // The app and the background start each keep their own copy.
   await prefs.reload();
@@ -381,7 +391,7 @@ Future<void> _showMessage(
         largeIcon: roomAvatar == null
             ? null
             : FilePathAndroidBitmap(roomAvatar),
-        actions: _actions,
+        actions: messageActions,
         shortcutId: conversation ? roomId : null,
       ),
     ),
@@ -421,29 +431,55 @@ Future<void> notificationAction(NotificationResponse r) async {
     tappedRoom.value = roomId;
     return;
   }
-  DartPluginRegistrant.ensureInitialized();
-  final session = await LiveSession.restore();
-  if (session == null) return;
+  await performNotificationAction(
+    roomId: roomId,
+    action: r.actionId!,
+    input: r.input,
+    restore: () {
+      DartPluginRegistrant.ensureInitialized();
+      return LiveSession.restore();
+    },
+    dismiss: () async {
+      await _notes.cancel(id: _id(roomId));
+      await _saveStack(roomId, []);
+    },
+  );
+}
+
+/// Leave the notification available if restoration or the action fails.
+/// Once a reply is accepted, a failed receipt must not invite a second send.
+Future<void> performNotificationAction({
+  required String roomId,
+  required String action,
+  required String? input,
+  required Future<LoomSession?> Function() restore,
+  required Future<void> Function() dismiss,
+}) async {
+  if (roomId.isEmpty || !const {"reply", "read", "mute"}.contains(action)) {
+    return;
+  }
+  final text = input?.trim() ?? "";
+  if (action == "reply" && text.isEmpty) return;
   try {
-    switch (r.actionId) {
+    final session = await restore();
+    if (session == null) return;
+    switch (action) {
       case "reply":
-        final text = r.input?.trim() ?? "";
-        if (text.isEmpty) return;
         await session.sendText(roomId: roomId, body: text);
-        await session.markRead(roomId: roomId);
+        try {
+          await session.markRead(roomId: roomId);
+        } on Object {
+          trace("notification reply: read marker failed");
+        }
       case "read":
         await session.markRead(roomId: roomId);
       case "mute":
         await session.setMuted(roomId: roomId, on: true);
-      default:
-        return;
     }
-  } on Object catch (e) {
-    trace("notification action ${r.actionId}: $e");
-    return;
+    await dismiss();
+  } on Object {
+    trace("notification action $action failed");
   }
-  await _saveStack(roomId, []);
-  await _notes.cancel(id: _id(roomId));
 }
 
 /// The endpoint is needed to remove the pusher later.

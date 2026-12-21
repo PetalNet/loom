@@ -168,6 +168,7 @@ class PeopleBook {
               : r.lastRead
               ? Delivery.read
               : Delivery.sent,
+          uploadPercent: null,
           readAt: null,
           reactions: const <String, List<String>>{},
           media: null,

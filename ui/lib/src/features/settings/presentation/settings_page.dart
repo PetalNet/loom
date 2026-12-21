@@ -6,6 +6,7 @@ import "../../../../style.dart";
 import "../../../app/build_info.dart";
 import "../../../components/photo.dart";
 import "../../auth/presentation/login_page.dart";
+import "../../conversation/application/outgoing_typing.dart";
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../push/data/web_notify.dart";
@@ -71,6 +72,13 @@ class SettingsPage extends ConsumerWidget {
                     ..tick();
                 },
               ),
+              if (!preview)
+                SettingsRow(
+                  "Share typing activity",
+                  detail: "Let others see when you’re typing a new message on this device.",
+                  value: ref.watch(typingPreferenceProvider),
+                  onChanged: (v) => ref.read(typingPreferenceProvider.notifier).change(enabled: v),
+                ),
               // #95: the browser asks only when the user turns this on.
               if (kIsWeb && !preview)
                 if (notifyPermission() case final permission?) ...[

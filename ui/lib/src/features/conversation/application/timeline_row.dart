@@ -1,4 +1,6 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../../loom.dart";
@@ -63,7 +65,11 @@ IMap<RowKey, TimelineRow> timelineRows(
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IMapConst({});
-  final view = ref.watch(timelineViewProvider(session, personId));
+  final view = ref.watch(
+    timelineViewProvider(session, personId).select(
+      (v) => (expanded: v.expanded, flash: v.flash),
+    ),
+  );
   final list = ref.watch(timelineListProvider(session, personId)).unlockView;
   final readers = ref.watch(timelineReadersProvider(session, personId));
   final replies = ref.watch(replyLinesProvider(session, personId));

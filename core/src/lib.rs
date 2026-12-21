@@ -455,6 +455,8 @@ pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer>
 
 impl LoomClient {
     fn new(client: Client, data_dir: PathBuf) -> Self {
+        // The SDK otherwise only reports completion, including on resumed sends.
+        client.send_queue().enable_upload_progress(true);
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
@@ -1771,6 +1773,23 @@ fn send_label(s: &matrix_sdk_ui::timeline::EventSendState) -> String {
     .to_owned()
 }
 
+/// Keep delivery and reaction states stable. Only the local event's send_state
+/// carries this optional queued upload detail across the existing FRB string.
+/// The SDK combines file and thumbnail work, so these units are not bytes.
+fn upload_progress(state: &matrix_sdk_ui::timeline::EventSendState) -> Option<String> {
+    use matrix_sdk_ui::timeline::EventSendState::NotSentYet;
+    let NotSentYet { progress: Some(p) } = state else {
+        return None;
+    };
+    let current = p.progress.current;
+    let total = p.progress.total;
+    if total == 0 {
+        return None;
+    }
+    let percent = (current.min(total) as u128 * 100) / total as u128;
+    Some(format!("sending:{percent}"))
+}
+
 fn entry(
     item: &Arc<TimelineItem>,
     me: Option<&matrix_sdk::ruma::UserId>,
@@ -1888,7 +1907,7 @@ fn entry(
         delivery: ev
             .is_own()
             .then(|| delivery(send_state.as_deref(), bridge_status.as_ref())),
-        send_state,
+        send_state: ev.send_state().and_then(upload_progress).or(send_state),
         edit_status: bridged.edit(&event_id).cloned(),
         redaction_status: bridged.redaction(&event_id).cloned(),
         bridge_status,
@@ -2962,6 +2981,30 @@ mod tests {
 
     fn ev(v: serde_json::Value) -> TimelineEvent {
         TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
+    }
+
+    #[test]
+    fn upload_progress_is_bounded_and_separate_from_delivery() {
+        use matrix_sdk::send_queue::AbstractProgress;
+        use matrix_sdk_ui::timeline::{EventSendState::NotSentYet, MediaUploadProgress};
+        let upload = |current, total| NotSentYet {
+            progress: Some(MediaUploadProgress {
+                index: 0,
+                progress: AbstractProgress { current, total },
+            }),
+        };
+        assert_eq!(super::upload_progress(&NotSentYet { progress: None }), None);
+        assert_eq!(super::upload_progress(&upload(1, 0)), None);
+        for (current, total, label) in [
+            (0, 5, "sending:0"),
+            (1, 3, "sending:33"),
+            (4, 4, "sending:100"),
+            (usize::MAX, 5, "sending:100"),
+        ] {
+            let state = upload(current, total);
+            assert_eq!(super::upload_progress(&state).as_deref(), Some(label));
+            assert_eq!(super::send_label(&state), "sending");
+        }
     }
 
     #[test]
