@@ -30,6 +30,8 @@ dependencies:
   intl: ^0.20.3
   loom_conversations:
     path: packages/loom_conversations
+  loom_openbubbles_private:
+    path: ../tool/openbubbles_private
   loom_spike:
     path: ../app
   material_symbols_icons: ^4.2960.0

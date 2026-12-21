@@ -19,6 +19,8 @@ import "src/app/build_info.dart";
 import "src/app/cursors.dart";
 import "src/app/splash.dart";
 import "src/components/knot/knot.dart";
+import "src/features/openbubbles/worker_stub.dart"
+    if (dart.library.io) "src/features/openbubbles/worker.dart";
 import "src/shared/cache_seal.dart"
     if (dart.library.js_interop) "src/shared/cache_seal_web.dart";
 import "style.dart";
@@ -82,3 +84,6 @@ Future<void> main(List<String> args) async {
   run(null);
   Splash.watchPageSplash();
 }
+
+@pragma("vm:entry-point")
+Future<void> openBubblesWorkerMain() => startLocalWorker();

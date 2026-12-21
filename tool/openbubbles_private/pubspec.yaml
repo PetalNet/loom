@@ -5,7 +5,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  loom_openbubbles_engine: any
+  loom_openbubbles_engine:
+    path: loom_openbubbles_engine
 dev_dependencies:
   flutter_test:
     sdk: flutter

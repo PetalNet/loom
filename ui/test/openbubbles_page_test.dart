@@ -10,59 +10,152 @@ import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.d
 import "package:loom_ui_shell/style.dart";
 
 void main() {
-  testWidgets("local setup is explicit and independent of Matrix", (t) async {
-    final calls = <String>[];
-    const channel = MethodChannel("dev.petalnet.loom/local_imessage");
+  const picker = MethodChannel("dev.petalnet.loom/engine_file");
+  const channel = MethodChannel("dev.petalnet.loom/local_imessage");
+  final connect = find.text("Set up or reconnect iMessage");
+  final pick = find.text("Import OpenBubbles engine");
+
+  Future<void> open(
+    WidgetTester t,
+    Future<Object?> Function(MethodCall) engine,
+  ) async {
     final messenger = t.binding.defaultBinaryMessenger;
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      final action = jsonDecode(call.arguments as String) as Wire;
-      calls.add(action["type"]! as String);
-      return switch (action["type"]) {
-        "restore" => '{"stage":"needs_hardware"}',
-        "configure" => '{"stage":"needs_login"}',
-        "stop" => '{"stage":"stopped"}',
-        _ => throw StateError("Unexpected live request"),
-      };
+    addTearDown(() {
+      messenger
+        ..setMockMethodCallHandler(channel, null)
+        ..setMockMethodCallHandler(picker, null);
     });
+    messenger.setMockMethodCallHandler(picker, engine);
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LocalIMessagePage())),
     );
     await t.pumpAndSettle();
-    check(calls).isEmpty();
     check(find.text("Import chat backup")).findsOne();
-    final connect = find.text("Set up or reconnect iMessage");
-    if (!privateEngine) {
-      check(connect).findsNothing();
-      return;
-    }
-    await t.tap(connect);
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), "invalid");
-    await t.tap(find.text("Use this Mac"));
-    await t.pumpAndSettle();
-    check(calls).deepEquals(["restore"]);
-    final synthetic = base64Encode([
-      ...ascii.encode("OABS"),
-      0,
-      10,
-      8,
-      18,
-      6,
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-    ]);
-    await t.enterText(find.byType(TextField), synthetic);
-    await t.tap(find.text("Use this Mac"));
-    await t.pumpAndSettle();
-    check(find.text("Apple Account")).findsOne();
-    check(calls).deepEquals(["restore", "configure"]);
-    await t.tap(find.text("Stop connection"));
-    await t.pumpAndSettle();
-    check(calls.last).equals("stop");
+  }
+
+  testWidgets(
+    "an installed verified engine enables setup without picking again",
+    (t) async {
+      final calls = <String>[];
+      await open(t, (call) async {
+        calls.add(call.method);
+        return "ready";
+      });
+      check(calls).deepEquals(["status"]);
+      check(connect).findsOne();
+      check(pick).findsNothing();
+    },
+  );
+
+  testWidgets("unsupported phones can still read backups", (t) async {
+    await open(t, (_) async => "unsupported");
+    check(pick).findsNothing();
+    check(connect).findsNothing();
+    check(find.textContaining("ARM64")).findsOne();
   });
+
+  testWidgets("cancellation leaves setup locked without an error", (t) async {
+    final calls = <String>[];
+    await open(t, (call) async {
+      calls.add(call.method);
+      return call.method == "status" ? "missing" : false;
+    });
+    await t.tap(pick);
+    await t.pumpAndSettle();
+    check(calls).deepEquals(["status", "import"]);
+    check(pick).findsOne();
+    check(connect).findsNothing();
+    check(find.textContaining("couldn’t")).findsNothing();
+    check(find.text("Import chat backup")).findsOne();
+  });
+
+  testWidgets("rejects mismatched files and hides native error details", (
+    t,
+  ) async {
+    await open(t, (call) async {
+      if (call.method == "status") return "missing";
+      throw PlatformException(
+        code: "wrong_engine",
+        message: "private source path",
+      );
+    });
+    check(find.textContaining("OpenBubbles-1.15.0-arm64.loomengine"))
+        .findsOne();
+    await t.tap(pick);
+    await t.pumpAndSettle();
+    check(find.textContaining("doesn’t match")).findsOne();
+    check(find.textContaining("private source path")).findsNothing();
+    check(pick).findsOne();
+    check(connect).findsNothing();
+    check(find.text("Import chat backup")).findsOne();
+  });
+
+  testWidgets("a successful picker result alone cannot enable setup", (
+    t,
+  ) async {
+    await open(t, (call) async => call.method == "status" ? "missing" : true);
+    await t.tap(pick);
+    await t.pumpAndSettle();
+    check(find.textContaining("couldn’t verify")).findsOne();
+    check(connect).findsNothing();
+  });
+
+  testWidgets(
+    "engine import and verification never start the worker until setup",
+    (t) async {
+      final calls = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        final action = jsonDecode(call.arguments as String) as Wire;
+        calls.add(action["type"]! as String);
+        return switch (action["type"]) {
+          "restore" => '{"stage":"needs_hardware"}',
+          "configure" => '{"stage":"needs_login"}',
+          "stop" => '{"stage":"stopped"}',
+          _ => throw StateError("Unexpected live request"),
+        };
+      });
+      final engineCalls = <String>[];
+      await open(t, (call) async {
+        engineCalls.add(call.method);
+        if (call.method == "import") return true;
+        return engineCalls.contains("import") ? "ready" : "missing";
+      });
+      check(connect).findsNothing();
+      await t.tap(pick);
+      await t.pumpAndSettle();
+      check(engineCalls).deepEquals(["status", "import", "status"]);
+      check(calls).isEmpty();
+      check(connect).findsOne();
+      await t.tap(connect);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), "invalid");
+      await t.tap(find.text("Use this Mac"));
+      await t.pumpAndSettle();
+      check(calls).deepEquals(["restore"]);
+      final synthetic = base64Encode([
+        ...ascii.encode("OABS"),
+        0,
+        10,
+        8,
+        18,
+        6,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+      ]);
+      await t.enterText(find.byType(TextField), synthetic);
+      await t.tap(find.text("Use this Mac"));
+      await t.pumpAndSettle();
+      check(find.text("Apple Account")).findsOne();
+      check(calls).deepEquals(["restore", "configure"]);
+      await t.tap(find.text("Stop connection"));
+      await t.pumpAndSettle();
+      check(calls.last).equals("stop");
+    },
+  );
 }
