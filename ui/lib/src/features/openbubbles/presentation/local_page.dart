@@ -89,14 +89,21 @@ class _EngineSetupState extends State<_EngineSetup> {
       setState(() {
         _state = switch (status) {
           "ready" => _Engine.ready,
-          "missing" => _Engine.missing,
+          "missing" ||
+          "unsafe" ||
+          "mismatch" ||
+          "unreadable" => _Engine.missing,
           "unsupported" => _Engine.unsupported,
           _ => _Engine.failed,
         };
-        if (afterImport && _state == _Engine.missing) {
-          _error =
-              "Loom couldn’t verify the saved file. Try importing it again.";
-        }
+        _error = switch (status) {
+          "unsafe" => "The saved engine has an unexpected size or permissions. Reimport the original file.",
+          "mismatch" => "The saved engine failed its integrity check. Reimport the original file.",
+          "unreadable" => "Android couldn’t open the saved engine. Unlock your phone and retry.",
+          "missing" when afterImport =>
+            "Loom couldn’t verify the saved file. Try importing it again.",
+          _ => null,
+        };
       });
     } on Object {
       if (mounted) setState(() => _state = _Engine.failed);
