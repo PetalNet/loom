@@ -66,10 +66,9 @@ class SettingsPage extends ConsumerWidget {
               SettingsRow(
                 "Haptic feedback",
                 value: prefs.haptics,
-                onChanged: (v) {
-                  actions
-                    ..tactile(haptics: v)
-                    ..tick();
+                onChanged: (v) async {
+                  await actions.tactile(haptics: v);
+                  if (c.mounted) actions.tick();
                 },
               ),
               if (!preview)
