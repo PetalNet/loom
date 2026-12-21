@@ -21,6 +21,16 @@ void main() {
     check(mentionLabel(" | away", "@sam:x.org")).equals("sam");
   });
 
+  test("a new mention cannot reassign a restored draft's old pill", () {
+    final draft = MentionController(pill: (_) => const SizedBox())
+      ..text = "old \uE000 new ";
+    addTearDown(draft.dispose);
+    final token = draft.add((userId: "@sam:x.org", label: "Sam", avatar: null));
+    check(draft.toMarkdown("${draft.text}$token")).equals(
+      "old  new [Sam](https://matrix.to/#/@sam:x.org)",
+    );
+  });
+
   test("pills send as links, take one character, and unknown ones drop", () {
     final draft = MentionController(pill: (_) => const SizedBox());
     final janet = draft.add((
