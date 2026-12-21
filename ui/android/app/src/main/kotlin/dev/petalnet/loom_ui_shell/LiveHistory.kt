@@ -143,9 +143,20 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
 
     fun merge(type: String, value: String, first: Boolean): String {
         val state = JSONObject(value)
+        val cloud = state.optJSONObject("cloudResult")
+        // A staged batch is private to the worker and this encrypted store.
+        // Never pass the raw projection or its continuation through on failure.
+        val batch = cloud?.remove("rows") as? JSONArray
+        val applying = type == "cloud.apply" && state.isNull("errorCode")
+        fun failBatch(code: String) {
+            state.remove("cloudResult")
+            state.put("errorCode", code)
+        }
         val clear = type == "clearHistory" && state.isNull("errorCode")
         if (!state.optBoolean("connected") || type == "stop") {
             disconnect()
+            state.remove("cloudResult")
+            if (applying) failBatch("cloud_inactive")
             state.put("messages", JSONArray())
             if (clear) state.put("errorCode", "history_unavailable")
             return state.toString()
@@ -153,6 +164,9 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
         try {
             val scope = state.getString("historyScope")
             require(scope.matches(Regex("[0-9a-f]{32}")))
+            if (cloud != null && cloud.optString("scope") != scope) {
+                failBatch("cloud_inactive")
+            }
             val own = state.getJSONArray("handles").let { list ->
                 (0 until list.length()).map { list.getString(it) }.toSet()
             }
@@ -182,7 +196,7 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
                 val row = project(original)
                 val id = row.getString("id")
                 val previous = saved[id]
-                if (previous != null) {
+                if (previous != null && !previous.optBoolean("restored")) {
                     // A GUID may update only its own route, and a replay must
                     // never resurrect text hidden by a completed unsend.
                     check(previous.getString("sender") == row.getString("sender") &&
@@ -224,7 +238,20 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
                 // even if that poll no longer contains these particular IDs.
                 state.put("historyUnavailable", true)
             }
-            if (restore || clear) {
+            var refresh = restore || clear
+            if (applying && state.isNull("errorCode")) {
+                try {
+                    checkNotNull(cloud)
+                    checkNotNull(batch)
+                    check(!state.optBoolean("historyUnavailable") && cloud.getBoolean("complete"))
+                    if (!applyBatch(scope, own, cloud, batch)) failBatch("cloud_capacity")
+                    refresh = refresh || !cloud.has("nextOffset") || !state.isNull("errorCode")
+                } catch (_: Exception) {
+                    failBatch("cloud_commit")
+                    refresh = true
+                }
+            }
+            if (refresh) {
                 val merged = (saved + incoming).values.filter { belongs(it, own) }
                     .sortedBy { it.getLong("time") }
                 state.put("messages", JSONArray(merged))
@@ -235,9 +262,47 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
         } catch (_: Exception) {
             disconnect()
             state.put("historyUnavailable", true)
+            if (applying) failBatch("cloud_commit")
             if (clear) state.put("errorCode", "history_unavailable")
         }
         return state.toString()
+    }
+
+    // Commit one bounded batch, then publish it in memory. Replaying an
+    // interrupted request is safe. Existing rows, especially edits and
+    // unsends, always win. An ambiguous GUID remains in encrypted staging.
+    private fun applyBatch(scope: String, own: Set<String>, cloud: JSONObject, rows: JSONArray): Boolean {
+        require(scope == active && cloud.getString("scope") == scope && rows.length() <= 512)
+        val next = LinkedHashMap(saved)
+        var unresolved = cloud.optInt("unresolved")
+        var duplicates = 0
+        for (i in 0 until rows.length()) {
+            val original = rows.getJSONObject(i)
+            require(original.getBoolean("restored") && !original.getBoolean("actionable"))
+            require(belongs(original, own))
+            val row = project(original)
+            val id = row.getString("id")
+            val previous = next[id]
+            if (previous == null) {
+                next[id] = row
+            } else if (previous.getString("sender") == row.getString("sender") &&
+                previous.getString("recipient") == row.getString("recipient")) {
+                duplicates++
+            } else {
+                unresolved++
+            }
+        }
+        val added = next.size - saved.size
+        if (added > 0) {
+            val snapshot = JSONArray(next.values)
+            // Do not let an import exhaust the storage needed by new live
+            // traffic. Reserve 1,000 rows and at least 1 MiB for that traffic.
+            if (next.size > 19000 || snapshot.toString().toByteArray().size > MAX_HISTORY_BYTES - 1024 * 1024) return false
+            disk.write(scope, snapshot)
+            saved = next
+        }
+        cloud.put("applied", added).put("duplicates", duplicates).put("unresolved", unresolved)
+        return true
     }
 
     private fun belongs(row: JSONObject, own: Set<String>): Boolean {
@@ -256,7 +321,9 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
         val mine = row.getBoolean("mine")
         require(id.matches(GUID) && text.length <= 16384)
         val unsent = row.optBoolean("unsent")
+        val historical = row.optBoolean("restored")
         val status = when {
+            historical -> "historical"
             !mine -> "received"
             row.optString("status") == "submitted" -> "submitted"
             else -> "uncertain"
@@ -270,6 +337,11 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             .put("text", if (unsent) "Message unsent" else text)
             .put("status", status)
             .put("actionable", false)
+        if (historical) {
+            result.put("restored", true)
+            row.optString("replyTo").takeIf { it.matches(GUID) }?.let { result.put("replyTo", it) }
+            return result
+        }
         if (unsent) return result.put("unsent", true)
         if (row.optBoolean("edited")) result.put("edited", true)
         (row.opt("faceTimeInvitation") as? Boolean)?.let { result.put("faceTimeInvitation", it) }

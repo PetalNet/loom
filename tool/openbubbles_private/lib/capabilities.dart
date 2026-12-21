@@ -18,6 +18,15 @@ Map<String, Object> localCapabilities({
       "read",
     ],
   ],
+  "cloudHistory": <String>[
+    if (connected && scoped) ...[
+      "cloud.preview",
+      "cloud.trust",
+      "cloud.next",
+      "cloud.apply",
+      "cloud.discard",
+    ],
+  ],
   "callSignaling": <String>[
     if (connected && scoped) ...[
       "facetime.sessions",

@@ -69,6 +69,29 @@ class _FailedLogin extends _Session {
 }
 
 void main() {
+  test("reset clears staging before replacing the account scope", () async {
+    final directory = await Directory.systemTemp.createTemp("loom-staging-");
+    addTearDown(() => directory.delete(recursive: true));
+    final scope = HistoryScope(directory.path);
+    final previous = await scope.registered(newLogin: true);
+    var invoked = false;
+    final guarded = HistoryScope(
+      directory.path,
+      clearStaging: (value) async {
+        invoked = true;
+        expect(value, previous);
+        expect(await scope.registered(newLogin: false), value);
+        throw StateError("unavailable");
+      },
+    );
+    await expectLater(
+      guarded.reset(),
+      throwsA(isA<OpenBubblesSessionException>()),
+    );
+    expect(invoked, true);
+    expect(await scope.registered(newLogin: false), previous);
+  });
+
   test("failed login cannot restore the previous account's history", () async {
     final directory = await Directory.systemTemp.createTemp("loom-login-");
     addTearDown(() => directory.delete(recursive: true));

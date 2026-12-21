@@ -11,11 +11,11 @@ Future<bool> confirmDeletion(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(
-          history ? "Clear live message history?" : "Unsend this message?",
+          history ? "Clear connection history?" : "Unsend this message?",
         ),
         content: Text(
           history
-              ? "Remove saved live messages for this connection from this phone. Imported backups and other devices are unaffected."
+              ? "Remove live messages and imported iCloud messages for this connection from this phone. File backups, iCloud previews and other devices are unaffected."
               : "The recipient may have already seen it. Older devices may still show the original message.",
         ),
         actions: [

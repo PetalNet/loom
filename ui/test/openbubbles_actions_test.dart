@@ -5,6 +5,8 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/chat_visuals.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
 import "package:loom_ui_shell/style.dart";
@@ -81,6 +83,42 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets("restored history is never presented as an uncertain send", (
+    t,
+  ) async {
+    final chat = _Chat();
+    chat.rows.first.addAll({
+      "restored": true,
+      "status": "historical",
+      "actionable": false,
+    });
+    await chat.open(t);
+    check(find.textContaining("Unconfirmed")).findsNothing();
+    await tap(t, "Mine");
+    check(find.textContaining("History")).findsOne();
+    await menu(t, "Mine");
+    check(find.text("Edit")).findsNothing();
+    check(chat.calls).isEmpty();
+  });
+
+  testWidgets(
+    "iMessage uses Loom's chat controls and reveals timestamps on tap",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(t);
+      check(find.byType(DayDivider)).findsOne();
+      check(find.byType(SwipeToReply)).findsExactly(2);
+      check(find.byTooltip("Chat settings")).findsOne();
+      check(find.byTooltip("Chat info")).findsOne();
+      check(find.text("Message")).findsOne();
+      check(find.textContaining("Submitted")).findsNothing();
+      await tap(t, "Mine");
+      await t.pump(const Duration(milliseconds: 400));
+      check(find.textContaining("Submitted")).findsOne();
+      check(chat.calls).isEmpty();
+    },
+  );
+
   testWidgets(
     "reply targets the selected incoming message and original route",
     (t) async {
@@ -92,6 +130,7 @@ void main() {
       await tap(t, "Reply");
       check(find.text("Replying to")).findsOne();
       await t.enterText(find.byType(TextField), "Reply body");
+      await t.pump();
       await t.tap(find.byTooltip("Send iMessage"));
       await t.pumpAndSettle();
       final call = chat.calls.single;
@@ -113,7 +152,7 @@ void main() {
         route.peer: "heart",
       };
       await chat.open(t);
-      await menu(t, "❤️ 2");
+      await menu(t, "❤️");
       check(find.text("You")).findsOne();
       check(find.text(route.peer)).findsOne();
       check(find.text("Reply")).findsNothing();

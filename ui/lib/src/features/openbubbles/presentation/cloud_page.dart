@@ -1,0 +1,287 @@
+import "dart:async";
+
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "../../../../style.dart";
+import "../application/network.dart";
+
+/// Only the local preview opens automatically. A deliberate tap authorizes
+/// fetching into encrypted staging, then a separate tap authorizes applying.
+class CloudHistoryPage extends ConsumerStatefulWidget {
+  const new({super.key});
+  @override
+  ConsumerState<CloudHistoryPage> createState() => _CloudHistoryState();
+}
+
+class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
+  late final OpenBubblesNetwork _network = ref.read(openBubblesProvider);
+  late final String? _scope = _network.historyScope;
+  Wire? _snapshot;
+  String? _running;
+  String? _problem;
+  String? _outcome;
+  String? _sender;
+  bool _pause = false;
+
+  bool get _current =>
+      _scope != null && _network.historyScope == _scope && _network.connected;
+
+  @override
+  void initState() {
+    super.initState();
+    final handles = _network.handles;
+    if (handles.length == 1) _sender = handles.single;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(run("preview"));
+    });
+  }
+
+  Future<Wire?> step(String command, [int offset = 0]) async {
+    if (!mounted || !_current) return null;
+    if (_network.busy) {
+      _problem = "The bridge is busy. Try again in a moment.";
+      return null;
+    }
+    final ok = await _network.request("cloud.$command", {
+      "historyScope": _scope,
+      if (command != "preview") "confirmed": true,
+      if (command == "apply") ...{"offset": offset, "sender": _sender},
+    });
+    if (!mounted || !_current) return null;
+    final result = _network.state["cloudResult"];
+    if (!ok || result is! Wire || result["scope"] != _scope) {
+      _problem =
+          _network.error ?? "Couldn’t verify the history for this account.";
+      return null;
+    }
+    setState(() => _snapshot = result);
+    return result;
+  }
+
+  Future<void> run(String command) async {
+    if (_running != null || !_current) return;
+    setState(() {
+      _running = command;
+      _pause = false;
+      _problem = _outcome = null;
+    });
+    try {
+      if (command == "next") {
+        final status = await step("trust");
+        if (status == null) return;
+        if (status["trusted"] != true) {
+          _problem = "This session doesn’t have Apple approval to read Messages in iCloud. Use a Mac export or an older OpenBubbles backup.";
+          return;
+        }
+        while (mounted &&
+            _current &&
+            !_pause &&
+            _snapshot?["complete"] != true) {
+          if (await step("next") == null) return;
+        }
+      } else if (command == "apply") {
+        var offset = 0;
+        var applied = 0;
+        var duplicates = 0;
+        var unresolved = 0;
+        while (mounted && _current && !_pause) {
+          final result = await step("apply", offset);
+          if (result == null) return;
+          applied += result["applied"]! as int;
+          duplicates += result["duplicates"]! as int;
+          unresolved += result["unresolved"]! as int;
+          final next = result["nextOffset"];
+          if (next == null) {
+            _outcome =
+                "$applied added · $duplicates already saved · $unresolved unsupported";
+            return;
+          }
+          if (next is! int || next <= offset) throw const FormatException();
+          offset = next;
+        }
+      } else {
+        await step(command);
+      }
+      if (_pause) _outcome = "Paused. Completed pages are saved on this phone.";
+    } on Object {
+      _problem = "Couldn’t verify progress. Reopen recovery before continuing.";
+    } finally {
+      if (mounted) setState(() => _running = null);
+    }
+  }
+
+  Future<void> discard() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text("Discard preview?"),
+        content: const Text(
+          "This removes downloaded preview data from this phone. Imported chats and iCloud stay intact.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text("Cancel"),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text("Discard"),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await run("discard");
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text("Recover history")),
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: _network,
+          builder: (c, _) {
+            if (!_current) {
+              return const Center(
+                child: Text("Reconnect iMessage and reopen recovery."),
+              );
+            }
+            final data = _snapshot;
+            final complete = data?["complete"] == true;
+            final disabled = _running != null || _network.busy;
+            final handles = _network.handles;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              children: [
+                Text(
+                  "Messages in iCloud",
+                  style: Theme.of(c).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  "Download a private preview from Apple using this phone’s trusted session. Loom encrypts it locally. Nothing is sent to Matrix.",
+                ),
+                const SizedBox(height: 20),
+                if (data != null)
+                  Card.filled(
+                    child: Column(
+                      children: [
+                        for (final (key, label, icon) in [
+                          ("chats", "Chats", Symbols.chat_rounded),
+                          ("messages", "Messages", Symbols.message_rounded),
+                          (
+                            "attachments",
+                            "Attachment references",
+                            Symbols.attach_file_rounded,
+                          ),
+                          ("skipped", "Skipped records", Symbols.info_rounded),
+                        ])
+                          ListTile(
+                            leading: Icon(icon),
+                            title: Text(label),
+                            trailing: Text("${data[key] ?? 0}"),
+                          ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                if (complete) ...[
+                  const Text(
+                    "Import supported direct messages as read-only history. Existing messages take priority. Groups and media files are excluded.",
+                  ),
+                  if (handles.length > 1) ...[
+                    const SizedBox(height: 16),
+                    const Text("Your address for records missing a sender"),
+                    RadioGroup<String>(
+                      groupValue: _sender,
+                      onChanged: (v) {
+                        if (!disabled) setState(() => _sender = v);
+                      },
+                      child: Column(
+                        children: [
+                          for (final handle in handles)
+                            RadioListTile<String>(
+                              value: handle,
+                              enabled: !disabled,
+                              title: Text(appleHandleLabel(handle)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+                if (_running != null) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(switch (_running) {
+                    "apply" => "Importing messages…",
+                    "next" =>
+                      "Checking Apple access and downloading ${data?["section"] ?? "history"}…",
+                    _ => "Updating preview…",
+                  }),
+                ],
+                if (_problem != null || _outcome != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _problem ?? _outcome!,
+                        style: TextStyle(
+                          color: _problem != null ? cs.error : cs.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                if (_running == "next" || _running == "apply")
+                  OutlinedButton(
+                    onPressed: _pause
+                        ? null
+                        : () => setState(() => _pause = true),
+                    child: Text(_pause ? "Pausing…" : "Pause after this page"),
+                  )
+                else if (_running == null) ...[
+                  FilledButton(
+                    onPressed:
+                        disabled || (complete && !handles.contains(_sender))
+                        ? null
+                        : () => unawaited(
+                            run(
+                              data == null
+                                  ? "preview"
+                                  : complete
+                                  ? "apply"
+                                  : "next",
+                            ),
+                          ),
+                    child: Text(
+                      data == null
+                          ? "Check saved preview"
+                          : complete
+                          ? "Import direct messages"
+                          : "Download or resume preview",
+                    ),
+                  ),
+                  if (data != null &&
+                      (complete ||
+                          [
+                            "messages",
+                            "chats",
+                            "attachments",
+                            "skipped",
+                          ].any((key) => data[key] != 0)))
+                    TextButton(
+                      onPressed: disabled ? null : discard,
+                      child: const Text("Discard preview"),
+                    ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

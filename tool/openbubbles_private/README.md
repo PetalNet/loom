@@ -42,11 +42,30 @@ require confirmation and a unique request UUID. There is no in-app call UI,
 camera, audio or ringing implementation. Game invitations retain bounded
 inert session data. No extension code is invoked.
 
-Group changes, prepared photo and voice messages, and read-only cloud
-pagination have independent typed helpers and synthetic tests. They are
-not advertised as live commands. Each requires a trusted caller to supply
-its verified group, uploaded media or account-specific history journal.
-The history reader requires existing trust and cannot change that trust.
+Group changes and prepared photo and voice messages have independent
+helpers and synthetic tests. They still require a trusted caller to supply
+the verified group or uploaded media.
+
+## Messages in iCloud
+
+The worker accepts cloud commands only for the current connected login.
+`cloud.preview` reads local counts. All other cloud operations require
+explicit confirmation. `cloud.trust` checks existing Apple trust.
+`cloud.next` verifies trust before fetching one page and staging its records
+with their checkpoint in encrypted storage. Call again to resume. There is
+no Apple trust enrollment, passcode prompt, cloud write or attachment download.
+
+Once all three sections are complete, `cloud.apply` returns a bounded batch
+of read-only direct messages for the Android host to merge. The host supplies
+a registered address when more than one is available. Advance to
+`nextOffset` only after successful local persistence. Group chats, reactions,
+unresolved senders and rejected records do not become live events. The
+`unresolved` count covers unsupported message records in the current batch.
+`cloud.discard` removes local staging only. Reconnect preserves staging.
+Replacing the login clears its old staging before invalidating the scope.
+To keep room for live traffic, importing stops if a batch would take the
+local snapshot above 19,000 rows or 7 MiB. Earlier batches remain available.
+The native Apple path still needs testing with a trusted device.
 
 Run `flutter pub get` then `flutter test` from this directory to check the
 adapter independently of the main UI suite. Use the included path packages

@@ -234,6 +234,7 @@ List<HistoryEntry> _records(
           "isFromMe",
           "hasAttachments",
           "threadOriginatorGuid",
+          "associatedMessageType",
         ],
       };
       for (final key in keys) {
@@ -243,7 +244,10 @@ List<HistoryEntry> _records(
       }
       if (section == HistorySection.messages) {
         final handle = source["handle"];
-        if (handle is Map<String, Object?> && handle["address"] is String) {
+        if (handle is String) {
+          fields["sender"] = handle;
+        } else if (handle is Map<String, Object?> &&
+            handle["address"] is String) {
           fields["sender"] = handle["address"];
         }
       }

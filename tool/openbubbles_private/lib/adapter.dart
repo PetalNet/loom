@@ -10,8 +10,11 @@ import "package:loom_openbubbles_engine/loom_openbubbles_engine_generated.dart"
 import "call_operations.dart";
 import "capabilities.dart";
 import "game_invite.dart";
+import "history_reader.dart";
+import "history_journal.dart";
 
 part "direct_controls.dart";
+part "history_operations.dart";
 
 typedef Json = Map<String, Object?>;
 
@@ -491,13 +494,22 @@ class DirectMessages {
 /// A random login namespace, independent of Apple identifiers and handles.
 /// Never use the engine instance ID, which is shared by every login.
 class HistoryScope {
-  HistoryScope(String directory)
+  HistoryScope(String directory, {this.clearStaging})
     : _file = File("$directory/loom-history-scope");
   final File _file;
+  final Future<void> Function(String)? clearStaging;
 
   // Missing is safe. Any other error must block credential replacement.
   Future<void> reset() async {
     try {
+      final previous = await registered(newLogin: false);
+      if (previous != null) {
+        try {
+          await clearStaging?.call(previous);
+        } on Object {
+          throw const OpenBubblesSessionException("history_scope_reset_failed");
+        }
+      }
       await _file.delete();
     } on PathNotFoundException {
       return;
@@ -559,7 +571,15 @@ class OpenBubblesAdapter {
     final engine = await LoomOpenBubblesEngine.initialize(
       instanceId: "4a647738-8024-4208-9114-d81159fc0409",
     );
-    _scope = HistoryScope(engine.statePath);
+    _scope = HistoryScope(
+      engine.statePath,
+      // The native store independently checks this worker's on-disk login
+      // scope before deleting its encrypted staging and associated key.
+      clearStaging: (scope) => EncryptedHistoryJournal(
+        scope: scope,
+        isCurrent: (id) => !_stopped && id == scope,
+      ).clear(),
+    );
     return OpenBubblesSession.fromEngine(engine);
   }
 
@@ -572,6 +592,7 @@ class OpenBubblesAdapter {
   Future<String> _request(String json) async {
     String? error;
     Json? callResult;
+    Json? cloudResult;
     try {
       if (_stopped) throw const OpenBubblesSessionException("worker_stopped");
       if (json.length > 65536) throw const FormatException();
@@ -579,6 +600,18 @@ class OpenBubblesAdapter {
       final type = action["type"];
       if (type == "stop") {
         await _stop();
+      } else if (type is String && type.startsWith("cloud.")) {
+        final scope = _historyScope;
+        if (!_connected || scope == null) throw HistoryFailure.inactive;
+        bool current(String id) => _connected && id == _historyScope;
+        cloudResult = await HistoryOperations(
+          scope: scope,
+          isCurrent: current,
+          handles: () => _messages.handles,
+          journal: EncryptedHistoryJournal(scope: scope, isCurrent: current),
+          open: _runtime!.openCloudHistory,
+          release: _runtime!.closeCloudHistory,
+        ).dispatch(action);
       } else if (type is String && type.startsWith("facetime.")) {
         final scope = _historyScope;
         if (!_connected || scope == null) throw CallError.unavailable;
@@ -587,6 +620,8 @@ class OpenBubblesAdapter {
       } else if (_failed == null) {
         await _dispatch(action);
       }
+    } on HistoryFailure catch (e) {
+      error = "cloud_${e.name}";
     } on CallError catch (e) {
       error = "facetime_${e.name}";
     } on OpenBubblesSessionException catch (e) {
@@ -614,6 +649,7 @@ class OpenBubblesAdapter {
           : _connection ?? state?.lifecycle ?? "unconfigured",
       "connected": _connected,
       "callResult": ?callResult,
+      "cloudResult": ?cloudResult,
       "capabilities": localCapabilities(
         connected: _connected,
         scoped: _historyScope != null,

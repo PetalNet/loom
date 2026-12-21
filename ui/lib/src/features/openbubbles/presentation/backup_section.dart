@@ -106,7 +106,7 @@ class BackupSection extends HookConsumerWidget {
       }
     }
 
-    return SettingsGroup("OpenBubbles backup", [
+    return SettingsGroup("Local backup", [
       if (backup != null)
         SettingsRow(
           "View history",
@@ -120,7 +120,7 @@ class BackupSection extends HookConsumerWidget {
         ),
       SettingsRow(
         backup == null ? "Import chat backup" : "Replace backup",
-        detail: "Requires a legacy OpenBubbles chat backup. Version 2 syncs with iCloud instead. Loom keeps imported text encrypted on this device. Attachments are excluded.",
+        detail: "Choose a legacy OpenBubbles or Loom Mac export. Text stays encrypted on this phone. Media files are excluded.",
         leading: const Icon(Symbols.file_open_rounded),
         onTap: working.value ? null : () => unawaited(change()),
       ),
