@@ -628,6 +628,12 @@ impl LoomClient {
         self.catch_up().await?;
         let event = EventId::parse(event_id)?;
         let room = self.room(RoomId::parse(room_id)?.as_str())?;
+        // A queued push may arrive after the user muted this room.
+        if room.user_defined_notification_mode().await
+            == Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute)
+        {
+            return Ok(PushResult::Filtered);
+        }
         let ev = match room.event(&event, None).await {
             Ok(ev) => ev,
             Err(e) => {

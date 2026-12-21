@@ -36,7 +36,19 @@ Future<bool> confirmDeletion(
     ) ??
     false;
 
-Future<String?> messageMenu(BuildContext context, Wire row, String sender) {
+Future<String?> messageMenu(
+  BuildContext context,
+  Wire row,
+  String sender, {
+  List<String>? shortcuts,
+}) {
+  final ordered = tapbacks.entries.toList();
+  if (shortcuts != null) {
+    ordered.sort(
+      (a, b) =>
+          shortcuts.indexOf(a.value).compareTo(shortcuts.indexOf(b.value)),
+    );
+  }
   final selected = (row["reactions"] as Wire?)?[sender];
   return showModalBottomSheet<String>(
     context: context,
@@ -50,7 +62,7 @@ Future<String?> messageMenu(BuildContext context, Wire row, String sender) {
             Wrap(
               alignment: WrapAlignment.center,
               children: [
-                for (final entry in tapbacks.entries)
+                for (final entry in ordered)
                   IconButton(
                     isSelected: selected == entry.key,
                     tooltip: selected == entry.key

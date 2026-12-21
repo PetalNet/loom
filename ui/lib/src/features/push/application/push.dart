@@ -8,6 +8,7 @@ import "dart:io";
 import "dart:ui";
 
 import "package:flutter/foundation.dart";
+import "package:flutter/services.dart" show MethodChannel;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:loom_conversations/loom_conversations.dart";
 // The FRB types live under the bridge package src; live.dart does the same.
@@ -20,7 +21,10 @@ import "package:unifiedpush/unifiedpush.dart";
 import "../../../../debug.dart";
 import "../../../../live.dart";
 import "../../session/domain/session.dart" show LoomSession;
-import "../data/web_notify.dart" show closeNotices;
+import "../data/web_notify.dart" show closeAllNotices, closeNotices;
+import "notice_policy.dart";
+
+export "notice_policy.dart";
 
 bool get pushSupported =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -68,9 +72,10 @@ Future<void> initPush(
       )) ??
       false;
   await UnifiedPush.initialize(
-    onNewEndpoint: (endpoint, _) => unawaited(_register(endpoint.url)),
-    onRegistrationFailed: (reason, _) =>
-        trace("UnifiedPush registration failed: $reason"),
+    onNewEndpoint: (endpoint, _) => unawaited(
+      _register(endpoint.url).catchError((Object _) => _registration("Failed")),
+    ),
+    onRegistrationFailed: (reason, _) => unawaited(_registration("Failed")),
     onUnregistered: (_) => unawaited(_unregister()),
     onMessage: (message, _) => unawaited(_onMessage(message.content)),
   );
@@ -87,14 +92,38 @@ Future<bool> startPush() async {
       ?.requestNotificationsPermission();
   if (!await UnifiedPush.tryUseCurrentOrDefaultDistributor()) {
     final all = await UnifiedPush.getDistributors();
-    if (all.isEmpty) return false;
+    if (all.isEmpty) {
+      await _registration("No UnifiedPush distributor installed");
+      return false;
+    }
     await UnifiedPush.saveDistributor(all.first);
   }
+  await _registration("Requested");
   await UnifiedPush.register();
   return true;
 }
 
 const _endpointKey = "push.endpoint";
+
+// Persist a monotonically increasing local generation across logout. Neither
+// an old action nor a worker still fetching media may target a later login.
+const _generationKey = "alerts.generation";
+
+Future<int> _generation() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  return prefs.getInt(_generationKey) ?? 0;
+}
+
+String? roomForNotice(String? payload, int generation) {
+  if (payload == null || payload.isEmpty) return null;
+  // Only the original installation can accept legacy room-only payloads.
+  if (payload.startsWith("!")) return generation == 0 ? payload : null;
+  final prefix = "$generation:";
+  if (!payload.startsWith(prefix)) return null;
+  final room = payload.substring(prefix.length);
+  return room.isEmpty ? null : room;
+}
 
 /// The distributor serves the Matrix push gateway on its own host
 /// (ntfy: `/_matrix/push/v1/notify`). A new endpoint replaces the old one's
@@ -119,13 +148,16 @@ Future<void> _register(String endpoint) async {
         : gateway,
   );
   await _remember(endpoint);
+  await _registration("Accepted by Matrix");
 }
 
 Future<void> _unregister() async {
+  await _registration("Unregistered");
   final session = await LiveSession.restore();
   final endpoint = await _recall();
   if (session == null || endpoint == null) return;
   await session.setPusher(pushkey: endpoint);
+  await (await SharedPreferences.getInstance()).remove(_endpointKey);
 }
 
 Future<void> _onMessage(Uint8List content) async {
@@ -148,11 +180,12 @@ Future<void> _onMessage(Uint8List content) async {
   final prefs = await SharedPreferences.getInstance();
   // The app and the background start each keep their own copy.
   await prefs.reload();
+  final generation = prefs.getInt(_generationKey) ?? 0;
   final seen = notified(prefs.getStringList(_seenKey) ?? [], eventId);
   if (seen == null) return;
   await prefs.setStringList(_seenKey, seen);
   final session = await LiveSession.restore();
-  if (session == null) return;
+  if (session == null || await _generation() != generation) return;
   // A push can beat the event to this device; one retry covers that.
   rust.PushPreview preview = const rust.PushPreview.notFound();
   for (final wait in const [Duration.zero, Duration(seconds: 3)]) {
@@ -168,7 +201,12 @@ Future<void> _onMessage(Uint8List content) async {
   switch (preview) {
     // An undecryptable message is still a Message, titled by its room.
     case rust.PushPreview_Message():
-      await _showMessage(session, roomId, preview);
+      if (await _generation() != generation) return;
+      await prefs.setInt(
+        "push.received",
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      await _showMessage(session, roomId, preview, generation);
     // A bare "Loom: New message" named no room and replaced the room's
     // own notification, so an event that can't be fetched shows nothing.
     case rust.PushPreview_NotFound():
@@ -196,7 +234,10 @@ List<String>? notified(List<String> seen, String eventId) =>
   rust.PushPreview_Message m, {
   String? room,
   bool? direct,
+  NoticePreview preview = NoticePreview.full,
 }) {
+  if (preview == NoticePreview.private) return ("Loom", "New message");
+  if (preview == NoticePreview.sender) return (m.sender, "New message");
   final body = m.body ?? "New message";
   if (direct ?? m.isDirect) return (room ?? m.sender, body);
   return (room ?? m.room, "${m.sender}: $body");
@@ -209,6 +250,7 @@ AndroidNotificationDetails _details({
   AndroidBitmap<Object>? largeIcon,
   List<AndroidNotificationAction>? actions,
   String? shortcutId,
+  String? label,
 }) => AndroidNotificationDetails(
   "messages",
   "Messages",
@@ -219,6 +261,7 @@ AndroidNotificationDetails _details({
   largeIcon: largeIcon,
   actions: actions,
   shortcutId: shortcutId,
+  subText: label,
 );
 
 /// One message as the room's notification shows it.
@@ -332,7 +375,18 @@ Future<void> _showMessage(
   LiveSession session,
   String roomId,
   rust.PushPreview_Message m,
+  int generation,
 ) async {
+  final policy = await NoticePolicy.load(session, roomId);
+  if (await _generation() != generation) return;
+  if (!policy.enabled) {
+    await dismissRoom(roomId);
+    return;
+  }
+  if (policy.preview != NoticePreview.full) {
+    await _showRestricted(roomId, m, policy, generation);
+    return;
+  }
   // Stack onto the room's notification only while it is still showing: one
   // dismissed or opened is read.
   final showing = (await _notes.getActiveNotifications()).any(
@@ -346,10 +400,22 @@ Future<void> _showMessage(
     ts: m.ts.toInt(),
     image: await _cache(session, m.image),
   ));
-  await _saveStack(roomId, messages);
+
   final roomAvatar = m.isDirect
       ? null
       : await _cache(session, m.roomAvatar, size: 96);
+  // Media downloads can outlive a change to the privacy or Ghost settings.
+  final latest = await NoticePolicy.load(session, roomId);
+  if (await _generation() != generation) return;
+  if (!latest.enabled) {
+    await dismissRoom(roomId);
+    return;
+  }
+  if (latest.preview != NoticePreview.full) {
+    await _showRestricted(roomId, m, latest, generation);
+    return;
+  }
+  await _saveStack(roomId, messages);
   // A conversation shortcut puts the room in the Conversations section and
   // lets it bubble; the notification still shows without one.
   var conversation = true;
@@ -364,6 +430,7 @@ Future<void> _showMessage(
     trace("conversation shortcut: $e");
     conversation = false;
   }
+  if (await _generation() != generation) return;
   await _notes.show(
     id: _id(roomId),
     title: noticeText(m).$1,
@@ -391,14 +458,17 @@ Future<void> _showMessage(
               ),
           ],
         ),
-        largeIcon: roomAvatar == null
+        label: latest.label,
+        largeIcon: latest.artwork != null
+            ? ByteArrayAndroidBitmap(latest.artwork!)
+            : roomAvatar == null
             ? null
             : FilePathAndroidBitmap(roomAvatar),
-        actions: messageActions,
+        actions: noticeActions(latest),
         shortcutId: conversation ? roomId : null,
       ),
     ),
-    payload: roomId,
+    payload: "$generation:$roomId",
   );
   if (!conversation) return;
   try {
@@ -420,7 +490,9 @@ Future<void> openLaunchNotification() async {
   final launch = await _notes.getNotificationAppLaunchDetails();
   final r = launch?.notificationResponse;
   if (launch?.didNotificationLaunchApp ?? false) {
-    if (r != null && r.actionId == null) tappedRoom.value = r.payload;
+    if (r != null && r.actionId == null) {
+      tappedRoom.value = roomForNotice(r.payload, await _generation());
+    }
   }
 }
 
@@ -428,7 +500,9 @@ Future<void> openLaunchNotification() async {
 /// a background isolate when the app is closed, from an entry point in
 /// main.dart.
 Future<void> notificationAction(NotificationResponse r) async {
-  final roomId = r.payload;
+  if (r.actionId != null) DartPluginRegistrant.ensureInitialized();
+  final generation = await _generation();
+  final roomId = roomForNotice(r.payload, generation);
   if (roomId == null) return;
   if (r.actionId == null) {
     tappedRoom.value = roomId;
@@ -439,11 +513,14 @@ Future<void> notificationAction(NotificationResponse r) async {
     roomId: roomId,
     action: r.actionId!,
     input: r.input,
-    restore: () {
-      DartPluginRegistrant.ensureInitialized();
-      return LiveSession.restore();
+    restore: () async {
+      final session = await LiveSession.restore();
+      return await _generation() == generation ? session : null;
     },
     dismiss: () => dismissRoom(roomId, startedAtMs: startedAtMs),
+    policy: (s) async => await _generation() == generation
+        ? await NoticePolicy.load(s, roomId, automatic: r.actionId == "reply")
+        : NoticePolicy.unknown,
   );
 }
 
@@ -492,6 +569,7 @@ Future<void> performNotificationAction({
   required String? input,
   required Future<LoomSession?> Function() restore,
   required Future<void> Function() dismiss,
+  Future<NoticePolicy> Function(LoomSession session)? policy,
 }) async {
   if (roomId.isEmpty || !const {"reply", "read", "mute"}.contains(action)) {
     return;
@@ -501,16 +579,26 @@ Future<void> performNotificationAction({
   try {
     final session = await restore();
     if (session == null) return;
+    Future<bool> read() async {
+      final current = await policy?.call(session);
+      if (current != null && !current.allowRead) return false;
+      await session.markRead(
+        roomId: roomId,
+        private: current?.privateReceipt ?? false,
+      );
+      return true;
+    }
+
     switch (action) {
       case "reply":
         await session.sendText(roomId: roomId, body: text);
         try {
-          await session.markRead(roomId: roomId);
+          await read();
         } on Object {
           trace("notification reply: read marker failed");
         }
       case "read":
-        await session.markRead(roomId: roomId);
+        if (!await read()) return;
       case "mute":
         await session.setMuted(roomId: roomId, on: true);
     }
@@ -530,3 +618,95 @@ Future<void> _remember(String endpoint) async {
 
 Future<String?> _recall() async =>
     (await SharedPreferences.getInstance()).getString(_endpointKey);
+
+List<AndroidNotificationAction> noticeActions(NoticePolicy policy) => [
+  if (policy.preview != NoticePreview.private)
+    for (final action in messageActions)
+      if ((action.id != "read" || policy.allowRead) &&
+          (action.id != "reply" || policy.preview == NoticePreview.full))
+        action,
+];
+
+Future<void> _showRestricted(
+  String id,
+  rust.PushPreview_Message message,
+  NoticePolicy policy,
+  int generation,
+) async {
+  final (title, body) = noticeText(message, preview: policy.preview);
+  final prefs = await SharedPreferences.getInstance();
+  // Replace the rich stack with just a timestamp so concurrent dismissals
+  // can still distinguish this notification from an older one.
+  await prefs.setString(
+    _stackKey(id),
+    jsonEncode([
+      {"postedAt": DateTime.now().millisecondsSinceEpoch},
+    ]),
+  );
+  if (await _generation() != generation) return;
+  await _notes.show(
+    id: _id(id),
+    title: title,
+    body: body,
+    notificationDetails: NotificationDetails(
+      android: _details(
+        actions: noticeActions(policy),
+        label: policy.label,
+        largeIcon: policy.artwork == null
+            ? null
+            : ByteArrayAndroidBitmap(policy.artwork!),
+      ),
+    ),
+    payload: "$generation:$id",
+  );
+}
+
+Future<void> _registration(String status) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString("push.registration", status);
+}
+
+Future<void> sendLocalTest() async {
+  if (!_ready || !pushSupported) throw StateError("Notifications unavailable");
+  await _notes.show(
+    id: 0x7fffffff,
+    title: "Loom",
+    body: "Local test notification",
+    notificationDetails: NotificationDetails(android: _details()),
+  );
+}
+
+Future<void> clearAccountPush() async {
+  final prefs = await SharedPreferences.getInstance();
+  final next = await _generation() + 1;
+  if (!await prefs.setInt(_generationKey, next)) {
+    throw StateError("Could not reset notification actions");
+  }
+  if (kIsWeb) closeAllNotices();
+  if (pushSupported && _ready) {
+    try {
+      await _notes.cancelAll();
+      await const MethodChannel("dev.petalnet.loom/alerts")
+          .invokeMethod<bool>("clearConversations");
+    } on Object {
+      trace("Could not dismiss notifications");
+    }
+  }
+  if (pushSupported && _ready) {
+    try {
+      await UnifiedPush.unregister().timeout(const Duration(seconds: 3));
+    } on Object {
+      trace("No distributor available for unregistration");
+    }
+  }
+  await prefs.reload();
+  for (final key
+      in prefs.getKeys().where((k) => k.startsWith("push.")).toList()) {
+    await prefs.remove(key);
+  }
+  tappedRoom.value = null;
+  if (pushSupported) {
+    final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
+    if (dir.existsSync()) await dir.delete(recursive: true);
+  }
+}

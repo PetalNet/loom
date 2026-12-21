@@ -6,7 +6,8 @@ import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:file_selector/file_selector.dart" show openFiles;
-import "package:flutter/gestures.dart" show PointerDeviceKind, kDoubleTapTimeout;
+import "package:flutter/gestures.dart"
+    show PointerDeviceKind, kDoubleTapTimeout;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:geolocator/geolocator.dart" show Geolocator;
@@ -21,9 +22,13 @@ import "attach_panel.dart";
 import "attachment_input.dart"
     if (dart.library.js_interop) "attachment_input_web.dart";
 import "body_text.dart";
+import "chat_preferences.dart";
 import "confirm.dart";
+import "control.dart";
 import "emoji_panel.dart";
 import "expandable_body.dart";
+import "ghost.dart";
+import "identity.dart";
 import "lightbox.dart";
 import "link_card.dart";
 import "location.dart";
@@ -32,10 +37,12 @@ import "message_menu.dart";
 import "message_parts.dart";
 import "photo.dart";
 import "providers.dart";
+import "reaction_people.dart";
 import "save_attachment.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 import "select_text.dart";
+import "settings_routes.dart";
 import "shared_media.dart";
 import "shell.dart" show isWide;
 import "src/features/conversation/application/derived.dart";
@@ -110,8 +117,18 @@ class _ConversationState extends ConsumerState<Conversation> {
   late final AppLifecycleListener _typingLifecycle;
 
   void _userChangedText(String value) {
-    if (editing != null || recording || uploading || value.trim().isEmpty ||
-        !ref.read(typingPreferenceProvider)) {
+    if (editing != null ||
+        recording ||
+        uploading ||
+        value.trim().isEmpty ||
+        ref.read(controlProvider(widget.session)).protected(route.roomId) ||
+        !ref
+            .read(controlProvider(widget.session))
+            .value(
+              "typing",
+              ref.read(typingPreferenceProvider),
+              scope: roomScope(route.roomId),
+            )) {
       _typing.stop();
       return;
     }
@@ -136,7 +153,10 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// The picker's people for the query being typed, if it shows.
   List<Typer> get _mentionRows => switch (_mentionQuery.value) {
     final q? => mentionMatches(
-      ref.read(roomMembersProvider(widget.session, route.roomId)).value?.unlockView ??
+      ref
+              .read(roomMembersProvider(widget.session, route.roomId))
+              .value
+              ?.unlockView ??
           const [],
       q,
     ),
@@ -155,7 +175,10 @@ class _ConversationState extends ConsumerState<Conversation> {
       case LogicalKeyboardKey.arrowUp:
         _mentionPick.value = (at - 1) % rows.length;
       case LogicalKeyboardKey.tab:
-        completeMention(_mentionQuery.value!, rows[at.clamp(0, rows.length - 1)]);
+        completeMention(
+          _mentionQuery.value!,
+          rows[at.clamp(0, rows.length - 1)],
+        );
       default:
         return KeyEventResult.ignored;
     }
@@ -166,7 +189,10 @@ class _ConversationState extends ConsumerState<Conversation> {
   List<Typer> mentionMatches(List<Typer> people, String q) {
     final l = q.toLowerCase();
     bool hit(Typer p) =>
-        p.name.toLowerCase().split(RegExp(r"\s+")).any((w) => w.startsWith(l)) ||
+        p.name
+            .toLowerCase()
+            .split(RegExp(r"\s+"))
+            .any((w) => w.startsWith(l)) ||
         p.name.toLowerCase().startsWith(l) ||
         p.userId.toLowerCase().startsWith("@$l");
     return people.where(hit).take(5).toList();
@@ -207,9 +233,16 @@ class _ConversationState extends ConsumerState<Conversation> {
     for (final f in found.reversed) {
       final cut = (f.end - f.start) - f.clean.length;
       out = out.replaceRange(f.start, f.end, f.clean);
-      int moved(int o) => o >= f.end ? o - cut : o > f.start + f.clean.length ? f.start + f.clean.length : o;
+      int moved(int o) => o >= f.end
+          ? o - cut
+          : o > f.start + f.clean.length
+          ? f.start + f.clean.length
+          : o;
       if (sel.isValid) {
-        sel = sel.copyWith(baseOffset: moved(sel.baseOffset), extentOffset: moved(sel.extentOffset));
+        sel = sel.copyWith(
+          baseOffset: moved(sel.baseOffset),
+          extentOffset: moved(sel.extentOffset),
+        );
       }
       _stripped.add((
         clean: f.clean,
@@ -218,7 +251,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       ));
     }
     _stripping = true;
-    draft.value = draft.value.copyWith(text: out, selection: sel, composing: TextRange.empty);
+    draft.value = draft.value.copyWith(
+      text: out,
+      selection: sel,
+      composing: TextRange.empty,
+    );
     _stripping = false;
   }
 
@@ -296,6 +333,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       setState(() => unreadBelow = rowTop >= bottom);
     }
   }
+
   /// Height of the controls under the timeline (composer, reply bar, drafts,
   /// panels). History scrolls on under them and eases out above them (#155,
   /// Beeper), so the list reaches past its own box by this much.
@@ -309,10 +347,16 @@ class _ConversationState extends ConsumerState<Conversation> {
   void _measureUnder() {
     final body = _body.currentContext?.findRenderObject() as RenderBox?;
     final area = _timelineArea.currentContext?.findRenderObject() as RenderBox?;
-    if (!mounted || body == null || area == null || !body.hasSize || !area.hasSize) {
+    if (!mounted ||
+        body == null ||
+        area == null ||
+        !body.hasSize ||
+        !area.hasSize) {
       return;
     }
-    final bottom = body.globalToLocal(area.localToGlobal(Offset(0, area.size.height))).dy;
+    final bottom = body
+        .globalToLocal(area.localToGlobal(Offset(0, area.size.height)))
+        .dy;
     final under = body.size.height - bottom;
     if ((under - _under).abs() > .5) setState(() => _under = under);
   }
@@ -357,7 +401,8 @@ class _ConversationState extends ConsumerState<Conversation> {
   void initState() {
     super.initState();
     _draftUser = widget.session.userId();
-    _persistMedia = !ref.read(offlinePreviewProvider) &&
+    _persistMedia =
+        !ref.read(offlinePreviewProvider) &&
         (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
     restoreDraft();
     unawaited(_restoreMedia());
@@ -382,7 +427,9 @@ class _ConversationState extends ConsumerState<Conversation> {
     });
     _stopAttachments = listenForAttachments(
       accepts: (point) {
-        if (uploading || voice != null || capturing ||
+        if (uploading ||
+            voice != null ||
+            capturing ||
             recording ||
             editing != null ||
             ModalRoute.of(context)?.isCurrent != true) {
@@ -553,7 +600,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// The attach panel (stock2b, 5) in the keyboard's place.
   bool attaching = false;
   bool get _inlineAndroidTray =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !isWide(context);
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      !isWide(context);
   Timer? _keyboardHandoff;
   VoiceDraft? voice;
   final _captions = Map<XFile, String>.identity();
@@ -578,8 +627,14 @@ class _ConversationState extends ConsumerState<Conversation> {
     final text = draft.text;
     try {
       final saved = await StagedDrafts.load(_draftUser, room);
-      if (!mounted || version != _generation || saved.items.isEmpty ||
-          _hasMedia || editing != null || recording || capturing || draft.text != text) {
+      if (!mounted ||
+          version != _generation ||
+          saved.items.isEmpty ||
+          _hasMedia ||
+          editing != null ||
+          recording ||
+          capturing ||
+          draft.text != text) {
         return;
       }
       setState(() {
@@ -592,7 +647,9 @@ class _ConversationState extends ConsumerState<Conversation> {
         }
       });
     } on Object {
-      if (mounted && version == _generation) setState(() => error = "Could not restore attachments.");
+      if (mounted && version == _generation) {
+        setState(() => error = "Could not restore attachments.");
+      }
     }
   }
 
@@ -601,11 +658,18 @@ class _ConversationState extends ConsumerState<Conversation> {
     final version = ++_generation;
     _storedMedia = _hasMedia;
     try {
-      await StagedDrafts.save(_draftUser, route.roomId, _items, voice?.durationMs);
+      await StagedDrafts.save(
+        _draftUser,
+        route.roomId,
+        _items,
+        voice?.durationMs,
+      );
     } on Object {
       if (mounted && version == _generation) {
         _storedMedia = true;
-        setState(() => error = "Could not save this draft. Keep the chat open. The limit is 32 MB.");
+        setState(
+          () => error = "Could not save this draft. Keep the chat open. The limit is 32 MB.",
+        );
       }
     }
   }
@@ -655,7 +719,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     var i = _splitKey == null
         ? -1
         : list.indexWhere((e) => (e.roomId, e.id) == _splitKey);
-    if (i < 0) i = _splitIndex < 0 ? list.length - 1 : math.min(_splitIndex, list.length - 1);
+    if (i < 0) {
+      i = _splitIndex < 0
+          ? list.length - 1
+          : math.min(_splitIndex, list.length - 1);
+    }
     _splitKey = (list[i].roomId, list[i].id);
     return _splitIndex = i;
   }
@@ -667,14 +735,16 @@ class _ConversationState extends ConsumerState<Conversation> {
     // that window _pinned is still true. Jumping to a new extent (a message
     // or typing bubble) would cancel the gesture and move the page under it.
     if (p.isScrollingNotifier.value) return;
-    if ((p.pixels - p.minScrollExtent).abs() > .5) scroll.jumpTo(p.minScrollExtent);
+    if ((p.pixels - p.minScrollExtent).abs() > .5) {
+      scroll.jumpTo(p.minScrollExtent);
+    }
   }
+
   Map<(String, String), GlobalKey> _rows = {};
 
   /// The original's face beside each reply's pill, where its thread
   /// line starts.
   final _pillFaces = <(String, String), GlobalKey>{};
-
 
   /// The timeline's width, from its last layout.
   double _pane = 0;
@@ -812,7 +882,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   void togglePick(XFile x) {
     if (uploading || recording || voice != null) return;
     setState(() {
-      final i = picks.contains(x) ? picks.indexOf(x) : picks.indexWhere((p) => p.path == x.path);
+      final i = picks.contains(x)
+          ? picks.indexOf(x)
+          : picks.indexWhere((p) => p.path == x.path);
       if (i >= 0) {
         _replacePicks(_items..removeAt(i));
         if (picks.isEmpty) _retry = false;
@@ -853,7 +925,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       case "File":
         try {
           final picked = await openFiles();
-          if (mounted && picked.isNotEmpty && !uploading && !recording && voice == null) {
+          if (mounted &&
+              picked.isNotEmpty &&
+              !uploading &&
+              !recording &&
+              voice == null) {
             setState(() {
               picks.addAll(picked);
               attaching = false;
@@ -987,6 +1063,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     unawaited(recorder.dispose());
     draft.dispose();
     field.dispose();
+    _tapTimeout?.cancel();
     _emojiFocus.dispose();
     _inputState.dispose();
     _mentionQuery.dispose();
@@ -1202,6 +1279,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       own: own,
       from: from,
       reactions: _reacts(e),
+      shortcuts: reactionsFor(ref, widget.session, roomScope(e.roomId)).quick,
     );
     if (!mounted) return;
     switch (picked) {
@@ -1366,7 +1444,9 @@ class _ConversationState extends ConsumerState<Conversation> {
       onAction: (a) => unawaited(attachAction(a)),
     );
     final s = ref.watch(mergedConversationProvider(widget.session, p.id));
-    final list = ref.watch(timelineListProvider(widget.session, p.id)).unlockView;
+    final list = ref
+        .watch(timelineListProvider(widget.session, p.id))
+        .unlockView;
     final command = ref.watch(sendMessage((widget.session, route.roomId)));
     final sending = command is MutationPending || uploading;
     final rooms = {
@@ -1375,13 +1455,20 @@ class _ConversationState extends ConsumerState<Conversation> {
               const <RoomSummary>[])
         r.id: r,
     };
+    final policy = ref.watch(controlProvider(widget.session));
+    if (policy.protected(route.roomId) ||
+        !policy.value(
+          "typing",
+          ref.read(typingPreferenceProvider),
+          scope: roomScope(route.roomId),
+        )) {
+      _typing.stop();
+    }
     final local = rooms[route.roomId]?.localBridge;
     // Faces only make sense with more than one other reader possible.
     final group = p.routes.any((r) => rooms[r.roomId]?.isDirect == false);
     final direct = p.routes.every((r) => rooms[r.roomId]?.isDirect == true);
-    final chips = ref
-        .watch(chipOrderProvider(widget.session, p.id))
-        .unlockView;
+    final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
     _rows = {
       for (final e in list)
         if (e.delivery != Delivery.system)
@@ -1423,7 +1510,28 @@ class _ConversationState extends ConsumerState<Conversation> {
       resizeToAvoidBottomInset: !(attaching && _inlineAndroidTray),
       appBar: AppBar(
         toolbarHeight: 64,
+        bottom: p.routes.any((r) => policy.protected(r.roomId))
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(46),
+                child: GhostChip(
+                  session: widget.session,
+                  rooms: [for (final r in p.routes) r.roomId],
+                ),
+              )
+            : null,
         actions: [
+          IconButton(
+            tooltip: "Chat settings",
+            icon: const Icon(Symbols.tune_rounded),
+            onPressed: () => go<void>(
+              c,
+              RouteSettingsPage(
+                session: widget.session,
+                person: p,
+                selected: route.roomId,
+              ),
+            ),
+          ),
           // Beeper's (i) (Parker 12-08): the chat's details, which so far
           // are its shared media.
           IconButton(
@@ -1446,7 +1554,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                 // Rooms often lack an avatar while the partner has one.
                 photoSource: direct ? heard?.senderAvatar : null,
                 badges:
-                    !(direct && p.routes.length == 1 &&
+                    !(direct &&
+                        p.routes.length == 1 &&
                         p.routes.single.network == Network.matrix),
               ),
             ),
@@ -1491,8 +1600,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   // A two-person room flagged as a group would just repeat
                   // the name, so it reads like a DM instead.
                   else if (inGroup &&
-                      (members.length > 1 ||
-                          members.any((m) => m != p.name)))
+                      (members.length > 1 || members.any((m) => m != p.name)))
                     Text(
                       members.join(", "),
                       maxLines: 1,
@@ -1502,12 +1610,13 @@ class _ConversationState extends ConsumerState<Conversation> {
                   else if (heard != null && heardOn != null)
                     Ago(
                       heard.time,
-                      prefix: "Active on ${heardOn.label} · ",
+                      prefix:
+                          "Active on ${policy.label(heard.roomId, heardOn.label)} · ",
                       style: type(12, FontWeight.w400, muted(c)),
                     )
                   else
                     Text(
-                      route.network.label,
+                      policy.label(route.roomId, route.network.label),
                       style: type(12, FontWeight.w400, muted(c)),
                     ),
                 ],
@@ -1534,197 +1643,236 @@ class _ConversationState extends ConsumerState<Conversation> {
               // multi-line draft); each change re-measures what's under them.
               child: NotificationListener<SizeChangedLayoutNotification>(
                 onNotification: (_) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) => _measureUnder());
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _measureUnder(),
+                  );
                   return true;
                 },
                 child: SizeChangedLayoutNotifier(
-              child: Stack(
-                key: _timelineArea,
-                // History paints on under the controls, which paint after it.
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: -_under,
-                    child: Builder(
-                      builder: (c) {
-                        if (!s.hasValue || s.hasError) {
-                          // Errors are red, in the error colour (stock3, 11).
-                          return s.hasError
-                              ? const EmptyState(
-                                  Symbols.error_rounded,
-                                  "Can't load this chat",
-                                  "Loom will retry when the connection is back.",
-                                )
-                              : const KnotLoader();
-                        }
-                        // Loaded back to the room's start with nothing to
-                        // show (#330, Eli 12-10).
-                        if (list.isEmpty && atStart && !paging) {
-                          return const EmptyState(
-                            Symbols.chat_bubble_rounded,
-                            "No messages yet",
-                            "Send a message to start the chat.",
-                          );
-                        }
-                        // J2 overlays history. Reserve only the normal inset
-                        // below the newest message, not a row for the button.
-                        // What you are reading holds still (Eli 12-05):
-                        // history up to the split row is the center sliver,
-                        // so older pages add above it, and newer rows and
-                        // the typing bubble sit below it, where growing
-                        // never moves what is on screen.
-                        final split = _splitAt(list);
-                        Widget row(BuildContext c, int i) {
-                          final e = list[i];
-                          if (e.delivery == Delivery.system) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Text(
-                                  e.body,
-                                  style: type(13, FontWeight.w400, muted(c)),
-                                ),
-                              ),
-                            );
-                          }
-                          final key = (e.roomId, e.id);
-                          return ProviderScope(
-                            key: ValueKey(key),
-                            overrides: [
-                              currentRowKeyProvider.overrideWithValue(key),
-                            ],
-                            child: const _TimelineRow(),
-                          );
-                        }
-                        const edge = EdgeInsets.symmetric(horizontal: 16);
-                        return RepaintBoundary(
-                          child: NotificationListener<ScrollMetricsNotification>(
-                            onNotification: (_) {
-                              _holdBottom();
-                              return false;
-                            },
-                            // Bubbles size to the pane, not the window.
-                            child: LayoutBuilder(builder: (_, box) {
-                              _pane = box.maxWidth;
-                              return _Screen(
-                              state: this,
-                              pane: box.maxWidth,
-                              child: CustomScrollView(
-                              controller: scroll,
-                              reverse: true,
-                              physics: const BouncingScrollPhysics(),
-                              center: _center,
-                              slivers: [
-                                // The newest message sits clear of the controls and
-                                // of the eased edge above them.
-                                SliverToBoxAdapter(child: SizedBox(height: _under + _edge)),
-                                if (typers.isNotEmpty)
-                                  SliverPadding(
-                                    padding: edge,
-                                    sliver: SliverToBoxAdapter(
-                                      // Each typer's own face, even when
-                                      // they sent the message above (Eli
-                                      // 12-09: "I don't know who's typing").
-                                      child: _TypingBubble(
-                                        face: group
-                                            ? _TypingFaces(
-                                                session: widget.session,
-                                                typers: typers,
-                                              )
-                                            : null,
+                  child: Stack(
+                    key: _timelineArea,
+                    // History paints on under the controls, which paint after it.
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: -_under,
+                        child: Builder(
+                          builder: (c) {
+                            if (!s.hasValue || s.hasError) {
+                              // Errors are red, in the error colour (stock3, 11).
+                              return s.hasError
+                                  ? const EmptyState(
+                                      Symbols.error_rounded,
+                                      "Can't load this chat",
+                                      "Loom will retry when the connection is back.",
+                                    )
+                                  : const KnotLoader();
+                            }
+                            // Loaded back to the room's start with nothing to
+                            // show (#330, Eli 12-10).
+                            if (list.isEmpty && atStart && !paging) {
+                              return const EmptyState(
+                                Symbols.chat_bubble_rounded,
+                                "No messages yet",
+                                "Send a message to start the chat.",
+                              );
+                            }
+                            // J2 overlays history. Reserve only the normal inset
+                            // below the newest message, not a row for the button.
+                            // What you are reading holds still (Eli 12-05):
+                            // history up to the split row is the center sliver,
+                            // so older pages add above it, and newer rows and
+                            // the typing bubble sit below it, where growing
+                            // never moves what is on screen.
+                            final split = _splitAt(list);
+                            Widget row(BuildContext c, int i) {
+                              final e = list[i];
+                              if (e.delivery == Delivery.system) {
+                                return Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Text(
+                                      e.body,
+                                      style: type(
+                                        13,
+                                        FontWeight.w400,
+                                        muted(c),
                                       ),
                                     ),
                                   ),
-                                SliverPadding(
-                                  padding: edge,
-                                  sliver: SliverList.builder(
-                                    itemCount: list.length - split - 1,
-                                    itemBuilder: (c, k) => row(c, split + 1 + k),
-                                  ),
-                                ),
-                                SliverPadding(
-                                  key: _center,
-                                  padding: edge,
-                                  // The oldest slot (top) says where history
-                                  // stands: loading more, or the very start.
-                                  sliver: SliverList.builder(
-                                    itemCount: split + 1 + (paging || atStart || local != null ? 1 : 0),
-                                    itemBuilder: (c, k) => k <= split
-                                        ? row(c, split - k)
-                                        : local != null && !paging
-                                        ? _StartDivider(onAnotherDevice(local))
-                                        : atStart && !paging
-                                        ? const _StartDivider()
-                                        : const Padding(
-                                            padding: EdgeInsets.all(12),
-                                            child: SizedBox.square(
-                                              dimension: 32,
-                                              child: FittedBox(
-                                                child: KnotLoader(),
+                                );
+                              }
+                              final key = (e.roomId, e.id);
+                              return ProviderScope(
+                                key: ValueKey(key),
+                                overrides: [
+                                  currentRowKeyProvider.overrideWithValue(key),
+                                ],
+                                child: const _TimelineRow(),
+                              );
+                            }
+
+                            const edge = EdgeInsets.symmetric(horizontal: 16);
+                            return RepaintBoundary(
+                              child:
+                                  NotificationListener<
+                                    ScrollMetricsNotification
+                                  >(
+                                    onNotification: (_) {
+                                      _holdBottom();
+                                      return false;
+                                    },
+                                    // Bubbles size to the pane, not the window.
+                                    child: LayoutBuilder(
+                                      builder: (_, box) {
+                                        _pane = box.maxWidth;
+                                        return _Screen(
+                                          state: this,
+                                          pane: box.maxWidth,
+                                          child: CustomScrollView(
+                                            controller: scroll,
+                                            reverse: true,
+                                            physics:
+                                                const BouncingScrollPhysics(),
+                                            center: _center,
+                                            slivers: [
+                                              // The newest message sits clear of the controls and
+                                              // of the eased edge above them.
+                                              SliverToBoxAdapter(
+                                                child: SizedBox(
+                                                  height: _under + _edge,
+                                                ),
                                               ),
-                                            ),
+                                              if (typers.isNotEmpty)
+                                                SliverPadding(
+                                                  padding: edge,
+                                                  sliver: SliverToBoxAdapter(
+                                                    // Each typer's own face, even when
+                                                    // they sent the message above (Eli
+                                                    // 12-09: "I don't know who's typing").
+                                                    child: _TypingBubble(
+                                                      face: group
+                                                          ? _TypingFaces(
+                                                              session: widget
+                                                                  .session,
+                                                              typers: typers,
+                                                            )
+                                                          : null,
+                                                    ),
+                                                  ),
+                                                ),
+                                              SliverPadding(
+                                                padding: edge,
+                                                sliver: SliverList.builder(
+                                                  itemCount:
+                                                      list.length - split - 1,
+                                                  itemBuilder: (c, k) =>
+                                                      row(c, split + 1 + k),
+                                                ),
+                                              ),
+                                              SliverPadding(
+                                                key: _center,
+                                                padding: edge,
+                                                // The oldest slot (top) says where history
+                                                // stands: loading more, or the very start.
+                                                sliver: SliverList.builder(
+                                                  itemCount:
+                                                      split +
+                                                      1 +
+                                                      (paging ||
+                                                              atStart ||
+                                                              local != null
+                                                          ? 1
+                                                          : 0),
+                                                  itemBuilder: (c, k) =>
+                                                      k <= split
+                                                      ? row(c, split - k)
+                                                      : local != null && !paging
+                                                      ? _StartDivider(
+                                                          onAnotherDevice(
+                                                            local,
+                                                          ),
+                                                        )
+                                                      : atStart && !paging
+                                                      ? const _StartDivider()
+                                                      : const Padding(
+                                                          padding:
+                                                              EdgeInsets.all(
+                                                                12,
+                                                              ),
+                                                          child: SizedBox.square(
+                                                            dimension: 32,
+                                                            child: FittedBox(
+                                                              child:
+                                                                  KnotLoader(),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                ),
+                                              ),
+                                              const SliverToBoxAdapter(
+                                                child: SizedBox(height: 8),
+                                              ),
+                                            ],
                                           ),
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
-                                const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                              ],
-                            ));
-                            }),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  if (s.hasValue && !s.hasError) ...[
-                    const ScrollEdgeFade(extent: 20),
-                    // History eases out above the controls and on under them,
-                    // always, with no threshold to pop in at (Eli 12-05,
-                    // #155; Beeper). At rest it lies over empty background,
-                    // so the newest message is never covered.
-                    // The ramp runs on 12 px under the controls' top edge, so
-                    // history meets the composer half-faded, as in Beeper,
-                    // rather than stopping short of it.
-                    ScrollEdgeFade(
-                      extent: _under + _edge,
-                      clearance: math.max(0, _under - 12),
-                      overhang: _under,
-                      bottom: true,
-                    ),
-                  ],
-                  // Jump up (jumpdown2, P2): a tonal pill under the header that
-                  // jumps to the first unread from when the chat was opened.
-                  if (firstUnreadIndex(list, unreadAtOpen) case final i?)
-                    Positioned(
-                      top: 8,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: _JumpPill(
-                          "$unreadAtOpen unread since ${clock(list[i].time)}",
-                          down: unreadBelow,
-                          onTap: () => unawaited(jumpToUnread(list.length)),
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  // Jump down (stock2b, 6): a small round button at the bottom right,
-                  // floating over history only while scrolled up, with a
-                  // count of what came in since (Eli 12-08 19:06). It fades
-                  // in and out quickly, as Beeper's does, rather than
-                  // popping.
-                  Positioned(
-                    right: 16,
-                    bottom: 36,
-                    child: JumpControls(
-                      session: widget.session,
-                      personId: widget.person.id,
-                      onTap: jumpDown,
-                    ),
+                      if (s.hasValue && !s.hasError) ...[
+                        const ScrollEdgeFade(extent: 20),
+                        // History eases out above the controls and on under them,
+                        // always, with no threshold to pop in at (Eli 12-05,
+                        // #155; Beeper). At rest it lies over empty background,
+                        // so the newest message is never covered.
+                        // The ramp runs on 12 px under the controls' top edge, so
+                        // history meets the composer half-faded, as in Beeper,
+                        // rather than stopping short of it.
+                        ScrollEdgeFade(
+                          extent: _under + _edge,
+                          clearance: math.max(0, _under - 12),
+                          overhang: _under,
+                          bottom: true,
+                        ),
+                      ],
+                      // Jump up (jumpdown2, P2): a tonal pill under the header that
+                      // jumps to the first unread from when the chat was opened.
+                      if (firstUnreadIndex(list, unreadAtOpen) case final i?)
+                        Positioned(
+                          top: 8,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: _JumpPill(
+                              "$unreadAtOpen unread since ${clock(list[i].time)}",
+                              down: unreadBelow,
+                              onTap: () => unawaited(jumpToUnread(list.length)),
+                            ),
+                          ),
+                        ),
+                      // Jump down (stock2b, 6): a small round button at the bottom right,
+                      // floating over history only while scrolled up, with a
+                      // count of what came in since (Eli 12-08 19:06). It fades
+                      // in and out quickly, as Beeper's does, rather than
+                      // popping.
+                      Positioned(
+                        right: 16,
+                        bottom: 36,
+                        child: JumpControls(
+                          session: widget.session,
+                          personId: widget.person.id,
+                          onTap: jumpDown,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
                 ),
               ),
             ),
@@ -1768,24 +1916,33 @@ class _ConversationState extends ConsumerState<Conversation> {
               LinearProgressIndicator(value: _processed / _total),
               Text("Queueing attachment ${_processed + 1} of $_total"),
             ] else if (_retry && _hasMedia)
-              TextButton(onPressed: sendDraft, child: const Text("Retry failed attachments")),
+              TextButton(
+                onPressed: sendDraft,
+                child: const Text("Retry failed attachments"),
+              ),
             if (recording || voice != null)
-              Row(children: [
-                if (voice case final v?)
-                  Expanded(child: AudioPlayerTile(
-                    key: ObjectKey(v),
-                    load: v.file.readAsBytes,
-                    mime: v.file.mimeType ?? "audio/mp4",
-                    durationMs: v.durationMs,
-                  ))
-                else
-                  const Expanded(child: Center(child: Text("Recording…"))),
-                IconButton(
-                  tooltip: "Discard draft",
-                  onPressed: capturing || uploading ? null : () => _record(discard: true),
-                  icon: const Icon(Symbols.close_rounded),
-                ),
-              ]),
+              Row(
+                children: [
+                  if (voice case final v?)
+                    Expanded(
+                      child: AudioPlayerTile(
+                        key: ObjectKey(v),
+                        load: v.file.readAsBytes,
+                        mime: v.file.mimeType ?? "audio/mp4",
+                        durationMs: v.durationMs,
+                      ),
+                    )
+                  else
+                    const Expanded(child: Center(child: Text("Recording…"))),
+                  IconButton(
+                    tooltip: "Discard draft",
+                    onPressed: capturing || uploading
+                        ? null
+                        : () => _record(discard: true),
+                    icon: const Icon(Symbols.close_rounded),
+                  ),
+                ],
+              ),
             ValueListenableBuilder(
               valueListenable: _inputState,
               builder: (c, state, _) {
@@ -1906,9 +2063,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                               ? Theme.of(c).colorScheme.primary
                               : Theme.of(c).colorScheme.onSurfaceVariant,
                           onPressed:
-                              sending ||
-                                  capturing ||
-                                  recording || voice != null
+                              sending || capturing || recording || voice != null
                               ? null
                               : attach,
                           icon: Badge.count(
@@ -1978,8 +2133,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   }
                                 }
                                 unawaited(
-                                  picks.isNotEmpty ||
-                                          voice != null
+                                  picks.isNotEmpty || voice != null
                                       ? sendDraft()
                                       : send(),
                                 );
@@ -2051,7 +2205,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                     r.delivery ==
                                                         Delivery.received
                                                 ? nameHue(r.sender ?? who)
-                                                : Theme.of(c).colorScheme.primary,
+                                                : Theme.of(c)
+                                                      .colorScheme
+                                                      .primary,
                                           ),
                                         ),
                                       Expanded(
@@ -2147,115 +2303,133 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     suffixIcon: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                    if (canHover(c)) MenuAnchor(
-                                      controller: emojiMenu,
-                                      alignmentOffset: Offset(
-                                        -emojiPopoverSize.width,
-                                        -emojiPopoverSize.height - 8,
-                                      ),
-                                      reservedPadding: const EdgeInsets.all(12),
-                                      clipBehavior: Clip.antiAlias,
-                                      style: const MenuStyle(
-                                        alignment: AlignmentDirectional.topEnd,
-                                        shape: WidgetStatePropertyAll(
-                                          RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.all(
-                                              Radius.circular(16),
+                                        if (canHover(c))
+                                          MenuAnchor(
+                                            controller: emojiMenu,
+                                            alignmentOffset: Offset(
+                                              -emojiPopoverSize.width,
+                                              -emojiPopoverSize.height - 8,
+                                            ),
+                                            reservedPadding:
+                                                const EdgeInsets.all(12),
+                                            clipBehavior: Clip.antiAlias,
+                                            style: const MenuStyle(
+                                              alignment:
+                                                  AlignmentDirectional.topEnd,
+                                              shape: WidgetStatePropertyAll(
+                                                RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.all(
+                                                        Radius.circular(16),
+                                                      ),
+                                                ),
+                                              ),
+                                              padding: WidgetStatePropertyAll(
+                                                EdgeInsets.zero,
+                                              ),
+                                            ),
+                                            menuChildren: [
+                                              // Esc closes the picker first; see
+                                              // openEmoji.
+                                              CallbackShortcuts(
+                                                bindings: {
+                                                  const SingleActivator(
+                                                    LogicalKeyboardKey.escape,
+                                                  ): emoji,
+                                                },
+                                                child: Focus(
+                                                  focusNode: _emojiFocus,
+                                                  child: SizedBox(
+                                                    width:
+                                                        emojiPopoverSize.width,
+                                                    child: EmojiPanel(
+                                                      popover: true,
+                                                      onPick: (e) => unawaited(
+                                                        pickEmoji(e),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                            child: IconButton(
+                                              key: _emojiButton,
+                                              tooltip: panel && !widePicker
+                                                  ? "Keyboard"
+                                                  : "Emoji",
+                                              color: muted(c),
+                                              onPressed: sending ? null : emoji,
+                                              icon: Icon(
+                                                panel && !widePicker
+                                                    ? Symbols.keyboard_rounded
+                                                    : Symbols.mood_rounded,
+                                                size: 22,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        padding: WidgetStatePropertyAll(
-                                          EdgeInsets.zero,
-                                        ),
-                                      ),
-                                      menuChildren: [
-                                        // Esc closes the picker first; see
-                                        // openEmoji.
-                                        CallbackShortcuts(
-                                          bindings: {
-                                            const SingleActivator(
-                                              LogicalKeyboardKey.escape,
-                                            ): emoji,
+                                        ValueListenableBuilder(
+                                          valueListenable: _inputState,
+                                          builder: (c, state, _) {
+                                            final cs = Theme.of(c).colorScheme;
+                                            final typed = state.$1;
+                                            final (
+                                              tip,
+                                              icon,
+                                              action,
+                                            ) = recording
+                                                ? (
+                                                    "Stop recording",
+                                                    Symbols.stop_rounded,
+                                                    capturing ? null : _record,
+                                                  )
+                                                : typed ||
+                                                      picks.isNotEmpty ||
+                                                      voice != null
+                                                ? (
+                                                    "Send message",
+                                                    Symbols
+                                                        .arrow_upward_rounded,
+                                                    sending
+                                                        ? null
+                                                        : picks.isNotEmpty ||
+                                                              voice != null
+                                                        ? sendDraft
+                                                        : typed
+                                                        ? send
+                                                        : null,
+                                                  )
+                                                : (
+                                                    "Record voice",
+                                                    Symbols.mic_rounded,
+                                                    capturing || sending
+                                                        ? null
+                                                        : _record,
+                                                  );
+                                            return SizedBox.square(
+                                              dimension: 48,
+                                              child: Center(
+                                                child: IconButton.filled(
+                                                  tooltip: tip,
+                                                  style: IconButton.styleFrom(
+                                                    fixedSize:
+                                                        const Size.square(40),
+                                                    backgroundColor:
+                                                        cs.primaryContainer,
+                                                    foregroundColor:
+                                                        cs.onPrimaryContainer,
+                                                    disabledBackgroundColor:
+                                                        cs.primaryContainer,
+                                                    disabledForegroundColor: cs
+                                                        .onPrimaryContainer
+                                                        .withValues(alpha: .5),
+                                                  ),
+                                                  onPressed: action,
+                                                  icon: Icon(icon, size: 22),
+                                                ),
+                                              ),
+                                            );
                                           },
-                                          child: Focus(
-                                            focusNode: _emojiFocus,
-                                            child: SizedBox(
-                                              width: emojiPopoverSize.width,
-                                              child: EmojiPanel(
-                                                popover: true,
-                                                onPick: (e) =>
-                                                    unawaited(pickEmoji(e)),
-                                              ),
-                                            ),
-                                          ),
                                         ),
-                                      ],
-                                      child: IconButton(
-                                        key: _emojiButton,
-                                        tooltip: panel && !widePicker
-                                            ? "Keyboard"
-                                            : "Emoji",
-                                        color: muted(c),
-                                        onPressed: sending ? null : emoji,
-                                        icon: Icon(
-                                          panel && !widePicker
-                                              ? Symbols.keyboard_rounded
-                                              : Symbols.mood_rounded,
-                                          size: 22,
-                                        ),
-                                      ),
-                                    ),
-                                    ValueListenableBuilder(
-                                      valueListenable: _inputState,
-                                      builder: (c, state, _) {
-                                        final cs = Theme.of(c).colorScheme;
-                                        final typed = state.$1;
-                                        final (tip, icon, action) = recording
-                                            ? (
-                                                "Stop recording",
-                                                Symbols.stop_rounded,
-                                                capturing ? null : _record,
-                                              )
-                                            : typed ||
-                                                  picks.isNotEmpty ||
-                                                  voice != null
-                                            ? (
-                                                "Send message",
-                                                Symbols.arrow_upward_rounded,
-                                                sending
-                                                    ? null
-                                                    : picks.isNotEmpty ||
-                                                          voice != null
-                                                    ? sendDraft
-                                                    : typed
-                                                    ? send
-                                                    : null,
-                                              )
-                                            : (
-                                                "Record voice",
-                                                Symbols.mic_rounded,
-                                                capturing || sending ? null : _record,
-                                              );
-                                        return SizedBox.square(
-                                          dimension: 48,
-                                          child: Center(
-                                            child: IconButton.filled(
-                                              tooltip: tip,
-                                              style: IconButton.styleFrom(
-                                                fixedSize: const Size.square(40),
-                                                backgroundColor: cs.primaryContainer,
-                                                foregroundColor: cs.onPrimaryContainer,
-                                                disabledBackgroundColor: cs.primaryContainer,
-                                                disabledForegroundColor: cs.onPrimaryContainer
-                                                    .withValues(alpha: .5),
-                                              ),
-                                              onPressed: action,
-                                              icon: Icon(icon, size: 22),
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
                                       ],
                                     ),
                                   ),
@@ -2316,9 +2490,14 @@ class _ConversationState extends ConsumerState<Conversation> {
               ),
             if (attaching && !widePicker)
               attachPanel
-            else if (!widePicker && !panel && _keyboardHandoff?.isActive == true)
+            else if (!widePicker &&
+                !panel &&
+                _keyboardHandoff?.isActive == true)
               SizedBox(
-                height: math.max(0, panelHeight - MediaQuery.viewInsetsOf(c).bottom),
+                height: math.max(
+                  0,
+                  panelHeight - MediaQuery.viewInsetsOf(c).bottom,
+                ),
               ),
           ],
         ),
@@ -2349,10 +2528,18 @@ class _ConversationState extends ConsumerState<Conversation> {
     final tapped = below.expanded;
     final corners = _corners(
       own: own,
-      first: above == null || above.expanded || above.delivery ||
-          above.retry != null || taps.isNotEmpty,
-      last: !joinsNext || below.expanded || below.delivery ||
-          below.retry != null || next!.reactions.isNotEmpty,
+      first:
+          above == null ||
+          above.expanded ||
+          above.delivery ||
+          above.retry != null ||
+          taps.isNotEmpty,
+      last:
+          !joinsNext ||
+          below.expanded ||
+          below.delivery ||
+          below.retry != null ||
+          next!.reactions.isNotEmpty,
     );
     final status = read != null
         ? "Read"
@@ -2381,11 +2568,10 @@ class _ConversationState extends ConsumerState<Conversation> {
         ring: own,
         loop: r.loop,
         // Your reply's pill face starts the line (threadsend1).
-        from: own &&
+        from:
+            own &&
                 !r.line.into &&
-                (r.line.onward ||
-                    e.reply != null &&
-                        r.groupRoom)
+                (r.line.onward || e.reply != null && r.groupRoom)
             ? _pillFaces[key] ??= GlobalKey()
             : null,
         x: 14,
@@ -2399,8 +2585,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           duration: const Duration(milliseconds: 300),
           decoration: BoxDecoration(
             color: r.flash
-                ? Theme.of(c).colorScheme.primary
-                      .withValues(alpha: .16)
+                ? Theme.of(c).colorScheme.primary.withValues(alpha: .16)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
           ),
@@ -2409,10 +2594,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ? CrossAxisAlignment.end
                 : CrossAxisAlignment.start,
             children: [
-              if (r.merged &&
-                  (prev == null ||
-                      prev.roomId != e.roomId))
+              if (r.merged && (prev == null || prev.roomId != e.roomId))
                 _Bookend(
+                  id: e.roomId,
                   network: r.network,
                 ),
               // Quiet day dividers (stock2, 3), only where
@@ -2427,17 +2611,16 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ),
               // A preview repeats the target only when it isn't right above.
               if (e.reply case final q? when !r.originalAbove)
-                _quotePill(c, q, r,
-                  face: r.groupRoom
-                      ? _pillFaces[key] ??=
-                            GlobalKey()
-                      : null,
+                _quotePill(
+                  c,
+                  q,
+                  r,
+                  face: r.groupRoom ? _pillFaces[key] ??= GlobalKey() : null,
                 ),
               // A 1:1 header already says who it is.
               // With tapbacks the name shares their
               // row instead (Eli 12-09, Beeper).
-              if (face && firstInRun && taps.isEmpty)
-                _SenderName(e),
+              if (face && firstInRun && taps.isEmpty) _SenderName(e),
               _withFace(
                 session: widget.session,
                 face: face,
@@ -2449,9 +2632,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   child: Builder(
                     builder: (bubble) => _HoverActions(
                       own: own,
-                      onReact:
-                          r.reactions ==
-                              false
+                      onReact: r.reactions == false
                           ? null
                           : (at) => openEmoji(e, at: at),
                       onReply: () => startReply(e),
@@ -2465,117 +2646,119 @@ class _ConversationState extends ConsumerState<Conversation> {
                           PointerDeviceKind.invertedStylus,
                           PointerDeviceKind.unknown,
                         },
-                        onLongPress: () =>
-                            react(e, bubble),
+                        onLongPress: () => react(e, bubble),
                         child: GestureDetector(
-                        onTap: () => _tapBubble(e),
-                        // Loom's menu, not the browser's too.
-                        onSecondaryTapDown: (_) =>
-                            skipBrowserMenu(),
-                        onSecondaryTap: () =>
-                            react(e, bubble),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            // Room above the corner for
-                            // the tapbacks (#5): the tail's
-                            // small dot meets the bubble.
-                            Padding(
-                              padding: taps.isEmpty
-                                  ? EdgeInsets.zero
-                                  : EdgeInsets.only(
-                                      top: face && firstInRun ? 0 : 29,
-                                      left: own
-                                          ? 10
-                                          : 0,
-                                      right: own
-                                          ? 0
-                                          : 10,
-                                    ),
-                              child: _nameBeside(face && firstInRun && taps.isNotEmpty ? e : null, taps.length, _linked(e, own, ClipRRect(
-                                key: bubbleKey,
-                                borderRadius: corners,
-                                child: Container(
-                                  constraints: BoxConstraints(
-                                    maxWidth: _bubbleMax(c),
-                                  ),
-                                  padding: _isTile(e)
-                                      ? EdgeInsets
-                                            .zero
-                                      : bubblePadding,
-                                  decoration: BoxDecoration(
-                                    color:
-                                        e.delivery ==
-                                                Delivery
-                                                    .failed ||
-                                            _isTile(e)
-                                        ? null
-                                        : own
-                                        ? _sent(c)
-                                        : _received(
-                                            c,
-                                          ),
-                                    border:
-                                        e.delivery ==
-                                            Delivery
-                                                .failed
-                                        ? Border.all(
-                                            color: Theme.of(
-                                              c,
-                                            ).colorScheme.error,
-                                            width:
-                                                1.5,
-                                          )
-                                        : null,
-                                    borderRadius: corners,
-                                  ),
-                                  child: _content(
-                                    c,
+                          onTap: () => _tapBubble(e),
+                          // Loom's menu, not the browser's too.
+                          onSecondaryTapDown: (_) => skipBrowserMenu(),
+                          onSecondaryTap: () => react(e, bubble),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              // Room above the corner for
+                              // the tapbacks (#5): the tail's
+                              // small dot meets the bubble.
+                              Padding(
+                                padding: taps.isEmpty
+                                    ? EdgeInsets.zero
+                                    : EdgeInsets.only(
+                                        top: face && firstInRun ? 0 : 29,
+                                        left: own ? 10 : 0,
+                                        right: own ? 0 : 10,
+                                      ),
+                                child: _nameBeside(
+                                  face && firstInRun && taps.isNotEmpty
+                                      ? e
+                                      : null,
+                                  taps.length,
+                                  _linked(
                                     e,
                                     own,
-                                    onMenu: () =>
-                                        react(e, bubble),
-                                  ),
-                                ),
-                              ))),
-                            ),
-                            if (taps.isNotEmpty)
-                              Positioned(
-                                top: 0,
-                                left: own ? 0 : null,
-                                right: own ? null : 0,
-                                child: Tapbacks(
-                                  entries: taps,
-                                  own: own,
-                                  label: (k) =>
-                                      _reactions[k] ??
-                                      k,
-                                  onToggle: (k) =>
-                                      unawaited(
-                                        toggleTapback(
+                                    ClipRRect(
+                                      key: bubbleKey,
+                                      borderRadius: corners,
+                                      child: Container(
+                                        constraints: BoxConstraints(
+                                          maxWidth: _bubbleMax(c),
+                                        ),
+                                        padding: _isTile(e)
+                                            ? EdgeInsets.zero
+                                            : bubblePadding,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              e.delivery == Delivery.failed ||
+                                                  _isTile(e)
+                                              ? null
+                                              : own
+                                              ? _sent(c)
+                                              : _received(
+                                                  c,
+                                                ),
+                                          border: e.delivery == Delivery.failed
+                                              ? Border.all(
+                                                  color: Theme.of(
+                                                    c,
+                                                  ).colorScheme.error,
+                                                  width: 1.5,
+                                                )
+                                              : null,
+                                          borderRadius: corners,
+                                        ),
+                                        child: _content(
+                                          c,
                                           e,
-                                          k,
+                                          own,
+                                          onMenu: () => react(e, bubble),
                                         ),
                                       ),
+                                    ),
+                                  ),
                                 ),
                               ),
-                          ],
+                              if (taps.isNotEmpty)
+                                Positioned(
+                                  top: 0,
+                                  left: own ? 0 : null,
+                                  right: own ? null : 0,
+                                  child: Tapbacks(
+                                    entries: taps,
+                                    own: own,
+                                    label: (k) => _reactions[k] ?? k,
+                                    onInspect: (k) =>
+                                        unawaited(_whoReacted(c, e, k)),
+                                    onToggle: (k) => unawaited(
+                                      toggleTapback(
+                                        e,
+                                        k,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
                       ),
                     ),
                   ),
                 ),
               ),
-              if (below.retry case final bad?) TapbackRetry(
-                bad: bad,
-                onRetry: (k) =>
-                    unawaited(retryTapback(e, k)),
-              ),
+              if (below.retry case final bad?)
+                TapbackRetry(
+                  bad: bad,
+                  onRetry: (k) => unawaited(retryTapback(e, k)),
+                ),
               if (e.edited)
                 Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(face ? 51 : 15, 3, 15, 0),
-                  child: Text("Edited", style: type(12, FontWeight.w500, c.muted)),
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    face ? 51 : 15,
+                    3,
+                    15,
+                    0,
+                  ),
+                  child: Text(
+                    "Edited",
+                    style: type(12, FontWeight.w500, c.muted),
+                  ),
                 ),
               if (below.delivery)
                 DeliveryLine(
@@ -2601,12 +2784,13 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                   child: _stamp(
                     status,
-                    e.delivery == Delivery.read &&
-                            read == null
+                    e.delivery == Delivery.read && read == null
                         ? ""
                         : clock(read ?? e.time),
                     tapped
-                        ? r.network.label
+                        ? ref
+                              .read(controlProvider(widget.session))
+                              .label(e.roomId, r.network.label)
                         : null,
                   ),
                 ),
@@ -2619,8 +2803,8 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   /// A text message with a web link gets its preview card (#172).
   Widget _linked(Event e, bool own, Widget bubble) {
-    final link = e.media == null && e.geo == null &&
-            e.delivery != Delivery.failed
+    final link =
+        e.media == null && e.geo == null && e.delivery != Delivery.failed
         ? firstLink(e.body)
         : null;
     if (link == null) return bubble;
@@ -2652,19 +2836,19 @@ class _ConversationState extends ConsumerState<Conversation> {
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: _bubbleMax(c),
-          ),
-          child: ReplyQuoteView(
-            quote: q,
-            name: mine ? null : name,
-            hue: nameHue(q.sender ?? q.senderName ?? ""),
-            session: widget.session,
-            onTap: original == null
-                ? null
-                : () => unawaited(jumpToEvent(original, older: r.originalOlder)),
-          ),
+        constraints: BoxConstraints(
+          maxWidth: _bubbleMax(c),
         ),
+        child: ReplyQuoteView(
+          quote: q,
+          name: mine ? null : name,
+          hue: nameHue(q.sender ?? q.senderName ?? ""),
+          session: widget.session,
+          onTap: original == null
+              ? null
+              : () => unawaited(jumpToEvent(original, older: r.originalOlder)),
+        ),
+      ),
     );
     if (mine) {
       return Align(alignment: AlignmentDirectional.centerEnd, child: pill);
@@ -2791,6 +2975,43 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
   }
 
+  final _favoritesPending = <(String, String, String)>{};
+  (String, String)? _tapTarget;
+  Timer? _tapTimeout;
+
+  Future<void> _favoriteReaction(Event e) async {
+    if (!_reacts(e) ||
+        e.delivery == Delivery.queued ||
+        e.delivery == Delivery.system) {
+      return;
+    }
+    final emoji = reactionsFor(
+      ref,
+      widget.session,
+      roomScope(e.roomId),
+    ).favorite;
+    if (emoji.isEmpty) return;
+    final mine = {
+      ...e.myReactions.keys,
+      ...e.tapbacks.keys,
+      for (final entry in e.reactions.entries)
+        if (entry.value.contains(widget.session.userId())) entry.key,
+    };
+    final token = (e.roomId, e.id, emoji);
+    if (mine.any((key) => (_reactions[key] ?? key) == emoji) ||
+        _favoritesPending.contains(token)) {
+      return;
+    }
+    final service = networkOf(e.roomId);
+    if ((service == Network.imessage && !_reactions.containsValue(emoji)) ||
+        (service != Network.matrix && mine.isNotEmpty)) {
+      openEmoji(e);
+      return;
+    }
+    _favoritesPending.add(token);
+    await toggleTapback(e, emoji);
+  }
+
   /// A click on a bubble: retries a failed send, or shows or hides its time.
   void _tapBubble(Event e) {
     if (e.delivery == Delivery.failed && e.rejected == null) {
@@ -2799,9 +3020,40 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
     final key = (e.roomId, e.id);
     _view.toggle(key);
+    // Only clicks which already won the tap gesture compete for a favorite.
+    // Keep the original single-tap behavior, link handling and desktop selection.
+    _tapTimeout?.cancel();
+    if (_tapTarget == key) {
+      _tapTarget = null;
+      unawaited(_favoriteReaction(e));
+    } else {
+      _tapTarget = key;
+      _tapTimeout = Timer(kDoubleTapTimeout, () => _tapTarget = null);
+    }
   }
 
-  /// Re-sends with the original transaction ID; never a second copy.
+  Future<void> _whoReacted(BuildContext c, Event e, String key) {
+    final senders = e.reactions[key] ?? const <String>[];
+    final ids = senders.toSet();
+    final list = ref.read(
+      timelineListProvider(widget.session, widget.person.id),
+    );
+    return showReactionPeople(
+      c,
+      emoji: _reactions[key] ?? key,
+      senders: senders,
+      self: widget.session.userId(),
+      source: (session: widget.session, room: e.roomId),
+      names: {
+        for (final row in list)
+          if (row.roomId == e.roomId &&
+              ids.contains(row.sender) &&
+              row.senderName != null)
+            row.sender!: row.senderName!,
+      },
+    );
+  }
+
   Future<void> toggleTapback(Event e, String key) async {
     widget.tick();
     try {
@@ -2836,9 +3088,20 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// A new timeline snapshot: counts what arrived below while scrolled up,
   /// marks it read, and checks the unread pill once the rows are laid out.
   void _onTimeline(List<Event> list) {
+    if (_favoritesPending.isNotEmpty) {
+      for (final e in list) {
+        for (final key in e.myReactions.keys) {
+          _favoritesPending.remove((e.roomId, e.id, key));
+        }
+      }
+    }
     final newest = list.lastOrNull?.id;
     if (newest != seen) {
-      if (seen != null && ref.read(timelineViewProvider(widget.session, widget.person.id)).jump.up) {
+      if (seen != null &&
+          ref
+              .read(timelineViewProvider(widget.session, widget.person.id))
+              .jump
+              .up) {
         final from = list.lastIndexWhere((e) => e.id == seen);
         final more = from < 0
             ? 1
@@ -2872,16 +3135,42 @@ class _ConversationState extends ConsumerState<Conversation> {
       if (!mounted || !_wasCurrent || !_pinned || tabInBackground) return;
       final state = WidgetsBinding.instance.lifecycleState;
       if (state != null && state != AppLifecycleState.resumed) return;
-      final list = ref.read(timelineListProvider(widget.session, widget.person.id));
+      final list = ref.read(
+        timelineListProvider(widget.session, widget.person.id),
+      );
+      final policy = ref.read(controlProvider(widget.session));
+      final incoming = <String, Event>{};
       final newest = <String, String>{};
       for (final e in list.unlockView.reversed) {
         newest.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
-        if (newest.length == widget.person.routes.length) break;
+        if (e.delivery == Delivery.received) {
+          incoming.putIfAbsent(e.roomId, () => e);
+        }
+        if (newest.length == widget.person.routes.length &&
+            (!policy.hasBoundaries ||
+                incoming.length == widget.person.routes.length)) {
+          break;
+        }
       }
       for (final route in widget.person.routes) {
         final room = route.roomId;
+        if (!policy.allowAutomatic(
+          room,
+          incoming[room]?.time,
+          eventId: incoming[room]?.eventId ?? incoming[room]?.id,
+        )) {
+          policy.record(
+            room,
+            policy.protected(room)
+                ? "Skipped · Ghost Mode"
+                : "Waiting for a new incoming message",
+          );
+          continue;
+        }
         final id = newest[room];
-        if (id == null || id == _readUpTo[room] || !_reading.add(room)) continue;
+        if (id == null || id == _readUpTo[room] || !_reading.add(room)) {
+          continue;
+        }
         unawaited(_acknowledge(room, id));
       }
     });
@@ -2923,7 +3212,9 @@ class _ConversationState extends ConsumerState<Conversation> {
         note: "This bridge may not support native voice notes. Send a playable audio file instead?",
         destructive: false,
       );
-      if (!ok || !mounted || target != route || voice != audio || uploading) return;
+      if (!ok || !mounted || target != route || voice != audio || uploading) {
+        return;
+      }
     }
     widget.tick();
     _typing.stop();
@@ -3058,7 +3349,9 @@ class _ConversationState extends ConsumerState<Conversation> {
       ..add(DiagnosticsProperty<Event?>("reactTo", reactTo))
       ..add(DiagnosticsProperty<FocusNode>("field", field))
       ..add(IntProperty("unreadAtOpen", unreadAtOpen))
-      ..add(FlagProperty("unreadBelow", value: unreadBelow, ifTrue: "unread below"))
+      ..add(
+        FlagProperty("unreadBelow", value: unreadBelow, ifTrue: "unread below"),
+      )
       ..add(DiagnosticsProperty<GlobalKey>("firstUnread", firstUnread))
       ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
       ..add(StringProperty("seen", seen))
@@ -3111,7 +3404,9 @@ class _JumpPill extends StatelessWidget {
             spacing: 6,
             children: [
               Icon(
-                down ? Symbols.arrow_downward_rounded : Symbols.arrow_upward_rounded,
+                down
+                    ? Symbols.arrow_downward_rounded
+                    : Symbols.arrow_upward_rounded,
                 size: 18,
                 color: s.onSurface,
               ),
@@ -3165,16 +3460,23 @@ class _DayDivider extends StatelessWidget {
 }
 
 class _Bookend extends StatelessWidget {
-  const new({required this.network});
+  const new({required this.network, required this.id});
+  final String id;
   final Network network;
   @override
   Widget build(BuildContext c) => Padding(
     padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
     child: Row(
       children: [
-        Mark(network, size: 16),
+        customMark(currentControls(c)?.icon(id) ?? "", network, 16),
         const SizedBox(width: 6),
-        Text(network.label, style: type(12, FontWeight.w600, muted(c))),
+        Flexible(
+          child: Text(
+            currentControls(c)?.label(id, network.label) ?? network.label,
+            overflow: TextOverflow.ellipsis,
+            style: type(12, FontWeight.w600, muted(c)),
+          ),
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: Divider(
@@ -3190,7 +3492,9 @@ class _Bookend extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(EnumProperty<Network>("network", network));
+    properties
+      ..add(StringProperty("id", id))
+      ..add(EnumProperty<Network>("network", network));
   }
 }
 
@@ -3219,7 +3523,7 @@ class _NetworkChips extends StatelessWidget {
             child: Semantics(
               button: true,
               selected: r == current,
-              label: r.network.label,
+              label: routeName(c, r),
               child: Material(
                 color: r == current
                     ? Theme.of(c).colorScheme.secondaryContainer
@@ -3232,11 +3536,11 @@ class _NetworkChips extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
                       children: [
-                        Mark(r.network, size: 18),
+                        routeMark(c, r, 18),
                         if (r == current) ...[
                           const SizedBox(width: 6),
                           Text(
-                            r.network.label,
+                            routeName(c, r),
                             style: type(13, FontWeight.w600),
                           ),
                         ],
@@ -3309,10 +3613,10 @@ class _SendLabel extends HookWidget {
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Mark(current.network, size: 16),
+        routeMark(c, current, 16),
         const SizedBox(width: 6),
         Text(
-          current.network.label,
+          routeName(c, current),
           style: type(13, FontWeight.w600, ink(current.network)),
         ),
         if (routes.length > 1)
@@ -3388,7 +3692,7 @@ class _SendLabel extends HookWidget {
           ],
         ),
         child: Tooltip(
-          message: "Send via ${current.network.label}",
+          message: "Send via ${routeName(c, current)}",
           child: MouseRegion(
             cursor: routes.length < 2
                 ? MouseCursor.defer
@@ -3440,7 +3744,7 @@ class _SendLabel extends HookWidget {
               },
               child: SizedBox.square(
                 dimension: 48,
-                child: Center(child: Mark(current.network, size: 22)),
+                child: Center(child: routeMark(c, current, 22)),
               ),
             ),
           ),
@@ -3495,14 +3799,14 @@ class _SendRow extends StatelessWidget {
             child: Row(
               spacing: 12,
               children: [
-                Mark(route.network, size: 26),
+                routeMark(c, route, 26),
                 Expanded(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        route.network.label,
+                        routeName(c, route),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type(
@@ -3770,8 +4074,11 @@ Widget _faceRow(Widget? face, Widget child) => face == null
 
 /// The composer's text and hint: 15 px on the same evenly split 18 px line
 /// as its strut, so the glyphs sit centred in the line box (#37).
-TextStyle _composerText(Color color) => type(15, FontWeight.w400, color)
-    .copyWith(height: 1.2, leadingDistribution: TextLeadingDistribution.even);
+TextStyle _composerText(Color color) => type(
+  15,
+  FontWeight.w400,
+  color,
+).copyWith(height: 1.2, leadingDistribution: TextLeadingDistribution.even);
 
 String _senderLabel(Event e) =>
     e.senderName ?? (e.sender ?? "?").split(":").first.replaceFirst("@", "");
@@ -3856,6 +4163,7 @@ class _StartDivider extends StatelessWidget {
     super.debugFillProperties(properties);
     properties.add(StringProperty("label", label));
   }
+
   @override
   Widget build(BuildContext c) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 16),

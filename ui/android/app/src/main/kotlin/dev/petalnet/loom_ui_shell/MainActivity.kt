@@ -1,10 +1,19 @@
 package dev.petalnet.loom_ui_shell
 
+import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ShortcutManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import io.flutter.plugin.common.MethodChannel
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var diagnostics: MethodChannel? = null
     private val localIMessage = LocalIMessageChannel(this)
     private val engines = EnginePicker(this)
     private var picker: OpenBubblesPicker? = null
@@ -14,6 +23,54 @@ class MainActivity : FlutterActivity() {
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        diagnostics = MethodChannel(messenger, "dev.petalnet.loom/alerts").also { channel ->
+            channel.setMethodCallHandler { call, reply ->
+                val app = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                when (call.method) {
+                    "status" -> {
+                        val notices = getSystemService(NotificationManager::class.java)
+                        val messages = if (Build.VERSION.SDK_INT >= 26)
+                            notices.getNotificationChannel("messages") else null
+                        reply.success(mapOf(
+                            "permission" to notices.areNotificationsEnabled(),
+                            "channel" to messages?.let { it.importance != NotificationManager.IMPORTANCE_NONE },
+                            "restricted" to if (Build.VERSION.SDK_INT >= 28)
+                                getSystemService(ActivityManager::class.java).isBackgroundRestricted else null,
+                            "optimized" to !getSystemService(PowerManager::class.java)
+                                .isIgnoringBatteryOptimizations(packageName),
+                        ))
+                    }
+                    "clearConversations" -> {
+                        reply.success(runCatching {
+                            if (Build.VERSION.SDK_INT >= 25) {
+                                val shortcuts = getSystemService(ShortcutManager::class.java)
+                                val ids = if (Build.VERSION.SDK_INT >= 30)
+                                    shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or
+                                        ShortcutManager.FLAG_MATCH_CACHED or ShortcutManager.FLAG_MATCH_PINNED)
+                                else shortcuts.dynamicShortcuts + shortcuts.pinnedShortcuts
+                                val rooms = ids.map { it.id }.filter { it.startsWith("!") }.distinct()
+                                if (rooms.isNotEmpty()) {
+                                    shortcuts.disableShortcuts(rooms)
+                                    if (Build.VERSION.SDK_INT >= 30) shortcuts.removeLongLivedShortcuts(rooms)
+                                    else shortcuts.removeDynamicShortcuts(rooms)
+                                }
+                            }
+                        }.isSuccess)
+                    }
+                    "notifications", "battery" -> {
+                        val intent = when {
+                            call.method == "battery" -> app
+                            Build.VERSION.SDK_INT >= 26 -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            else -> app
+                        }
+                        reply.success(runCatching { startActivity(intent) }
+                            .recoverCatching { startActivity(app) }.isSuccess)
+                    }
+                    else -> reply.notImplemented()
+                }
+            }
+        }
         HistoryStore(this, messenger)
         MediaDraftStore(this, messenger)
         picker = OpenBubblesPicker(this, messenger)
@@ -26,6 +83,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        diagnostics?.setMethodCallHandler(null)
+        diagnostics = null
         engines.detach()
         localIMessage.detach()
         picker?.close()

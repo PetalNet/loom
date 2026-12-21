@@ -9,13 +9,19 @@ import "package:loom_spike/loom_bridge.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 
+import "../../../../control.dart";
 import "../../../shared/console.dart";
 import "../../media/data/link_preview_service.dart";
 import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 
-class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
+class LiveSession
+    implements
+        LoomSession,
+        DeviceVerification,
+        RestoringDevice,
+        PresenceControl {
   new(rust.LoomSession session)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -36,6 +42,10 @@ class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
       return resolved = session;
     });
   }
+  @override
+  Future<void> setGhostPresence({required bool offline}) async =>
+      await (await ready).setGhostPresence(offline: offline);
+
   rust.LoomSession? resolved;
   Completer<void>? _paint;
   @override
@@ -133,7 +143,19 @@ class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
   String userId() => _user;
   @override
   Stream<String> startSync() async* {
-    yield* (await ready).startSync();
+    final handle = await ready;
+    await _applyPresence(handle);
+    yield* handle.startSync();
+  }
+
+  Future<void> _applyPresence(rust.LoomSession handle) async {
+    var offline = true;
+    try {
+      offline = (await Control.forSession(this)).anyGhost;
+    } on Object {
+      // A missing privacy policy must never advertise an active user.
+    }
+    await handle.setGhostPresence(offline: offline);
   }
 
   @override
@@ -233,15 +255,28 @@ class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
   @override
   Future<void> markRead({required String roomId, bool private = false}) async {
     final session = await ready;
-    if (!await session.markRead(roomId: roomId, private: private)) {
+    final policy = await Control.forSession(this);
+    if (policy.protected(roomId)) throw StateError("Ghost Mode is active");
+    if (!await session.markRead(
+      roomId: roomId,
+      private:
+          private ||
+          policy.value("privateReceipts", false, scope: roomScope(roomId)),
+    )) {
       throw StateError("No event available for the read marker.");
     }
   }
+
   @override
-  Future<void> sendTyping({required String roomId, required bool typing}) async {
+  Future<void> sendTyping({
+    required String roomId,
+    required bool typing,
+  }) async {
     // A typing notice from before restore would be stale by the time it ran.
+    if (typing && (await Control.forSession(this)).protected(roomId)) return;
     await resolved?.sendTyping(roomId: roomId, typing: typing);
   }
+
   @override
   Future<void> setFavourite({required String roomId, required bool on}) =>
       ready.then((h) => h.setFavourite(roomId: roomId, on_: on));
@@ -379,7 +414,9 @@ class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
   Future<rust.PushPreview> resolveNotification({
     required String roomId,
     required String eventId,
-  }) => ready.then(
-    (h) => h.resolveNotification(roomId: roomId, eventId: eventId),
-  );
+  }) async {
+    final h = await ready;
+    await _applyPresence(h);
+    return await h.resolveNotification(roomId: roomId, eventId: eventId);
+  }
 }

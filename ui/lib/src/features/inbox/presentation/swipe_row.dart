@@ -1,0 +1,133 @@
+import "package:flutter/gestures.dart" show DragStartBehavior;
+import "package:flutter/semantics.dart" show CustomSemanticsAction;
+import "package:flutter/services.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+
+import "../../../../chat_preferences.dart";
+import "../../../../style.dart";
+
+/// Physical directions are independent of the language's writing direction.
+/// A horizontal recognizer yields to the vertical inbox scroll gesture.
+class SwipeRow extends HookWidget {
+  const new({
+    required this.child,
+    required this.left,
+    required this.right,
+    required this.run,
+    super.key,
+  });
+  final Widget child;
+  final SwipeChoice left;
+  final SwipeChoice right;
+  final ValueChanged<SwipeChoice> run;
+
+  @override
+  Widget build(BuildContext c) {
+    final offset = useState<double>(0);
+    final dragging = useState(false);
+    final amount = offset.value;
+    final choice = amount < 0 ? left : right;
+    final enabled = left != SwipeChoice.none || right != SwipeChoice.none;
+    void trigger(SwipeChoice action) {
+      offset.value = 0;
+      if (action != SwipeChoice.none) run(action);
+    }
+
+    void finish() {
+      dragging.value = false;
+      final delta = offset.value;
+      final selected = delta < 0 ? left : right;
+      if (delta.abs() < 48) {
+        offset.value = 0;
+      } else if (selected == SwipeChoice.setup) {
+        offset.value = delta.sign * 72;
+      } else {
+        trigger(selected);
+      }
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        if (left != SwipeChoice.none)
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () =>
+              trigger(left),
+        if (right != SwipeChoice.none)
+          const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () =>
+              trigger(right),
+      },
+      child: Semantics(
+        customSemanticsActions: {
+          if (left != SwipeChoice.none)
+            CustomSemanticsAction(label: "Swipe left · ${left.label}"): () =>
+                trigger(left),
+          if (right != SwipeChoice.none)
+            CustomSemanticsAction(label: "Swipe right · ${right.label}"): () =>
+                trigger(right),
+        },
+        child: GestureDetector(
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: enabled ? (_) => dragging.value = true : null,
+          onHorizontalDragCancel: enabled
+              ? () {
+                  dragging.value = false;
+                  offset.value = 0;
+                }
+              : null,
+          onHorizontalDragUpdate: enabled
+              ? (d) {
+                  offset.value = (offset.value + d.delta.dx).clamp(
+                    left == SwipeChoice.none ? 0.0 : -80.0,
+                    right == SwipeChoice.none ? 0.0 : 80.0,
+                  );
+                }
+              : null,
+          onHorizontalDragEnd: enabled ? (_) => finish() : null,
+          child: ClipRect(
+            child: Stack(
+              children: [
+                if (amount != 0 && choice != SwipeChoice.none)
+                  Positioned.fill(
+                    child: Align(
+                      alignment: amount < 0
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: SizedBox(
+                        width: amount.abs().clamp(0.0, 72.0),
+                        child: Center(
+                          child: IconButton.filledTonal(
+                            tooltip: choice == SwipeChoice.setup
+                                ? "Set up swipe actions"
+                                : choice.label,
+                            onPressed: () => trigger(choice),
+                            icon: Icon(choice.icon),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                TweenAnimationBuilder<double>(
+                  duration: dragging.value || MediaQuery.disableAnimationsOf(c)
+                      ? Duration.zero
+                      : c.motion,
+                  tween: Tween(end: amount),
+                  builder: (context, x, content) =>
+                      Transform.translate(offset: Offset(x, 0), child: content),
+                  child: child,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(EnumProperty<SwipeChoice>("left", left))
+      ..add(EnumProperty<SwipeChoice>("right", right))
+      ..add(ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("run", run));
+  }
+}

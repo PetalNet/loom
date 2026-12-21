@@ -1,0 +1,88 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/control.dart";
+import "package:loom_ui_shell/mock.dart";
+import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/settings_routes.dart";
+import "package:loom_ui_shell/style.dart";
+
+class _Broken extends Control {
+  new() : super("user", null);
+  @override
+  Future<void> set(String key, Object? value, {String? scope}) async {
+    if (scope == "room:fail") throw StateError("Storage unavailable");
+    await super.set(key, value, scope: scope);
+  }
+}
+
+void main() {
+  test("bulk changes are scoped to listed rooms and skip identity and Ghost fields", () async {
+    final prefs = _Broken();
+    addTearDown(prefs.dispose);
+    await prefs.set("typing", true);
+    final rooms = ["a", "fail", "b"];
+    final outcome = applyRouteSettings(prefs, rooms, {
+      "typing": false,
+      "privateReceipts": true,
+      "reaction.favorite": "👍",
+      "name": "Other",
+      "ghost": Control.forever,
+      "notifications": false,
+    });
+    rooms.add("future");
+    check(await outcome).deepEquals({"fail"});
+    for (final room in ["a", "b"]) {
+      check(routeSource(prefs, room, "typing")).equals("This chat");
+      check(prefs.local("typing", roomScope(room))).equals(false);
+      check(prefs.local("reaction.favorite", roomScope(room))).equals("👍");
+      check(prefs.local("name", roomScope(room))).isNull();
+      check(prefs.protected(room)).isFalse();
+    }
+    check(prefs.local("typing", roomScope("future"))).isNull();
+    await applyRouteSettings(prefs, ["a"], {"typing": null});
+    check(routeSource(prefs, "a", "typing")).equals("App default");
+    check(prefs.value("typing", false, scope: roomScope("a"))).isTrue();
+  });
+
+  testWidgets("selected route starts active and a Ghost rule disables retry", (
+    t,
+  ) async {
+    final session = MockLoom();
+    final person = session.book.contacts.firstWhere((p) => p.routes.length > 1);
+    final id = person.routes.last.roomId;
+    final container = ProviderContainer.test(
+      overrides: previewOverrides(session),
+    );
+    final prefs = container.read(controlProvider(session));
+    await prefs.set("ghost", Control.forever, scope: roomScope(id));
+    prefs.record(id, "Skipped · Ghost Mode");
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: RouteSettingsPage(
+            session: session,
+            person: person,
+            selected: id,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.textContaining("Protected ·").evaluate().length).equals(1);
+    await t.scrollUntilVisible(
+      find.text("Retry mark as read"),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    check(
+      t
+          .widget<ListTile>(find.widgetWithText(ListTile, "Retry mark as read"))
+          .enabled,
+    ).isFalse();
+    check(find.textContaining("Skipped · Ghost Mode").evaluate().length)
+        .equals(1);
+  });
+}

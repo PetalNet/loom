@@ -3,6 +3,7 @@ import "dart:async";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show NotifierProviderFamily;
 
+import "../../../../control.dart";
 import "../../../../push.dart";
 import "../../session/domain/session.dart";
 import "../data/room_list.dart";
@@ -61,6 +62,12 @@ class RoomReads extends Notifier<Set<String>> {
   }
 
   Future<void> mark(String id) async {
+    final prefs = ref.read(controlProvider(_session));
+    if (prefs.protected(id)) {
+      prefs.record(id, "Skipped · Ghost Mode");
+      return;
+    }
+    prefs.record(id, "Pending");
     final started = DateTime.now().millisecondsSinceEpoch;
     final room = ref
         .read(roomListProvider(_session))
@@ -78,8 +85,20 @@ class RoomReads extends Notifier<Set<String>> {
       state = _pending.keys.toSet();
     }
     try {
-      await _session.markRead(roomId: id);
+      await _session.markRead(
+        roomId: id,
+        private: prefs.value("privateReceipts", false, scope: roomScope(id)),
+      );
+      prefs.record(id, "Accepted · awaiting sync");
+      if (prefs.hasBoundary(id) && !prefs.protected(id)) {
+        await prefs.set(
+          "cleared",
+          DateTime.now().millisecondsSinceEpoch,
+          scope: roomScope(id),
+        );
+      }
     } on Object {
+      prefs.record(id, "Failed");
       if (ref.mounted && deadline != null && _deadlines[id] == deadline) {
         forget(id);
       }

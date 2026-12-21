@@ -26,6 +26,7 @@ pub struct RoomSummary {
     pub encrypted: bool,
     /// `m.bridge` protocol ID (gvoice, instagramgo, googlechat, …) or "matrix".
     pub network: String,
+    pub bridge_account: Option<String>,
     /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
     pub dm_identifiers: Vec<String>,
     pub is_direct: bool,
@@ -351,6 +352,63 @@ pub async fn restore_session(data_dir: String) -> Result<Option<LoomSession>> {
 }
 
 impl LoomSession {
+    pub async fn set_ghost_presence(&self, offline: bool) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_ghost_presence(offline).await }).await
+    }
+
+    pub async fn account_profile(&self) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.account_profile().await }).await
+    }
+
+    pub async fn update_display_name(&self, name: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.update_display_name(name).await }).await
+    }
+
+    pub async fn update_avatar(&self, bytes: Vec<u8>) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.update_avatar(bytes).await }).await
+    }
+
+    pub async fn account_devices(&self) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.account_devices().await }).await
+    }
+
+    pub async fn rename_session(&self, id: String, name: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.rename_session(id, name).await }).await
+    }
+
+    pub async fn revoke_session(
+        &self,
+        id: String,
+        session: Option<String>,
+        password: Option<String>,
+        dummy: bool,
+    ) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.revoke_session(id, session, password, dummy).await }).await
+    }
+
+    pub async fn logout_here(&self) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.logout_here().await?;
+            let mut slot = CURRENT.lock().unwrap();
+            if slot
+                .as_ref()
+                .is_some_and(|(_, current)| Arc::ptr_eq(current, &c))
+            {
+                *slot = None;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     #[frb(sync)]
     pub fn user_id(&self) -> String {
         self.inner.user_id()
@@ -385,6 +443,7 @@ impl LoomSession {
                             unread: r.unread,
                             encrypted: r.encrypted,
                             network: r.network,
+                            bridge_account: r.bridge_account,
                             dm_identifiers: r.dm_identifiers,
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,

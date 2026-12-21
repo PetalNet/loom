@@ -38,6 +38,15 @@ class Account extends _$Account {
     return s;
   }
 
+  void signedOut(LoomSession session) {
+    if (!identical(state.value, session)) return;
+    for (final close in _leases.toList()) {
+      close();
+    }
+    _leases.clear();
+    state = const AsyncData(null);
+  }
+
   void replace(LoomSession next) {
     // The preview's fixture sessions can't receive pushes.
     if (!ref.read(offlinePreviewProvider)) {

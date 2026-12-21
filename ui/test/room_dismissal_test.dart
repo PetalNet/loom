@@ -29,6 +29,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   test("a missing receipt target does not dismiss a notification", () async {
+    SharedPreferences.setMockInitialValues({});
     final results = <bool>[];
     for (final accepted in [false, true]) {
       await performNotificationAction(

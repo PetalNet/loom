@@ -11,3 +11,13 @@ Future<Uint8List?> readDraft(String scope) async =>
 Future<void> writeDraft(String scope, Uint8List? data) async {
   await _write(scope, data?.toJS).toDart;
 }
+
+@JS("loomMediaDrafts.count")
+external JSPromise<JSNumber> _count();
+@JS("loomMediaDrafts.discardAll")
+external JSPromise<JSAny?> _discardAll();
+
+Future<int> countDrafts() async => (await _count().toDart).toDartInt;
+Future<void> discardDrafts() async {
+  await _discardAll().toDart;
+}

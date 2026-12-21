@@ -54,6 +54,10 @@ Future<LoomSession?> restoreSession({required String dataDir}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>>
 abstract class LoomSession implements RustOpaqueInterface {
+  Future<String> accountDevices();
+
+  Future<String> accountProfile();
+
   Future<E2eeStatus> e2EeStatus();
 
   /// Fetches the newest events of a room the list has no preview for.
@@ -73,6 +77,8 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// A pending request from another of this account's devices.
   Future<String?> incomingVerification();
+
+  Future<void> logoutHere();
 
   /// Fully-read marker and read receipt (private when `private`) on the
   /// newest event, plus clearing "marked unread".
@@ -106,6 +112,8 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<void> recover({required String recoveryKey});
 
+  Future<void> renameSession({required String id, required String name});
+
   Future<String> requestDeviceVerification({required String deviceId});
 
   /// Asks every other device of this account; the first to accept wins.
@@ -114,6 +122,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<PushPreview> resolveNotification({
     required String roomId,
     required String eventId,
+  });
+
+  Future<String> revokeSession({
+    required String id,
+    String? session,
+    String? password,
+    required bool dummy,
   });
 
   Stream<List<RoomSummary>> rooms();
@@ -149,6 +164,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// from the chat-row long-press.
   Future<void> setFavourite({required String roomId, required bool on_});
 
+  Future<void> setGhostPresence({required bool offline});
+
   Future<void> setLowPriority({required String roomId, required bool on_});
 
   Future<void> setMuted({required String roomId, required bool on_});
@@ -179,6 +196,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Names of the people typing in the room, now and on every change. The
   /// SDK handler goes away once Dart cancels the stream.
   Stream<List<Typer>> typing({required String roomId});
+
+  Future<void> updateAvatar({required List<int> bytes});
+
+  Future<void> updateDisplayName({required String name});
 
   String userId();
 
@@ -506,6 +527,7 @@ class RoomSummary {
 
   /// `m.bridge` protocol ID (gvoice, instagramgo, googlechat, …) or "matrix".
   final String network;
+  final String? bridgeAccount;
 
   /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
   final List<String> dmIdentifiers;
@@ -563,6 +585,7 @@ class RoomSummary {
     required this.unread,
     required this.encrypted,
     required this.network,
+    this.bridgeAccount,
     required this.dmIdentifiers,
     required this.isDirect,
     required this.markedUnread,
@@ -594,6 +617,7 @@ class RoomSummary {
       unread.hashCode ^
       encrypted.hashCode ^
       network.hashCode ^
+      bridgeAccount.hashCode ^
       dmIdentifiers.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
@@ -627,6 +651,7 @@ class RoomSummary {
           unread == other.unread &&
           encrypted == other.encrypted &&
           network == other.network &&
+          bridgeAccount == other.bridgeAccount &&
           dmIdentifiers == other.dmIdentifiers &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&

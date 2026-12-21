@@ -1,4 +1,5 @@
 import "dart:async";
+
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -80,6 +81,7 @@ class AccountPhoto extends HookWidget {
   final double size;
 
   static final _sources = Expando<Future<String?>>();
+  static void refresh(LoomSession session) => _sources[session] = null;
 
   @override
   Widget build(BuildContext c) {

@@ -1,0 +1,351 @@
+import "dart:convert";
+
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "chat_preferences.dart";
+import "control.dart";
+import "ghost.dart";
+import "identity.dart";
+import "notification_settings.dart";
+import "providers.dart";
+import "push.dart";
+import "src/features/conversation/application/outgoing_typing.dart";
+import "style.dart";
+
+const _keys = [
+  "typing",
+  "privateReceipts",
+  "reaction.favorite",
+  "reaction.quick",
+  "notifications",
+  "notificationPreview",
+];
+
+String routeSource(Control prefs, String id, String key) {
+  if (prefs.local(key, roomScope(id)) != null) return "This chat";
+  final owner = prefs.account(id);
+  if (owner != null && prefs.local(key, owner) != null) return "Chat account";
+  return "App default";
+}
+
+/// Freeze the selected set before confirmation. A later link must never
+/// acquire an override from an action that didn't list that conversation.
+Future<Set<String>> applyRouteSettings(
+  Control prefs,
+  Iterable<String> rooms,
+  Map<String, Object?> changes,
+) async {
+  final failed = <String>{};
+  final targets = rooms.toSet();
+  for (final id in targets) {
+    for (final key in _keys.where(changes.containsKey)) {
+      try {
+        await prefs.set(key, changes[key], scope: roomScope(id));
+      } on Object {
+        failed.add(id);
+      }
+    }
+  }
+  return failed;
+}
+
+class RouteSettingsPage extends ConsumerStatefulWidget {
+  const new({
+    required this.session,
+    required this.person,
+    required this.selected,
+    super.key,
+  });
+  final LoomSession session;
+  final Contact person;
+  final String selected;
+
+  @override
+  ConsumerState<RouteSettingsPage> createState() => _RouteSettingsState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<Contact>("person", person))
+      ..add(StringProperty("selected", selected));
+  }
+}
+
+class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
+  late String _selected = widget.selected;
+  bool _busy = false;
+  String? _result;
+
+  Future<void> _run(Future<String?> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _result = null;
+    });
+    String? result;
+    try {
+      result = await action();
+    } on Object {
+      result = "Couldn’t complete the change. Try again.";
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _result = result;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final prefs = ref.watch(controlProvider(session));
+    final routes = {for (final r in widget.person.routes) r.roomId: r};
+    final id = _selected;
+    final scope = roomScope(id);
+    final room = ref
+        .watch(roomListProvider(session))
+        .value
+        ?.where((r) => r.id == id)
+        .firstOrNull;
+    final protected = prefs.protected(id);
+    final attempt = prefs.attempts[id];
+    final typingDefault = ref.watch(typingPreferenceProvider);
+    final reactions = reactionsFor(ref, session, scope);
+    final values = <String, Object>{
+      "typing": prefs.value("typing", typingDefault, scope: scope),
+      "privateReceipts": prefs.value("privateReceipts", false, scope: scope),
+      "reaction.favorite": reactions.favorite,
+      "reaction.quick": jsonEncode(reactions.quick),
+      "notifications": prefs.value("notifications", true, scope: scope),
+      "notificationPreview": prefs.value(
+        "notificationPreview",
+        "full",
+        scope: scope,
+      ),
+    };
+    String source(String key) => routeSource(prefs, id, key);
+    String label(Endpoint r) => prefs.label(r.roomId, r.network.label);
+    String stamp(DateTime? time) =>
+        time?.toLocal().toString().split(".").first ?? "Unknown";
+    Widget toggle(String title, String key, String hint) => SettingsRow(
+      title,
+      detail: "${source(key)} · $hint",
+      value: values[key]! as bool,
+      onChanged: _busy
+          ? null
+          : (value) => _run(() async {
+              await prefs.set(key, value, scope: scope);
+              return null;
+            }),
+    );
+    Future<void> applyAll() async {
+      final targets = Map.of(routes);
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text("All current routes"),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  "Copy the selected chat’s typing, receipts, reactions and alerts to these chats on this device. Ghost Mode, mute and future links stay unchanged.",
+                ),
+                for (final r in targets.values)
+                  ListTile(
+                    title: Text(label(r)),
+                    subtitle: Text("${r.network.label} · ${r.handle}"),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text("Cancel"),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text("Apply"),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await _run(() async {
+        final failed = await applyRouteSettings(prefs, targets.keys, values);
+        return failed.isEmpty
+            ? "Updated ${targets.length} routes on this device"
+            : "Couldn’t save every setting for ${failed.map((key) => "${label(targets[key]!)} · ${targets[key]!.handle}").join(", ")}";
+      });
+    }
+
+    final accepted = attempt?.result.startsWith("Accepted") ?? false;
+    final confirmed =
+        accepted &&
+        room != null &&
+        room.unread == BigInt.zero &&
+        !room.markedUnread;
+    final result = confirmed
+        ? "Confirmed"
+        : attempt?.result ?? "No attempt this session";
+    final muted = room?.muted;
+    final preview = NoticePreview.parse(
+      values["notificationPreview"]! as String,
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text("Chat settings")),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            SettingsGroup(widget.person.name, [
+              for (final r in routes.values)
+                ListTile(
+                  selected: r.roomId == id,
+                  leading: switch (prefs.account(r.roomId)) {
+                    final account? => AccountMark(
+                      session: session,
+                      network: r.network,
+                      scope: account,
+                    ),
+                    null => Mark(r.network, size: 24),
+                  },
+                  title: Text(label(r)),
+                  subtitle: Text("${r.network.label} · ${r.handle}"),
+                  trailing: r.roomId == id ? const Icon(Symbols.check) : null,
+                  onTap: _busy
+                      ? null
+                      : () => setState(() {
+                          _selected = r.roomId;
+                          _result = null;
+                        }),
+                ),
+            ]),
+            SettingsGroup("On this device", [
+              SettingsRow(
+                "Ghost Mode",
+                detail: protected
+                    ? "Protected · Read and typing signals are paused"
+                    : "Off",
+                onTap: () => showGhost(context, session, [id], swipe: false),
+              ),
+              toggle(
+                "Share typing activity",
+                "typing",
+                protected ? "Paused by Ghost Mode" : "New messages only",
+              ),
+              toggle(
+                "Private Matrix receipts",
+                "privateReceipts",
+                protected ? "Paused by Ghost Mode" : "Clear your unread count privately. Bridges may behave differently.",
+              ),
+              if (room?.reactions ?? true)
+                SettingsRow(
+                  "Tapbacks",
+                  detail:
+                      "Favorite · ${source("reaction.favorite")}  ${reactions.favorite.isEmpty ? "Off" : reactions.favorite}\nQuick reactions · ${source("reaction.quick")}",
+                  onTap: () => context.openPage<void>(
+                    ReactionSettings(session: session, scope: scope),
+                  ),
+                )
+              else
+                const SettingsRow(
+                  "Tapbacks",
+                  detail: "Unavailable for this chat",
+                ),
+              SettingsRow(
+                "Notifications",
+                detail:
+                    "${values["notifications"] == true ? "On" : "Off"} · ${source("notifications")}\n${preview.label} · ${source("notificationPreview")}",
+                onTap: () => context.openPage<void>(
+                  NotificationSettings(session: session, scope: scope),
+                ),
+              ),
+              if (_keys.any((key) => prefs.local(key, scope) != null))
+                SettingsRow(
+                  "Reset chat overrides",
+                  detail:
+                      "Inherit typing, receipts, reactions and alerts again",
+                  onTap: _busy
+                      ? null
+                      : () => _run(() async {
+                          final failed = await applyRouteSettings(
+                            prefs,
+                            [id],
+                            {for (final key in _keys) key: null},
+                          );
+                          return failed.isEmpty
+                              ? "Inherited settings restored"
+                              : "Couldn’t reset all overrides";
+                        }),
+                ),
+              if (routes.length > 1)
+                SettingsRow(
+                  "All current routes",
+                  detail:
+                      "Review ${routes.length} chats before copying settings",
+                  onTap: _busy ? null : applyAll,
+                ),
+              if (_result case final result?) SettingsRow(result),
+            ]),
+            SettingsGroup("Matrix account", [
+              SettingsRow(
+                "Mute chat",
+                detail: muted == null
+                    ? "Status unknown"
+                    : "Changes alerts across your Matrix clients",
+                value: muted,
+                onChanged: _busy || muted == null
+                    ? null
+                    : (on) => _run(() async {
+                        await session.setMuted(roomId: id, on: on);
+                        if (on) await dismissRoom(id);
+                        return null;
+                      }),
+              ),
+            ]),
+            SettingsGroup("Read status on this device", [
+              SettingsRow(
+                "Unread messages",
+                detail: room?.unread.toString() ?? "Unknown",
+              ),
+              SettingsRow(
+                "Marked unread manually",
+                detail: room == null
+                    ? "Unknown"
+                    : room.markedUnread
+                    ? "Yes"
+                    : "No",
+              ),
+              SettingsRow(
+                "Last read attempt",
+                detail: attempt == null
+                    ? result
+                    : "$result · ${stamp(attempt.at)}",
+              ),
+              SettingsRow("Last sync", detail: stamp(prefs.lastSync)),
+              ListTile(
+                title: const Text("Retry mark as read"),
+                subtitle: protected
+                    ? const Text("Disabled by Ghost Mode")
+                    : null,
+                enabled: !protected && !_busy,
+                onTap: protected || _busy
+                    ? null
+                    : () => _run(() async {
+                        await markRoomRead(ref, session, id);
+                        return null;
+                      }),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}

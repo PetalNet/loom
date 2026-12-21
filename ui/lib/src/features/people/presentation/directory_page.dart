@@ -1,6 +1,7 @@
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../../../control.dart";
 import "../../../../providers.dart";
 import "../../../../style.dart";
 import "../../settings/presentation/open_settings.dart";
@@ -25,6 +26,7 @@ class DirectoryPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final policy = ref.watch(controlProvider(session));
     final query = useState("");
     final needle = query.value.trim().toLowerCase();
     final matches =
@@ -82,7 +84,9 @@ class DirectoryPage extends HookConsumerWidget {
                 leading: Avatar(p, size: 44),
                 title: Text(p.name, style: type(17, FontWeight.w500)),
                 subtitle: Text(
-                  p.routes.map((r) => r.network.label).join("  ·  "),
+                  p.routes
+                      .map((r) => policy.label(r.roomId, r.network.label))
+                      .join("  ·  "),
                   style: type(13, FontWeight.w400, c.muted),
                 ),
                 trailing: const Icon(Symbols.chevron_right_rounded, size: 20),

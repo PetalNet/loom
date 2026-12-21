@@ -18,6 +18,7 @@ extension ChatMenu on BuildContext {
     required Rect from,
     required bool canArchive,
     bool canCombine = false,
+    bool canRead = true,
   }) => showGeneralDialog<ChatAction>(
     context: this,
     barrierDismissible: true,
@@ -30,6 +31,7 @@ extension ChatMenu on BuildContext {
       from: from,
       canArchive: canArchive,
       canCombine: canCombine,
+      canRead: canRead,
     ),
     transitionBuilder: (c, a, _, child) =>
         FadeTransition(opacity: a, child: child),
@@ -43,12 +45,14 @@ class _ChatMenu extends StatefulWidget {
     required this.from,
     required this.canArchive,
     required this.canCombine,
+    required this.canRead,
   });
   final ThreadRow row;
   final Widget lifted;
   final Rect from;
   final bool canArchive;
   final bool canCombine;
+  final bool canRead;
 
   @override
   State<_ChatMenu> createState() => _ChatMenuState();
@@ -57,6 +61,7 @@ class _ChatMenu extends StatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(FlagProperty("canRead", value: canRead, ifTrue: "yes"))
       ..add(DiagnosticsProperty<ThreadRow>("row", row))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(DiagnosticsProperty<bool>("canArchive", canArchive))
@@ -91,7 +96,7 @@ class _ChatMenuState extends State<_ChatMenu> {
             ? Symbols.mark_chat_read_rounded
             : Symbols.mark_chat_unread_rounded,
         r.unread > 0 ? "Mark as read" : "Mark as unread",
-        () => pick(ChatAction.read),
+        r.unread == 0 || widget.canRead ? () => pick(ChatAction.read) : null,
       ),
       MenuRow(
         Symbols.archive_rounded,
