@@ -8,6 +8,7 @@ import "../../../../control.dart";
 import "../../../../ghost.dart";
 import "../../../../notification_settings.dart";
 import "../../../../providers.dart";
+import "../../../../push.dart" show pushSupported;
 import "../../../../style.dart";
 import "../../../app/build_info.dart";
 import "../../../components/photo.dart";
@@ -73,13 +74,21 @@ class SettingsPage extends HookConsumerWidget {
         id: "notifications",
         title: "Notifications",
         detail: switch (controls.value("notificationPreview", "full")) {
-          "sender" => "Sender only · Delivery checks",
-          "private" => "Private · Delivery checks",
-          _ => "Full previews · Delivery checks",
+          "sender" => "Sender only",
+          "private" => "Private",
+          _ => "Full previews",
         },
         icon: Symbols.notifications_rounded,
-        aliases: "background battery push permission alerts sound test mute",
+        aliases: "alerts sound mute previews",
       ),
+      if (pushSupported)
+        (
+          id: "delivery",
+          title: "Background delivery",
+          detail: "Connections, permissions and battery",
+          icon: Symbols.sync_rounded,
+          aliases: "background battery push permission alerts test matrix imessage openbubbles ntfy unifiedpush diagnostics sync reconnect",
+        ),
       (
         id: "privacy",
         title: "Privacy & security",
@@ -293,6 +302,7 @@ class SettingsPage extends HookConsumerWidget {
       ]),
       "account" => AccountDevices(session: session),
       "networks" => ChatAccounts(session: session),
+      "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
       "verification" => VerificationPage(session: session),
       "swipes" => SwipeSettings(session: session),

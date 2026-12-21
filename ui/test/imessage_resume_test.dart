@@ -4,11 +4,75 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart" show AppLifecycleState;
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 
 void main() {
   testWidgets(
-    "only opted-in accounts resume, reattach first and respect stop",
+    "registration starts delivery without alert permission, pausing preserves the switch",
+    (t) async {
+      const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+      const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
+      final messenger = t.binding.defaultBinaryMessenger;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final network = OpenBubblesNetwork();
+      var enabled = true;
+      var paused = false;
+      var running = false;
+      var starts = 0;
+      var live = false;
+      addTearDown(() {
+        network.dispose();
+        for (final channel in [alerts, bridge]) {
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      });
+      messenger
+        ..setMockMethodCallHandler(alerts, (call) async {
+          if (call.method == "alertsConfigure") {
+            final args = call.arguments! as Map;
+            if (args["connectedScope"] == "test") paused = false;
+            if (args["pause"] == true) paused = true;
+            if (args["background"] case final bool value) enabled = value;
+          }
+          return {"background": enabled && !paused, "permission": false};
+        })
+        ..setMockMethodCallHandler(bridge, (call) async {
+          if (call.method == "backgroundRunning") return running;
+          if (call.method == "setBackground") {
+            if (call.arguments == true) starts++;
+            return running = call.arguments == true;
+          }
+          final command = jsonDecode(call.arguments! as String) as Wire;
+          if (command["type"] == "stop") live = false;
+          if (command["type"] == "restore") live = true;
+          return jsonEncode({
+            "connected": live,
+            if (live) "historyScope": "test",
+          });
+        });
+      await network.request("configure");
+      check(starts).equals(0);
+      await network.request("restore");
+      await network.request("poll");
+      check(starts).equals(1);
+      check(running).isTrue();
+      await network.request("stop");
+      await pauseIMessageBackground();
+      check(running).isFalse();
+      await network.request("restore");
+      check(running).isTrue();
+      await changeIMessageBackground(false);
+      await network.request("stop");
+      await pauseIMessageBackground();
+      await network.request("restore");
+      check(running).isFalse();
+      check(starts).equals(2);
+      await network.request("stop");
+    },
+  );
+  testWidgets(
+    "only eligible registrations resume, reattach first and respect stop",
     (t) async {
       const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
       const bridge = MethodChannel("dev.petalnet.loom/local_imessage");

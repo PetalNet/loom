@@ -73,6 +73,18 @@ class LoomApp extends HookConsumerWidget {
     final session = ref.watch(accountProvider).value;
     useEffect(() {
       if (!pushSupported || session is! LiveSession) return null;
+      bool current() =>
+          c.mounted &&
+          identical(ref.read(accountProvider).value, session) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      void resume() {
+        if (current()) {
+          unawaited(resumeMatrixDelivery(session, current: current));
+        }
+      }
+
+      final lifecycle = AppLifecycleListener(onResume: resume);
+      WidgetsBinding.instance.addPostFrameCallback((_) => resume());
       final sub = listenAndroidNotices(
         session,
         active: () => androidNoticeFallback(
@@ -86,7 +98,10 @@ class LoomApp extends HookConsumerWidget {
           ready: () async => (await matrixDeliveryStatus()).ready,
         ),
       );
-      return sub.cancel;
+      return () {
+        lifecycle.dispose();
+        unawaited(sub.cancel());
+      };
     }, [session]);
     final notify = ref.watch(webNotificationsProvider);
     useEffect(() {

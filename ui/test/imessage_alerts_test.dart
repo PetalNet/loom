@@ -74,14 +74,15 @@ void main() {
         ProviderScope(
           overrides: [openBubblesProvider.overrideWithValue(network)],
           child: const MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: IMessageDelivery(session: null),
-              ),
-            ),
+            home: BackgroundDeliveryPage(session: null),
           ),
         ),
       );
+      await t.pumpAndSettle();
+      check(find.text("Background delivery").evaluate()).length.equals(1);
+      check(find.text("Receive in background").evaluate()).length.equals(1);
+      check(find.text("Keep connected").evaluate()).isEmpty();
+      await t.scrollUntilVisible(find.text("Battery optimization"), 150);
       await t.pumpAndSettle();
       check(find.textContaining("Unrestricted").evaluate()).length.equals(1);
       await t.tap(find.text("Battery optimization"));
@@ -91,7 +92,7 @@ void main() {
     },
   );
 
-  testWidgets("background delivery requires opt-in and can be fully disabled", (
+  testWidgets("disabled background delivery can be turned on and off explicitly", (
     t,
   ) async {
     check(await iMessageBackgroundEnabled()).isFalse();

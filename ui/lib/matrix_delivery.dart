@@ -3,6 +3,7 @@ import "dart:convert";
 
 import "package:crypto/crypto.dart";
 import "package:flutter/services.dart";
+import "package:flutter/widgets.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:path_provider/path_provider.dart";
 
@@ -36,10 +37,16 @@ Future<MatrixDeliveryStatus> matrixDeliveryStatus() async {
   return (enabled: result["enabled"] == true, running: running, ready: ready);
 }
 
-Future<void> stopMatrixDelivery() async {
+// An asynchronous restore or resume must not re-enable a logging-out session.
+// The marker follows this exact session, even if the same user signs in again.
+final _signingOut = Expando<bool>();
+
+Future<void> stopMatrixDelivery({LiveSession? signingOut}) async {
   if (!pushSupported) return;
+  if (signingOut != null) _signingOut[signingOut] = true;
   try {
-    if (await _delivery.invokeMethod<bool>("disable") != true) {
+    final method = signingOut == null ? "disable" : "signOut";
+    if (await _delivery.invokeMethod<bool>(method) != true) {
       throw StateError("Android did not stop the connection");
     }
   } on MissingPluginException {
@@ -47,21 +54,46 @@ Future<void> stopMatrixDelivery() async {
   }
 }
 
-Future<bool> enableMatrixDelivery(LiveSession session) async {
-  if (!pushSupported) return false;
-  final notifications = FlutterLocalNotificationsPlugin()
-      .resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin
-      >();
-  if (await notifications?.requestNotificationsPermission() != true) {
-    return false;
+void recoverMatrixDelivery(LiveSession session) {
+  _signingOut[session] = null;
+  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    unawaited(resumeMatrixDelivery(session));
   }
+}
+
+/// The activity is the only owner allowed to enroll a new login. Boot and
+/// headless engines may only restart an already enrolled account.
+Future<bool> enableMatrixDelivery(
+  LiveSession session, {
+  bool automatic = false,
+  bool Function()? current,
+}) async {
+  if (!pushSupported || _signingOut[session] == true) return false;
   final id = await _identity();
   if (id == null || id.user != session.userId()) return false;
-  if (await _delivery.invokeMethod<bool>("foregroundStartAllowed") != true) {
+  final device = session.restoringDeviceId;
+  if (device != null && id.scope != matrixDeliveryScope(id.user, device)) {
     return false;
   }
-  return await _delivery.invokeMethod<bool>("enable", id.scope) ?? false;
+  if (_signingOut[session] == true || current?.call() == false) return false;
+  return await _delivery.invokeMethod<bool>(
+        automatic ? "autoEnable" : "enable",
+        id.scope,
+      ) ??
+      false;
+}
+
+Future<void> resumeMatrixDelivery(
+  LiveSession session, {
+  bool Function()? current,
+}) async {
+  if (!pushSupported) return;
+  try {
+    await session.ready;
+    await enableMatrixDelivery(session, automatic: true, current: current);
+  } on Object {
+    // A later resume retries. The UI and UnifiedPush remain independent.
+  }
 }
 
 /// Called only by Android's dedicated engine in the main application process.

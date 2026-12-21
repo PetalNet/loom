@@ -59,6 +59,22 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets("Search opens Background delivery on Android", (t) async {
+    await _settings(t);
+    await t.enterText(find.byType(TextField).first, "battery");
+    await t.pumpAndSettle();
+    await _tap(t, "Background delivery");
+    check(find.text("Notification permission").evaluate()).length.equals(1);
+    check(
+      t
+          .widget<SettingsRow>(
+            find.widgetWithText(SettingsRow, "Message alerts"),
+          )
+          .value,
+    ).equals(true);
+    check(find.text("Receive in background").evaluate()).length.equals(1);
+  });
+
   testWidgets(
     "Settings search uses feature aliases and services, never messages",
     (t) async {
