@@ -1,51 +1,34 @@
-# Private Android build
+# Local OpenBubbles worker
 
-This adapter requires the previously prepared Loom checkout containing the
-original arm64 engine, its pinned bindings, and the worker transport. Keep
-that checkout private. The public Loom build has no dependency on it.
+Loom includes source bindings and a private worker process. The APK does not
+ship the OpenBubbles binary. On Android arm64, use Settings → Networks →
+iMessage to import the original arm64 library from your own compatible
+OpenBubbles 1.15.0 installation (version code 20002229). The picker accepts
+the raw library, optionally named OpenBubbles-1.15.0-arm64.loomengine. An
+APK, chat export or Mac registration key is a different file.
 
-From the current Loom root, with Flutter 3.50.1 and JDK 21 on the path, choose
-a new staging directory outside the repository. The script reads the working
-tree including untracked, non-ignored files. Review the working tree first.
-It leaves the previous checkout and public sources in place. Keep the stage
-local and out of source control.
+EngineFile.kt checks 36,744,984 bytes and SHA-256
+`d8e7fc7f7a56d93634b7fe827ae7f2a8be3a39dd29d4a200a81cb7d959c110da`
+during import and again in the worker before loading. An invalid import
+cannot replace an existing file. Only the private read-only copy is loaded.
+Import does not contact Apple. Start setup separately to register the Mac,
+sign in and verify the account.
 
-```sh
-python3 tool/openbubbles_private/build.py ../private-loom --legacy "$HOME/Developer/Loom"
-cd ../private-loom
-flutter pub get
-cd ui
-tool/build_apk.sh android-arm64 --dart-define=LOOM_OPENBUBBLES=true
-```
+The worker runs in its own process under the app UID. Its bindings and
+Android Keystore namespace are separate from the Matrix client. Only
+one-to-one live text is currently supported. The live view is transient.
+A submitted message does not establish recipient delivery. The bridge never
+automatically resends an uncertain message. Device testing is required for
+registration and live messaging. There is no relay to Matrix.
 
-The engine's own Gradle integrity check still applies. This APK uses Loom's
-Android package name. Check the signing identity before installing over an
-existing copy.
+## Source provenance
 
-The worker owns the original engine's handles and private Android Keystore
-namespace. Its live text view is transient and limited to one-to-one iMessage
-chats. It returns up to 100 recent messages within a 192 KiB response budget
-for message rows. A submitted send has no proof of delivery. The adapter never
-retries an uncertain send. Stopping the worker preserves local registration.
-The adapter does not implement a background notification service, group chats,
-attachment transfer, durable history, or forwarding to Matrix.
-
-## Offline checks
-
-For isolated adapter tests, run from this directory. The ignored override
-selects the same annotation version as the app.
-
-```sh
-cat > pubspec_overrides.yaml <<END
-dependency_overrides:
-  loom_openbubbles_engine:
-    path: "$HOME/Developer/Loom/packages/loom_openbubbles_engine"
-  freezed_annotation: 3.1.0
-END
-flutter pub get
-flutter test --no-pub
-dart analyze lib test
-```
-
-These tests use synthetic messages and a test session. They cannot establish
-account registration, live send/receive, or compatibility after device restart.
+The generated Dart and UniFFI bindings in loom_openbubbles_engine/lib/src/upstream
+and ui/android/app/src/main/kotlin/uniffi are from
+[OpenBubbles](https://github.com/OpenBubbles/openbubbles-app/tree/eed1b6332efbb17adbf5ebfa2263ad770169f75e),
+with the Dart runtime imports renamed. See loom_openbubbles_engine/LICENSE.
+The namespaced flutter_rust_bridge 2.3.0 runtime retains its MIT license in
+loom_openbubbles_frb/LICENSE. The integration uses Loom's existing Android
+worker and account adapter. Only the verified file path is passed to FRB
+and UniFFI, preserving their ABI checks. Updating the binary pin requires
+reviewing and testing both bindings together.

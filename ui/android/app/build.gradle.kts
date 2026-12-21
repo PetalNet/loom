@@ -34,6 +34,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "openbubbles.pro")
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
@@ -52,5 +53,6 @@ flutter {
 }
 
 dependencies {
+    implementation("net.java.dev.jna:jna:5.12.0@aar")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

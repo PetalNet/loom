@@ -1,0 +1,13 @@
+name: loom_openbubbles_engine
+description: Private, version-matched OpenBubbles engine bindings for Loom.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+dependencies:
+  crypto: ^3.0.6
+  flutter:
+    sdk: flutter
+  loom_openbubbles_frb:
+    path: ../loom_openbubbles_frb
+  freezed_annotation: ^3.1.0
