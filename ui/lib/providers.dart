@@ -15,6 +15,7 @@ import "src/shared/provider_utils.dart";
 import "src/shared/storage.dart";
 
 export "src/features/inbox/application/inbox_rows.dart";
+export "src/features/inbox/application/room_reads.dart";
 export "src/features/inbox/data/room_list.dart";
 export "src/features/media/application/media.dart";
 export "src/features/people/application/people.dart";

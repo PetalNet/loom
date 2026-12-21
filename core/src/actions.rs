@@ -251,29 +251,47 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Marks the room read up to its newest event: moves the fully-read
-    /// marker (`m.fully_read`) there and sends a read receipt, private
-    /// (`m.read.private`, seen only by this account) when `private`, and
-    /// clears the "marked unread" flag, which zeroes the room's unread
-    /// count. False when the room has no remote event to point at yet.
+    /// Moves the fully-read marker and the selected receipt. An empty timeline
+    /// can still clear a manual unread marker. Return false when the timeline
+    /// has no remote target and there is no marker to clear.
     pub async fn mark_read(&self, room_id: &str, private: bool) -> Result<bool> {
         use matrix_sdk::room::Receipts;
         let room = self.room(room_id)?;
-        if room.is_marked_unread() {
-            room.set_unread_flag(false).await.sdk()?;
-        }
         let tl = self.timeline(room_id).await?;
         let Some(newest) = tl.latest_event_id().await else {
+            if room.is_marked_unread() {
+                room.set_unread_flag(false).await.sdk()?;
+                return Ok(true);
+            }
             return Ok(false);
         };
-        let receipts = Receipts::new().fully_read_marker(newest.clone());
-        let receipts = if private {
-            receipts.private_read_receipt(newest)
+        // The SDK's batch path suppresses receipts when the only events
+        // loaded are ours. Its whole-room path has a specific fallback that
+        // lets the server recompute badges in that case. Hidden events may
+        // have no visible item, so use the same path if ownership is unknown.
+        if tl
+            .item_by_event_id(&newest)
+            .await
+            .is_none_or(|e| e.is_own())
+        {
+            let kind = if private {
+                ReceiptType::ReadPrivate
+            } else {
+                ReceiptType::Read
+            };
+            tl.mark_as_read(kind).await.sdk()?;
+            tl.send_multiple_receipts(Receipts::new().fully_read_marker(newest))
+                .await
+                .sdk()?;
         } else {
-            receipts.public_read_receipt(newest)
-        };
-        // Skips any receipt that wouldn't move forward.
-        tl.send_multiple_receipts(receipts).await.sdk()?;
+            let markers = Receipts::new().fully_read_marker(newest.clone());
+            let markers = if private {
+                markers.private_read_receipt(newest)
+            } else {
+                markers.public_read_receipt(newest)
+            };
+            tl.send_multiple_receipts(markers).await.sdk()?;
+        }
         Ok(true)
     }
 
@@ -985,5 +1003,119 @@ mod audio_metadata_tests {
             assert_eq!(audio.size, Some(512u32.into()));
             assert!(audio.duration.is_none());
         }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod read_tests {
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::json;
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{body_json, method, path_regex},
+    };
+
+    #[tokio::test]
+    async fn room_list_wakes_on_a_marker_only_update() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        server
+            .sync_joined_room(&client, matrix_sdk::ruma::room_id!("!changed:loom.test"))
+            .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms[0].marked_unread);
+        })
+        .await
+        .unwrap();
+        assert_eq!(rx.recv().await, Some(false));
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch":"changed", "rooms":{"join":{
+                        "!changed:loom.test":{"account_data":{"events":[{
+                            "type":"m.marked_unread","content":{"unread":true}
+                        }]}}
+                    }}
+                }),
+            )
+            .mount()
+            .await;
+        // Exercise the notable-update channel without Loom's periodic sync wake.
+        client.sync_once(Default::default()).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(marked) = rx.recv().await {
+                if marked {
+                    return;
+                }
+            }
+            panic!("room list stopped");
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mark_read_falls_back_to_own_event_and_batches_peer_receipts() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let room = |sender: &str, id: &str| {
+            json!({"timeline":{"events":[{
+                "type":"m.room.message", "sender":sender, "event_id":id,
+                "origin_server_ts":100, "content":{"msgtype":"m.text","body":"hi"}
+            }]}})
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch":"s1", "rooms":{"join":{
+                        "!mine:loom.test":room(&me,"$mine"),
+                        "!peer:loom.test":room("@bob:loom.test","$peer"),
+                        "!empty:loom.test":{},
+                        "!flagged:loom.test":{"account_data":{"events":[{
+                            "type":"m.marked_unread","content":{"unread":true}
+                        }]}}
+                    }}
+                }),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        Mock::given(method("POST"))
+            .and(path_regex(r"/receipt/m\.read\.private/.*mine$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        for body in [
+            json!({"m.fully_read":"$mine"}),
+            json!({"m.fully_read":"$peer","m.read":"$peer"}),
+        ] {
+            Mock::given(method("POST"))
+                .and(path_regex("/read_markers$"))
+                .and(body_json(body))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .expect(1)
+                .mount(server.server())
+                .await;
+        }
+        Mock::given(method("PUT"))
+            .and(path_regex(r"/account_data/m\.marked_unread$"))
+            .and(body_json(json!({"unread":false})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        assert!(!loom.mark_read("!empty:loom.test", false).await.unwrap());
+        assert!(loom.mark_read("!flagged:loom.test", false).await.unwrap());
+        assert!(loom.mark_read("!mine:loom.test", true).await.unwrap());
+        assert!(loom.mark_read("!peer:loom.test", false).await.unwrap());
     }
 }

@@ -15,4 +15,4 @@ String? showNotice({
   required void Function() onClick,
 }) => "no browser notifications here";
 
-void closeNotices(String room) {}
+void closeNotices(String room, {int? startedAtMs}) {}

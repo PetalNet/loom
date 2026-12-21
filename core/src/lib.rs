@@ -820,17 +820,19 @@ impl LoomClient {
                     );
                 }
                 on_rooms(out);
-                // After a sync, or when a room's latest event changes (it is
+                // After a sync, receipt, unread marker or latest event change (the latter is
                 // computed in the background, and `fill_preview` fetches it).
                 let mark = |u: &matrix_sdk_base::RoomInfoNotableUpdate| {
                     stale.lock().unwrap().rooms.insert(u.room_id.clone());
                 };
-                let latest_changed = async {
+                let row_changed = async {
                     loop {
                         match notable.recv().await {
                             Ok(u) => {
                                 mark(&u);
-                                if u.reasons.contains(R::LATEST_EVENT) {
+                                if u.reasons.intersects(
+                                    R::LATEST_EVENT | R::READ_RECEIPT | R::UNREAD_MARKER,
+                                ) {
                                     return true;
                                 }
                             }
@@ -844,7 +846,7 @@ impl LoomClient {
                 };
                 tokio::select! {
                     r = changes.changed() => if r.is_err() { break },
-                    open = latest_changed => {
+                    open = row_changed => {
                         if !open { break }
                         // Coalesce a burst of updates into one rebuild.
                         sleep(std::time::Duration::from_millis(300)).await;

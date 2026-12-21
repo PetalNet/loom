@@ -231,8 +231,12 @@ class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
   );
 
   @override
-  Future<void> markRead({required String roomId, bool private = false}) =>
-      ready.then((h) => h.markRead(roomId: roomId, private: private));
+  Future<void> markRead({required String roomId, bool private = false}) async {
+    final session = await ready;
+    if (!await session.markRead(roomId: roomId, private: private)) {
+      throw StateError("No event available for the read marker.");
+    }
+  }
   @override
   Future<void> sendTyping({required String roomId, required bool typing}) async {
     // A typing notice from before restore would be stale by the time it ran.

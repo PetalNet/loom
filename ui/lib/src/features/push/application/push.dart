@@ -20,6 +20,7 @@ import "package:unifiedpush/unifiedpush.dart";
 import "../../../../debug.dart";
 import "../../../../live.dart";
 import "../../session/domain/session.dart" show LoomSession;
+import "../data/web_notify.dart" show closeNotices;
 
 bool get pushSupported =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -278,6 +279,7 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
     await prefs.remove(_stackKey(roomId));
     return;
   }
+  final postedAt = DateTime.now().millisecondsSinceEpoch;
   await prefs.setString(
     _stackKey(roomId),
     jsonEncode([
@@ -288,6 +290,7 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
           "avatar": m.avatar,
           "text": m.text,
           "ts": m.ts,
+          "postedAt": postedAt,
           "image": m.image,
         },
     ]),
@@ -431,6 +434,7 @@ Future<void> notificationAction(NotificationResponse r) async {
     tappedRoom.value = roomId;
     return;
   }
+  final startedAtMs = DateTime.now().millisecondsSinceEpoch;
   await performNotificationAction(
     roomId: roomId,
     action: r.actionId!,
@@ -439,11 +443,45 @@ Future<void> notificationAction(NotificationResponse r) async {
       DartPluginRegistrant.ensureInitialized();
       return LiveSession.restore();
     },
-    dismiss: () async {
-      await _notes.cancel(id: _id(roomId));
-      await _saveStack(roomId, []);
-    },
+    dismiss: () => dismissRoom(roomId, startedAtMs: startedAtMs),
   );
+}
+
+/// Clear alerts only after a confirmed read or action. Android groups a
+/// room into one notification, so retain the whole stack if it was replaced
+/// while the action was in flight. The action isolate does not run initPush.
+Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
+  if (roomId.isEmpty) return;
+  try {
+    if (kIsWeb) {
+      closeNotices(roomId, startedAtMs: startedAtMs);
+      return;
+    }
+    if (!pushSupported) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final key = _stackKey(roomId);
+    final before = prefs.getString(key);
+    if (startedAtMs != null && before != null) {
+      try {
+        if (jsonDecode(before) case [..., {"postedAt": final int postedAt}]
+            when postedAt > startedAtMs) {
+          return;
+        }
+      } on FormatException {
+        // A broken stack should not prevent dismissing its notification.
+      }
+    }
+    await _notes.cancel(id: _id(roomId));
+    // A headless push can update preferences while Android cancels.
+    if (before != null) {
+      await prefs.reload();
+      if (prefs.getString(key) == before) await prefs.remove(key);
+    }
+  } on Object {
+    // Notification cleanup must never turn an accepted action into a retry.
+    trace("room notification cleanup failed");
+  }
 }
 
 /// Leave the notification available if restoration or the action fails.

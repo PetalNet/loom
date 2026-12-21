@@ -1,0 +1,90 @@
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_local_notifications/flutter_local_notifications.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_spike/src/rust/api/loom.dart" as rust;
+import "package:loom_ui_shell/live.dart";
+import "package:loom_ui_shell/push.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+class _Room extends Fake implements rust.LoomSession {
+  new(this.accepted);
+  final bool accepted;
+  @override
+  String userId() => "@me:example";
+
+  @override
+  Future<bool> markRead({required String roomId, required bool private}) async =>
+      accepted;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  AndroidFlutterLocalNotificationsPlugin.registerWith();
+  const room = "!room:example";
+  const stackKey = "push.stack.$room";
+  const replacement = '[{"postedAt":200}]';
+  const channel = MethodChannel("dexterous.com/flutter/local_notifications");
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  test("a missing receipt target does not dismiss a notification", () async {
+    final results = <bool>[];
+    for (final accepted in [false, true]) {
+      await performNotificationAction(
+        roomId: room,
+        action: "read",
+        input: null,
+        restore: () async => LiveSession(_Room(accepted)),
+        dismiss: () async => results.add(accepted),
+      );
+    }
+    check(results).deepEquals([true]);
+  });
+
+  test("Android dismisses just the read room and clears its stack", () async {
+    SharedPreferences.setMockInitialValues({
+      stackKey: '[{"ts":12}]',
+      "push.stack.other": "other",
+    });
+    final cancelled = <int>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == "cancel") {
+        cancelled.add((call.arguments as Map<Object?, Object?>)["id"]! as int);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await dismissRoom(room, startedAtMs: 100);
+    final prefs = await SharedPreferences.getInstance();
+    check(cancelled).deepEquals([room.hashCode & 0x7fffffff]);
+    check(prefs.containsKey(stackKey)).isFalse();
+    check(prefs.getString("push.stack.other")).equals("other");
+  });
+
+  test("a notification replaced during a read survives dismissal", () async {
+    SharedPreferences.setMockInitialValues({stackKey: replacement});
+    var cancelled = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == "cancel") cancelled = true;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await dismissRoom(room, startedAtMs: 100);
+    final prefs = await SharedPreferences.getInstance();
+    check(cancelled).isFalse();
+    check(prefs.getString(stackKey)).equals(replacement);
+  });
+
+  test("a push saved while Android is cancelling retains its stack", () async {
+    SharedPreferences.setMockInitialValues({stackKey: '[{"postedAt":80}]'});
+    final prefs = await SharedPreferences.getInstance();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == "cancel") await prefs.setString(stackKey, replacement);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await dismissRoom(room, startedAtMs: 100);
+    check(prefs.getString(stackKey)).equals(replacement);
+  });
+}

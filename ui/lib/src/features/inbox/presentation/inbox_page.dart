@@ -22,8 +22,8 @@ import "../../openbubbles/application/contacts.dart";
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../people/presentation/directory_page.dart";
-import "../../push/data/web_notify.dart";
 import "../../settings/presentation/open_settings.dart";
+import "../application/room_actions.dart";
 import "chat_menu.dart";
 
 /// A pin's short label: a person's first name, but a whole group name
@@ -244,9 +244,8 @@ class Inbox extends HookConsumerWidget {
         canArchive: true,
         canCombine: r.contact.routes.every((e) => direct.contains(e.roomId)),
       );
-      if (picked == null) return;
+      if (picked == null || !c.mounted) return;
       failed.value = null;
-      final rooms = r.contact.routes.map((e) => e.roomId).toList();
       final people = ref.read(manualPeopleProvider(session).notifier);
       try {
         if (picked == ChatAction.split) return await people.split(r.contact);
@@ -266,10 +265,11 @@ class Inbox extends HookConsumerWidget {
           if (other != null) await people.combine(r.contact, other);
           return;
         }
-        for (final id in rooms) {
-          // Read from here: its notifications go too.
-          if (picked == ChatAction.read && r.unread > 0) closeNotices(id);
-          await switch (picked) {
+        final markUnread = picked == ChatAction.read && r.unread == 0;
+        if (markUnread) forgetRoomRead(ref, session, r.latest.roomId);
+        final ok = await applyRoomAction(
+          r,
+          (id) => switch (picked) {
             ChatAction.pin => session.setFavourite(roomId: id, on: !r.pinned),
             ChatAction.mute => session.setMuted(roomId: id, on: !r.muted),
             ChatAction.low => session.setLowPriority(
@@ -278,17 +278,19 @@ class Inbox extends HookConsumerWidget {
             ),
             ChatAction.read =>
               r.unread > 0
-                  ? session.markRead(roomId: id)
+                  ? rooms[id]?.unread == BigInt.zero && rooms[id]?.markedUnread == false
+                      ? Future<void>.value()
+                      : markRoomRead(ref, session, id)
                   : session.markUnread(roomId: id),
             ChatAction.archive => session.setArchived(
               roomId: id,
               on: r.folder != Folder.archive,
             ),
             ChatAction.combine || ChatAction.split => Future<void>.value(),
-          };
-          // Mark unread flags the newest room only.
-          if (picked == ChatAction.read && r.unread == 0) break;
-        }
+          },
+          markUnread: markUnread,
+        );
+        if (!ok && c.mounted) failed.value = r.contact.id;
       } on Object {
         if (c.mounted) failed.value = r.contact.id;
       }

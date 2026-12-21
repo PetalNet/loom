@@ -23,7 +23,7 @@ bool get tabInBackground => web.document.hidden || !web.document.hasFocus();
 
 /// The notifications still open per room, so opening or reading the room
 /// clears them.
-final _open = <String, List<web.Notification>>{};
+final _open = <String, Map<web.Notification, int>>{};
 
 /// Every message gets its own notification, tagged with [tag] (its event
 /// ID): Firefox has no `renotify`, so a reused per-room tag would replace
@@ -51,9 +51,10 @@ String? showNotice({
         icon: "icons/Icon-192.png",
       ),
     );
-    (_open[room] ??= []).add(n);
+    (_open[room] ??= {})[n] = DateTime.now().millisecondsSinceEpoch;
     n.onclose = (web.Event _) {
       _open[room]?.remove(n);
+      if (_open[room]?.isEmpty ?? false) _open.remove(room);
     }.toJS;
     n.onclick = (web.Event _) {
       web.window.focus();
@@ -69,8 +70,13 @@ String? showNotice({
 }
 
 /// Closes [room]'s open notifications, once it's been opened or read.
-void closeNotices(String room) {
-  for (final n in _open.remove(room) ?? const <web.Notification>[]) {
-    n.close();
+void closeNotices(String room, {int? startedAtMs}) {
+  final notices = _open[room];
+  if (notices == null) return;
+  for (final entry in notices.entries.toList()) {
+    if (startedAtMs != null && entry.value > startedAtMs) continue;
+    notices.remove(entry.key);
+    entry.key.close();
   }
+  if (notices.isEmpty) _open.remove(room);
 }
