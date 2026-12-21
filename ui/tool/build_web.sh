@@ -103,7 +103,8 @@ files += [pathlib.Path("assets", a["asset"]) for f in fonts for a in f["fonts"]]
 missing = [str(p) for p in files if not p.is_file()]
 if missing:
     sys.exit(f"precache files missing: {missing}")
-urls = ["/", "/flutter_bootstrap.js"] + ["/" + p.as_posix() for p in files]
+# Relative to sw.js, so the site also works under a subpath (GitHub Pages).
+urls = ["./", "flutter_bootstrap.js"] + [p.as_posix() for p in files]
 text = pathlib.Path(template).read_text()
 assert "__LOOM_RELEASE__" in text and "__LOOM_PRECACHE__" in text
 pathlib.Path("sw.js").write_text(text.replace("__LOOM_RELEASE__", revision).replace("__LOOM_PRECACHE__", json.dumps(urls, indent=1)))

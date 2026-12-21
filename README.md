@@ -1,100 +1,204 @@
-# loom-core (spike)
+# Loom
 
-Is a Rust core on matrix-rust-sdk, exposed to Flutter through flutter_rust_bridge v2, a viable base for Loom? This repo is the spike that tests it.
+Loom is a unified chat client: one inbox for your conversations across
+networks. It is built on a Rust core over
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), with a
+Flutter interface for Android and the web.
 
-- `core/` holds `loom-core`, a UI-agnostic facade over `matrix-sdk` 0.20.0 and `matrix-sdk-ui` 0.20.0. It covers SyncService/RoomListService on MSC4186, Timeline, E2EE (sqlite crypto store) and Beeper's email-code → JWT login. `core/examples/cli.rs` drives it headlessly.
-- `app/` is the core's Flutter package, `loom_spike`, which `ui/` depends on. `app/rust/src/api/loom.rs` is the FRB 2.13.0 surface, and `app/lib/src/rust` holds its generated bindings. The spike's own Android app and screens are gone; `ui/` is the app.
+> **Status: early development.** Loom is usable day to day by its developers,
+> but features, storage formats and APIs still change without notice. Expect
+> rough edges, and please report what you find.
 
-## Phase 1 recommendation
+**Use Loom:** [Try the web demo](https://petalnet.github.io/loom-core/) ·
+[Add the F-Droid repository](https://fdroid.link/#https://fdroid.petalcat.dev/repo?fingerprint=F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872) ·
+[F-Droid QR code](https://fdroid.petalcat.dev/repo/index.png)
 
-Build fresh Flutter screens over `loom-core` and keep Matrix state, the crypto store and send operations in Rust. The CLI already exercises login, sync, recovery and encrypted send in one implementation. Reusing the fork's screen layer would pull in a second SDK model: 152 of 291 FluffyChat Dart files imported `package:matrix` in the Phase 0 audit. Port translations, theme pieces and UI-only widgets selectively. The separate `ui/` shell starts against mock data; a shell build alone does not exercise FRB.
+**Develop:** [Source](https://github.com/PetalNet/loom-core) ·
+[Issues](https://github.com/PetalNet/loom-core/issues) ·
+[Builds](https://github.com/PetalNet/loom-core/actions/workflows/ci.yml?query=branch%3Amain)
 
-Keep the FRB session handle thin. Replace full-list snapshots with an initial reset and incremental updates; unsubscribe from SDK timelines when their Flutter routes close. Before shipping, protect tokens and store keys with Android Keystore, initialize the Android platform TLS verifier, test pagination and restore across process death, and verify decryption of a controlled bridged chat. Native Matrix sends do not establish bridged-history decryption.
+## Features
 
-Use the Apache-2.0 Rust SDK directly. Element X Android is a reference for call patterns, not a source of AGPL code to copy.
+- **Matrix and bridged networks.** Sign in with a password on any Matrix
+  homeserver, or with a [Beeper](https://www.beeper.com/) emailed code on
+  Android, and see bridged chats alongside native Matrix rooms.
+- **End-to-end encryption.** Encrypted rooms, key backup, recovery keys and
+  device verification are handled by matrix-rust-sdk, not reimplemented.
+- **Fast, cached inbox.** Simplified sliding sync (MSC4186) keeps the room
+  list live; the inbox and recent messages are cached so they appear before
+  sync finishes.
+- **Everyday messaging.** Replies, edits, reactions, read receipts, local
+  drafts, and retry for failed sends.
+- **Android background delivery.** Direct sync and
+  [UnifiedPush](https://unifiedpush.org/) notifications, with per-chat
+  notification settings and a single switch to pause background connections.
+- **Privacy controls.** Choose per account whether to share typing activity
+  and read receipts, pause sharing temporarily, and hide message text from
+  notification previews.
+- **Offline preview.** *Explore offline preview* on the sign-in screen opens
+  the app with fictional contacts, so you can try it without an account.
 
-| Responsibility | Verified in the spike | Phase 1 API (implemented, not yet exercised on two live devices) |
-|---|---|---|
-| Sliding sync and room lists | `matrix-sdk-ui` `SyncService` and its `RoomListService` | Forward the service's list changes; keep the forced Beeper MSC4186 endpoint. |
-| Timelines and sends | SDK `Timeline` subscriptions, back-pagination, `send`, queue-backed local echo and send state | `timelineAction(roomId, itemId, action)` delegates edits, replies, reaction toggles, public/private read receipts and failed-message retry to the SDK. Use the opaque `TimelineEntry.id`, not the Matrix event ID. Entries expose the remote event ID, reply target, edited flag, reaction counts and read receipts. |
-| Encryption, verification and recovery | `matrix-sdk` crypto store, SDK encryption sync, `recovery().recover`, backup/cross-signing and device trust status | `requestDeviceVerification` initiates SAS with another of the user's devices. Use the returned flow ID with `verificationState` and `verificationAction`; confirm only after the user compares all three decimals on both devices. No verification UI is included. |
-| Push contents | No push receiver or push decryption in the spike | After starting sync, `resolveNotification(roomId, eventId)` reuses a single `matrix-sdk-ui` `NotificationClient` coordinated with that session's encryption sync. It returns a message preview (body may be absent), filtered, redacted or not found. Errors remain errors. Distributor registration, background delivery and display are separate. |
+## Install
 
-A local Matrix fixture verified the Phase 1 core's outbound edit, reply, reaction and public/private read-receipt requests against distinct event IDs. Notification lookup returned room, sender and body for a plaintext message, and `Redacted` for a redacted event. These checks did not use real devices or a push distributor.
+### Try it in your browser
 
-**Android push:** use the UnifiedPush distributor to obtain the device endpoint, then register a Matrix HTTP pusher with that endpoint as its push key and `https://ntfy.example.org/_matrix/push/v1/notify` as the gateway URL. On 2026-12-02 gateway discovery returned HTTP 200 and `{"unifiedpush":{"gateway":"matrix"}}`. This confirms the gateway, not delivery: Phase 1 still needs a background-device notification and tap-to-room test. No separate PetalNet Matrix push server is required for this path.
+The [web demo](https://petalnet.github.io/loom-core/) runs the latest `main`
+build entirely in your browser. Choose **Explore offline preview** to look
+around with fictional contacts, or sign in with a password on your own Matrix
+homeserver; nothing passes through a Loom server. Link previews and Beeper
+email sign-in are not available on the web.
 
-**Android background delivery**
+### Android
 
-On Android, opening Loom with a signed-in Matrix account starts direct sync
-alongside UnifiedPush. Connecting local iMessage starts its own service on
-the phone. An imported archive alone never starts an Apple connection.
-Each service posts an ongoing notification and may use additional battery.
-Allow Android notifications for visible alerts. Blocking alerts leaves
-background sync enabled. Android can still restrict background operation.
+Loom for Android (arm64) is distributed through its own F-Droid repository.
+Add the [Loom F-Droid repository](https://fdroid.link/#https://fdroid.petalcat.dev/repo?fingerprint=F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872)
+in F-Droid or a compatible client (or scan the
+[QR code](https://fdroid.petalcat.dev/repo/index.png)), then install **Loom**.
+Every passing build of `main` is published there as an update.
 
-**Settings → Background delivery** has one device switch, **Keep accounts
-connected**. Switching it off pauses both persistent services across restarts
-and preserves each account’s preferences. UnifiedPush can still deliver Matrix
-alerts. The same page shows Android restrictions, permission status and a
-local notification test.
+When adding the repository manually, check that its signing fingerprint is:
 
-Use **Settings → Chat accounts → iMessage** for local delivery and alerts.
-**Chat accounts → Matrix** manages the shared connection and push registration
-for all Matrix networks. Set notification defaults in **Notifications** and
-exceptions under each chat account.
+```
+F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872
+```
 
-Earlier releases did not store an explicit Matrix
-off preference, so the first launch after upgrading enables direct sync.
-From this release on, switching it off is remembered on this device.
+## Repository layout
 
-The Matrix UI and service subscribe to one process-wide sync client.
-Live events and UnifiedPush share deduplication and notification policy.
-Local Apple traffic stays on its own connection.
-
-For a physical-device test, verify a single eligible alert with Loom in the
-background and both paths enabled. Repeat with the distributor unavailable,
-then after network loss, an app update and reboot. Check that a muted chat
-stays silent, private previews stay redacted, and signing out stops the
-Matrix service without stopping the local Apple service. Reopen the app
-after a force-stop. Device restrictions can still delay delivery.
-
-## Verified (CLI, `core/examples/cli.rs`, 2026-12-02)
-
-| Check | Result |
+| Path | Contents |
 |---|---|
-| Beeper login: `api.beeper.com/user/login` → emailed code → JWT → `org.matrix.login.jwt` | Works. Created a new device, `DEVICEID01` ("Loom spike CLI"). |
-| Simplified sliding sync (MSC4186) on matrix.beeper.com | Works. `/_matrix/client/unstable/org.matrix.simplified_msc3575/sync` returns 200 with lists, rooms and e2ee/to_device extensions, but `/versions` does **not** advertise it. It must be forced with `VersionBuilder::Unstable`, not discovery. The old MSC3575 proxy path returns 404. |
-| SyncService + RoomListService | Running. The first room list arrived in about 1.6 s on a cold store, then about 0 ms on restore. |
-| E2EE | `recover(recovery key)` → recovery Enabled, backup Enabled, cross-signing complete, device verified. Beeper shows the key as dash-separated groups, and the core normalises it. |
-| Encrypted send | In the self-created encrypted room "Loom spike test" (`!testroom:example.org`), the message went local echo → sent → remote echo. |
-| Decrypting bridged (Google Chat) rooms | **Not verified.** The account currently has no bridged chats joined: `joined_rooms` is 2 personal rooms plus Beeper system rooms. |
+| [`core/`](core/) | `loom-core`, a UI-agnostic Rust facade over `matrix-sdk` and `matrix-sdk-ui`: sync, room lists, timelines, encryption and login. `core/examples/cli.rs` drives it headlessly. |
+| [`app/`](app/) | The Flutter package that binds the core through [flutter_rust_bridge](https://github.com/fzyzcjxjh/flutter_rust_bridge) v2. The bridge API lives in `app/rust/src/api/`; generated Dart bindings are in `app/lib/src/rust/`. |
+| [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
+| [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
+| [`docs/`](docs/) | Design and engineering notes, including the original [architecture spike report](docs/spike-report.md). |
 
-## Verified on Android (2026-12-02)
+## Building from source
 
-On the x86-64 `loom-smoke` emulator, the release app signed in with an emailed code as a fresh device, enabled recovery, and restored its own session after restart. Android testing exposed a startup race: `SyncService::state()` only notifies subscribers of subsequent changes. Subscribe **before** `start()` and publish the service handle before forwarding states, or the UI can stay on “starting” while the SDK is already syncing.
+### Requirements
 
-With that fix, the app listed rooms, decrypted the CLI device's earlier test message, and sent “Android spike send via Rust” in the same test room. A separate Matrix client read back an `m.room.encrypted` event from Android device `DEVICEID02` in the exact room. Both spike devices were logged out; each former token then received HTTP 401 `M_UNKNOWN_TOKEN`.
+- Flutter 3.50.1 (Dart 3.14.0)
+- Rust via [rustup](https://rustup.rs/); `app/rust/rust-toolchain.toml` pins
+  the toolchain (1.100.1) and cross-compilation targets
+- For Android: Android NDK 28.2.13676358 and JDK 21
+- For the web: [wasm-pack](https://rustwasm.github.io/wasm-pack/) 0.13.1
+- `flutter_rust_bridge_codegen` 2.13.0, only if you change the bridge API:
 
-The first x64 release was **79,666,533 bytes** and took **18m47s** on a partially populated build cache. The subsequent arm64-targeted build took **27m59s** and produced **131,718,592 bytes**, including a stale 61,203,504-byte x64 Rust library from the same build directory. Do not use that number as a phone download estimate; use the clean, per-ABI CI artifacts. The tests exercised x64; arm64 compilation alone is not a phone runtime test.
+  ```bash
+  cargo install --locked flutter_rust_bridge_codegen --version 2.13.0
+  ```
 
-The [Phase 1 CI job](https://github.com/PetalNet/loom-core/actions/runs/46983524712) built and signed both APKs on the self-hosted runner in **39m59s** (**41m41s** including queue time). Its [APKs](https://github.com/PetalNet/loom-core/actions/runs/46983524712/artifacts/15665130664) are **72,533,732 bytes** for arm64 and **81,929,944 bytes** for x64. Each downloaded APK passed release-certificate verification and contains only the named ABI. The x64 APK installed and cold-launched to the Beeper email-code screen on `emulator-5582`; that final smoke test did not create another device.
+### Setup and checks
 
-## Build
+The repository is a single pub workspace, so one `flutter pub get` covers
+`app/`, `ui/` and `ui/packages/loom_conversations`.
 
-loom-web deploys itself. On main, `ci.yml`'s `web` job uploads and attests the built site; a timer on the deploy host pulls the newest one whose web build, analyzer and tests passed, verifies the attestation came from that run on this repository's main, and swaps it in with one symlink rename (#292, the infrastructure repository `scripts/loom-web-deploy`, which also has the rollback command). Nobody builds or copies a site by hand.
+```bash
+flutter pub get
+```
 
-The browser's Rust console defaults to warnings and errors. Reload with `?debug=1` for Loom diagnostics. For Matrix SDK INFO logs (including every sync), opt in with `?debugRust=1`. Remove the parameters and reload to return to WARN. The same Rust filter applies to both Flutter renderers.
+```bash
+flutter analyze
+```
 
-- CI uses Flutter 3.50.1 (Dart 3.14.0), NDK 28.2.13676358 and rustup. `app/rust/rust-toolchain.toml` selects Rust 1.100.1 and the cross targets. No native-assets experiment flag is necessary.
-- The repository is one pub workspace (root `pubspec.yaml`): run `flutter pub get` once from the root or any member; `app`, `ui` and `ui/packages/loom_conversations` share the root `pubspec.lock`.
-- `cargo install flutter_rust_bridge_codegen@2.13.0`. Then `cd app && flutter_rust_bridge_codegen generate` after editing `rust/src/api/`.
-- `cd ui && bash tool/build_apk.sh android-x64` builds a release APK for the emulator. Use `android-arm64` for phones. `ui/tool/build_web.sh` builds the web release.
-- Rust is built by `app/hook/build.dart`, the FRB 2.13.0 `--integration-backend native-assets` hook. Flutter invokes it when building `ui/`, which depends on `loom_spike`. No Cargokit, Gradle Rust plugin, cargo-ndk, generated API change or custom Dart loader is required. On hosts with multiple NDKs, set `ANDROID_NDK_HOME` to the pinned NDK so Flutter's hook compiler matches Gradle's `ndkVersion`. The locked Rust builder uses the app's minimum Android API (24) with the NDK's Clang wrappers.
-- TLS: reqwest 0.13 defaults to rustls-platform-verifier, which needs a JNI init on Android. The spike avoids that by trusting the bundled `webpki-root-certs` only. Phase 1 should do the JNI init instead, which is the Element X approach.
+```bash
+cd ui && flutter test
+```
 
-## Gotchas
+```bash
+cd core && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked
+```
 
-- With FRB, keep opaque types thin (`Arc<LoomClient>`) and their methods `&self`. An auto-opaque type is an `RwLock`, and holding it across `.await` serialises calls.
-- All matrix-sdk work runs on the core's own tokio runtime (`loom_core::runtime()`).
-- The session token is stored in plaintext `session.json` in the app's private directory. That is spike-only; Phase 1 should use Android Keystore.
+### Run the app
+
+Rust is compiled automatically by Flutter's native-assets build hook
+(`app/hook/build.dart`) whenever you build `ui/`; no separate Rust step is
+needed.
+
+```bash
+cd ui && flutter run
+```
+
+### Release builds
+
+Android (use `android-x64` for an emulator; set `LOOM_JDK21` if JDK 21 is not
+your default):
+
+```bash
+cd ui && bash tool/build_apk.sh android-arm64
+```
+
+Web (always use the script; it builds the wasm core and the Flutter site as a
+matched pair). Beeper email sign-in is native-only, so web builds sign in with
+a Matrix password:
+
+```bash
+cd ui && bash tool/build_web.sh
+```
+
+Locally built APKs use the debug signing key and are for sideloading only.
+On machines with several NDKs installed, set `ANDROID_NDK_HOME` to the pinned
+version.
+
+### Changing the bridge API
+
+After editing `app/rust/src/api/`, regenerate the Dart bindings:
+
+```bash
+cd app && flutter_rust_bridge_codegen generate
+```
+
+After changing Riverpod provider signatures in `ui/`, regenerate and commit
+the generated code:
+
+```bash
+cd ui && dart run build_runner build
+```
+
+### Debugging the web build
+
+The browser console shows Rust warnings and errors by default. Add `?debug=1`
+to the URL for Loom diagnostics, or `?debugRust=1` for matrix-sdk INFO logs
+(including every sync request). Remove the parameter and reload to return to
+the default.
+
+## Architecture
+
+Matrix state, the crypto store and all send operations live in Rust; the
+Flutter layer is a thin client over the core. Highlights:
+
+- All matrix-sdk work runs on the core's own Tokio runtime on native
+  platforms, and on the page's event loop on the web.
+- On the web, the same core compiles to `wasm32-unknown-unknown`, using
+  IndexedDB for storage and the browser's fetch and TLS. There is no separate
+  Dart Matrix client.
+- Beeper's simplified sliding sync endpoint is not advertised in `/versions`,
+  so the core forces MSC4186 rather than relying on discovery.
+- Android push uses a UnifiedPush distributor and a Matrix HTTP pusher; no
+  dedicated push server is required.
+
+[`ui/README.md`](ui/README.md) covers the app's internals, and
+[`docs/spike-report.md`](docs/spike-report.md) records the original
+evaluation of this stack.
+
+## Contributing
+
+Bug reports and feature requests are welcome in
+[Issues](https://github.com/PetalNet/loom-core/issues). For code changes,
+open a pull request against `main`; CI runs the analyzer, tests, Rust checks
+and the web and Android builds. Please run `flutter analyze` and the tests
+above before submitting.
+
+## Acknowledgements and licenses
+
+- Conversation UI components are ported from
+  [OpenBubbles](https://github.com/OpenBubbles/openbubbles-app) (Apache-2.0),
+  itself descended from BlueBubbles. The upstream license and attribution
+  notice are in [`ui/third_party/openbubbles/`](ui/third_party/openbubbles/)
+  and ship in the app.
+- Built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+  (Apache-2.0) and
+  [flutter_rust_bridge](https://github.com/fzyzcjxjh/flutter_rust_bridge) (MIT).
+- Interface text uses [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk)
+  (OFL); fonts are bundled, with no runtime downloads.
+
+Loom itself does not yet declare a project license.
