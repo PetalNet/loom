@@ -10,6 +10,7 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "console.dart";
 import "licenses.dart";
+import "matrix_delivery.dart";
 import "mock.dart";
 import "preview.dart";
 import "providers.dart";
@@ -33,6 +34,10 @@ Future<void> _notificationAction(NotificationResponse r) =>
 Future<void> main(List<String> args) async {
   if (nativeDesktop) CursorBinding();
   WidgetsFlutterBinding.ensureInitialized();
+  if (args.contains("--loom-matrix-delivery") && pushSupported) {
+    await runMatrixDelivery(_notificationAction);
+    return;
+  }
   // Release builds print only the exception; keep what was building and
   // the stack too, so a tester's console says where it broke. On web the
   // whole report is one console entry, not one per line.

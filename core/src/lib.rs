@@ -4,6 +4,9 @@
 //! `TimelineEntry`) plus callbacks that receive full snapshots. The FFI crate
 //! (`app/rust`) turns the callbacks into Dart streams.
 
+// Rust 1.97 needs more than 128 queries to lay out the SDK timeline futures.
+#![recursion_limit = "256"]
+
 pub mod account;
 pub mod actions;
 pub mod beeper;
@@ -293,6 +296,10 @@ struct Stale {
 /// them, for rules that depend on the clock.
 const FULL_REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
 
+// Long polls ask the server for 30s. Allow another minute for SDK work,
+// including outgoing key requests, before giving a stuck attempt a new start.
+const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
+
 pub struct LoomClient {
     client: Client,
     data_dir: PathBuf,
@@ -301,6 +308,8 @@ pub struct LoomClient {
     /// The rooms whose row needs summarizing again; see [`Stale`].
     stale: Arc<Mutex<Stale>>,
     syncing: std::sync::atomic::AtomicBool,
+    sync_state: tokio::sync::watch::Sender<String>,
+    sync_wake: Arc<tokio::sync::Notify>,
     /// Held around every /sync so the loop and push catch-ups never overlap
     /// (overlapping responses decrypt to-device events twice).
     sync_lock: Arc<tokio::sync::Mutex<()>>,
@@ -478,6 +487,8 @@ impl LoomClient {
             changes: tokio::sync::watch::channel(0).0,
             stale: Default::default(),
             syncing: Default::default(),
+            sync_state: tokio::sync::watch::channel("running".to_owned()).0,
+            sync_wake: Default::default(),
             sync_lock: Default::default(),
             timelines: Mutex::new(HashMap::new()),
             rescued: Default::default(),
@@ -612,32 +623,68 @@ impl LoomClient {
 
     /// Starts the classic `/v3/sync` loop. Beeper's sliding sync only returns
     /// its Synapse rooms, not the bridged `beeper.local` ones, so Loom uses
-    /// v3 everywhere. Reports "running" at once (the store already holds the
-    /// rooms from the last run), "synced" once the first response is in,
-    /// then "error: …"/"running" as requests fail and recover.
+    /// v3 everywhere. Subscribers receive a heartbeat on every successful
+    /// response, including the first success after a connection loss.
     pub async fn start_sync(
         &self,
         on_state: impl Fn(String) + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
+        self.observe_sync(move |state| {
+            on_state(state);
+            true
+        })
+        .await
+    }
+
+    /// Reattaching a UI isolate replaces no existing listeners and never
+    /// spawns a second /sync owner. A closed FFI sink returns false.
+    pub async fn observe_sync(
+        &self,
+        on_state: impl Fn(String) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
         use std::sync::atomic::Ordering;
-        if self.syncing.swap(true, Ordering::SeqCst) {
-            on_state("running".to_owned());
+        let running = self.syncing.swap(true, Ordering::SeqCst);
+        let status = self.sync_state.clone();
+        if !running {
+            status.send_replace("running".to_owned());
+        }
+        let mut states = status.subscribe();
+        let initial = states.borrow_and_update().clone();
+        if on_state(initial) {
+            self.spawn(async move {
+                while states.changed().await.is_ok() {
+                    let next = states.borrow_and_update().clone();
+                    if !on_state(next) {
+                        break;
+                    }
+                }
+            });
+        }
+        if running {
+            self.sync_wake.notify_waiters();
             return Ok(());
         }
+        let wake = self.sync_wake.clone();
         let client = self.client.clone();
         let changes = self.changes.clone();
         let stale = self.stale.clone();
         let lock = self.sync_lock.clone();
-        on_state("running".to_owned());
         self.spawn(async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
-            let mut failing = false;
-            let mut synced = false;
+
             let mut backoff = 1;
             loop {
                 let res = {
                     let _g = lock.lock().await;
-                    client.sync_once(settings.clone()).await
+                    // Drop the expired request before releasing the lock.
+                    // The SDK retains its last committed sync token.
+                    matrix_sdk_common::timeout::timeout(
+                        client.sync_once(settings.clone()),
+                        SYNC_DEADLINE,
+                    )
+                    .await
+                    .map_err(|_| anyhow!("sync timed out"))
+                    .and_then(|response| response.sdk())
                 };
                 match res {
                     Ok(res) => {
@@ -668,24 +715,17 @@ impl LoomClient {
                                 q.set_enabled(true);
                             }
                         }
-                        if failing {
-                            failing = false;
-                            on_state("running".to_owned());
-                        }
                         backoff = 1;
                         changes.send_modify(|n| *n += 1);
-                        if !synced {
-                            synced = true;
-                            on_state("synced".to_owned());
-                        }
+                        status.send_replace("synced".to_owned());
                     }
                     Err(e) => {
                         warn!("sync: {e}");
-                        if !failing {
-                            failing = true;
-                            on_state(format!("error: {e}"));
+                        status.send_replace(format!("error: {e}"));
+                        tokio::select! {
+                            _ = sleep(std::time::Duration::from_secs(backoff)) => {},
+                            _ = wake.notified() => {},
                         }
-                        sleep(std::time::Duration::from_secs(backoff)).await;
                         backoff = (backoff * 2).min(30);
                     }
                 }
@@ -698,6 +738,8 @@ impl LoomClient {
     /// arrives while the app is closed, so room keys and the event are known.
     pub async fn catch_up(&self) -> Result<()> {
         if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
+            // An incoming push is evidence the network may be back.
+            self.sync_wake.notify_waiters();
             return Ok(());
         }
         // When another sync holds the lock, waiting for it is enough: it
@@ -706,10 +748,16 @@ impl LoomClient {
             drop(self.sync_lock.lock().await);
             return Ok(());
         };
-        self.client
-            .sync_once(SyncSettings::default().timeout(std::time::Duration::ZERO))
-            .await
-            .sdk()?;
+        // A headless push must not hold the shared lock indefinitely
+        // when the user opens Loom during an outage.
+        matrix_sdk_common::timeout::timeout(
+            self.client
+                .sync_once(SyncSettings::default().timeout(std::time::Duration::ZERO)),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .context("push sync timed out")?
+        .sdk()?;
         Ok(())
     }
 
@@ -718,7 +766,9 @@ impl LoomClient {
         let task = runtime().spawn(fut);
         #[cfg(target_family = "wasm")]
         let task = matrix_sdk_common::executor::spawn(fut);
-        self.tasks.lock().unwrap().push(task);
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(task);
     }
 
     /// Calls `on_rooms` with every joined and invited room, newest activity
@@ -964,6 +1014,9 @@ impl LoomClient {
     /// while it runs. Progress is a hint for the room list: the list is
     /// usable throughout.
     pub async fn fill_previews(&self) {
+        // Foreground refresh wakes an offline loop without interrupting
+        // decryption, starting another sync, or replaying user actions.
+        self.sync_wake.notify_waiters();
         {
             // One run at a time; a call during a run (more rooms arrived)
             // makes it go round again.
@@ -3055,6 +3108,60 @@ mod tests {
             assert_eq!(parsed.content.event_id.as_str(), id);
         }
         assert!(matrix_sdk::ruma::EventId::parse("abc:beeper.local").is_err());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn sync_reattaches_and_recovers_without_a_second_owner() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let failure = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                400,
+                json!({
+                    "errcode":"M_UNKNOWN", "error":"temporary"
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        let (tx, mut original) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        assert_eq!(original.recv().await.unwrap(), "running");
+        let failed = tokio::time::timeout(Duration::from_secs(5), original.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(failed.starts_with("error:"));
+        drop(failure);
+        let _success = server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch":"s1"}))
+            .mount_as_scoped()
+            .await;
+        let (tx, mut second) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        assert_eq!(second.recv().await.unwrap(), failed);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for _ in 0..2 {
+                assert_eq!(original.recv().await.unwrap(), "synced");
+                assert_eq!(second.recv().await.unwrap(), "synced");
+            }
+        })
+        .await
+        .unwrap();
+        // One worker and two observers, all owned by this account.
+        assert_eq!(loom.tasks.lock().unwrap().len(), 3);
+        loom.stop().await;
+        assert!(loom.tasks.lock().unwrap().is_empty());
     }
 
     #[cfg(not(target_family = "wasm"))]

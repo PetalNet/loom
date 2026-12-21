@@ -59,8 +59,9 @@ const messageActions = [
 /// Called from `main` in both the app and UnifiedPush's background start.
 /// [onAction] runs a notification action; see [notificationAction].
 Future<void> initPush(
-  void Function(NotificationResponse) onAction,
-) async {
+  void Function(NotificationResponse) onAction, {
+  bool distributor = true,
+}) async {
   if (!pushSupported) return;
   _ready =
       (await _notes.initialize(
@@ -71,6 +72,8 @@ Future<void> initPush(
         onDidReceiveBackgroundNotificationResponse: onAction,
       )) ??
       false;
+  if (_ready) unawaited(_resumePending());
+  if (!distributor) return;
   await UnifiedPush.initialize(
     onNewEndpoint: (endpoint, _) => unawaited(
       _register(endpoint.url).catchError((Object _) => _registration("Failed")),
@@ -161,58 +164,253 @@ Future<void> _unregister() async {
 }
 
 Future<void> _onMessage(Uint8List content) async {
-  final Map<String, Object?> body;
   try {
-    body = jsonDecode(utf8.decode(content)) as Map<String, Object?>;
+    if (content.length > 65536) return;
+    final body = jsonDecode(utf8.decode(content)) as Map<String, Object?>;
+    final notification = body["notification"] ?? body;
+    if (notification case {
+      "room_id": final String room,
+      "event_id": final String event,
+    }) {
+      if (!room.startsWith("!") ||
+          !event.startsWith(r"$") ||
+          room.length > 1024 ||
+          event.length > 1024) {
+        return;
+      }
+      await _deliver(room, event, await _generation());
+    }
   } on Object {
-    return;
+    trace("Push could not be handled");
   }
-  final n = body["notification"] ?? body;
-  if (n is! Map<String, Object?>) return;
-  final roomId = n["room_id"];
-  final eventId = n["event_id"];
-  if (roomId is! String ||
-      roomId.isEmpty ||
-      eventId is! String ||
-      eventId.isEmpty) {
-    return;
+}
+
+/// Only defer to an actively subscribed service. A missing platform channel
+/// must not suppress the UI engine's fallback on older installations.
+Future<bool> androidNoticeFallback({
+  required bool Function() background,
+  required Future<bool> Function() ready,
+}) async {
+  if (!background()) return false;
+  try {
+    if (await ready().timeout(const Duration(seconds: 1))) return false;
+  } on Object {
+    trace("Direct service unavailable");
   }
-  final prefs = await SharedPreferences.getInstance();
-  // The app and the background start each keep their own copy.
-  await prefs.reload();
-  final generation = prefs.getInt(_generationKey) ?? 0;
-  final seen = notified(prefs.getStringList(_seenKey) ?? [], eventId);
-  if (seen == null) return;
-  await prefs.setStringList(_seenKey, seen);
-  final session = await LiveSession.restore();
-  if (session == null || await _generation() != generation) return;
-  // A push can beat the event to this device; one retry covers that.
-  rust.PushPreview preview = const rust.PushPreview.notFound();
-  for (final wait in const [Duration.zero, Duration(seconds: 3)]) {
-    await Future<void>.delayed(wait);
-    preview = await session
-        .resolveNotification(roomId: roomId, eventId: eventId)
-        .catchError((Object e) {
-          trace("push $eventId: $e");
-          return const rust.PushPreview.notFound();
-        });
-    if (preview is! rust.PushPreview_NotFound) break;
-  }
-  switch (preview) {
-    // An undecryptable message is still a Message, titled by its room.
-    case rust.PushPreview_Message():
-      if (await _generation() != generation) return;
-      await prefs.setInt(
-        "push.received",
-        DateTime.now().millisecondsSinceEpoch,
+  return background();
+}
+
+/// The live SDK handler already enforces Matrix push rules and excludes
+/// our own events and backfill. Listen once per session.
+StreamSubscription<rust.InAppNotice> listenAndroidNotices(
+  LiveSession session, {
+  required FutureOr<bool> Function() active,
+}) {
+  final generation = _generation();
+  return session.notices.listen((notice) async {
+    try {
+      if (!_ready ||
+          notice.preview is! rust.PushPreview_Message ||
+          !await active()) {
+        return;
+      }
+      await _deliver(
+        notice.roomId,
+        notice.eventId,
+        await generation,
+        live: session,
+        preview: notice.preview,
+        active: active,
       );
-      await _showMessage(session, roomId, preview, generation);
-    // A bare "Loom: New message" named no room and replaced the room's
-    // own notification, so an event that can't be fetched shows nothing.
-    case rust.PushPreview_NotFound():
-      trace("push $eventId: not found, not shown");
-    case rust.PushPreview_Filtered() || rust.PushPreview_Redacted():
+    } on Object {
+      trace("Live notification unavailable");
+    }
+  }, onError: (Object _) => trace("Live notifications unavailable"));
+}
+
+const _pendingPrefix = "push.pending.";
+const _maxPending = 32;
+const _retention = Duration(minutes: 2);
+
+/// Retry incoming event references only. A notification action (particularly
+/// inline reply) must never enter the queue. Never persist preview contents.
+Future<void> _resumePending() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final generation = await _generation();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final key in prefs.getKeys().where(
+      (k) => k.startsWith(_pendingPrefix),
+    )) {
+      final saved = prefs.getStringList(key);
+      if (saved case [final stamp, final room, final event]) {
+        final age = now - (int.tryParse(stamp) ?? 0);
+        if (key == "$_pendingPrefix$generation:$event" &&
+            age >= 0 &&
+            age < _retention.inMilliseconds) {
+          unawaited(
+            _deliver(room, event, generation, resuming: true).catchError((
+              Object _,
+            ) {
+              trace("Pending push unavailable");
+            }),
+          );
+          continue;
+        }
+      }
+      await prefs.remove(key);
+    }
+  } on Object {
+    trace("Push recovery unavailable");
   }
+}
+
+final _fetching = <String>{};
+
+Future<void> _deliver(
+  String room,
+  String event,
+  int generation, {
+  LiveSession? live,
+  rust.PushPreview? preview,
+  FutureOr<bool> Function()? active,
+  bool resuming = false,
+}) async {
+  final key = "$_pendingPrefix$generation:$event";
+  // A live preview may overtake a network fetch. Let both reach the shared
+  // delivery gate, but do not restore the same event twice in one isolate.
+  if (live == null && !_fetching.add(key)) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (await _generation() != generation ||
+        (prefs.getStringList(_seenKey) ?? []).contains(event)) {
+      return;
+    }
+    if (live == null && !resuming) {
+      final keys =
+          prefs.getKeys().where((k) => k.startsWith(_pendingPrefix)).toList()
+            ..sort(
+              (a, b) => (prefs.getStringList(a)?.firstOrNull ?? "").compareTo(
+                prefs.getStringList(b)?.firstOrNull ?? "",
+              ),
+            );
+      for (final old in keys.take(
+        keys.length >= _maxPending ? keys.length - _maxPending + 1 : 0,
+      )) {
+        await prefs.remove(old);
+      }
+      await prefs.setStringList(key, [
+        "${DateTime.now().millisecondsSinceEpoch}",
+        room,
+        event,
+      ]);
+    }
+    LiveSession? session = live;
+    final handled = await retryPush(
+      current: () async =>
+          await _generation() == generation && (await active?.call() ?? true),
+      resolve: () async {
+        if ((prefs.getStringList(_seenKey) ?? []).contains(event)) {
+          return const rust.PushPreview.filtered();
+        }
+        if (preview != null) return preview;
+        session ??= await LiveSession.restore();
+        return await session?.resolveNotification(
+              roomId: room,
+              eventId: event,
+            ) ??
+            const rust.PushPreview.notFound();
+      },
+      handle: (result) => postPushOnce(event, generation, () async {
+        if (!(await active?.call() ?? true)) {
+          throw StateError("Listener closed");
+        }
+        if (result case final rust.PushPreview_Message message) {
+          await _showMessage(session!, room, message, generation, active);
+        }
+      }),
+    );
+    if (handled || await _generation() != generation) await prefs.remove(key);
+  } finally {
+    if (live == null) _fetching.remove(key);
+  }
+}
+
+@visibleForTesting
+Future<bool> retryPush({
+  required Future<bool> Function() current,
+  required Future<rust.PushPreview> Function() resolve,
+  required Future<void> Function(rust.PushPreview) handle,
+  List<Duration> waits = const [
+    Duration.zero,
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 6),
+  ],
+}) async {
+  for (final delay in waits) {
+    if (delay != Duration.zero) await Future<void>.delayed(delay);
+    if (!await current()) return false;
+    try {
+      final result = await resolve().timeout(const Duration(seconds: 10));
+      if (result is rust.PushPreview_NotFound) continue;
+      if (!await current()) return false;
+      await handle(result);
+      return true;
+    } on Object {
+      trace("Notification attempt unavailable");
+    }
+  }
+  return false;
+}
+
+// SharedPreferences.reload is not an atomic claim. Android can run the UI
+// and UnifiedPush callback in different engines. Serialize only posting and
+// the seen-list update, leaving SDK catch-up and retry delays concurrent.
+@visibleForTesting
+Future<void> postPushOnce(
+  String event,
+  int generation,
+  Future<void> Function() post, {
+  Directory? cache,
+}) async {
+  final directory = cache ?? await getTemporaryDirectory();
+  final lock = File("${directory.path}/push-$generation.lock");
+  for (var i = 0; ; i++) {
+    try {
+      await lock.create(exclusive: true);
+      break;
+    } on PathExistsException {
+      if (i >= 100) throw StateError("Notification gate busy");
+      if (i == 0 &&
+          DateTime.now().difference(lock.lastModifiedSync()) >
+              const Duration(minutes: 1)) {
+        await lock.delete();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+  try {
+    await commitPush(event, generation, post);
+  } finally {
+    await lock.delete();
+  }
+}
+
+@visibleForTesting
+Future<void> commitPush(
+  String event,
+  int generation,
+  Future<void> Function() post,
+) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (await _generation() != generation) return;
+  final seen = notified(prefs.getStringList(_seenKey) ?? [], event);
+  if (seen == null) return;
+  await post();
+  if (await _generation() != generation) return;
+  await prefs.setStringList(_seenKey, seen);
+  await prefs.setInt("push.received", DateTime.now().millisecondsSinceEpoch);
 }
 
 const _seenKey = "push.seen";
@@ -351,11 +549,13 @@ Future<String?> _cache(LiveSession session, String? source, {int? size}) async {
         "${source.hashCode & 0x7fffffff}${size == null ? "" : "_$size"}";
     final file = File("${dir.path}/$name");
     if (!file.existsSync()) {
-      final bytes = await session.mediaBytes(
-        source: source,
-        width: size,
-        height: size,
-      );
+      final bytes = await session
+          .mediaBytes(
+            source: source,
+            width: size,
+            height: size,
+          )
+          .timeout(const Duration(seconds: 2));
       await file.writeAsBytes(bytes, flush: true);
     }
     return file.path;
@@ -376,13 +576,16 @@ Future<void> _showMessage(
   String roomId,
   rust.PushPreview_Message m,
   int generation,
+  FutureOr<bool> Function()? active,
 ) async {
+  if (!_ready) throw StateError("Notifications unavailable");
   final policy = await NoticePolicy.load(session, roomId);
   if (await _generation() != generation) return;
   if (!policy.enabled) {
     await dismissRoom(roomId);
     return;
   }
+  if (!(await active?.call() ?? true)) throw StateError("Listener closed");
   if (policy.preview != NoticePreview.full) {
     await _showRestricted(roomId, m, policy, generation);
     return;
@@ -392,18 +595,20 @@ Future<void> _showMessage(
   final showing = (await _notes.getActiveNotifications()).any(
     (n) => n.id == _id(roomId),
   );
+  final (avatar, image, roomAvatar) = await (
+    _cache(session, m.senderAvatar, size: 96),
+    _cache(session, m.image),
+    _cache(session, m.isDirect ? null : m.roomAvatar, size: 96),
+  ).wait;
   final messages = stack(showing ? await _recallStack(roomId) : [], (
     sender: m.sender,
     senderId: m.senderId,
-    avatar: await _cache(session, m.senderAvatar, size: 96),
+    avatar: avatar,
     text: m.body ?? "New message",
     ts: m.ts.toInt(),
-    image: await _cache(session, m.image),
+    image: image,
   ));
 
-  final roomAvatar = m.isDirect
-      ? null
-      : await _cache(session, m.roomAvatar, size: 96);
   // Media downloads can outlive a change to the privacy or Ghost settings.
   final latest = await NoticePolicy.load(session, roomId);
   if (await _generation() != generation) return;
@@ -411,6 +616,7 @@ Future<void> _showMessage(
     await dismissRoom(roomId);
     return;
   }
+  if (!(await active?.call() ?? true)) throw StateError("Listener closed");
   if (latest.preview != NoticePreview.full) {
     await _showRestricted(roomId, m, latest, generation);
     return;
@@ -431,6 +637,7 @@ Future<void> _showMessage(
     conversation = false;
   }
   if (await _generation() != generation) return;
+  if (!(await active?.call() ?? true)) throw StateError("Listener closed");
   await _notes.show(
     id: _id(roomId),
     title: noticeText(m).$1,

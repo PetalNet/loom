@@ -1,7 +1,7 @@
 # Local OpenBubbles worker
 
 Loom includes source bindings and a private worker process. The APK does not
-ship the OpenBubbles binary. On Android arm64, use Settings → Networks →
+ship the OpenBubbles binary. On Android arm64, use Settings → Chat accounts →
 iMessage to import the original arm64 library from your own compatible
 OpenBubbles 1.15.0 installation (version code 20002229). The picker accepts
 the raw library, optionally named OpenBubbles-1.15.0-arm64.loomengine. An
@@ -18,6 +18,21 @@ The worker runs in its own process under the app UID. Its bindings and
 Android Keystore namespace are separate from the Matrix client. The worker operates locally. There is no relay to Matrix. Registration and
 live messaging need device testing. The bridge never automatically resends
 an uncertain operation. Submission is separate from delivery and read receipts.
+
+## Android delivery
+
+Turn on **Receive in background** in the local iMessage account while
+connected. Android shows an ongoing notification. The setting is pinned to the
+current login. Reboot, an app update and process recovery can restore that
+registration after unlock. Android restrictions, denied notifications or a
+login challenge can still interrupt it. Stopping the bridge turns off automatic
+recovery. Background recovery never submits queued text or repeats a send.
+
+A verified incoming direct message can alert from the private worker without
+waiting for the UI poll. History, outgoing echoes, duplicates and the visible
+chat are suppressed. Background alerts show only Loom and “New message”.
+When the UI is idle the service periodically saves the worker window to the
+encrypted store. Alerts and storage are independent. Verify both on hardware.
 
 ## Operations and limits
 
