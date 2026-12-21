@@ -1,6 +1,7 @@
 import "dart:async";
-import "dart:io";
+import "dart:typed_data";
 
+import "package:flutter_hooks/flutter_hooks.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:photo_manager/photo_manager.dart";
 import "package:photo_manager_image_provider/photo_manager_image_provider.dart";
@@ -14,23 +15,42 @@ bool isVideoPick(XFile x) =>
     x.mimeType?.startsWith("video/") ??
     RegExp(r"\.(mp4|m4v|mov|webm|3gp)$", caseSensitive: false).hasMatch(x.name);
 
-/// A picked file's thumbnail. On the web an XFile's path is a blob URL. A
-/// video has no decoded frame here, so it shows a play mark on a dark tile.
-Widget pickThumb(XFile x, {double? size}) => isVideoPick(x)
-    ? Container(
+/// The synthetic filename of a restored draft isn't a path. Read through
+/// XFile so the preview always uses the bytes the send will use.
+Widget pickThumb(XFile x, {double? size}) {
+  final video = isVideoPick(x);
+  final photo =
+      x.mimeType?.startsWith("image/") == true ||
+      RegExp(
+        r"\.(png|jpe?g|gif|heic|webp|avif|bmp|heif)$",
+        caseSensitive: false,
+      ).hasMatch(x.name);
+  Widget fallback(IconData icon) => Container(
+    width: size,
+    height: size,
+    color: Colors.black87,
+    alignment: Alignment.center,
+    child: Icon(icon, color: Colors.white, size: 28),
+  );
+  if (video) return fallback(Symbols.play_circle_rounded);
+  if (!photo) return fallback(Symbols.description_rounded);
+  return HookBuilder(
+    key: ObjectKey(x),
+    builder: (context) {
+      final preview = useMemoized<Future<Uint8List>>(x.readAsBytes, [x]);
+      final bytes = useFuture(preview, preserveState: false).data;
+      if (bytes == null) return fallback(Symbols.image_rounded);
+      return Image.memory(
+        bytes,
         width: size,
         height: size,
-        color: Colors.black87,
-        alignment: Alignment.center,
-        child: const Icon(
-          Symbols.play_circle_rounded,
-          color: Colors.white,
-          size: 28,
-        ),
-      )
-    : kIsWeb
-    ? Image.network(x.path, width: size, height: size, fit: BoxFit.cover)
-    : Image.file(File(x.path), width: size, height: size, fit: BoxFit.cover);
+        cacheWidth: 256,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback(Symbols.image_rounded),
+      );
+    },
+  );
+}
 
 /// The staged row's height; the wide attach popover clears it.
 const stagedHeight = 76.0;
@@ -39,59 +59,80 @@ const stagedHeight = 76.0;
 /// 5): rounded thumbnails across the top of the field, each with an × that
 /// drops it.
 class StagedPicks extends StatelessWidget {
-  const new({required this.picks, required this.onRemove, super.key});
+  const new({
+    required this.picks,
+    required this.onRemove,
+    this.onReview,
+    super.key,
+  });
 
   final List<XFile> picks;
   final ValueChanged<XFile> onRemove;
+  final VoidCallback? onReview;
 
   @override
   Widget build(BuildContext c) => SizedBox(
     height: stagedHeight,
-    child: ListView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+    child: Row(
       children: [
-        for (final x in picks)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: SizedBox.square(
-              dimension: 64,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Semantics(
-                    label: x.name,
-                    image: true,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: pickThumb(x),
-                    ),
-                  ),
-                  Positioned(
-                    top: 3,
-                    right: 3,
-                    child: Material(
-                      color: Colors.black54,
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => onRemove(x),
-                        child: Tooltip(
-                          message: "Remove ${x.name}",
-                          child: const Padding(
-                            padding: EdgeInsets.all(3),
-                            child: Icon(
-                              Symbols.close_rounded,
-                              size: 14,
-                              color: Colors.white,
+        Expanded(
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            children: [
+              for (final x in picks)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: SizedBox.square(
+                    dimension: 64,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Semantics(
+                          label: x.name,
+                          image: true,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: pickThumb(x),
+                          ),
+                        ),
+                        Positioned(
+                          top: 3,
+                          right: 3,
+                          child: Material(
+                            color: Colors.black54,
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => onRemove(x),
+                              child: Tooltip(
+                                message: "Remove ${x.name}",
+                                child: const Padding(
+                                  padding: EdgeInsets.all(3),
+                                  child: Icon(
+                                    Symbols.close_rounded,
+                                    size: 14,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+            ],
+          ),
+        ),
+        if (onReview != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12, right: 8),
+            child: IconButton(
+              tooltip: "Review attachments",
+              onPressed: onReview,
+              icon: const Icon(Symbols.edit_note_rounded),
             ),
           ),
       ],
@@ -103,7 +144,8 @@ class StagedPicks extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IterableProperty<XFile>("picks", picks))
-      ..add(ObjectFlagProperty<ValueChanged<XFile>>.has("onRemove", onRemove));
+      ..add(ObjectFlagProperty<ValueChanged<XFile>>.has("onRemove", onRemove))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onReview", onReview));
   }
 }
 

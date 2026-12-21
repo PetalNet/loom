@@ -1,5 +1,33 @@
-String? savedUserId() => null;
+import "dart:convert";
+import "dart:io";
 
-String? savedDeviceId() => null;
+/// Select a cache from the same app-private record Rust is about to restore.
+/// Never infer an account from whichever preferences were written most recently.
+Future<({String user, String device})?> readSavedIdentity(String dir) async {
+  try {
+    final file = File("$dir/session.json");
+    if (await file.length() > 1024 * 1024) return null;
+    final record = jsonDecode(await file.readAsString());
+    if (record
+        case {
+          "user_id": final String user,
+          "device_id": final String device,
+          "homeserver": final String server,
+          "access_token": final String token,
+        }
+        when user.startsWith("@") &&
+            user.contains(":") &&
+            device.isNotEmpty &&
+            server.isNotEmpty &&
+            token.isNotEmpty) {
+      return (user: user, device: device);
+    }
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
 
 void Function() onPageExit(void Function() save) => () {};

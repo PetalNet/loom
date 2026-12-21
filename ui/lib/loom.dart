@@ -131,6 +131,17 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     _sameIn(a.readBy, b.readBy) &&
     _sameIn(a.readReceipts, b.readReceipts);
 
+// The live SDK uses "sending:N" for upload progress. Old clients and the
+// disk cache only know "sending", which remains a valid indeterminate state.
+int? _uploadPercent(TimelineEntry entry) {
+  const prefix = "sending:";
+  final state = entry.sendState;
+  if (!entry.isOwn || state == null || !state.startsWith(prefix)) return null;
+  if (entry.delivery != null && entry.delivery != "sending") return null;
+  final value = int.tryParse(state.substring(prefix.length), radix: 10);
+  return value != null && value >= 0 && value <= 100 ? value : null;
+}
+
 /// A room's events from its timeline snapshots. Each snapshot is mostly the
 /// last one again, so an entry that didn't change keeps its old event
 /// without being mapped again, and its row is reused rather than rebuilt
@@ -178,11 +189,13 @@ class RoomEvents {
           ? Delivery.received
           : switch (e.delivery ?? e.sendState) {
               "failed" || "failed_permanent" => Delivery.failed,
-              "sending" => Delivery.queued,
+              final String s when s == "sending" || s.startsWith("sending:") =>
+                Delivery.queued,
               _ when e.readBy.any((id) => id != me) => Delivery.read,
               "delivered" => Delivery.delivered,
               _ => Delivery.sent,
             },
+      uploadPercent: _uploadPercent(e),
       readAt: null,
       reactions: same(was?.reactions, e.reactions),
       media: e.media,

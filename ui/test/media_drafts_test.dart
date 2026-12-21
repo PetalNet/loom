@@ -1,0 +1,157 @@
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
+
+class _Large extends XFile {
+  new() : super("large.bin");
+  @override
+  Future<int> length() async => draftByteLimit + 1;
+
+  @override
+  Future<Uint8List> readAsBytes() => throw ArgumentError("Should not read");
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel("dev.petalnet.loom/media_drafts");
+  final storage = <String, Uint8List>{};
+  const user = "@lena:test";
+  const room = "!test:example";
+  final image = (
+    name: "🌿.png",
+    mime: "image/png",
+    bytes: Uint8List.fromList([0, 255]),
+    caption: "garden",
+    voiceMs: null,
+  );
+  final voice = (
+    name: "audio.ogg",
+    mime: "audio/ogg",
+    bytes: Uint8List.fromList([1, 2, 3]),
+    caption: "",
+    voiceMs: 1200,
+  );
+  var fail = false;
+  setUp(() {
+    storage.clear();
+    fail = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == "load") return storage[call.arguments];
+          if (fail) throw PlatformException(code: "write_failed");
+          final args = call.arguments as List<Object?>;
+          final key = args.first! as String;
+          final bytes = args.last as Uint8List?;
+          if (bytes == null) {
+            storage.remove(key);
+          } else {
+            storage[key] = bytes;
+          }
+          return null;
+        });
+  });
+  test(
+    "binary media and captions survive reload, scoped to user and room",
+    () async {
+      await MediaDrafts.save(user, room, [image, voice]);
+      final items = await MediaDrafts.load(user, room);
+      check(items).length.equals(2);
+      check(items.first.bytes).deepEquals([0, 255]);
+      check(items.first.caption).equals("garden");
+      check(items.first.name).equals("🌿.png");
+      check(items.first.mime).equals("image/png");
+      check(items.last.voiceMs).equals(1200);
+      check(items.last.bytes).deepEquals([1, 2, 3]);
+      check(await MediaDrafts.load("other", room)).isEmpty();
+      check(await MediaDrafts.load(user, "other")).isEmpty();
+    },
+  );
+  test("ordered replace and clear leave other drafts alone", () async {
+    await Future.wait([
+      MediaDrafts.save(user, room, [voice]),
+      MediaDrafts.save(user, "other", [image]),
+      MediaDrafts.save(user, room, []),
+    ]);
+    check(await MediaDrafts.load(user, room)).isEmpty();
+    check((await MediaDrafts.load(user, "other")).single.caption)
+        .equals("garden");
+  });
+  test(
+    "failed replacement preserves previous draft and does not poison clear",
+    () async {
+      await MediaDrafts.save(user, room, [voice]);
+      fail = true;
+      await check(MediaDrafts.save(user, room, [image]))
+          .throws<PlatformException>();
+      check((await MediaDrafts.load(user, room)).single.voiceMs).equals(1200);
+      fail = false;
+      await MediaDrafts.save(user, room, []);
+      check(storage).isEmpty();
+    },
+  );
+  test("reject unreadable drafts instead of treating them as sent", () async {
+    await MediaDrafts.save(user, room, [voice]);
+    storage[storage.keys.single] = Uint8List.fromList([0]);
+    await check(MediaDrafts.load(user, room)).throws<FormatException>();
+  });
+
+  test(
+    "staged file reads precede immediate restore and preserve missing MIME",
+    () async {
+      final picks = [
+        (
+          file: XFile.fromData(image.bytes, path: "one.png", name: "one.png"),
+          caption: "Original",
+        ),
+      ];
+      final write = StagedDrafts.save(user, room, picks, null);
+      picks.clear();
+      final restore = StagedDrafts.load(user, room);
+      await write;
+      final draft = await restore;
+      check(draft.voiceMs).isNull();
+      final item = draft.items.single;
+      check(item.file.name).equals("one.png");
+      check(item.file.mimeType).isNull();
+      check(await item.file.readAsBytes()).deepEquals(image.bytes);
+      check(item.caption).equals("Original");
+    },
+  );
+
+  test("voice duration only belongs to a single recording", () async {
+    final pick = (
+      file: XFile.fromData(
+        voice.bytes,
+        path: voice.name,
+        name: voice.name,
+        mimeType: voice.mime,
+      ),
+      caption: "",
+    );
+    await StagedDrafts.save(user, room, [pick], 1200);
+    final saved = await StagedDrafts.load(user, room);
+    check(saved.voiceMs).equals(1200);
+    check(saved.items.single.file.mimeType).equals("audio/ogg");
+    final photo = (
+      file: XFile.fromData(image.bytes, mimeType: image.mime),
+      caption: "",
+    );
+    await StagedDrafts.save(user, room, [photo], 1200);
+    check((await StagedDrafts.load(user, room)).voiceMs).isNull();
+    await StagedDrafts.save(user, room, [pick, pick], 1200);
+    check((await StagedDrafts.load(user, room)).voiceMs).isNull();
+    await StagedDrafts.save(user, room, [], null);
+    check(storage).isEmpty();
+  });
+
+  test("oversized staged files are rejected before reading any data", () async {
+    final tooLarge = StagedDrafts.save(user, room, [
+      (file: _Large(), caption: ""),
+    ], null);
+    await check(tooLarge).throws<StateError>();
+    check(storage).isEmpty();
+  });
+}

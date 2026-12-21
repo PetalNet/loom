@@ -7,6 +7,7 @@ import "package:loom_ui_shell/conversation.dart";
 import "package:loom_ui_shell/loom.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
 import "package:material_ui/material_ui.dart";
 
 class _Session extends MockLoom {
@@ -95,6 +96,32 @@ void main() {
     await session.sendText(roomId: room, body: "Arrived while you read");
     await t.pumpAndSettle();
     check(t.getRect(reading).top).equals(before);
+
+    // Crossing the threshold repaints only the jump button.
+    final scope = ProviderScope.containerOf(t.element(list), listen: false);
+    final rows = timelineRowsProvider(session, person.id);
+    final view = timelineViewProvider(session, person.id);
+    final edge = scroll.position.minScrollExtent + 240;
+    scroll.jumpTo(edge - 1);
+    await t.pumpAndSettle();
+    final composer = t.widget<TextField>(find.byType(TextField));
+    final previous = scope.read(rows);
+    check(scope.read(view).jump.up).isFalse();
+    scroll.jumpTo(edge + 1);
+    await t.pumpAndSettle();
+    check(scope.read(view).jump.up).isTrue();
+    check(identical(scope.read(rows), previous)).isTrue();
+    check(identical(t.widget<TextField>(find.byType(TextField)), composer))
+        .isTrue();
+    scope.read(view.notifier).received(3);
+    await t.pump();
+    final latest = find.byTooltip("Jump to latest");
+    check(
+      find.descendant(of: latest, matching: find.text("3")).evaluate().length,
+    ).equals(1);
+    await t.tap(latest);
+    await t.pumpAndSettle();
+    check(scope.read(view).jump).equals((up: false, count: 0));
 
     // At the newest message: the next one comes into view.
     scroll.jumpTo(scroll.position.minScrollExtent);

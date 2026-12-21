@@ -10,6 +10,7 @@ void main() {
     body: id,
     time: DateTime.utc(2026, 12, 8),
     delivery: delivery,
+    uploadPercent: null,
     readAt: null,
     reactions: const {},
     media: null,

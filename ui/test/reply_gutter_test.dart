@@ -16,6 +16,7 @@ void main() {
             body: "",
             time: DateTime(2026),
             delivery: own.contains(i) ? Delivery.sent : Delivery.received,
+            uploadPercent: null,
             readAt: null,
             reactions: {},
             media: null,

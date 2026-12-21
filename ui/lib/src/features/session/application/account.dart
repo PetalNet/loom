@@ -17,7 +17,7 @@ class Account extends _$Account {
   Future<LoomSession?> build() async {
     final LiveSession? s;
     try {
-      s = await LiveSession.restore();
+      s = await LiveSession.restoreForUi();
     } on Object catch (e) {
       trace("restore failed: $e");
       rethrow;
