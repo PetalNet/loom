@@ -37,6 +37,8 @@ class AudioPlayerTile extends StatefulWidget {
 
 class _AudioPlayerState extends State<AudioPlayerTile> {
   static VideoPlayerController? _playing;
+  // Download and decoder initialization can finish out of tap order.
+  static int _latestTap = 0;
   VideoPlayerController? _controller;
   VoidCallback? _release;
   bool _busy = false;
@@ -69,14 +71,15 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
 
   Future<void> _toggle() async {
     if (_busy) return;
+    final tap = ++_latestTap;
     setState(() => _busy = true);
     try {
       if (_error) await _close();
-      if (!mounted) return;
+      if (!mounted || tap != _latestTap) return;
       _error = false;
       if (_controller == null) {
         final bytes = await widget.load();
-        if (!mounted) return;
+        if (!mounted || tap != _latestTap) return;
         if (bytes.isEmpty) throw const FormatException("Empty audio");
         final (player, release) = videoFromBytes(bytes, widget.mime, "clip");
         _controller = player;
@@ -84,7 +87,10 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
         player.addListener(_refresh);
         await player.initialize().timeout(const Duration(seconds: 20));
       }
-      if (!mounted) return;
+      if (!mounted || tap != _latestTap) {
+        await _close();
+        return;
+      }
       final ctrl = _controller!;
       if (ctrl.value.isPlaying) {
         await ctrl.pause();
@@ -92,10 +98,10 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
         final other = _playing;
         _playing = ctrl;
         if (other != ctrl) await other?.pause();
-        if (mounted && _playing == ctrl) await ctrl.play();
+        if (mounted && tap == _latestTap && _playing == ctrl) await ctrl.play();
       }
     } on Object {
-      _error = true;
+      _error = tap == _latestTap;
       await _close();
     } finally {
       if (mounted) setState(() => _busy = false);
