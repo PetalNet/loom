@@ -644,12 +644,15 @@ double imageScale(
   String? source,
 }) {
   if (declaredScale(b) case final scale?) return scale;
-  if (_retinaHint.hasMatch(filename ?? "") ||
-      (source != null &&
-          _retinaHint.hasMatch(
-            Uri.tryParse(source)?.pathSegments.lastOrNull ?? "",
-          ))) {
-    return 2;
+  if (_retinaHint.hasMatch(filename ?? "")) return 2;
+  if (source != null) {
+    try {
+      final name = Uri.tryParse(source)?.pathSegments.lastOrNull;
+      if (name != null && _retinaHint.hasMatch(name)) return 2;
+    } on FormatException {
+      // URI parsing can succeed even when the path contains invalid UTF-8.
+      // The image is already loaded, so ignore the optional density hint.
+    }
   }
   return devicePixelRatio;
 }

@@ -41,10 +41,23 @@ class MentionController extends TextEditingController {
 
   /// The character that stands for [m] in the text.
   String add(Mention m) {
-    final ch = String.fromCharCode(_next);
-    _next = _next == _lastPill ? _firstPill : _next + 1;
-    _mentions[ch] = m;
-    return ch;
+    // A restored draft can contain tokens from another controller. Reusing
+    // one would silently turn an old mention into the newly picked person.
+    final start = _next;
+    do {
+      final ch = String.fromCharCode(_next);
+      _next = _next == _lastPill ? _firstPill : _next + 1;
+      if (text.contains(ch)) continue;
+      _mentions[ch] = m;
+      return ch;
+    } while (_next != start);
+    // Even a draft occupying the entire token range can use a plain link.
+    return _link(m);
+  }
+
+  static String _link(Mention p) {
+    final label = p.label.replaceAll(RegExp(r"[\[\]]"), "");
+    return "[$label](https://matrix.to/#/${p.userId})";
   }
 
   /// [text] as Markdown: each pill a matrix.to link named by its label.
@@ -52,9 +65,7 @@ class MentionController extends TextEditingController {
   /// reload, is dropped rather than sent as an unreadable character.
   String toMarkdown(String text) => text.replaceAllMapped(_pills, (m) {
     final p = _mentions[m[0]];
-    if (p == null) return "";
-    final label = p.label.replaceAll(RegExp(r"[\[\]]"), "");
-    return "[$label](https://matrix.to/#/${p.userId})";
+    return p == null ? "" : _link(p);
   });
 
   static final _pills = RegExp("[\uE000-\uF8FF]");

@@ -96,19 +96,26 @@ class _VerifySheet extends HookWidget {
           await v.verificationAction(flowId: f, action: a);
         } on Object catch (e) {
           trace("verification: $e");
-          error.value = "Verification stopped. Try again.";
+          if (c.mounted) error.value = "Verification stopped. Try again.";
         } finally {
-          busy.value = false;
+          if (c.mounted) busy.value = false;
         }
       }
     }
 
     useEffect(() {
       var live = true;
+      // A slow request can span several timer ticks. Keep one poll in
+      // flight so a later response cannot replace the active flow.
+      var polling = false;
       Future<void> tick() async {
+        if (polling) return;
+        polling = true;
         try {
-          flow.value ??= await v.requestSelfVerification();
-          final next = await v.verificationState(flowId: flow.value!);
+          final id = flow.value ?? await v.requestSelfVerification();
+          if (!live) return;
+          flow.value = id;
+          final next = await v.verificationState(flowId: id);
           if (!live) return;
           snap.value = next;
           if (next.state == "ready" && !started.value) {
@@ -126,6 +133,8 @@ class _VerifySheet extends HookWidget {
                 ? "Set up encryption on another device first."
                 : "Couldn't reach your other devices.";
           }
+        } finally {
+          polling = false;
         }
       }
 

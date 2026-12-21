@@ -7,6 +7,7 @@ import 'package:loom_openbubbles_frb/flutter_rust_bridge.dart'
     show AnyhowException;
 
 import 'session.dart';
+import 'call_session.dart';
 import 'media_jobs.dart';
 import 'event_diagnostics.dart';
 import 'outgoing_media.dart';
@@ -272,6 +273,17 @@ class OpenBubblesRuntime {
   }
 
   final OpenBubblesRuntimeBackend _backend;
+  // The registered worker owns the native call handles. Never return
+  // SharedPushState or pass its objects through the platform channel.
+  CallSession? _calls;
+  CallSession get calls {
+    final backend = _backend;
+    if (_stopping || _failed || backend is! _OriginalRuntimeBackend) {
+      throw CallError.unavailable;
+    }
+    return _calls ??= CallSession.native(backend.state);
+  }
+
   OpenBubblesCloudHistory? _cloudHistory;
   Future<OpenBubblesCloudHistory>? _cloudOpening;
 

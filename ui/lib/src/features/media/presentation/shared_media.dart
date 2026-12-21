@@ -1,5 +1,6 @@
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../../../message_parts.dart";
 import "../../../../providers.dart";
 import "../../../../style.dart";
 
@@ -11,6 +12,17 @@ class SharedMediaPage extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final photos = ref.watch(sharedPhotosProvider(person.id))?.entries.toList();
+    // Preview data is asset-backed. Live chats already have decrypted
+    // media references in the loaded portion of their merged timeline.
+    final timeline = photos == null
+        ? ref.watch(mergedConversationProvider(session, person.id))
+        : null;
+    final live = [
+      for (final e in timeline?.value?.unlockView.reversed ?? const <Event>[])
+        if (e.media case final m? when (m.mimetype ?? "").startsWith("image/"))
+          m,
+    ];
+    final count = photos?.length ?? live.length;
     return Scaffold(
       appBar: AppBar(title: const Text("Shared media")),
       body: SafeArea(
@@ -20,18 +32,22 @@ class SharedMediaPage extends ConsumerWidget {
             SliverToBoxAdapter(
               child: Section(
                 person.name,
-                detail: photos == null ? null : "${photos.length} photos",
+                detail: count == 1 ? "1 photo" : "$count photos",
               ),
             ),
-            if (photos == null || photos.isEmpty)
+            if (count == 0)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
-                  child: Text(
-                    photos == null
-                        ? "Live media history is not available yet."
-                        : "No shared photos.",
-                  ),
+                  child: timeline?.isLoading == true
+                      ? const CircularProgressIndicator()
+                      : Text(
+                          timeline?.hasError == true
+                              ? "Couldn’t load shared photos."
+                              : photos == null
+                              ? "No photos in loaded messages."
+                              : "No shared photos.",
+                        ),
                 ),
               )
             else
@@ -41,8 +57,17 @@ class SharedMediaPage extends ConsumerWidget {
                   crossAxisSpacing: 2,
                   mainAxisSpacing: 2,
                 ),
-                itemCount: photos.length,
+                itemCount: count,
                 itemBuilder: (c, i) {
+                  if (photos == null) {
+                    final media = live[i];
+                    return MediaView(
+                      key: ValueKey((media.source, i)),
+                      session: session,
+                      media: media,
+                      radius: 0,
+                    );
+                  }
                   final MapEntry(key: id, value: label) = photos[i];
                   final path = "assets/media/$id.jpg";
                   return Semantics(

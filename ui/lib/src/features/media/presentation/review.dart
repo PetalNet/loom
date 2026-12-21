@@ -127,56 +127,69 @@ class _ReviewState extends State<_Review> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        row.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleSmall,
-                                      ),
-                                    ),
-                                    if (_rows.length > 1) ...[
-                                      IconButton(
-                                        tooltip: "Move ${row.title} up",
-                                        onPressed: i == 0
-                                            ? null
-                                            : () => _move(i, i - 1),
-                                        icon: const Icon(
-                                          Symbols.arrow_upward_rounded,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: "Move ${row.title} down",
-                                        onPressed: i == _rows.length - 1
-                                            ? null
-                                            : () => _move(i, i + 1),
-                                        icon: const Icon(
-                                          Symbols.arrow_downward_rounded,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      ReorderableDragStartListener(
-                                        index: i,
-                                        child: Tooltip(
-                                          message: "Drag to reorder",
-                                          child: Container(
-                                            color: Colors.transparent,
-                                            width: 48,
-                                            height: 48,
-                                            child: Icon(
-                                              Symbols.drag_handle_rounded,
-                                              color: context.muted,
-                                            ),
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    // Keep all three 48 dp controls reachable
+                                    // when split-screen leaves too little room
+                                    // beside the thumbnail for a single row.
+                                    final width = constraints.maxWidth;
+                                    final inline =
+                                        _rows.length > 1 && width >= 216;
+                                    return Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        SizedBox(
+                                          width: inline ? width - 144 : width,
+                                          child: Text(
+                                            row.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall,
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  ],
+                                        if (_rows.length > 1) ...[
+                                          IconButton(
+                                            tooltip: "Move ${row.title} up",
+                                            onPressed: i == 0
+                                                ? null
+                                                : () => _move(i, i - 1),
+                                            icon: const Icon(
+                                              Symbols.arrow_upward_rounded,
+                                              size: 20,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: "Move ${row.title} down",
+                                            onPressed: i == _rows.length - 1
+                                                ? null
+                                                : () => _move(i, i + 1),
+                                            icon: const Icon(
+                                              Symbols.arrow_downward_rounded,
+                                              size: 20,
+                                            ),
+                                          ),
+                                          ReorderableDragStartListener(
+                                            index: i,
+                                            child: Tooltip(
+                                              message: "Drag to reorder",
+                                              child: Container(
+                                                color: Colors.transparent,
+                                                width: 48,
+                                                height: 48,
+                                                child: Icon(
+                                                  Symbols.drag_handle_rounded,
+                                                  color: context.muted,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    );
+                                  },
                                 ),
                                 TextField(
                                   controller: row.caption,
@@ -200,14 +213,15 @@ class _ReviewState extends State<_Review> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 16, 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                child: OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  spacing: 12,
+                  overflowAlignment: OverflowBarAlignment.end,
                   children: [
                     TextButton(
                       onPressed: () => Navigator.pop(context),
                       child: const Text("Cancel"),
                     ),
-                    const SizedBox(width: 12),
                     FilledButton(
                       onPressed: () => Navigator.pop(context, [
                         for (final row in _rows)

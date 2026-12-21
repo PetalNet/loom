@@ -53,6 +53,11 @@ void main() {
         .equals("[a.com?si=1](https://a.com/p)");
     // Similar names (sid, a bare utm) are not trackers.
     check(trackedLinks("https://a.com/?sid=1&utm=2")).isEmpty();
+    // Hash routes can contain their own query-like text.
+    check(trackedLinks("https://a.com/#/item?si=keep")).isEmpty();
+    // Pasted, malformed keys stay intact while actual trackers are removed.
+    check(clean("https://a.com/?%=1&%GG=2&%FF=3&%73i=remove#x?si=keep"))
+        .equals("https://a.com/?%=1&%GG=2&%FF=3#x?si=keep");
     // Links the user chose to keep.
     check(clean("https://a.com/?si=1", keep: {"https://a.com/?si=1"}))
         .equals("https://a.com/?si=1");

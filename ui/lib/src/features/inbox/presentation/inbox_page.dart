@@ -318,7 +318,7 @@ class Inbox extends HookConsumerWidget {
                     Expanded(
                       child: TextField(
                         autofocus: true,
-                        onChanged: (v) => query.value = v,
+                        onChanged: (v) => query.value = v.trim(),
                         style: type(
                           16,
                           FontWeight.w400,
