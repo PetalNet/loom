@@ -26,6 +26,7 @@ class DirectoryPage extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final query = useState("");
+    final needle = query.value.trim().toLowerCase();
     final matches =
         ref
             .watch(contactsProvider(session))
@@ -34,11 +35,14 @@ class DirectoryPage extends HookConsumerWidget {
                   p.kind == Kind.chats &&
                   (where?.call(p) ?? true) &&
                   [p.name, ...p.routes.map((r) => r.handle)].any(
-                    (s) => s.toLowerCase().contains(query.value.toLowerCase()),
+                    (s) => s.toLowerCase().contains(needle),
                   ),
             )
             .toList()
-          ..sort((a, b) => a.name.compareTo(b.name));
+          ..sort((a, b) {
+            final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+            return order == 0 ? a.id.compareTo(b.id) : order;
+          });
     return Scaffold(
       appBar: AppBar(
         actions: [
