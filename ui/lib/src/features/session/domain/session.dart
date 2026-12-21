@@ -231,7 +231,8 @@ enum Network {
   tox("Tox", "generic-matrix-bridge.svg"),
 
   /// A bridge Loom has no mark for yet.
-  bridge("Bridge", "generic-matrix-bridge.svg");
+  bridge("Bridge", "generic-matrix-bridge.svg"),
+  snapchat("Snapchat", "snapchat.svg");
 
   new(this.label, this.badge, {this.darkBadge});
 
@@ -335,7 +336,9 @@ Network networkOf(String protocol) => switch (protocol.trim().toLowerCase()) {
   "linkedin" => Network.linkedin,
   "twitter" || "twittergo" || "x" => Network.twitter,
   "bluesky" || "bsky" => Network.bluesky,
-  "imessage" || "imessagego" || "bluebubbles" => Network.imessage,
+  "imessage" || "imessagego" || "bluebubbles" || "openbubbles" => Network.imessage,
+  "snapchat" || "snapchatgo" || "mautrix-snapchat" ||
+  "go.mau.fi/mautrix-snapchat" || "snap" => Network.snapchat,
   "irc" || "heisenbridge" => Network.irc,
   "msteams" || "teams" || "go.mau.fi/mautrix-teams" => Network.teams,
   "groupme" => Network.groupme,

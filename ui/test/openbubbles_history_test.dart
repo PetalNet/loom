@@ -1,0 +1,102 @@
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
+import "package:loom_ui_shell/src/features/openbubbles/presentation/history.dart";
+import "package:loom_ui_shell/style.dart";
+
+void main() {
+  final backup = Backup(
+    skipped: 2,
+    chats: [
+      BackupChat(
+        id: "1",
+        title: "Weekend",
+        messages: [
+          for (var i = 0; i < 100; i++)
+            BackupMessage(
+              id: "$i",
+              sender: i.isEven ? "Sam" : "You",
+              text: switch (i) {
+                0 => "Early train",
+                75 => "Late train",
+                99 => "",
+                _ => "Message $i",
+              },
+              mine: i.isOdd,
+              time: DateTime(2026, 2, 1, 9, i),
+              hasAttachments: i == 99,
+            ),
+        ],
+      ),
+      const BackupChat(id: "2", title: "Avery", messages: []),
+    ],
+  );
+  Future<void> show(WidgetTester t, {bool night = false}) async {
+    await t.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      MaterialApp(
+        theme: theme(night: night),
+        home: BackupHistory(backup: backup),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<void> search(WidgetTester t, String query) async {
+    await t.enterText(find.byType(TextField), query);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets("read-only history starts at the newest message", (t) async {
+    await show(t);
+    check(find.textContaining("2 messages skipped")).findsOne();
+    await t.tap(find.text("Weekend"));
+    await t.pumpAndSettle();
+    check(find.text("Attachment unavailable")).findsOne();
+    check(find.text("Message 98")).findsOne();
+    check(find.text("Early train")).findsNothing();
+    check(find.byType(TextField)).findsNothing();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("Avery")).findsOne();
+  });
+  testWidgets("matches open in context and can step to distant hits", (
+    t,
+  ) async {
+    await show(t, night: true);
+    await search(t, " TRAIN ");
+    check(find.text("2 matches")).findsOne();
+    check(find.text("Avery")).findsNothing();
+    await t.tap(find.text("Weekend"));
+    await t.pumpAndSettle();
+    check(find.text("Late train")).findsOne();
+    check(find.text("Message 76")).findsOne();
+    await t.tap(find.byTooltip("Older match"));
+    await t.pumpAndSettle();
+    check(find.text("Early train")).findsOne();
+    check(find.text("Message 1")).findsOne();
+    await t.tap(find.byTooltip("Newer match"));
+    await t.pumpAndSettle();
+    check(find.text("Late train")).findsOne();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("2 matches")).findsOne();
+  });
+  testWidgets("search includes chat titles and can be cleared", (t) async {
+    await show(t);
+    await search(t, "nothing here");
+    check(find.text("No matches")).findsOne();
+    await t.tap(find.byTooltip("Clear search"));
+    await t.pumpAndSettle();
+    check(find.text("Weekend")).findsOne();
+    await search(t, "ave");
+    check(find.text("Weekend")).findsNothing();
+    await t.tap(find.text("Avery"));
+    await t.pumpAndSettle();
+    check(find.text("No messages")).findsOne();
+  });
+}

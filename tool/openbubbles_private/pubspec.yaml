@@ -1,0 +1,11 @@
+name: loom_openbubbles_private
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  loom_openbubbles_engine: any
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

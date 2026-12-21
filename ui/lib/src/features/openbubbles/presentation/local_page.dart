@@ -1,0 +1,430 @@
+import "dart:async";
+
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "../../../../style.dart";
+import "../application/network.dart";
+import "../data/mac_code.dart";
+import "backup_section.dart";
+
+class LocalIMessagePage extends HookConsumerWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final network = useListenable(ref.watch(openBubblesProvider));
+    return Scaffold(
+      appBar: AppBar(title: const Text("iMessage"), centerTitle: true),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(28, 12, 28, 4),
+              child: Row(
+                spacing: 14,
+                children: [
+                  Mark(Network.imessage, size: 44),
+                  Expanded(
+                    child: Text(
+                      privateEngine
+                          ? "OpenBubbles runs on this phone. Your chats stay separate from Matrix and Beeper."
+                          : "Read OpenBubbles history on this phone. Live messaging requires the private Android build.",
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (privateEngine) const _Connection(),
+            if (network.historyFailed)
+              SettingsGroup("Saved history", [
+                SettingsRow(
+                  "Couldn’t open saved chats",
+                  detail: "Unlock this device and tap to retry.",
+                  onTap: network.loadHistory,
+                ),
+              ])
+            else
+              const BackupSection(),
+            if (network.chats.isNotEmpty)
+              SettingsGroup("Direct messages", [
+                for (final route in network.chats.keys.toList().reversed)
+                  LocalChatRow(route: route),
+              ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Connection extends HookConsumerWidget {
+  const new();
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final n = useListenable(ref.watch(openBubblesProvider));
+    final key = useTextEditingController();
+    final user = useTextEditingController();
+    final password = useTextEditingController();
+    final code = useTextEditingController();
+    final problem = useState<String?>(null);
+    final stage = n.stage;
+    Widget input(
+      String label,
+      TextEditingController controller, {
+      bool secret = false,
+    }) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: TextField(
+        controller: controller,
+        enabled: !n.busy,
+        decoration: InputDecoration(labelText: label),
+        obscureText: secret,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+      ),
+    );
+    Widget action(String label, String type, [Wire Function()? payload]) =>
+        SettingsRow(
+          label,
+          onTap: n.busy
+              ? null
+              : () {
+                  problem.value = null;
+                  try {
+                    final fields = payload?.call() ?? <String, Object?>{};
+                    unawaited(n.request(type, fields));
+                  } on FormatException catch (e) {
+                    problem.value = e.message;
+                  }
+                },
+        );
+    return SettingsGroup(
+      n.connected ? "Connected on this phone" : "Local connection",
+      [
+        if (stage == "stopped")
+          action("Set up or reconnect iMessage", "restore")
+        else if (stage == "needs_hardware") ...[
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              "Paste the full registration key from OpenBubbles on your Mac. Keep this key private.",
+            ),
+          ),
+          input("Mac registration key", key, secret: true),
+          action("Use this Mac", "configure", () {
+            final hardware = macPrototype(key.text);
+            key.clear();
+            return {"hardware": hardware};
+          }),
+        ] else if (stage == "needs_login") ...[
+          if (n.state["savedSignIn"] == true)
+            action("Continue saved sign-in", "resume_sign_in"),
+          input("Apple Account", user),
+          input("Password", password, secret: true),
+          action("Sign in with Apple Account", "sign_in", () {
+            if (user.text.trim().isEmpty || password.text.isEmpty) {
+              throw const FormatException(
+                "Enter your Apple Account and password.",
+              );
+            }
+            final value = password.text;
+            password.clear();
+            return {"username": user.text.trim(), "password": value};
+          }),
+        ] else if (stage == "trusted_device_code" || stage == "sms_code") ...[
+          input("Verification code", code, secret: true),
+          action("Verify", "verify_code", () {
+            final value = code.text.trim();
+            if (!RegExp(r"^[0-9]{6}$").hasMatch(value)) {
+              throw const FormatException(
+                "Enter the six-digit verification code.",
+              );
+            }
+            code.clear();
+            return {"code": value};
+          }),
+          if (stage == "trusted_device_code")
+            action("Use a trusted phone number", "sms_alternative"),
+        ] else if (stage == "trusted_phone_choice") ...[
+          for (final phone
+              in (n.state["trustedPhones"]! as List<Object?>).whereType<Wire>())
+            action(
+              "Send code to ${phone['display']}",
+              "choose_phone",
+              () => {"phoneId": phone["id"]},
+            ),
+        ] else if (stage == "terms") ...[
+          if (n.state["termsHtml"] case final String terms
+              when terms.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SelectableText(terms),
+            ),
+            action("Accept Apple terms", "accept_terms"),
+          ] else
+            action("Review Apple terms", "request_terms"),
+        ] else if (stage == "ready_to_register")
+          action("Register iMessage", "register")
+        else if (stage == "ready_to_restore")
+          action("Restore registration", "restore")
+        else if (n.connected) ...[
+          for (final h in n.handles)
+            SettingsRow(
+              appleHandleLabel(h),
+              detail: "New iMessage",
+              leading: const Icon(Symbols.edit_square_rounded),
+              onTap: () => c.openPage<void>(DirectPage(sender: h)),
+            ),
+        ] else if (stage == "extra_step")
+          const SettingsRow(
+            "Additional verification required",
+            detail: "Complete the account check with Apple, then reconnect.",
+          )
+        else if (stage == "registered")
+          const SettingsRow("Waiting for the local connection"),
+        if (n.busy) const LinearProgressIndicator(),
+        if (problem.value ?? n.error case final warning?)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              warning,
+              style: TextStyle(color: Theme.of(c).colorScheme.error),
+            ),
+          ),
+        if (stage != "stopped")
+          SettingsRow(
+            "Stop connection",
+            detail: "Clears the live chat window. Your registration and imported history stay on this phone.",
+            onTap: n.busy
+                ? null
+                : () {
+                    password.clear();
+                    key.clear();
+                    code.clear();
+                    user.clear();
+                    problem.value = null;
+                    unawaited(n.request("stop"));
+                  },
+          ),
+      ],
+    );
+  }
+}
+
+class LocalChatRow extends StatelessWidget {
+  const new({required this.route, super.key});
+  final Direct route;
+  @override
+  Widget build(BuildContext c) {
+    return SettingsRow(
+      appleHandleLabel(route.peer),
+      detail: "iMessage · ${appleHandleLabel(route.sender)}",
+      leading: const Mark(Network.imessage, size: 34),
+      onTap: () =>
+          c.openPage<void>(DirectPage(sender: route.sender, peer: route.peer)),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      FlagProperty("hasRoute", value: route.peer.isNotEmpty, ifTrue: "yes"),
+    );
+  }
+}
+
+class DirectPage extends HookConsumerWidget {
+  const new({required this.sender, super.key, this.peer, this.otherHistory});
+  final VoidCallback? otherHistory;
+  final String sender;
+  final String? peer;
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final n = useListenable(ref.watch(openBubblesProvider));
+    final target = useState(peer);
+    final to = useTextEditingController();
+    final draft = useTextEditingController();
+    final invalid = useState(false);
+    final sending = useState(false);
+    final recipient = target.value;
+    final rows =
+        n.chats[(sender: sender, peer: recipient ?? "")]?.values
+            .toList()
+            .reversed
+            .toList() ??
+        const <Wire>[];
+    final colors = Theme.of(c).colorScheme;
+    final online = n.connected && n.handles.contains(sender);
+    return Scaffold(
+      appBar: AppBar(
+        actions: [
+          if (otherHistory case final open?)
+            TextButton(
+              onPressed: () {
+                Navigator.of(c).pop();
+                open();
+              },
+              child: const Text("Other chats"),
+            ),
+        ],
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              recipient == null ? "New iMessage" : appleHandleLabel(recipient),
+            ),
+            Text(
+              "From ${appleHandleLabel(sender)}",
+              style: type(12, FontWeight.w500, c.muted),
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (recipient == null)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: TextField(
+                  controller: to,
+                  decoration: InputDecoration(
+                    labelText: "To",
+                    hintText: "Email or +country code and number",
+                    errorText: invalid.value
+                        ? "Enter another person’s email or international number."
+                        : null,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: ListView.builder(
+                reverse: true,
+                itemCount: rows.length,
+                padding: const EdgeInsets.all(16),
+                itemBuilder: (c, i) {
+                  final row = rows[i];
+                  final mine = row["mine"] == true;
+                  return Align(
+                    alignment: mine
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: Container(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(c).width * .76,
+                      ),
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: mine
+                            ? colors.primary
+                            : colors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            row["text"]! as String,
+                            style: bubbleText(
+                              mine ? colors.onPrimary : colors.onSurface,
+                            ),
+                          ),
+                          Text(
+                            [
+                              TimeOfDay.fromDateTime(
+                                DateTime.fromMillisecondsSinceEpoch(
+                                  row["time"]! as int,
+                                ),
+                              ).format(c),
+                              if (mine)
+                                switch (row["status"]) {
+                                  "submitted" => "Submitted",
+                                  "sending" => "Sending",
+                                  _ => "Unconfirmed",
+                                },
+                            ].join(" · "),
+                            style: type(
+                              11,
+                              FontWeight.w500,
+                              mine ? colors.onPrimary : c.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (n.error case final error?) Text(error),
+            if (!online) const Text("Reconnect iMessage to send."),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: draft,
+                      minLines: 1,
+                      maxLines: 5,
+                      enabled: online && !sending.value,
+                      decoration: const InputDecoration(hintText: "iMessage"),
+                    ),
+                  ),
+                  IconButton.filled(
+                    tooltip: "Send iMessage",
+                    icon: const Icon(Symbols.arrow_upward_rounded),
+                    onPressed: !online || sending.value
+                        ? null
+                        : () async {
+                            final dest = recipient ?? address(to.text);
+                            if (dest == null ||
+                                n.handles.any(
+                                  (h) => h.toLowerCase() == dest.toLowerCase(),
+                                )) {
+                              invalid.value = true;
+                              return;
+                            }
+                            if (draft.text.trim().isEmpty) return;
+                            target.value = dest;
+                            sending.value = true;
+                            final sent = await n.send((
+                              sender: sender,
+                              peer: dest,
+                            ), draft.text);
+                            if (!c.mounted) return;
+                            sending.value = false;
+                            if (sent) draft.clear();
+                          },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(
+        ObjectFlagProperty<VoidCallback?>.has("otherHistory", otherHistory),
+      )
+      ..add(
+        FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"),
+      )
+      ..add(FlagProperty("newChat", value: peer == null, ifTrue: "yes"));
+  }
+}

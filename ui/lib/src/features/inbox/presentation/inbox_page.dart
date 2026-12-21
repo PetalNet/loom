@@ -18,6 +18,9 @@ import "../../../../providers.dart";
 import "../../../../style.dart";
 import "../../../app/build_info.dart";
 import "../../../components/history_progress.dart";
+import "../../openbubbles/application/contacts.dart";
+import "../../openbubbles/application/network.dart";
+import "../../openbubbles/presentation/local_page.dart";
 import "../../people/presentation/directory_page.dart";
 import "../../push/data/web_notify.dart";
 import "../../settings/presentation/open_settings.dart";
@@ -44,12 +47,23 @@ class Inbox extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final local = useListenable(ref.watch(openBubblesProvider));
     final filter = useState(search ? "All" : "Chats");
     final query = useState("");
     // The chat whose last menu action failed: its row says so in place of
     // its preview until the next action (no snackbars, Eli).
     final failed = useState<String?>(null);
     final scroll = useScrollController();
+    final showLocal = localAndroid && !ref.watch(offlinePreviewProvider) &&
+        (filter.value == "Chats" || filter.value == "All");
+    final localChats = [
+      if (showLocal)
+        for (final route in local.chats.keys)
+          if (appleHandleLabel(route.peer).toLowerCase().contains(query.value.toLowerCase()))
+            route,
+    ]..sort((a, b) => (local.chats[b]!.values.last["time"]! as int)
+        .compareTo(local.chats[a]!.values.last["time"]! as int));
+    final localArchive = showLocal && local.backup != null && query.value.isEmpty;
     void open(Contact p, {String? room}) {
       ref.read(preferencesProvider.notifier).tick();
       if (GoRouter.maybeOf(c) case final router?) {
@@ -113,6 +127,8 @@ class Inbox extends HookConsumerWidget {
       return null;
     }, [session, roomCount]);
     final data = s.value?.unlock ?? <ThreadRow>[];
+    final matches = localChats.isEmpty ? <Direct,Contact>{}
+        : localMatches(localChats, data.map((r)=>r.contact), rooms);
     final visible = data
         .where(
           (r) =>
@@ -134,6 +150,15 @@ class Inbox extends HookConsumerWidget {
                       .contains(query.value.toLowerCase())),
         )
         .toList();
+    // Keep the existing inbox row, unread count and menu. Tapping a
+    // matched person opens the local route. Other routes stay accessible.
+    final primary = <String,Direct>{};
+    localChats.removeWhere((route) {
+      final person = matches[route];
+      if(person == null || !visible.any((r)=>r.contact.id==person.id)) return false;
+      primary[person.id]=route;
+      return true;
+    });
     // Search ranks name matches above message matches (review 12-03); the
     // sort is stable, so each group keeps its recency order.
     if (query.value.isNotEmpty) {
@@ -176,6 +201,16 @@ class Inbox extends HookConsumerWidget {
       }
     }
     void pick(ThreadRow r) {
+      final direct = primary[r.contact.id];
+      if (direct != null) {
+        unawaited(c.openPage<void>(DirectPage(
+          sender: direct.sender, peer: direct.peer,
+          otherHistory: () {
+            if (c.mounted) open(r.contact, room: r.latest.roomId);
+          },
+        )));
+        return;
+      }
       open(r.contact, room: r.latest.roomId);
     }
 
@@ -475,7 +510,21 @@ class Inbox extends HookConsumerWidget {
                 const SliverToBoxAdapter(child: SizedBox(height: 12)),
                 if (!search)
                   SliverToBoxAdapter(child: HistoryProgress(session)),
-                if (visible.isEmpty && pins.isEmpty)
+                if (localChats.isNotEmpty)
+                  SliverList.builder(
+                    itemCount: localChats.length,
+                    itemBuilder: (c, index) => LocalChatRow(route: localChats[index]),
+                  ),
+                if (localArchive)
+                  SliverToBoxAdapter(
+                    child: SettingsRow(
+                      "iMessage history",
+                      detail: "${local.backup!.chats.length} chats · On this phone",
+                      leading: const Mark(Network.imessage, size: 34),
+                      onTap: () => c.openPage<void>(const LocalIMessagePage()),
+                    ),
+                  ),
+                if (visible.isEmpty && pins.isEmpty && localChats.isEmpty && !localArchive)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: s.hasError
@@ -535,6 +584,16 @@ class Inbox extends HookConsumerWidget {
                       onMenu: (row, lifted) =>
                           unawaited(rowMenu(row, r, lifted)),
                     );
+                    if (primary.containsKey(r.contact.id)) {
+                      return Row(children: [
+                        Expanded(child: row),
+                        IconButton(
+                          tooltip: "Open local iMessage",
+                          icon: const Mark(Network.imessage, size: 24),
+                          onPressed: () => pick(r),
+                        ),
+                      ]);
+                    }
                     final header = headers[i];
                     return header == null
                         ? row
