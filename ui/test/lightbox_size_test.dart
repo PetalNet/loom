@@ -162,6 +162,12 @@ void main() {
         .equals(3);
   });
 
+  test("invalid UTF-8 in a source hint falls back to device density", () {
+    check(
+      imageScale(Uint8List(0), 3, source: "https://example.org/%FF.png"),
+    ).equals(3);
+  });
+
   testWidgets("a small image opens at its natural size, not upscaled", (
     t,
   ) async {

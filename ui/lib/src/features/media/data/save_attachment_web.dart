@@ -4,6 +4,8 @@ import "dart:typed_data";
 
 import "package:web/web.dart" as web;
 
+import "download_name.dart";
+
 Future<void> saveAttachment({
   required Uint8List bytes,
   required String filename,
@@ -14,7 +16,7 @@ Future<void> saveAttachment({
   );
   final link = web.HTMLAnchorElement()
     ..href = url
-    ..download = filename;
+    ..download = downloadName(filename);
   try {
     web.document.body!.appendChild(link);
     link.click();

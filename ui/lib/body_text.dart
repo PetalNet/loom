@@ -139,6 +139,18 @@ bool isTracker(String name) {
       const {"fbclid", "gclid", "igsh", "si", "ref_src", "mc_eid"}.contains(n);
 }
 
+// A pasted URL can contain a partial escape or invalid UTF-8. Leave
+// that parameter alone and continue checking the rest of the query.
+final _invalidQueryKey = RegExp(r"[^\x00-\x7f]|%(?![a-fA-F0-9]{2})");
+String _queryName(String raw) {
+  if (_invalidQueryKey.hasMatch(raw)) return raw;
+  try {
+    return Uri.decodeQueryComponent(raw);
+  } on FormatException {
+    return raw;
+  }
+}
+
 /// The web links in [text] that carry trackers, except those in [keep]:
 /// where each sits, the link without them, and the names removed. Other
 /// parameters keep their order and spelling.
@@ -155,14 +167,14 @@ List<({int start, int end, String clean, List<String> removed})> trackedLinks(
     final url = text.substring(start, end);
     if (keep.contains(url)) continue;
     final q = url.indexOf("?");
-    if (q < 0) continue;
-    final hash = url.indexOf("#", q);
+    final hash = url.indexOf("#");
+    if (q < 0 || (hash >= 0 && hash < q)) continue;
     final query = url.substring(q + 1, hash < 0 ? url.length : hash);
     final removed = <String>[];
     final kept = <String>[];
     for (final part in query.split("&")) {
       if (part.isEmpty) continue;
-      final name = Uri.decodeQueryComponent(part.split("=").first);
+      final name = _queryName(part.split("=").first);
       isTracker(name) ? removed.add(name) : kept.add(part);
     }
     if (removed.isEmpty) continue;
