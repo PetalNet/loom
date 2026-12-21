@@ -6,10 +6,9 @@ name: CI
 #   test     the UI's tests, and the F-Droid importer's
 #   rust     clippy and tests for the core and its bridge
 #   web      the release web build; on main it uploads the loom-web artifact
-#            and attests its provenance. The deploy host deploys a main run's build once
-#            web, analyze and test passed and the attestation names that run
-#            (PetalNet/loom-core#292, the infrastructure repository
-#            scripts/loom-web-deploy).
+#            and attests its provenance. A deployment should take a main
+#            run's build only once web, analyze and test passed and the
+#            attestation names that run (#292).
 #   pages    on main, once web, analyze and test passed, publishes the same
 #            loom-web build to GitHub Pages as a public demo, retargeted to
 #            the repository's /<repo>/ path
@@ -28,7 +27,7 @@ permissions:
 
 # A new push cancels a pull request's superseded run. Each main push gets its
 # own group, so a main run is never cancelled or queued behind the previous
-# one: every green main run is a web release the deploy host can deploy. Android
+# one: every green main run is a deployable web release. Android
 # queues separately (its own job's concurrency, below).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}

@@ -4,7 +4,7 @@
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Loom">
+  <meta name="description" content="Loom, a unified chat client.">
   <!-- The versioned Rust core, filled in by tool/build_web.sh. -->
   <meta name="loom-core" content="">
   <meta name="theme-color" content="#0a0a0a">
@@ -15,14 +15,15 @@
   <!-- favicon.svg (the app icon, loom-logo.svg) for current browsers, a 32 px
        PNG where SVG icons aren't supported, and the .ico for old browsers:
        a simplified 16 px mark (favicon-16.svg) and the full knot from 32 px
-       up. Authentik lists all three as unauthenticated paths. -->
+       up. A login proxy in front of the site should allow all three
+       without a session. -->
   <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" href="favicon.png" type="image/png" sizes="32x32">
   <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
   <title>Loom</title>
-  <!-- No crossorigin="use-credentials": Authentik lists manifest.json and its
-       icons as unauthenticated paths, so the browser fetches them without
-       the session. -->
+  <!-- No crossorigin="use-credentials": a login proxy in front of the site
+       should allow manifest.json and its icons without a session, since the
+       browser fetches them without one. -->
   <link rel="manifest" href="manifest.json">
   <!-- The splash is Parker's logo formation from his motion lab (the locked
        knot animation, ported to lib/knot/). On web this page carries the

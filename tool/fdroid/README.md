@@ -16,7 +16,7 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
    git diff --check
    ```
 
-2. Wait for the first successful push build with the new artifact. On the deploy host, use the **existing public repo owner's account and HOME**, not root, the private app-store account, or a CI-provided script. Confirm `gh` has read access to private Actions artifacts and the *public* repo is locally served from `/srv/fdroid/repo`. The importer assumes a working signed `fdroid update` there, existing Loom metadata, a readable v2 index, and `repo/` on the same filesystem as its parent. Do not run `fdroid init`, change the keystore, or use the private `/store/repo` sync. Coordinate any other writer to this public index with the importer's exclusive `flock` on `/srv/fdroid/.loom-ui-import.lock`.
+2. Wait for the first successful push build with the new artifact. On the deploy host, use the **existing public repo owner's account and HOME**, not root or a CI-provided script. Confirm `gh` has read access to private Actions artifacts and the *public* repo is locally served from `/srv/fdroid/repo`. The importer assumes a working signed `fdroid update` there, existing Loom metadata, a readable v2 index, and `repo/` on the same filesystem as its parent. Do not run `fdroid init`, or change the keystore. Coordinate any other writer to this public index with the importer's exclusive `flock` on `/srv/fdroid/.loom-ui-import.lock`.
 
    ```sh
    cd /srv/fdroid

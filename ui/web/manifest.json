@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#0a0a0a",
     "theme_color": "#0a0a0a",
-    "description": "Loom",
+    "description": "Loom, a unified chat client.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
