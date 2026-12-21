@@ -47,6 +47,22 @@ void main() {
     check(changed.last.file).equals(photo);
   });
 
+  testWidgets("narrow split-screen still allows reordering", (t) async {
+    t.view.physicalSize = const Size(220, 720);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
+    final result = reviewMedia(t.element(find.byType(Scaffold)), picks);
+    await t.pumpAndSettle();
+    check(t.takeException()).isNull();
+    await t.tap(find.byTooltip("Move Photo down"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Done"));
+    await t.pumpAndSettle();
+    check((await result)!.map((x) => x.file)).deepEquals([video, photo, pdf]);
+  });
+
   for (final cancel in [false, true]) {
     testWidgets("order, captions and in-memory previews, cancel=$cancel", (
       t,

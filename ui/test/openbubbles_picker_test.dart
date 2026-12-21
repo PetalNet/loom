@@ -57,6 +57,40 @@ void main() {
     check(releases).equals(1);
   });
 
+  test("all skipped messages are distinguished from an empty export", () async {
+    const chat = "iMessage;-;sam@example.test";
+    final json = utf8.encode(
+      jsonEncode({
+        "chats": [
+          {"guid": chat},
+        ],
+        "messages": [
+          {"guid": "invalid", "chat": chat, "dateCreated": -1},
+        ],
+        "atts": <Object?>[],
+      }),
+    );
+    final chunks = [
+      (ByteData(4)..setUint32(0, json.length)).buffer.asUint8List(),
+      json,
+    ].iterator;
+    var released = false;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      if (call.method == "pick") return true;
+      if (call.method == "read" && chunks.moveNext()) return chunks.current;
+      if (call.method == "release") released = true;
+      return null;
+    });
+    await check(
+      pickOpenBubblesBackup(active: () => true),
+    ).throws<FormatException>(
+      (failure) => failure
+          .has((e) => e.message, "message")
+          .contains("1 message was skipped"),
+    );
+    check(released).isTrue();
+  });
+
   test(
     "closing settings while picking releases the document without reading",
     () async {

@@ -9,6 +9,14 @@ import "../shared/clock.dart";
 String clock(DateTime t) =>
     '${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, '0')}';
 
+// Local midnights may be 23 hours apart. Compare just the calendar fields
+// on a fixed-length day, without changing the user's displayed time zone.
+int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
+  now.year,
+  now.month,
+  now.day,
+).difference(DateTime.utc(t.year, t.month, t.day)).inDays;
+
 /// A relative time label and the shared tick it must refresh on, or null once
 /// it is an absolute date that never changes again.
 ///
@@ -19,17 +27,17 @@ String clock(DateTime t) =>
 /// - a week or more: the date, with the year only when it is not this year
 (String, Tick?) ago(DateTime t, DateTime now, [String? locale]) {
   final age = now.difference(t);
-  if (age < Duration.zero) return (DateFormat.jm(locale).format(t), Tick.day);
+  if (age < Duration.zero) {
+    // Bridge clocks can be a few seconds ahead. Refresh when we catch up.
+    if (age > const Duration(seconds: -30)) return ("0s", Tick.second);
+    return (DateFormat.jm(locale).format(t), Tick.minute);
+  }
   if (age.inSeconds < 30) return ("${age.inSeconds}s", Tick.second);
   if (age.inSeconds < 60) {
     return ("${age.inSeconds ~/ 5 * 5}s", Tick.fiveSeconds);
   }
   if (age.inMinutes < 60) return ("${age.inMinutes}m", Tick.minute);
-  final days = DateTime(
-    now.year,
-    now.month,
-    now.day,
-  ).difference(DateTime(t.year, t.month, t.day)).inDays;
+  final days = _calendarDays(t, now);
   return switch (days) {
     0 => (DateFormat.jm(locale).format(t), Tick.day),
     1 => ("Yesterday", Tick.day),
@@ -42,11 +50,7 @@ String clock(DateTime t) =>
 /// The quiet day divider's label (stock2, 3): "Today", the weekday within a
 /// week, then the date, with the year only when it is not this year.
 String dayLabel(DateTime t, DateTime now, [String? locale]) {
-  final days = DateTime(
-    now.year,
-    now.month,
-    now.day,
-  ).difference(DateTime(t.year, t.month, t.day)).inDays;
+  final days = _calendarDays(t, now);
   return switch (days) {
     <= 0 => "Today",
     < 7 => DateFormat.EEEE(locale).format(t),
@@ -68,9 +72,10 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final (_, tick) = ago(time, DateTime.now());
-    final now = tick == null ? DateTime.now() : ref.watch(nowProvider(tick));
-    return Text("$prefix${ago(time, now).$1}", style: style);
+    final (label, tick) = ago(time, DateTime.now());
+    // A shared daily tick can be hours old when a new label first subscribes.
+    if (tick != null) ref.watch(nowProvider(tick));
+    return Text("$prefix$label", style: style);
   }
 
   @override
