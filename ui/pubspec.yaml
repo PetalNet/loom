@@ -1,5 +1,5 @@
 name: loom_ui_shell
-description: "A new Flutter project."
+description: "Loom, a unified chat client for Android and the web."
 publish_to: 'none'
 version: 0.1.0+1
 

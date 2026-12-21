@@ -12,8 +12,8 @@
 //   the page and hashed files ignore the query. Matching /_preview/preview by
 //   path alone gave one link's preview to every other link whose fetch
 //   failed (Eli 12-09: a GitHub link showed a Christmas carols card).
-// - loom-web sits behind Authentik. A login redirect or any other non-200
-//   response is passed through and never cached.
+// - A deployment may sit behind a login proxy. A login redirect or any other
+//   non-200 response is passed through and never cached.
 // - Paths are relative to the worker's own directory (BASE), so the site
 //   works at a domain root and under a subpath such as GitHub Pages'
 //   /<repo>/. Link previews stay at the origin's /_preview/, as the app asks.

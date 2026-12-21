@@ -201,4 +201,5 @@ above before submitting.
 - Interface text uses [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk)
   (OFL); fonts are bundled, with no runtime downloads.
 
-Loom itself does not yet declare a project license.
+Loom is licensed under the [Universal Permissive License 1.0](LICENSE)
+(UPL-1.0). Bundled third-party code keeps its own license, as noted above.
