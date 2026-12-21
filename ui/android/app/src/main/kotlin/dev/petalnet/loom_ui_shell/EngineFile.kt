@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Process
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
@@ -43,9 +46,26 @@ internal object EngineFile {
     fun verified(context: Context): File {
         check(supported())
         val file = location(context)
-        check(file.canonicalFile == file && file.isFile && file.length() == SIZE && !file.canWrite())
-        file.inputStream().use { verify(it) }
+        verifySaved(file)
         return file
+    }
+
+    // Android may alias the app directory (/data/user/0 and /data/data).
+    // Reject symlinks at the leaf and check the same descriptor we hash.
+    private fun verifySaved(file: File) {
+        val flags = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
+            OsConstants.O_CLOEXEC or OsConstants.O_NONBLOCK
+        val fd = Os.open(file.path, flags, 0)
+        try {
+            val stat = Os.fstat(fd)
+            val writeBits = OsConstants.S_IWUSR or OsConstants.S_IWGRP or OsConstants.S_IWOTH
+            check(OsConstants.S_ISREG(stat.st_mode) && (stat.st_mode and writeBits) == 0)
+            check(stat.st_size == SIZE)
+            // On Android FileInputStream(FileDescriptor) borrows the descriptor.
+            FileInputStream(fd).use { verify(it) }
+        } finally {
+            Os.close(fd)
+        }
     }
 
     fun install(context: Context, input: InputStream) {
@@ -54,10 +74,11 @@ internal object EngineFile {
         val tmp = File.createTempFile("engine-", ".tmp", context.noBackupFilesDir)
         try {
             FileOutputStream(tmp).use { out ->
-                check(tmp.setReadOnly())
+                Os.fchmod(out.fd, OsConstants.S_IRUSR)
                 verify(input, out)
                 out.fd.sync()
             }
+            verifySaved(tmp)
             Os.rename(tmp.path, target.path)
         } finally {
             tmp.delete()
@@ -75,10 +96,17 @@ internal class EnginePicker(private val activity: Activity) {
             bridge.setMethodCallHandler { call, response ->
                 when (call.method) {
                     "status" -> io.execute {
-                        val status = when {
-                            !EngineFile.supported() -> "unsupported"
-                            runCatching { EngineFile.verified(activity) }.isSuccess -> "ready"
-                            else -> "missing"
+                        val status = if (!EngineFile.supported()) "unsupported" else try {
+                            EngineFile.verified(activity.applicationContext)
+                            "ready"
+                        } catch (e: ErrnoException) {
+                            if (e.errno == OsConstants.ENOENT) "missing" else "unreadable"
+                        } catch (_: IllegalArgumentException) {
+                            "mismatch"
+                        } catch (_: IllegalStateException) {
+                            "unsafe"
+                        } catch (_: Exception) {
+                            "unreadable"
                         }
                         response.success(status)
                     }

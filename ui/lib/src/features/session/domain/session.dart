@@ -218,7 +218,8 @@ enum Network {
   linkedin("LinkedIn", "linkedin.svg"),
   twitter("X", "x.svg"),
   bluesky("Bluesky", "bluesky.svg"),
-  imessage("iMessage", "imessage.svg"),
+  // Messages icon from https://support.apple.com/messages (Apple).
+  imessage("iMessage", "imessage.png"),
   irc("IRC", "irc.png"),
   teams("Microsoft Teams", "teams.svg"),
   groupme("GroupMe", "groupme.svg"),

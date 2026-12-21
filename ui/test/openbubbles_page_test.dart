@@ -90,6 +90,22 @@ void main() {
     check(find.text("Import chat backup")).findsOne();
   });
 
+  testWidgets("an unsafe saved engine can be replaced without starting it", (
+    t,
+  ) async {
+    var imported = false;
+    await open(t, (call) async {
+      if (call.method == "import") return imported = true;
+      return imported ? "ready" : "unsafe";
+    });
+    check(find.textContaining("permissions")).findsOne();
+    check(connect).findsNothing();
+    await t.tap(pick);
+    await t.pumpAndSettle();
+    check(connect).findsOne();
+    check(find.textContaining("permissions")).findsNothing();
+  });
+
   testWidgets("a successful picker result alone cannot enable setup", (
     t,
   ) async {
