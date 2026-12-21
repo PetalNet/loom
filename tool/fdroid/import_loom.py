@@ -18,8 +18,12 @@ ARTIFACT = "loom-ui-arm64-v8a"
 # Workflows that publish the signed APK, oldest first. ci.yml replaced
 # android.yml on 2026-12-09; its runs sort after all of android.yml's.
 WORKFLOWS = ("android.yml", "ci.yml")
-STORE = Path("/srv/fdroid")
-TOOLS = Path("/srv/android-sdk/build-tools/35.0.0")
+# Where the importer finds the public F-Droid store, the Android build tools
+# and JDK 21 on the host that runs it. Set these in the importer's
+# environment (for example on its cron line) when they live elsewhere.
+STORE = Path(os.environ.get("LOOM_FDROID_STORE", "/srv/fdroid"))
+TOOLS = Path(os.environ.get("LOOM_FDROID_TOOLS", "/srv/android-sdk/build-tools/35.0.0"))
+JDK = Path(os.environ.get("LOOM_FDROID_JDK", "/srv/jdk21"))
 
 
 def output(*args):
@@ -194,8 +198,8 @@ def main():
     if args.command == "verify":
         verify(args.apk, args.tools, args.first_parent_count)
     else:
-        os.environ["JAVA_HOME"] = "/srv/jdk21"
-        os.environ["PATH"] = f"/srv/jdk21/bin:{TOOLS}:{os.environ['PATH']}"
+        os.environ["JAVA_HOME"] = str(JDK)
+        os.environ["PATH"] = f"{JDK / 'bin'}:{TOOLS}:{os.environ['PATH']}"
         with (STORE / ".loom-ui-import.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             import_pending(STORE, TOOLS, args.check, args.first_run)
