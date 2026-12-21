@@ -161,30 +161,32 @@ class _EmojiPanelState extends State<EmojiPanel> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         for (final (i, t) in _tabs.indexed)
-                          Tooltip(
-                            message: t.$3,
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => setState(() {
-                                tab = i;
-                                search.clear();
-                              }),
-                              child: Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: i == tab && search.text.isEmpty
-                                      ? s.secondaryContainer
-                                      : null,
-                                ),
-                                child: Icon(
-                                  t.$2,
-                                  size: 20,
-                                  fill: i == tab && search.text.isEmpty ? 1 : 0,
-                                  color: i == tab && search.text.isEmpty
-                                      ? s.onSecondaryContainer
-                                      : s.onSurfaceVariant,
+                          Flexible(
+                            child: Tooltip(
+                              message: t.$3,
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: () => setState(() {
+                                  tab = i;
+                                  search.clear();
+                                }),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: i == tab && search.text.isEmpty
+                                        ? s.secondaryContainer
+                                        : null,
+                                  ),
+                                  child: Icon(
+                                    t.$2,
+                                    size: 20,
+                                    fill: i == tab && search.text.isEmpty ? 1 : 0,
+                                    color: i == tab && search.text.isEmpty
+                                        ? s.onSecondaryContainer
+                                        : s.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                             ),
