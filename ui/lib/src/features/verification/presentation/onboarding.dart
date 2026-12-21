@@ -10,8 +10,6 @@ import "../../../../providers.dart";
 import "../../../../style.dart";
 import "../../../app/splash.dart";
 import "../../../components/knot/knot.dart";
-import "../../session/data/saved_identity.dart"
-    if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
 import "verify_sheet.dart";
 
 /// Shows [child] once this device is verified or the user skipped; until
@@ -34,10 +32,10 @@ class VerifyGate extends HookConsumerWidget {
     // The saved session record names this device before the core answers,
     // so a device already verified or skipped opens straight to the inbox
     // (#13).
-    final saved = useMemoized(
-      () => savedUserId() == s.userId() ? savedDeviceId() : null,
-      [s],
-    );
+    final saved = switch (s) {
+      RestoringDevice(:final restoringDeviceId) => restoringDeviceId,
+      _ => null,
+    };
     final device = status.data?.deviceId ?? saved;
     final key = device == null || device.isEmpty
         ? null

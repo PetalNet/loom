@@ -724,6 +724,7 @@ void main() {
     RoomDrafts(store, session.userId()).write(room, "On it", (
       roomId: room, id: "item-from-last-session", eventId: r"$photo",
       body: "Photo", time: DateTime(2026, 12, 6), delivery: Delivery.received,
+      uploadPercent: null,
       readAt: null, reactions: {}, media: null, reply: null, readers: [],
       rejected: null, myReactions: {}, tapbacks: {}, geo: null, html: null, sender: null,
       senderName: null, senderAvatar: null, kind: "text", edited: false,

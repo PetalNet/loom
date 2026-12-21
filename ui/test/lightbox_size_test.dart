@@ -84,6 +84,7 @@ Future<Size> _shown(
     body: "shot.png",
     time: DateTime(2026),
     delivery: Delivery.received,
+    uploadPercent: null,
     readAt: null,
     // The lightbox caches bytes by source, so each image needs its own.
     media: MediaInfo(

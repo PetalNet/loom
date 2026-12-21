@@ -12,12 +12,14 @@ Map<String, Object?>? _saved() {
   }
 }
 
-/// Select the Riverpod cache for the current session, never a previous login.
-String? savedUserId() => _saved()?["user_id"] as String?;
-
-/// This device's ID from the saved session record, readable before the core
-/// starts, so a remembered verification needn't wait for it (#13).
-String? savedDeviceId() => _saved()?["device_id"] as String?;
+Future<({String user, String device})?> readSavedIdentity(String dir) async {
+  if (_saved()
+      case {"user_id": final String user, "device_id": final String device}
+      when user.isNotEmpty && device.isNotEmpty) {
+    return (user: user, device: device);
+  }
+  return null;
+}
 
 void Function() onPageExit(void Function() save) {
   final hide = ((web.Event _) => save()).toJS;

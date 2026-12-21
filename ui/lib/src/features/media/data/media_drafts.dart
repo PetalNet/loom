@@ -1,0 +1,118 @@
+import "dart:convert";
+
+import "package:flutter/foundation.dart";
+import "package:flutter/services.dart";
+
+import "media_drafts_native.dart"
+    if (dart.library.js_interop) "media_drafts_web.dart"
+    as storage;
+
+typedef DraftItem = ({
+  String name,
+  String? mime,
+  Uint8List bytes,
+  String caption,
+  int? voiceMs,
+});
+
+const _codec = StandardMessageCodec();
+const draftItemLimit = 100;
+const int draftByteLimit = 32 * 1024 * 1024;
+
+String _scope(String user, String room) {
+  if (user.isEmpty || room.isEmpty) {
+    throw ArgumentError("Missing draft destination");
+  }
+  return jsonEncode(["loom.media.v1", user, room]);
+}
+
+Uint8List _encode(List<DraftItem> items) {
+  if (items.length > draftItemLimit ||
+      items.fold<int>(0, (n, item) => n + item.bytes.length) > draftByteLimit) {
+    throw StateError("Draft exceeds local storage limit");
+  }
+  final data = _codec.encodeMessage([
+    1,
+    [
+      for (final item in items)
+        [item.name, item.mime, item.bytes, item.caption, item.voiceMs],
+    ],
+  ])!;
+  if (data.lengthInBytes > draftByteLimit) {
+    throw StateError("Draft exceeds local storage limit");
+  }
+  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+}
+
+DraftItem _item(Object? item) {
+  if (item case [
+    final String name,
+    final String? mime,
+    final Uint8List bytes,
+    final String caption,
+    final int? voiceMs,
+  ]) {
+    return (
+      name: name,
+      mime: mime,
+      bytes: bytes,
+      caption: caption,
+      voiceMs: voiceMs,
+    );
+  }
+  throw const FormatException();
+}
+
+List<DraftItem> _decode(Uint8List data) {
+  try {
+    if (data.length > draftByteLimit) throw const FormatException();
+    if (_codec.decodeMessage(ByteData.sublistView(data))
+        case [1, final List<Object?> items]
+        when items.length <= draftItemLimit) {
+      return items.map(_item).toList();
+    }
+  } on Object {
+    // Never expose message data through a codec error.
+  }
+  throw const FormatException("Cannot open saved media draft");
+}
+
+/// Ordered across save/load/clear, including time spent encoding and sealing.
+/// A failed update leaves the previous committed snapshot intact.
+final class MediaDrafts {
+  new _();
+  static final _queue = MediaDrafts._();
+  Future<void> _tail = Future.value();
+
+  Future<T> _run<T>(Future<T> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  static Future<List<DraftItem>> load(String user, String room) =>
+      _queue._run(() async {
+        final data = await storage.readDraft(_scope(user, room));
+        if (data == null) return <DraftItem>[];
+        return await compute(_decode, data);
+      });
+
+  static Future<void> save(String user, String room, List<DraftItem> items) {
+    final snapshot = List<DraftItem>.of(items);
+    return savePrepared(user, room, () async => snapshot);
+  }
+
+  /// Acquire the same position in the queue before reading any picked files.
+  static Future<void> savePrepared(
+    String user,
+    String room,
+    Future<List<DraftItem>> Function() read,
+  ) {
+    return _queue._run(() async {
+      final scope = _scope(user, room);
+      final snapshot = await read();
+      final bytes = snapshot.isEmpty ? null : await compute(_encode, snapshot);
+      await storage.writeDraft(scope, bytes);
+    });
+  }
+}

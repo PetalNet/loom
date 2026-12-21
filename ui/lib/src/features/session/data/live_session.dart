@@ -15,17 +15,21 @@ import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 
-class LiveSession implements LoomSession, DeviceVerification {
+class LiveSession implements LoomSession, DeviceVerification, RestoringDevice {
   new(rust.LoomSession session)
     : resolved = session,
       ready = Future.syncValue(session),
-      _user = session.userId();
-  new _restoring(this._user) {
+      _user = session.userId(),
+      restoringDeviceId = null;
+  new restoring(
+    this._user,
+    this.restoringDeviceId,
+    Future<rust.LoomSession?> Function() restoreHandle,
+  ) {
     _paint = Completer<void>();
     // Load the core alongside Flutter's first frame; only the restore,
     // which reads the store on the main thread, waits for the paint (#13).
-    _init.ignore();
-    ready = _paint!.future.then((_) => _restoreHandle()).then((session) {
+    ready = _paint!.future.then((_) => restoreHandle()).then((session) {
       if (session == null || session.userId() != _user) {
         throw StateError("Saved account changed during restore");
       }
@@ -42,6 +46,8 @@ class LiveSession implements LoomSession, DeviceVerification {
 
   late final Future<rust.LoomSession> ready;
   final String _user;
+  @override
+  final String? restoringDeviceId;
 
   /// Native: the app-private support directory. Web: the prefix of the
   /// localStorage session record and the IndexedDB store names.
@@ -62,8 +68,20 @@ class LiveSession implements LoomSession, DeviceVerification {
     return await rust.restoreSession(dataDir: await _dir);
   }
 
+  /// Only the interactive app has a first frame. UnifiedPush must be able to
+  /// restore and finish even if Flutter never builds a widget.
+  static Future<LiveSession?> restoreForUi() async {
+    if (kIsWeb || defaultTargetPlatform == TargetPlatform.android) {
+      final saved = await readSavedIdentity(await _dir);
+      if (saved != null) {
+        _init.ignore();
+        return LiveSession.restoring(saved.user, saved.device, _restoreHandle);
+      }
+    }
+    return await restore();
+  }
+
   static Future<LiveSession?> restore() async {
-    if (savedUserId() case final user?) return LiveSession._restoring(user);
     final session = await _restoreHandle();
     return session == null ? null : LiveSession(session);
   }
@@ -216,8 +234,10 @@ class LiveSession implements LoomSession, DeviceVerification {
   Future<void> markRead({required String roomId, bool private = false}) =>
       ready.then((h) => h.markRead(roomId: roomId, private: private));
   @override
-  Future<void> sendTyping({required String roomId, required bool typing}) =>
-      ready.then((h) => h.sendTyping(roomId: roomId, typing: typing));
+  Future<void> sendTyping({required String roomId, required bool typing}) async {
+    // A typing notice from before restore would be stale by the time it ran.
+    await resolved?.sendTyping(roomId: roomId, typing: typing);
+  }
   @override
   Future<void> setFavourite({required String roomId, required bool on}) =>
       ready.then((h) => h.setFavourite(roomId: roomId, on_: on));
