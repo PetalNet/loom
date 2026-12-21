@@ -239,6 +239,14 @@ class OpenBubblesNetwork extends ChangeNotifier {
       state = next;
       if (code != null) {
         error = switch (code) {
+          "cloud_trustRequired" => "Apple hasn’t approved this session for Messages in iCloud. Import a local backup instead.",
+          "cloud_capacity" => "Local history is full. Saved messages are unchanged. Your preview is still available.",
+          "cloud_unavailable" =>
+            "Couldn’t reach Messages in iCloud. Check your Apple connection.",
+          "cloud_invalidPage" => "The next iCloud page could not be verified. Your previous progress is safe.",
+          "cloud_inactive" =>
+            "Reconnect and reopen recovery for the current account.",
+          "cloud_commit" => "Couldn’t save this page. Check storage and unlock this phone before resuming.",
           "send_uncertain" =>
             "Send unconfirmed. Check the chat before trying again.",
           "invalid_target" => "This message can no longer be changed.",

@@ -49,6 +49,7 @@ import "src/features/conversation/application/derived.dart";
 import "src/features/conversation/application/members.dart";
 import "src/features/conversation/application/outgoing_typing.dart";
 import "src/features/conversation/application/timeline_row.dart";
+import "src/features/conversation/presentation/chat_visuals.dart";
 import "src/features/conversation/presentation/jump_controls.dart";
 import "src/features/conversation/presentation/message_text.dart";
 import "src/features/media/data/staged_drafts.dart";
@@ -749,17 +750,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// The timeline's width, from its last layout.
   double _pane = 0;
 
-  /// A bubble's widest: 60% of the pane on a wide window, as Beeper's
-  /// (Eli 12-09: fewer lines), and never less than 480 dp or 70% of a
-  /// phone's width.
-  double _bubbleMax(BuildContext c) {
-    final screen = MediaQuery.sizeOf(c).width;
-    final pane = _pane > 0 ? _pane : screen;
-    return math.min(
-      screen * .70,
-      math.max(math.min(_messageWidth, screen * .70), pane * .6),
-    );
-  }
+  double _bubbleMax(BuildContext c) => bubbleMax(c, _pane);
 
   /// Newest event per room this device sent a read receipt for.
   final _readUpTo = <String, String>{};
@@ -2091,13 +2082,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                       ),
                     const SizedBox(width: 4),
                     Expanded(
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        decoration: BoxDecoration(
-                          color: Theme.of(c).colorScheme.surfaceContainer,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        clipBehavior: Clip.antiAlias,
+                      child: composerSurface(
+                        c,
                         // With a hardware keyboard, Enter sends and Shift+Enter
                         // adds a line.
                         child: CallbackShortcuts(
@@ -2244,7 +2230,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 canRequestFocus: false,
                                 skipTraversal: true,
                                 onKeyEvent: _mentionKeys,
-                                child: TextField(
+                                child: composerField(
+                                  c,
+                                  hint: picks.isNotEmpty
+                                      ? "Add a caption"
+                                      : "Message",
                                   controller: draft,
                                   readOnly: uploading || recording || capturing,
                                   onChanged: _userChangedText,
@@ -2253,185 +2243,117 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     panel = false;
                                     attaching = false;
                                   }),
-                                  // About six lines, then it scrolls inside.
-                                  maxLines: 6,
-                                  minLines: 1,
-                                  textAlignVertical: TextAlignVertical.center,
-                                  // Every line is exactly 18 px with its
-                                  // leading split evenly, and the field's
-                                  // padding is (48 - 18) / 2 a side, so one
-                                  // line sits in the middle of the 48 px pill
-                                  // (#37).
-                                  strutStyle: const StrutStyle(
-                                    fontSize: 15,
-                                    height: 1.2,
-                                    leadingDistribution:
-                                        TextLeadingDistribution.even,
-                                    forceStrutHeight: true,
-                                  ),
-                                  keyboardType: TextInputType.multiline,
-                                  textCapitalization:
-                                      TextCapitalization.sentences,
-                                  style: _composerText(
-                                    Theme.of(c).colorScheme.onSurface,
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText: picks.isNotEmpty
-                                        ? "Add a caption"
-                                        : "Message",
-                                    hintStyle: _composerText(muted(c)),
-                                    filled: false,
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      15,
-                                      4,
-                                      15,
-                                    ),
-                                    // The buttons keep their 48 px targets
-                                    // without making the field taller.
-                                    suffixIconConstraints: const BoxConstraints(
-                                      minHeight: 48,
-                                      maxHeight: 48,
-                                    ),
-                                    enabledBorder: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    border: InputBorder.none,
-                                    // Beeper's field (Parker 12-08): mic or
-                                    // send inside it; the emoji button only
-                                    // where there is no emoji keyboard.
-                                    suffixIcon: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (canHover(c))
-                                          MenuAnchor(
-                                            controller: emojiMenu,
-                                            alignmentOffset: Offset(
-                                              -emojiPopoverSize.width,
-                                              -emojiPopoverSize.height - 8,
-                                            ),
-                                            reservedPadding:
-                                                const EdgeInsets.all(12),
-                                            clipBehavior: Clip.antiAlias,
-                                            style: const MenuStyle(
-                                              alignment:
-                                                  AlignmentDirectional.topEnd,
-                                              shape: WidgetStatePropertyAll(
-                                                RoundedRectangleBorder(
-                                                  borderRadius:
-                                                      BorderRadius.all(
-                                                        Radius.circular(16),
-                                                      ),
+                                  actions: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (canHover(c))
+                                        MenuAnchor(
+                                          controller: emojiMenu,
+                                          alignmentOffset: Offset(
+                                            -emojiPopoverSize.width,
+                                            -emojiPopoverSize.height - 8,
+                                          ),
+                                          reservedPadding: const EdgeInsets.all(
+                                            12,
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          style: const MenuStyle(
+                                            alignment:
+                                                AlignmentDirectional.topEnd,
+                                            shape: WidgetStatePropertyAll(
+                                              RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.all(
+                                                  Radius.circular(16),
                                                 ),
                                               ),
-                                              padding: WidgetStatePropertyAll(
-                                                EdgeInsets.zero,
-                                              ),
                                             ),
-                                            menuChildren: [
-                                              // Esc closes the picker first; see
-                                              // openEmoji.
-                                              CallbackShortcuts(
-                                                bindings: {
-                                                  const SingleActivator(
-                                                    LogicalKeyboardKey.escape,
-                                                  ): emoji,
-                                                },
-                                                child: Focus(
-                                                  focusNode: _emojiFocus,
-                                                  child: SizedBox(
-                                                    width:
-                                                        emojiPopoverSize.width,
-                                                    child: EmojiPanel(
-                                                      popover: true,
-                                                      onPick: (e) => unawaited(
-                                                        pickEmoji(e),
-                                                      ),
+                                            padding: WidgetStatePropertyAll(
+                                              EdgeInsets.zero,
+                                            ),
+                                          ),
+                                          menuChildren: [
+                                            // Esc closes the picker first; see
+                                            // openEmoji.
+                                            CallbackShortcuts(
+                                              bindings: {
+                                                const SingleActivator(
+                                                  LogicalKeyboardKey.escape,
+                                                ): emoji,
+                                              },
+                                              child: Focus(
+                                                focusNode: _emojiFocus,
+                                                child: SizedBox(
+                                                  width: emojiPopoverSize.width,
+                                                  child: EmojiPanel(
+                                                    popover: true,
+                                                    onPick: (e) => unawaited(
+                                                      pickEmoji(e),
                                                     ),
                                                   ),
                                                 ),
                                               ),
-                                            ],
-                                            child: IconButton(
-                                              key: _emojiButton,
-                                              tooltip: panel && !widePicker
-                                                  ? "Keyboard"
-                                                  : "Emoji",
-                                              color: muted(c),
-                                              onPressed: sending ? null : emoji,
-                                              icon: Icon(
-                                                panel && !widePicker
-                                                    ? Symbols.keyboard_rounded
-                                                    : Symbols.mood_rounded,
-                                                size: 22,
-                                              ),
+                                            ),
+                                          ],
+                                          child: IconButton(
+                                            key: _emojiButton,
+                                            tooltip: panel && !widePicker
+                                                ? "Keyboard"
+                                                : "Emoji",
+                                            color: muted(c),
+                                            onPressed: sending ? null : emoji,
+                                            icon: Icon(
+                                              panel && !widePicker
+                                                  ? Symbols.keyboard_rounded
+                                                  : Symbols.mood_rounded,
+                                              size: 22,
                                             ),
                                           ),
-                                        ValueListenableBuilder(
-                                          valueListenable: _inputState,
-                                          builder: (c, state, _) {
-                                            final cs = Theme.of(c).colorScheme;
-                                            final typed = state.$1;
-                                            final (
-                                              tip,
-                                              icon,
-                                              action,
-                                            ) = recording
-                                                ? (
-                                                    "Stop recording",
-                                                    Symbols.stop_rounded,
-                                                    capturing ? null : _record,
-                                                  )
-                                                : typed ||
-                                                      picks.isNotEmpty ||
-                                                      voice != null
-                                                ? (
-                                                    "Send message",
-                                                    Symbols
-                                                        .arrow_upward_rounded,
-                                                    sending
-                                                        ? null
-                                                        : picks.isNotEmpty ||
-                                                              voice != null
-                                                        ? sendDraft
-                                                        : typed
-                                                        ? send
-                                                        : null,
-                                                  )
-                                                : (
-                                                    "Record voice",
-                                                    Symbols.mic_rounded,
-                                                    capturing || sending
-                                                        ? null
-                                                        : _record,
-                                                  );
-                                            return SizedBox.square(
-                                              dimension: 48,
-                                              child: Center(
-                                                child: IconButton.filled(
-                                                  tooltip: tip,
-                                                  style: IconButton.styleFrom(
-                                                    fixedSize:
-                                                        const Size.square(40),
-                                                    backgroundColor:
-                                                        cs.primaryContainer,
-                                                    foregroundColor:
-                                                        cs.onPrimaryContainer,
-                                                    disabledBackgroundColor:
-                                                        cs.primaryContainer,
-                                                    disabledForegroundColor: cs
-                                                        .onPrimaryContainer
-                                                        .withValues(alpha: .5),
-                                                  ),
-                                                  onPressed: action,
-                                                  icon: Icon(icon, size: 22),
-                                                ),
-                                              ),
-                                            );
-                                          },
                                         ),
-                                      ],
-                                    ),
+                                      ValueListenableBuilder(
+                                        valueListenable: _inputState,
+                                        builder: (c, state, _) {
+                                          final typed = state.$1;
+                                          final (
+                                            tip,
+                                            icon,
+                                            action,
+                                          ) = recording
+                                              ? (
+                                                  "Stop recording",
+                                                  Symbols.stop_rounded,
+                                                  capturing ? null : _record,
+                                                )
+                                              : typed ||
+                                                    picks.isNotEmpty ||
+                                                    voice != null
+                                              ? (
+                                                  "Send message",
+                                                  Symbols.arrow_upward_rounded,
+                                                  sending
+                                                      ? null
+                                                      : picks.isNotEmpty ||
+                                                            voice != null
+                                                      ? sendDraft
+                                                      : typed
+                                                      ? send
+                                                      : null,
+                                                )
+                                              : (
+                                                  "Record voice",
+                                                  Symbols.mic_rounded,
+                                                  capturing || sending
+                                                      ? null
+                                                      : _record,
+                                                );
+                                          return composerButton(
+                                            c,
+                                            tip: tip,
+                                            icon: icon,
+                                            action: action,
+                                          );
+                                        },
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -2526,7 +2448,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final names = {for (final x in r.readers) x.receipt.userId: x};
     final read = r.read;
     final tapped = below.expanded;
-    final corners = _corners(
+    final corners = bubbleCorners(
       own: own,
       first:
           above == null ||
@@ -2606,7 +2528,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     prev.time,
                     e.time,
                   ))
-                _DayDivider(
+                DayDivider(
                   dayLabel(e.time, DateTime.now()),
                 ),
               // A preview repeats the target only when it isn't right above.
@@ -2674,42 +2596,19 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   _linked(
                                     e,
                                     own,
-                                    ClipRRect(
+                                    messageBubble(
+                                      c,
                                       key: bubbleKey,
-                                      borderRadius: corners,
-                                      child: Container(
-                                        constraints: BoxConstraints(
-                                          maxWidth: _bubbleMax(c),
-                                        ),
-                                        padding: _isTile(e)
-                                            ? EdgeInsets.zero
-                                            : bubblePadding,
-                                        decoration: BoxDecoration(
-                                          color:
-                                              e.delivery == Delivery.failed ||
-                                                  _isTile(e)
-                                              ? null
-                                              : own
-                                              ? _sent(c)
-                                              : _received(
-                                                  c,
-                                                ),
-                                          border: e.delivery == Delivery.failed
-                                              ? Border.all(
-                                                  color: Theme.of(
-                                                    c,
-                                                  ).colorScheme.error,
-                                                  width: 1.5,
-                                                )
-                                              : null,
-                                          borderRadius: corners,
-                                        ),
-                                        child: _content(
-                                          c,
-                                          e,
-                                          own,
-                                          onMenu: () => react(e, bubble),
-                                        ),
+                                      corners: corners,
+                                      maxWidth: _bubbleMax(c),
+                                      own: own,
+                                      tile: _isTile(e),
+                                      failed: e.delivery == Delivery.failed,
+                                      child: _content(
+                                        c,
+                                        e,
+                                        own,
+                                        onMenu: () => react(e, bubble),
                                       ),
                                     ),
                                   ),
@@ -2782,7 +2681,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                     15,
                     0,
                   ),
-                  child: _stamp(
+                  child: messageStamp(
+                    c,
                     status,
                     e.delivery == Delivery.read && read == null
                         ? ""
@@ -3311,20 +3211,6 @@ class _ConversationState extends ConsumerState<Conversation> {
     saveDraft();
   }
 
-  Widget _stamp(String label, String time, [String? network]) => Text.rich(
-    TextSpan(
-      style: type(12, FontWeight.w400, muted(context)).merge(figures),
-      children: [
-        TextSpan(
-          text: "$label ",
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        TextSpan(text: time),
-        if (network != null) TextSpan(text: " · $network"),
-      ],
-    ),
-  );
-
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
@@ -3425,37 +3311,6 @@ class _JumpPill extends StatelessWidget {
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(FlagProperty("down", value: down, ifTrue: "down"));
-  }
-}
-
-const _messageWidth = 480.0;
-
-class _DayDivider extends StatelessWidget {
-  const new(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext c) {
-    final line = Expanded(
-      child: Divider(height: 1, color: Theme.of(c).colorScheme.outlineVariant),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
-      child: Row(
-        spacing: 12,
-        children: [
-          line,
-          Text(label, style: type(12, FontWeight.w500, muted(c))),
-          line,
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(StringProperty("label", label));
   }
 }
 
@@ -3973,29 +3828,6 @@ class _TypingFaces extends StatelessWidget {
 /// 0 to 1 and back over the first half of the cycle, then rest.
 double _pulse(double x) => x < .5 ? 1 - (x * 4 - 1).abs() : 0;
 
-/// Radius 20 with tucked corners on the sender's side inside a run.
-BorderRadius _corners({
-  required bool own,
-  required bool first,
-  required bool last,
-}) {
-  const r = Radius.circular(20);
-  const t = Radius.circular(6);
-  return own
-      ? BorderRadius.only(
-          topLeft: r,
-          bottomLeft: r,
-          topRight: first ? r : t,
-          bottomRight: last ? r : t,
-        )
-      : BorderRadius.only(
-          topRight: r,
-          bottomRight: r,
-          topLeft: first ? r : t,
-          bottomLeft: last ? r : t,
-        );
-}
-
 bool _sameRun(Event? a, Event? b) =>
     a != null &&
     b != null &&
@@ -4007,8 +3839,7 @@ bool _sameRun(Event? a, Event? b) =>
     a.sender != null &&
     a.sender == b.sender &&
     a.roomId == b.roomId &&
-    DateUtils.isSameDay(a.time, b.time) &&
-    b.time.difference(a.time).abs() < const Duration(minutes: 5);
+    sameRunTime(a.time, b.time);
 
 /// A received group bubble with its 28 dp face slot; only the last bubble
 /// of a run shows the face, the rest keep the slot so the run lines up.
@@ -4071,14 +3902,6 @@ Widget _faceRow(Widget? face, Widget child) => face == null
           Flexible(child: child),
         ],
       );
-
-/// The composer's text and hint: 15 px on the same evenly split 18 px line
-/// as its strut, so the glyphs sit centred in the line box (#37).
-TextStyle _composerText(Color color) => type(
-  15,
-  FontWeight.w400,
-  color,
-).copyWith(height: 1.2, leadingDistribution: TextLeadingDistribution.even);
 
 String _senderLabel(Event e) =>
     e.senderName ?? (e.sender ?? "?").split(":").first.replaceFirst("@", "");

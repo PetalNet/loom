@@ -30,6 +30,18 @@ class LoomOpenBubblesPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method.startsWith("history")) {
+            NativeSession.worker.execute {
+                try {
+                    check(dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker.isWorkerProcess(context))
+                    val value = NativeSession.history(call)
+                    main.post { result.success(value) }
+                } catch (_: Exception) {
+                    main.post { result.error("history_unavailable", "Cannot access staged history.", null) }
+                }
+            }
+            return
+        }
         if (call.method == "verifiedEngine") {
             NativeSession.worker.execute {
                 try {
@@ -86,6 +98,11 @@ private object NativeSession {
     private var instance: String? = null
     private var statePath: String? = null
     private var keystore: AndroidNativeKeystore? = null
+
+    fun history(call: MethodCall): Any? {
+        check(!failed)
+        return HistoryJournalStore(File(checkNotNull(statePath)), call).run()
+    }
 
     // Only the single worker accesses this state. A partial upstream singleton
     // initialization cannot be retried safely; it requires a process restart.

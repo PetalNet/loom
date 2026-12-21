@@ -24,6 +24,8 @@ import "../../../app/build_info.dart";
 import "../../../components/history_progress.dart";
 import "../../openbubbles/application/contacts.dart";
 import "../../openbubbles/application/network.dart";
+import "../../openbubbles/data/backup.dart";
+import "../../openbubbles/presentation/history.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../people/presentation/directory_page.dart";
 import "../../settings/presentation/open_settings.dart";
@@ -66,21 +68,16 @@ class Inbox extends HookConsumerWidget {
         localAndroid &&
         !ref.watch(offlinePreviewProvider) &&
         (filter.value == "Chats" || filter.value == "All");
-    final localChats =
-        [
-          if (showLocal)
-            for (final route in local.chats.keys)
-              if (appleHandleLabel(route.peer)
-                  .toLowerCase()
-                  .contains(query.value.toLowerCase()))
-                route,
-        ]..sort(
-          (a, b) => (local.chats[b]!.values.last["time"]! as int).compareTo(
-            local.chats[a]!.values.last["time"]! as int,
-          ),
-        );
-    final localArchive =
-        showLocal && local.backup != null && query.value.isEmpty;
+    final localChats = [if (showLocal) ...local.chats.keys];
+    final needle = query.value.toLowerCase();
+    final archives = [
+      if (showLocal)
+        for (final chat in local.backup?.chats ?? const <BackupChat>[])
+          if (chat.messages.isNotEmpty &&
+              (chat.title.toLowerCase().contains(needle) ||
+                  chat.messages.last.text.toLowerCase().contains(needle)))
+            chat,
+    ];
     void open(Contact p, {String? room}) {
       ref.read(preferencesProvider.notifier).tick();
       if (GoRouter.maybeOf(c) case final router?) {
@@ -185,6 +182,12 @@ class Inbox extends HookConsumerWidget {
     final primary = <String, Direct>{};
     localChats.removeWhere((route) {
       final person = matches[route];
+      final preview = local.chats[route]!.values.last["text"] as String? ?? "";
+      if (!(person?.name ?? "").toLowerCase().contains(needle) &&
+          !appleHandleLabel(route.peer).toLowerCase().contains(needle) &&
+          !preview.toLowerCase().contains(needle)) {
+        return true;
+      }
       if (person == null || !visible.any((r) => r.contact.id == person.id)) {
         return false;
       }
@@ -234,6 +237,61 @@ class Inbox extends HookConsumerWidget {
         at += value.length;
       }
     }
+    // Only combine presentation. Local routes are never submitted to the
+    // Matrix session, including during search and conversations with a match.
+    final feed =
+        <
+          ({
+            ThreadRow? remote,
+            Direct? direct,
+            BackupChat? archive,
+            DateTime time,
+            String name,
+          })
+        >[];
+    DateTime stamp(Direct d) => DateTime.fromMillisecondsSinceEpoch(
+      local.chats[d]!.values.last["time"]! as int,
+    );
+    for (final r in visible) {
+      final d = primary[r.contact.id];
+      feed.add((
+        remote: r,
+        direct: d,
+        archive: null,
+        time: d != null && stamp(d).isAfter(r.latest.time)
+            ? stamp(d)
+            : r.latest.time,
+        name: r.contact.name,
+      ));
+    }
+    for (final d in localChats) {
+      feed.add((
+        remote: null,
+        direct: d,
+        archive: null,
+        time: stamp(d),
+        name: matches[d]?.name ?? appleHandleLabel(d.peer),
+      ));
+    }
+    for (final chat in archives) {
+      feed.add((
+        remote: null,
+        direct: null,
+        archive: chat,
+        time: chat.messages.last.time,
+        name: chat.title,
+      ));
+    }
+    if (localChats.isNotEmpty || archives.isNotEmpty || primary.isNotEmpty) {
+      feed.sort((a, b) {
+        if (needle.isNotEmpty) {
+          final x = a.name.toLowerCase().contains(needle);
+          final y = b.name.toLowerCase().contains(needle);
+          if (x != y) return x ? -1 : 1;
+        }
+        return b.time.compareTo(a.time);
+      });
+    }
     void pick(ThreadRow r) {
       final direct = primary[r.contact.id];
       if (direct != null) {
@@ -242,6 +300,7 @@ class Inbox extends HookConsumerWidget {
             DirectPage(
               sender: direct.sender,
               peer: direct.peer,
+              contact: r.contact,
               otherHistory: () {
                 if (c.mounted) open(r.contact, room: r.latest.roomId);
               },
@@ -724,32 +783,7 @@ class Inbox extends HookConsumerWidget {
                   const SliverToBoxAdapter(child: SizedBox(height: 12)),
                   if (!search)
                     SliverToBoxAdapter(child: HistoryProgress(session)),
-                  if (localChats.isNotEmpty)
-                    SliverList.builder(
-                      itemCount: localChats.length,
-                      itemBuilder: (c, index) =>
-                          LocalChatRow(route: localChats[index]),
-                    ),
-                  if (localArchive)
-                    SliverToBoxAdapter(
-                      child: SettingsRow(
-                        "iMessage history",
-                        detail:
-                            "${local.backup!.chats.length} chats · On this phone",
-                        leading: AccountMark(
-                          session: session,
-                          network: Network.imessage,
-                          scope: localApple,
-                          size: 34,
-                        ),
-                        onTap: () =>
-                            c.openPage<void>(const LocalIMessagePage()),
-                      ),
-                    ),
-                  if (visible.isEmpty &&
-                      pins.isEmpty &&
-                      localChats.isEmpty &&
-                      !localArchive)
+                  if (feed.isEmpty && pins.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: s.hasError
@@ -779,9 +813,56 @@ class Inbox extends HookConsumerWidget {
                             ),
                     ),
                   SliverList.builder(
-                    itemCount: visible.length,
+                    itemCount: feed.length,
                     itemBuilder: (c, i) {
-                      final r = visible[i];
+                      final item = feed[i];
+                      final r = item.remote;
+                      final d = item.direct;
+                      final latest = d == null
+                          ? null
+                          : local.chats[d]!.values.last;
+                      final archive = item.archive;
+                      final saved = archive?.messages.last;
+                      final body =
+                          latest?["text"] as String? ?? saved?.text ?? "";
+                      final preview =
+                          body.isEmpty && saved?.hasAttachments == true
+                          ? "Attachment"
+                          : body;
+                      final delivery = (latest?["mine"] ?? saved?.mine) != true
+                          ? Delivery.received
+                          : latest?["receipt"] == "read"
+                          ? Delivery.read
+                          : latest?["status"] == "uncertain"
+                          ? Delivery.failed
+                          : Delivery.sent;
+                      if (r == null) {
+                        final person = d == null ? null : matches[d];
+                        return _InboxRow(
+                          key: ValueKey((d, archive?.id)),
+                          session: session,
+                          contact: person ?? localContact(item.name),
+                          roomId: localApple,
+                          time: item.time,
+                          delivery: delivery,
+                          unread: 0,
+                          preview: AsyncData(preview),
+                          query: query.value,
+                          failed: false,
+                          onTap: () => c.openPage<void>(
+                            d != null
+                                ? DirectPage(
+                                    sender: d.sender,
+                                    peer: d.peer,
+                                    contact: person,
+                                  )
+                                : BackupConversation(chat: archive!),
+                          ),
+                          onMenu: null,
+                        );
+                      }
+                      final newer =
+                          d != null && item.time.isAfter(r.latest.time);
                       final unread = r.unread;
                       final server =
                           r.contact.routes.any(
@@ -802,15 +883,20 @@ class Inbox extends HookConsumerWidget {
                         run: (action) => unawaited(swipe(r, action)),
                         child: _InboxRow(
                           session: session,
-                          row: r,
+                          contact: r.contact,
+                          roomId: newer ? localApple : r.latest.roomId,
+                          time: item.time,
+                          delivery: newer ? delivery : r.latest.delivery,
                           unread: unread,
-                          preview: _preview(r, rooms).whenData(
-                            (body) => server == null
-                                ? body
-                                : body.isEmpty
-                                ? server
-                                : "$server · $body",
-                          ),
+                          preview: newer
+                              ? AsyncData(preview)
+                              : _preview(r, rooms).whenData(
+                                  (body) => server == null
+                                      ? body
+                                      : body.isEmpty
+                                      ? server
+                                      : "$server · $body",
+                                ),
                           query: query.value,
                           failed: failed.value == r.contact.id,
                           onTap: () => pick(r),
@@ -818,23 +904,6 @@ class Inbox extends HookConsumerWidget {
                               unawaited(rowMenu(row, r, lifted)),
                         ),
                       );
-                      if (primary.containsKey(r.contact.id)) {
-                        return Row(
-                          children: [
-                            Expanded(child: row),
-                            IconButton(
-                              tooltip: "Open local iMessage",
-                              icon: AccountMark(
-                                session: session,
-                                network: Network.imessage,
-                                scope: localApple,
-                                size: 24,
-                              ),
-                              onPressed: () => pick(r),
-                            ),
-                          ],
-                        );
-                      }
                       final header = headers[i];
                       return header == null
                           ? row
@@ -969,7 +1038,10 @@ AsyncValue<String> _preview(ThreadRow r, Map<String, RoomSummary> rooms) =>
 class _InboxRow extends HookWidget {
   const new({
     required this.session,
-    required this.row,
+    required this.contact,
+    required this.roomId,
+    required this.time,
+    required this.delivery,
     required this.unread,
     required this.preview,
     required this.query,
@@ -979,7 +1051,10 @@ class _InboxRow extends HookWidget {
     super.key,
   });
   final LoomSession session;
-  final ThreadRow row;
+  final Contact contact;
+  final String roomId;
+  final DateTime time;
+  final Delivery delivery;
   final int unread;
   final AsyncValue<String> preview;
   final String query;
@@ -987,33 +1062,33 @@ class _InboxRow extends HookWidget {
   final VoidCallback onTap;
 
   /// Opens the row menu from [BuildContext] with the lifted row.
-  final void Function(BuildContext, Widget lifted) onMenu;
+  final void Function(BuildContext, Widget lifted)? onMenu;
 
   @override
   Widget build(BuildContext c) {
     final pressed = useState(false);
-    final r = row;
+
     Widget content({required bool hero}) => Padding(
       padding: const EdgeInsets.only(left: 16, right: 24),
       child: Row(
         children: [
           HeroMode(
-            enabled: hero,
+            enabled: hero && roomId != localApple,
             child: Hero(
-              tag: r.contact.id,
-              child: Avatar(r.contact, size: 40, active: r.latest.roomId),
+              tag: contact.id,
+              child: Avatar(contact, size: 40, active: roomId),
             ),
           ),
           const SizedBox(width: 16),
           Expanded(
             child: _RowText(
               session: session,
-              roomId: r.latest.roomId,
-              contactName: r.contact.name,
-              time: r.latest.time,
+              roomId: roomId,
+              contactName: contact.name,
+              time: time,
               preview: preview,
               unread: unread,
-              delivery: r.latest.delivery,
+              delivery: delivery,
               query: query,
               failed: failed,
             ),
@@ -1036,8 +1111,12 @@ class _InboxRow extends HookWidget {
           builder: (row) => InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: onTap,
-            onLongPress: () => onMenu(row, content(hero: false)),
-            onSecondaryTap: () => onMenu(row, content(hero: false)),
+            onLongPress: onMenu == null
+                ? null
+                : () => onMenu!(row, content(hero: false)),
+            onSecondaryTap: onMenu == null
+                ? null
+                : () => onMenu!(row, content(hero: false)),
             child: SizedBox(height: 72, child: content(hero: true)),
           ),
         ),
@@ -1050,7 +1129,10 @@ class _InboxRow extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<ThreadRow>("row", row))
+      ..add(DiagnosticsProperty<Contact>("contact", contact))
+      ..add(StringProperty("roomId", roomId))
+      ..add(DiagnosticsProperty<DateTime>("time", time))
+      ..add(EnumProperty<Delivery>("delivery", delivery))
       ..add(IntProperty("unread", unread))
       ..add(DiagnosticsProperty<AsyncValue<String>>("preview", preview))
       ..add(StringProperty("query", query))
@@ -1104,7 +1186,10 @@ class _RowText extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final name = ref.watch(roomNameProvider(session, roomId)) ?? contactName;
+    final name = roomId == localApple
+        ? contactName
+        : ref.watch(roomNameProvider(session, roomId)) ?? contactName;
+    final prefs = ref.watch(controlProvider(session));
     final cs = Theme.of(c).colorScheme;
     final bold = unread > 0;
     final own = delivery != Delivery.received && delivery != Delivery.system;
@@ -1134,7 +1219,9 @@ class _RowText extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (ref.watch(controlProvider(session)).protected(roomId))
+            if (roomId == localApple
+                ? prefs.active(null) || prefs.active(localApple)
+                : prefs.protected(roomId))
               const Icon(
                 Symbols.visibility_off_rounded,
                 size: 16,
@@ -1174,7 +1261,9 @@ class _RowText extends ConsumerWidget {
         else
           Row(
             children: [
-              if (own && text.trim().isNotEmpty) ...[
+              if (own &&
+                  delivery != Delivery.failed &&
+                  text.trim().isNotEmpty) ...[
                 Icon(
                   delivery == Delivery.read
                       ? Symbols.done_all_rounded

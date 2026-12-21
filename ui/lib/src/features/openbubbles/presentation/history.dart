@@ -3,7 +3,9 @@ import "dart:async";
 import "package:flutter_hooks/flutter_hooks.dart";
 
 import "../../../../style.dart";
+import "../../conversation/presentation/chat_visuals.dart";
 import "../data/backup.dart";
+import "chat_row.dart";
 
 /// Only the decoded archive is in scope. Nothing here opens a session, fetches
 /// links or avatars, tracks read state, or writes messages into the live cache.
@@ -199,6 +201,16 @@ Iterable<(BackupChat, List<int>)> _search(Backup backup, String term) sync* {
   }
 }
 
+bool _hasMultipleSenders(List<BackupMessage> messages) {
+  String? first;
+  for (final message in messages) {
+    if (message.mine) continue;
+    first ??= message.sender;
+    if (first != message.sender) return true;
+  }
+  return false;
+}
+
 class BackupConversation extends HookWidget {
   const new({required this.chat, super.key}) : hits = const [];
   const new _matches(this.chat, this.hits);
@@ -210,79 +222,62 @@ class BackupConversation extends HookWidget {
     final cursor = useState(0);
     final anchor = hits.isEmpty ? null : hits[cursor.value];
     final messages = chat.messages;
-    final dates = MaterialLocalizations.of(c);
-    final colors = Theme.of(c).colorScheme;
+    final group = useMemoized(() => _hasMultipleSenders(messages), [messages]);
     Widget row(int index) {
       final m = messages[index];
       final time = m.time.toLocal();
-      final fg = m.mine ? colors.onPrimary : colors.onSurface;
-      final bg = m.mine ? colors.primary : colors.surfaceContainerHigh;
-      final side = m.mine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-      return Column(
-        crossAxisAlignment: side,
-        children: [
-          if (index == 0 ||
-              !DateUtils.isSameDay(time, messages[index - 1].time.toLocal()))
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Text(
-                  dates.formatMediumDate(time),
-                  style: type(13, FontWeight.w500, c.muted),
-                ),
-              ),
-            ),
-          Padding(
-            padding: EdgeInsets.only(
-              left: m.mine ? 48 : 12,
-              right: m.mine ? 12 : 48,
-              bottom: 10,
-            ),
-            child: Column(
-              crossAxisAlignment: side,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
-                  child: Text(
-                    "${m.sender}  ·  ${TimeOfDay.fromDateTime(time).format(c)}",
-                    style: type(12, FontWeight.w500, c.muted),
-                  ),
-                ),
-                Container(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  padding: bubblePadding,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: anchor == index
-                        ? Border.all(color: colors.tertiary, width: 3)
-                        : null,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (m.text.isNotEmpty)
-                        SelectableText(m.text, style: bubbleText(fg)),
-                      if (m.hasAttachments)
-                        Text(
-                          "Attachment unavailable",
-                          style: type(13, FontWeight.w500, fg),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      final previous = index == 0 ? null : messages[index - 1];
+      final next = index + 1 == messages.length ? null : messages[index + 1];
+      bool joins(BackupMessage? other) =>
+          other != null &&
+          other.mine == m.mine &&
+          other.sender == m.sender &&
+          sameRunTime(time, other.time.toLocal());
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: localMessage(
+          c,
+          id: "$index",
+          mine: m.mine,
+          time: time,
+          previous: previous?.time.toLocal(),
+          joinsPrevious: joins(previous),
+          joinsNext: joins(next),
+          body: m.text,
+          status: m.mine ? "Sent" : "Received",
+          author: group && !m.mine ? m.sender : null,
+          attachment: m.hasAttachments,
+          highlighted: anchor == index,
+          selectable: true,
+        ),
       );
     }
 
     const center = ValueKey("hit");
     return Scaffold(
       appBar: AppBar(
-        title: Text(chat.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        centerTitle: true,
+        toolbarHeight: 64,
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            const Mark(Network.imessage, size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    chat.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type(20),
+                  ),
+                  Text("iMessage", style: type(12, FontWeight.w400, c.muted)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
       body: SafeArea(
         top: false,
@@ -303,6 +298,8 @@ class BackupConversation extends HookWidget {
                       : anchor == null
                       ? ListView.builder(
                           reverse: true,
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           itemCount: messages.length,
                           itemBuilder: (_, i) => row(messages.length - i - 1),
                         )

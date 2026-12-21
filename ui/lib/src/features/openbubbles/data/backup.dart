@@ -133,7 +133,19 @@ String? _string(Object? value) =>
   final titles = <String, String>{};
   for (final chat in _rows(root["chats"], 100000)) {
     final id = _string(chat["guid"]);
-    if (id == null || !id.startsWith("iMessage;") || chat["isRpSms"] == true) {
+    // 1.15 exports also use opaque conversation IDs. Keep the exact ID
+    // for joins and require explicit iMessage participant metadata.
+    final members = chat["participants"];
+    final opaque =
+        id != null &&
+        !id.contains(";") &&
+        chat["isRpSms"] == false &&
+        members is List<Object?> &&
+        members.isNotEmpty &&
+        members.every((m) => m is _Row && m["service"] == "iMessage");
+    if (id == null ||
+        (!id.startsWith("iMessage;") && !opaque) ||
+        chat["isRpSms"] == true) {
       continue;
     }
     if (titles.containsKey(id)) throw _invalid;

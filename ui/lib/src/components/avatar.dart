@@ -59,6 +59,8 @@ class Avatar extends ConsumerWidget {
     final routes = [
       ...p.routes.where((r) => r.roomId != active).toList().reversed,
       ...p.routes.where((r) => r.roomId == active),
+      if (active == localApple && !p.routes.any((r) => r.roomId == localApple))
+        (roomId: localApple, network: Network.imessage, handle: ""),
     ].where((r) => enabled(r, NetworkOption.icon)).toList();
     // One badge per network (merged contacts often have several rooms on
     // the same network), the active one in front. Past three, show two
@@ -108,7 +110,14 @@ class Avatar extends ConsumerWidget {
     Widget badge(Endpoint r) {
       final icon = p.id == "theo"
           ? Mark(r.network, size: mark, element: true)
-          : customMark(control?.icon(r.roomId) ?? "", r.network, mark);
+          : customMark(
+              (r.roomId == localApple
+                      ? control?.local("iconData", localApple) as String?
+                      : control?.icon(r.roomId)) ??
+                  "",
+              r.network,
+              mark,
+            );
       if (enabled(r, NetworkOption.colour)) {
         return icon;
       }

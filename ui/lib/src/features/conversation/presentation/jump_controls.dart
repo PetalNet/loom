@@ -29,7 +29,7 @@ class JumpControls extends ConsumerWidget {
               ? Duration.zero
               : const Duration(milliseconds: 150),
           curve: Curves.easeOut,
-          child: _JumpDown(count: _forceDot ? 3 : jump.count, onTap: onTap),
+          child: JumpDown(count: _forceDot ? 3 : jump.count, onTap: onTap),
         ),
       ),
     );
@@ -52,8 +52,8 @@ final bool _forceDot = Uri.base.queryParameters["debug"] == "j2dot";
 /// The jump-down button: a small round tonal button with stock2b's double
 /// chevron, as Beeper sizes it (Eli 12-08 23:45), and a small badge on its
 /// corner counting what came in below.
-class _JumpDown extends StatelessWidget {
-  const new({required this.count, required this.onTap});
+class JumpDown extends StatelessWidget {
+  const new({required this.count, required this.onTap, super.key});
   final int count;
   final VoidCallback onTap;
 

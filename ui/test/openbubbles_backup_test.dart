@@ -44,6 +44,34 @@ List<int> _archive({
 Future<Backup> _read(List<int> bytes) => readBackup(Stream.value(bytes));
 
 void main() {
+  test("opaque conversation IDs require iMessage participants", () async {
+    final rows = [
+      for (final service in ["iMessage", "SMS", null])
+        {
+          "guid": "opaque-$service",
+          "isRpSms": false,
+          "participants": [
+            {"service": service, "address": "a@example.com"},
+          ],
+        },
+    ];
+    final result = await _read(
+      _frame(
+        utf8.encode(
+          jsonEncode({
+            "chats": rows,
+            "messages": [
+              for (final row in rows) {..._message, "chat": row["guid"]},
+            ],
+            "atts": <Object?>[],
+          }),
+        ),
+      ),
+    );
+    check(result.chats.single.id).equals("opaque-iMessage");
+    check(result.skipped).equals(2);
+  });
+
   test("streams split headers, JSON and attachments, then orders chats and messages", () async {
     final bytes = [
       ..._archive(

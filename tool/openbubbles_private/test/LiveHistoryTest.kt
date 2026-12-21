@@ -84,6 +84,39 @@ fun main() {
     val replay = reply(rows = listOf(row)).getJSONArray("messages").getJSONObject(0)
     check(replay.getBoolean("unsent") && replay.getString("text") == "Message unsent")
 
+    val prior = JSONObject(row.toString()).put("restored", true).put("actionable", false)
+    val fresh = JSONObject(prior.toString()).put("id", guid.replaceFirst("6", "5"))
+    fun apply(vararg messages: JSONObject, scope: String = a): JSONObject {
+        val response = JSONObject().put("connected", true).put("handles", JSONArray().put(me))
+            .put("historyScope", a).put("messages", JSONArray())
+            .put("cloudResult", JSONObject().put("scope", scope).put("complete", true)
+                .put("rows", JSONArray(messages.toList())))
+        return JSONObject(history.merge("cloud.apply", response.toString(), false))
+    }
+    check(apply(fresh, scope = b).getString("errorCode") == "cloud_inactive")
+    disk.fail = true
+    val failed = apply(fresh)
+    check(failed.getString("errorCode") == "cloud_commit" && !failed.has("cloudResult"))
+    disk.fail = false
+    check(JSONArray(disk.saved.getValue(a)).length() == 1)
+    val other = JSONObject(prior.toString()).put("recipient", "mailto:other@example.test")
+    val restored = apply(prior, fresh, other)
+    val counts = restored.getJSONObject("cloudResult")
+    check(!counts.has("rows") && counts.getInt("duplicates") == 1)
+    check(counts.getInt("applied") == 1 && counts.getInt("unresolved") == 1)
+    check(restored.getBoolean("historyRestored") && restored.getJSONArray("messages").length() == 2)
+    check("PRIVATE" !in disk.saved.getValue(a))
+    check(apply(fresh).getJSONObject("cloudResult").getInt("applied") == 0)
+    history.disconnect()
+    val resumed = reply().getJSONArray("messages")
+    check(resumed.getJSONObject(0).getBoolean("unsent"))
+    check(resumed.getJSONObject(1).getBoolean("restored"))
+    check(resumed.getJSONObject(1).getString("status") == "historical")
+    check(!resumed.getJSONObject(1).getBoolean("actionable"))
+    val oversized = Array(512) { i -> JSONObject(fresh.toString())
+        .put("id", i.toString(16).padStart(8, '0') + guid.substring(8)).put("text", "a".repeat(16384)) }
+    check(apply(*oversized).getString("errorCode") == "cloud_capacity")
+    check(JSONArray(disk.saved.getValue(a)).length() == 2)
     disk.fail = true
     check(reply(type = "clearHistory").getString("errorCode") == "history_unavailable")
     disk.fail = false

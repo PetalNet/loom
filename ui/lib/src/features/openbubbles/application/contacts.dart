@@ -1,3 +1,4 @@
+import "../../../../control.dart" show localApple;
 import "../../../../loom.dart";
 import "network.dart";
 
@@ -31,3 +32,11 @@ Map<Direct, Contact> localMatches(
   matches.removeWhere((_, person) => counts[person.id] != 1);
   return matches;
 }
+
+/// Presentation only. Never forward this local badge to a session API.
+Contact localContact(String name) => (
+  id: localApple,
+  name: name,
+  kind: Kind.chats,
+  routes: [(roomId: localApple, network: Network.imessage, handle: "")],
+);
