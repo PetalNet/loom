@@ -15,6 +15,7 @@ import "../../media/data/link_preview_service.dart";
 import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
+import "sync_monitor.dart";
 
 class LiveSession
     implements
@@ -144,6 +145,13 @@ class LiveSession
   @override
   Stream<String> startSync() async* {
     final handle = await ready;
+    yield* monitorSync(
+      subscribe: () => _subscribe(handle),
+      refresh: handle.fillPreviews,
+    );
+  }
+
+  Stream<String> _subscribe(rust.LoomSession handle) async* {
     await _applyPresence(handle);
     yield* handle.startSync();
   }

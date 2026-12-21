@@ -19,6 +19,17 @@
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
             android:exported="false" />
+        <service android:name=".MatrixDeliveryService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs user-enabled continuous encrypted Matrix sync for local message alerts independently of a push distributor." />
+        </service>
+        <receiver android:name=".MatrixDeliveryReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- Keep the broker alive. Only the bound child owns Apple handles. -->
         <service android:name="dev.petalcat.loom.bridges.openbubbles.LocalMessagingService"
             android:exported="false" android:foregroundServiceType="specialUse">

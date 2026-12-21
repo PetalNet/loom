@@ -10,6 +10,8 @@ import "package:loom_spike/src/rust/api/loom.dart" as rust;
 
 import "../../account.dart";
 import "../../debug.dart";
+import "../../live.dart";
+import "../../matrix_delivery.dart";
 import "../../mock.dart";
 import "../../onboarding.dart";
 import "../../preview.dart";
@@ -69,6 +71,23 @@ class LoomApp extends HookConsumerWidget {
     // once: an open room's route stacks a second home page under it, and a
     // listener in each showed every message twice.
     final session = ref.watch(accountProvider).value;
+    useEffect(() {
+      if (!pushSupported || session is! LiveSession) return null;
+      final sub = listenAndroidNotices(
+        session,
+        active: () => androidNoticeFallback(
+          background: () {
+            final state = WidgetsBinding.instance.lifecycleState;
+            return c.mounted &&
+                identical(ref.read(accountProvider).value, session) &&
+                (state == AppLifecycleState.hidden ||
+                    state == AppLifecycleState.paused);
+          },
+          ready: () async => (await matrixDeliveryStatus()).ready,
+        ),
+      );
+      return sub.cancel;
+    }, [session]);
     final notify = ref.watch(webNotificationsProvider);
     useEffect(() {
       final s = session;

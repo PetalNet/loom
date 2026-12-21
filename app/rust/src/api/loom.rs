@@ -416,13 +416,7 @@ impl LoomSession {
 
     pub async fn start_sync(&self, sink: StreamSink<String>) -> Result<()> {
         let c = self.inner.clone();
-        on_rt(async move {
-            c.start_sync(move |s| {
-                let _ = sink.add(s);
-            })
-            .await
-        })
-        .await
+        on_rt(async move { c.observe_sync(move |s| sink.add(s).is_ok()).await }).await
     }
 
     pub async fn rooms(&self, sink: StreamSink<Vec<RoomSummary>>) -> Result<()> {

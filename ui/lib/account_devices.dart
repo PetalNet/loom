@@ -7,6 +7,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
 
 import "control.dart";
+import "matrix_delivery.dart";
 import "providers.dart";
 import "push.dart";
 import "src/components/photo.dart";
@@ -338,6 +339,11 @@ class _Devices extends ConsumerState<AccountDevices> {
       try {
         if (!mounted) return;
         setState(() => _signingOut = true);
+        try {
+          await stopMatrixDelivery();
+        } on Object {
+          // Never strand a user in a session. The service also checks scope.
+        }
         await (await _live.ready).logoutHere();
         _remoteDone = true;
       } on Object {

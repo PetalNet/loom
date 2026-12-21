@@ -5,6 +5,8 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "control.dart";
+import "live.dart";
+import "matrix_delivery.dart";
 import "providers.dart";
 import "push.dart";
 import "src/features/openbubbles/application/alerts.dart";
@@ -37,6 +39,33 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
   String _registration = "Unknown";
   String _received = "Unknown";
   String? _result;
+  MatrixDeliveryStatus? _matrix;
+  bool _savingMatrix = false;
+  Timer? _matrixCheck;
+
+  Future<void> _setMatrix(bool enabled) async {
+    if (_savingMatrix || widget.session is! LiveSession) return;
+    setState(() {
+      _savingMatrix = true;
+      _result = null;
+    });
+    try {
+      if (enabled) {
+        if (!await enableMatrixDelivery(widget.session as LiveSession)) {
+          throw StateError("Cannot start");
+        }
+      } else {
+        await stopMatrixDelivery();
+      }
+    } on Object {
+      if (mounted) _result = "Couldn’t change Matrix delivery. Check notification permission and try again.";
+    } finally {
+      if (mounted) {
+        setState(() => _savingMatrix = false);
+        await _refresh();
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -47,6 +76,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
 
   @override
   void dispose() {
+    _matrixCheck?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -58,9 +88,17 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
 
   Future<void> _refresh() async {
     var status = <String, bool?>{};
+    MatrixDeliveryStatus? matrix;
     var registration = "Unknown";
     var received = "Unknown";
     if (pushSupported) {
+      if (widget.scope == null && widget.session is LiveSession) {
+        try {
+          matrix = await matrixDeliveryStatus();
+        } on Object {
+          // Status unavailable. Never imply a connection is active.
+        }
+      }
       try {
         status = await _system.invokeMapMethod<String, bool?>("status") ?? {};
       } on Object {
@@ -82,6 +120,14 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
     }
     if (!mounted) return;
     setState(() {
+      _matrix = matrix;
+      _matrixCheck?.cancel();
+      if (matrix?.running == true && matrix?.ready != true) {
+        _matrixCheck = Timer(
+          const Duration(seconds: 5),
+          () => unawaited(_refresh()),
+        );
+      }
       _registration = registration;
       _received = received;
       _status = status;
@@ -184,6 +230,31 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
                   "Chat mute",
                   detail: "Long-press a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
                 ),
+              ]),
+            if (pushSupported && scope == null && widget.session is LiveSession)
+              SettingsGroup("Matrix delivery", [
+                SettingsRow(
+                  "Keep Matrix connected",
+                  leading: const Icon(Symbols.sync_rounded),
+                  detail: switch (_matrix) {
+                    null => "Checking Android service…",
+                    (ready: true, running: _, enabled: _) => "Connected · Direct sync and UnifiedPush can both deliver alerts.",
+                    (running: true, ready: _, enabled: _) =>
+                      "Waiting for Matrix sync. UnifiedPush stays available.",
+                    (enabled: true, running: _, ready: _) =>
+                      "Paused · Reconnect to resume direct delivery.",
+                    _ => "Keep syncing after leaving Loom. Uses battery and shows an ongoing notification. UnifiedPush stays available.",
+                  },
+                  value: _matrix?.enabled ?? false,
+                  onChanged: _matrix == null || _savingMatrix
+                      ? null
+                      : _setMatrix,
+                ),
+                if (_matrix?.enabled == true && _matrix?.running == false)
+                  SettingsRow(
+                    "Reconnect Matrix",
+                    onTap: _savingMatrix ? null : () => _setMatrix(true),
+                  ),
               ]),
             SettingsGroup("Notification previews", [
               if (apple)

@@ -24,6 +24,24 @@ A local Matrix fixture verified the Phase 1 core's outbound edit, reply, reactio
 
 **Android push:** use the UnifiedPush distributor to obtain the device endpoint, then register a Matrix HTTP pusher with that endpoint as its push key and `https://ntfy.example.org/_matrix/push/v1/notify` as the gateway URL. On 2026-12-02 gateway discovery returned HTTP 200 and `{"unifiedpush":{"gateway":"matrix"}}`. This confirms the gateway, not delivery: Phase 1 still needs a background-device notification and tap-to-room test. No separate PetalNet Matrix push server is required for this path.
 
+**Android delivery options**
+In Settings → Notifications, enable **Keep Matrix connected** to keep a
+direct sync listener alongside UnifiedPush. The foreground service displays
+an ongoing notification and requires notification permission. A single
+process-wide client owns Matrix sync for this login. The UI and service
+subscribe to that client. Live events and UnifiedPush share a deduplication
+check, account generation and notification policy. Turning the service off
+leaves UnifiedPush available. Local iMessage has its own switch under
+Settings → Chat accounts → iMessage → **Receive in background**. Neither
+connection needs a relay for local Apple traffic.
+
+For a physical-device test, verify a single eligible alert with Loom in the
+background and both paths enabled. Repeat with the distributor unavailable,
+then after network loss, an app update and reboot. Check that a muted chat
+stays silent, private previews stay redacted, and signing out stops the
+Matrix service without stopping the local Apple service. Reopen the app
+after a force-stop. Device restrictions can still delay delivery.
+
 ## Verified (CLI, `core/examples/cli.rs`, 2026-12-02)
 
 | Check | Result |

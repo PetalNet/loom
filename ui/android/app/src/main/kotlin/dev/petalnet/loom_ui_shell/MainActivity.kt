@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MatrixDeliveryService.register(this, flutterEngine)
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -105,6 +106,7 @@ class MainActivity : FlutterActivity() {
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
         engines.detach()
+        MatrixDeliveryService.detach(flutterEngine)
         localIMessage.detach()
         picker?.close()
         picker = null
