@@ -128,7 +128,11 @@ class PeopleBook {
     ];
   }
 
-  List<ThreadRow> inbox(String me, List<RoomSummary> rooms) {
+  List<ThreadRow> inbox(
+    String me,
+    List<RoomSummary> rooms, {
+    Set<String> readRooms = const {},
+  }) {
     final byId = {for (final r in rooms) r.id: r};
     // The core already lists rooms newest message first.
     // Preserve that order when selecting a merged person's preview and route.
@@ -139,6 +143,8 @@ class PeopleBook {
         ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
       if (group.isEmpty) continue;
       final r = group.first;
+      final pending = group.where((room) => !readRooms.contains(room.id));
+      final unread = pending.fold<int>(0, (n, room) => n + room.unread.toInt());
       rows.add((
         contact: p,
         // Live rows take pins and Low from the rooms' Matrix tags.
@@ -153,7 +159,11 @@ class PeopleBook {
                 ? Folder.low
                 : Folder.inbox),
         muted: group.every((r) => r.muted),
-        unread: group.fold(0, (n, r) => n + r.unread.toInt()),
+        // A manual flag keeps a read conversation bold without inflating
+        // actual message counts across merged routes.
+        unread: unread == 0 && pending.any((room) => room.markedUnread)
+            ? 1
+            : unread,
         latest: (
           id: r.id,
           roomId: r.id,

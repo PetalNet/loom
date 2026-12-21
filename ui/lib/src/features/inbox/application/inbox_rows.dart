@@ -49,6 +49,7 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           n,
   };
   final book = ref.peopleBookOf(session);
+  final reads = ref.watch(roomReadsProvider(session));
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
     var list = rs.unlock;
     if (hidden.isNotEmpty) {
@@ -59,7 +60,7 @@ AsyncValue<IList<ThreadRow>> inboxRows(
       };
       list = list.where((r) => !excluded.contains(r.id)).toList();
     }
-    return book.inbox(session.userId(), list).lock;
+    return book.inbox(session.userId(), list, readRooms: reads).lock;
   }
 
   // Riverpod restores a persisted stream as AsyncLoading with a cached value.

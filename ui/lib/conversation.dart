@@ -335,6 +335,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         (sync.value?.startsWith("error") ?? false);
     if (!failing) {
       if (sync.isLoading) return;
+      if (_syncFailures > 0 || _retryReads.isNotEmpty) _scheduleRead();
       _syncFailures = 0;
       _offlineSoon?.cancel();
       _offlineSoon = null;
@@ -364,7 +365,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     draft.addListener(_stripTrackers);
     draft.addListener(_updateInputState);
     draft.addListener(queueDraft);
-    _typingLifecycle = AppLifecycleListener(onInactive: _typing.stop, onHide: _typing.stop);
+    _typingLifecycle = AppLifecycleListener(
+      onInactive: _typing.stop,
+      onHide: _typing.stop,
+      onResume: _scheduleRead,
+    );
     ref.listenManual(typingPreferenceProvider, (_, enabled) {
       if (!enabled) _typing.stop();
     });
@@ -425,7 +430,9 @@ class _ConversationState extends ConsumerState<Conversation> {
       }
       _checkUnread();
       final p = scroll.hasClients ? scroll.position : null;
+      final wasPinned = _pinned;
       _pinned = p == null || p.pixels <= p.minScrollExtent + 1;
+      if (_pinned && !wasPinned) _scheduleRead();
       final up = p != null && p.pixels - p.minScrollExtent > 240;
       _view.scroll(up: up);
     });
@@ -971,6 +978,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   void dispose() {
     _typing.stop();
     _typingLifecycle.dispose();
+    _readTimer?.cancel();
     _offlineSoon?.cancel();
     _keyboardHandoff?.cancel();
     saveDraft();
@@ -1334,6 +1342,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   @override
   Widget build(BuildContext c) {
     final p = widget.person;
+    final current = ModalRoute.isCurrentOf(c) ?? true;
+    if (current && !_wasCurrent) _scheduleRead();
+    _wasCurrent = current;
     final widePicker = isWide(c);
     // The attach popover follows [attaching]; MenuController opens and
     // closes outside build.
@@ -2839,24 +2850,60 @@ class _ConversationState extends ConsumerState<Conversation> {
       }
       seen = newest;
     }
-    _markRead(list);
+    _scheduleRead();
     if (unreadAtOpen > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkUnread());
     }
   }
 
-  /// Sends a read receipt when a room's newest event changes while open.
-  void _markRead(List<Event> list) {
-    for (final r in widget.person.routes) {
-      final newest = list.where((e) => e.roomId == r.roomId).lastOrNull;
-      if (newest == null || _readUpTo[r.roomId] == newest.id) continue;
-      _readUpTo[r.roomId] = newest.id;
-      // Seen: its notifications go, unless the tab is behind something
-      // and this is only a rebuild for the message that just notified.
-      if (!tabInBackground) closeNotices(r.roomId);
-      unawaited(
-        widget.session.markRead(roomId: r.roomId).catchError((Object _) {}),
-      );
+  bool _wasCurrent = false;
+  bool _readScheduled = false;
+  final _reading = <String>{};
+  final _retryReads = <String, int>{};
+  Timer? _readTimer;
+
+  // The initial snapshot can be a disk cache. Wait for the frame so that
+  // background tabs, covered routes and history readers never send a receipt.
+  void _scheduleRead() {
+    if (!mounted || _readScheduled) return;
+    _readScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _readScheduled = false;
+      if (!mounted || !_wasCurrent || !_pinned || tabInBackground) return;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != null && state != AppLifecycleState.resumed) return;
+      final list = ref.read(timelineListProvider(widget.session, widget.person.id));
+      final newest = <String, String>{};
+      for (final e in list.unlockView.reversed) {
+        newest.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
+        if (newest.length == widget.person.routes.length) break;
+      }
+      for (final route in widget.person.routes) {
+        final room = route.roomId;
+        final id = newest[room];
+        if (id == null || id == _readUpTo[room] || !_reading.add(room)) continue;
+        unawaited(_acknowledge(room, id));
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _acknowledge(String room, String id) async {
+    try {
+      await markRoomRead(ref, widget.session, room);
+      if (!mounted) return;
+      _readUpTo[room] = id;
+      _retryReads.remove(room);
+      // A second message may have arrived while the first was in flight.
+      _scheduleRead();
+    } on Object {
+      if (!mounted) return;
+      final tries = _retryReads.update(room, (n) => n + 1, ifAbsent: () => 1);
+      if (tries <= 3 && !(_readTimer?.isActive ?? false)) {
+        _readTimer = Timer(Duration(seconds: 1 << (tries - 1)), _scheduleRead);
+      }
+    } finally {
+      _reading.remove(room);
     }
   }
 
