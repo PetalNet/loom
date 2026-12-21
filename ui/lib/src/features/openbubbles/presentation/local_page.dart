@@ -8,6 +8,7 @@ import "../../../../style.dart";
 import "../application/network.dart";
 import "../data/mac_code.dart";
 import "backup_section.dart";
+import "message_actions.dart";
 
 class LocalIMessagePage extends HookConsumerWidget {
   const new({super.key});
@@ -314,10 +315,31 @@ class _Connection extends HookConsumerWidget {
               style: TextStyle(color: Theme.of(c).colorScheme.error),
             ),
           ),
+        if (n.state["historyUnavailable"] == true)
+          const SettingsRow(
+            "Live history unavailable",
+            detail: "New messages may not be saved. Unlock this phone and reconnect.",
+          ),
+        if (n.connected)
+          SettingsRow(
+            "Clear live message history",
+            detail: "Remove this connection’s messages from this phone.",
+            onTap: n.busy
+                ? null
+                : () async {
+                    final scope = n.historyScope;
+                    if (await confirmDeletion(c, history: true) &&
+                        c.mounted &&
+                        n.connected &&
+                        n.historyScope == scope) {
+                      await n.request("clearHistory");
+                    }
+                  },
+          ),
         if (stage != "stopped")
           SettingsRow(
             "Stop connection",
-            detail: "Clears the live chat window. Your registration and imported history stay on this phone.",
+            detail: "Closes live chats. Your registration, encrypted messages and imported history stay on this phone.",
             onTap: n.busy
                 ? null
                 : () {
@@ -370,15 +392,59 @@ class DirectPage extends HookConsumerWidget {
     final draft = useTextEditingController();
     final invalid = useState(false);
     final sending = useState(false);
+    final reply = useState<String?>(null);
+    final problem = useState<String?>(null);
+    final scope = useMemoized(() => n.historyScope, [n]);
     final recipient = target.value;
-    final rows =
-        n.chats[(sender: sender, peer: recipient ?? "")]?.values
-            .toList()
-            .reversed
-            .toList() ??
-        const <Wire>[];
+    final route = (sender: sender, peer: recipient ?? "");
+    if (scope != n.historyScope) {
+      return Scaffold(
+        appBar: AppBar(title: const Text("iMessage")),
+        body: const Center(
+          child: Text("The connection changed. Reopen this chat."),
+        ),
+      );
+    }
+    final messages = n.chats[route];
+    final rows = messages?.values.toList().reversed.toList() ?? const <Wire>[];
     final colors = Theme.of(c).colorScheme;
-    final online = n.connected && n.handles.contains(sender);
+    final online =
+        n.connected && n.handles.contains(sender) && n.historyScope == scope;
+
+    Future<void> act(Wire row) async {
+      if (sending.value || !online || !canRespond(row)) return;
+      final id = row["id"]! as String;
+      final action = await messageMenu(c, row, sender);
+      if (!c.mounted || action == null || n.historyScope != scope) return;
+      problem.value = null;
+      if (action == "reply") {
+        reply.value = id;
+        return;
+      }
+      String? edited;
+      if (action == "unsend") {
+        if (!await confirmDeletion(c, history: false)) return;
+      } else if (action == "edit") {
+        edited = await editMessage(c, row["text"]! as String);
+        if (edited == null) return;
+      }
+      if (!c.mounted || n.historyScope != scope || sending.value) return;
+      sending.value = true;
+      final reaction = tapbacks.containsKey(action);
+      final success = await n.changeMessage(
+        route,
+        id,
+        reaction ? "reaction" : action,
+        reaction: reaction ? action : null,
+        text: edited,
+      );
+      if (!c.mounted) return;
+      sending.value = false;
+      if (!success && n.error == null) {
+        problem.value = "Message changed or unavailable. Check the chat before trying again.";
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         actions: [
@@ -429,63 +495,119 @@ class DirectPage extends HookConsumerWidget {
                 itemBuilder: (c, i) {
                   final row = rows[i];
                   final mine = row["mine"] == true;
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: Container(
-                      constraints: BoxConstraints(
-                        maxWidth: MediaQuery.sizeOf(c).width * .76,
-                      ),
-                      margin: const EdgeInsets.symmetric(vertical: 3),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: mine
-                            ? colors.primary
-                            : colors.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            row["text"]! as String,
-                            style: bubbleText(
-                              mine ? colors.onPrimary : colors.onSurface,
-                            ),
-                          ),
-                          Text(
-                            [
-                              TimeOfDay.fromDateTime(
-                                DateTime.fromMillisecondsSinceEpoch(
-                                  row["time"]! as int,
+                  final unsent = row["unsent"] == true;
+                  final responses =
+                      (row["reactions"] as Wire?)?.values ?? const [];
+                  return GestureDetector(
+                    onLongPress: online && canRespond(row)
+                        ? () => act(row)
+                        : null,
+                    child: Align(
+                      alignment: mine
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Container(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.sizeOf(c).width * .76,
+                        ),
+                        margin: const EdgeInsets.symmetric(vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: mine
+                              ? colors.primary
+                              : colors.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (row["replyTo"] case final String parent
+                                when !unsent)
+                              Text(
+                                "↪ ${quoteText(messages?[parent])}",
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(
+                                  13,
+                                  FontWeight.w500,
+                                  mine ? colors.onPrimary : c.muted,
                                 ),
-                              ).format(c),
-                              if (mine)
-                                switch (row["status"]) {
-                                  "submitted" => "Submitted",
-                                  "sending" => "Sending",
-                                  _ => "Unconfirmed",
-                                },
-                            ].join(" · "),
-                            style: type(
-                              11,
-                              FontWeight.w500,
-                              mine ? colors.onPrimary : c.muted,
+                              ),
+                            Text(
+                              quoteText(row),
+                              style: bubbleText(
+                                mine ? colors.onPrimary : colors.onSurface,
+                              ),
                             ),
-                          ),
-                        ],
+                            if (!unsent && responses.isNotEmpty)
+                              Text(
+                                [
+                                  for (final reaction in responses)
+                                    ?tapbacks[reaction],
+                                ].join(" "),
+                              ),
+
+                            Text(
+                              [
+                                TimeOfDay.fromDateTime(
+                                  DateTime.fromMillisecondsSinceEpoch(
+                                    row["time"]! as int,
+                                  ),
+                                ).format(c),
+                                if (!unsent && row["edited"] == true) "Edited",
+                                if (row["actionError"] != null)
+                                  "Change unconfirmed. Check before retrying."
+                                else if (row["pendingAction"] != null)
+                                  "Change pending",
+                                if (mine && !unsent)
+                                  switch (row["status"]) {
+                                    "submitted" => "Submitted",
+                                    "sending" => "Sending",
+                                    _ => "Unconfirmed",
+                                  },
+                              ].join(" · "),
+                              style: type(
+                                11,
+                                FontWeight.w500,
+                                mine ? colors.onPrimary : c.muted,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );
                 },
               ),
             ),
-            if (n.error case final error?) Text(error),
+            if (n.state["historyUnavailable"] == true)
+              const Text(
+                "Live history unavailable. Messages may not be saved.",
+              ),
+            if (problem.value ?? n.error case final error?)
+              Semantics(
+                liveRegion: true,
+                child: Text(error, style: TextStyle(color: colors.error)),
+              ),
+            if (reply.value case final id?)
+              ListTile(
+                leading: const Icon(Symbols.reply_rounded),
+                title: const Text("Replying to"),
+                subtitle: Text(
+                  quoteText(messages?[id]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: "Cancel reply",
+                  onPressed: sending.value ? null : () => reply.value = null,
+                  icon: const Icon(Symbols.close_rounded),
+                ),
+              ),
             if (!online) const Text("Reconnect iMessage to send."),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -515,15 +637,28 @@ class DirectPage extends HookConsumerWidget {
                               return;
                             }
                             if (draft.text.trim().isEmpty) return;
+                            if (n.historyScope != scope || sending.value) {
+                              return;
+                            }
+                            problem.value = null;
                             target.value = dest;
                             sending.value = true;
-                            final sent = await n.send((
-                              sender: sender,
-                              peer: dest,
-                            ), draft.text);
+                            final sent = await n.send(
+                              (
+                                sender: sender,
+                                peer: dest,
+                              ),
+                              draft.text,
+                              replyTo: reply.value,
+                            );
                             if (!c.mounted) return;
                             sending.value = false;
-                            if (sent) draft.clear();
+                            if (sent) {
+                              draft.clear();
+                              reply.value = null;
+                            } else if (n.error == null) {
+                              problem.value = "Couldn’t send. Check the message and connection.";
+                            }
                           },
                   ),
                 ],

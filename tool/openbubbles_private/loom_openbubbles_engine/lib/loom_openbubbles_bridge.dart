@@ -8,3 +8,5 @@ export 'src/event_diagnostics.dart';
 export 'src/outgoing_media.dart';
 export 'src/outgoing_photo_jobs.dart';
 export 'src/cloud_history.dart';
+export 'src/call_link.dart';
+export 'src/call_session.dart';
