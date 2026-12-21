@@ -16,6 +16,7 @@ void main() {
       final messenger = t.binding.defaultBinaryMessenger;
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final network = OpenBubblesNetwork();
+      var globalEnabled = false;
       var enabled = true;
       var paused = false;
       var running = false;
@@ -35,7 +36,11 @@ void main() {
             if (args["pause"] == true) paused = true;
             if (args["background"] case final bool value) enabled = value;
           }
-          return {"background": enabled && !paused, "permission": false};
+          return {
+            "globalEnabled": globalEnabled,
+            "background": enabled && !paused,
+            "permission": false,
+          };
         })
         ..setMockMethodCallHandler(bridge, (call) async {
           if (call.method == "backgroundRunning") return running;
@@ -54,7 +59,16 @@ void main() {
       await network.request("configure");
       check(starts).equals(0);
       await network.request("restore");
-      await network.request("poll");
+      check(network.connected).isTrue();
+      check(network.error).isNull();
+      check(starts).equals(0);
+      check((await iMessageAlertSettings()).background).isTrue();
+      check(await iMessageBackgroundEnabled()).isFalse();
+      globalEnabled = true;
+      final poll = network.request("poll");
+      await network.resumeBackground();
+      await poll;
+      await t.pump();
       check(starts).equals(1);
       check(running).isTrue();
       await network.request("stop");
@@ -81,6 +95,7 @@ void main() {
       final network = OpenBubblesNetwork();
       final requests = <String>[];
       var optIn = false;
+      var globalEnabled = false;
       var active = false;
       var running = false;
       addTearDown(() {
@@ -92,7 +107,10 @@ void main() {
       messenger
         ..setMockMethodCallHandler(
           alerts,
-          (call) async => {"background": optIn},
+          (call) async => {
+            "background": optIn,
+            "globalEnabled": globalEnabled,
+          },
         )
         ..setMockMethodCallHandler(bridge, (call) async {
           if (call.method == "backgroundRunning") return running;
@@ -117,6 +135,9 @@ void main() {
       await network.resumeBackground();
       check(requests).isEmpty();
       optIn = true;
+      await network.resumeBackground();
+      check(requests).isEmpty();
+      globalEnabled = true;
       await network.resumeBackground();
       check(requests).deepEquals(["poll", "restore_background"]);
       check(running).isTrue();

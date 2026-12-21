@@ -14,6 +14,7 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.AtomicFile
 import dev.petalnet.loom_ui_shell.MainActivity
+import dev.petalnet.loom_ui_shell.MatrixDeliveryService
 import dev.petalnet.loom_ui_shell.R
 import io.flutter.plugin.common.MethodCall
 import org.json.JSONArray
@@ -111,17 +112,19 @@ internal object IMessageAlerts {
                     if (state.has("background")) state.optBoolean("background", false) else null,
                     state.optBoolean("paused", false),
                 )
+                fun effective() = receive() && MatrixDeliveryService.globalEnabled(context)
                 fun boot() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
 
                 fun settings() = mapOf(
                     "background" to receive(),
+                    "globalEnabled" to MatrixDeliveryService.globalEnabled(context),
                     "enabled" to state.optBoolean("enabled", true),
                     "preview" to state.optString("preview", "private"),
                     "permission" to allowed(),
                 )
 
                 when (call.method) {
-                    "backgroundEnabled" -> receive()
+                    "backgroundEnabled" -> effective()
                     "alertsSettings" -> settings()
                     "alertsConfigure" -> {
                         val before = settings()
@@ -180,7 +183,7 @@ internal object IMessageAlerts {
                         val notify = shouldPost(
                             enabled = state.optBoolean("enabled", true),
                             permitted = allowed(),
-                            background = receive(),
+                            background = effective(),
                             foreground = foreground,
                             visible = route == state.optString("visible"),
                         )

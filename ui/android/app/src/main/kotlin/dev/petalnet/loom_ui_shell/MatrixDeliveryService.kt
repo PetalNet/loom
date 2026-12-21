@@ -17,9 +17,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.UserManager
+import android.util.AtomicFile
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.CompletableFuture
 
 // A missing scope means no session has enrolled yet. Only an explicit user
@@ -32,6 +34,34 @@ internal data class MatrixDeliveryPreference(val scope: String?, val disabled: B
     }
 
     fun stop(signOut: Boolean) = MatrixDeliveryPreference(null, disabled || !signOut)
+}
+
+// Only the UI process writes. The OpenBubbles worker and Matrix service read
+// the presence of this marker directly, without process-local preference caches.
+// Never rewrite an existing marker, so even legacy AtomicFile backups cannot
+// briefly expose an enabled state during a repeated disable request.
+internal class BackgroundDeliveryGate(private val directory: File) {
+    private val marker = File(directory, "background-delivery-disabled")
+    fun enabled() = directory.isDirectory && directory.canRead() && !marker.exists()
+
+    fun setEnabled(value: Boolean): Boolean {
+        if (!directory.isDirectory || !directory.canRead()) return false
+        if (enabled() == value) return true
+        val file = AtomicFile(marker)
+        if (value) {
+            file.delete()
+        } else {
+            val stream = file.startWrite()
+            try {
+                stream.write(1)
+                file.finishWrite(stream)
+            } catch (failure: Exception) {
+                file.failWrite(stream)
+                throw failure
+            }
+        }
+        return enabled() == value
+    }
 }
 
 class MatrixDeliveryReceiver : BroadcastReceiver() {
@@ -75,6 +105,10 @@ class MatrixDeliveryService : Service() {
         private var active: MatrixDeliveryService? = null
         private var pending: CompletableFuture<Boolean>? = null
 
+        fun globalEnabled(context: Context): Boolean = runCatching {
+            BackgroundDeliveryGate(context.noBackupFilesDir).enabled()
+        }.getOrDefault(false)
+
         private fun foreground() = screens.values.any { it.resumed && !it.activity.isFinishing }
         private fun preferences(context: Context) =
             context.getSharedPreferences("loom_matrix_delivery", Context.MODE_PRIVATE)
@@ -96,7 +130,7 @@ class MatrixDeliveryService : Service() {
         // Android still requires startForeground and its ongoing notification
         // when message alerts are blocked. Alert permission only controls display.
         private fun allowed(context: Context): Boolean = runCatching {
-            context.getSystemService(UserManager::class.java).isUserUnlocked
+            context.getSystemService(UserManager::class.java).isUserUnlocked && globalEnabled(context)
         }.getOrDefault(false)
 
         private fun status(context: Context): Map<String, Any?> {
@@ -124,6 +158,18 @@ class MatrixDeliveryService : Service() {
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "status" -> result.success(status(app))
+                    "globalEnabled" -> result.success(globalEnabled(app))
+                    "setGlobalEnabled" -> {
+                        val enabled = call.arguments as? Boolean
+                        val saved = enabled != null && runCatching {
+                            BackgroundDeliveryGate(app.noBackupFilesDir).setEnabled(enabled)
+                        }.getOrDefault(false)
+                        if (enabled == false && saved) {
+                            stopDelivery().whenComplete { _, _ -> result.success(true) }
+                        } else {
+                            result.success(saved)
+                        }
+                    }
                     "foregroundStartAllowed" -> result.success(foreground() && allowed(app))
                     "enable", "autoEnable" -> {
                         val requested = call.arguments as? String
@@ -146,10 +192,7 @@ class MatrixDeliveryService : Service() {
                     }
                     "disable", "signOut" -> {
                         val cleared = save(app, preference(app).stop(signOut = call.method == "signOut"))
-                        completeStart(false)
-                        val service = active
-                        if (service == null) result.success(cleared)
-                        else service.close().whenComplete { _, _ -> result.success(cleared) }
+                        stopDelivery().whenComplete { _, _ -> result.success(cleared) }
                     }
                     else -> result.notImplemented()
                 }
@@ -164,6 +207,11 @@ class MatrixDeliveryService : Service() {
 
         internal fun resume(app: Context) {
             if (allowed(app) && scope(app) != null) start(app)
+        }
+
+        private fun stopDelivery(): CompletableFuture<Unit> {
+            completeStart(false)
+            return active?.close() ?: CompletableFuture.completedFuture(Unit)
         }
 
         private fun completeStart(success: Boolean) {

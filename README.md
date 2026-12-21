@@ -33,10 +33,18 @@ Each service posts an ongoing notification and may use additional battery.
 Allow Android notifications for visible alerts. Blocking alerts leaves
 background sync enabled. Android can still restrict background operation.
 
-Use **Settings → Background delivery** for connection status, opt-outs,
-message alerts, Android permission and battery settings, push registration
-and a local notification test. Turning off direct Matrix sync leaves
-UnifiedPush available. Earlier releases did not store an explicit Matrix
+**Settings → Background delivery** has one device switch, **Keep accounts
+connected**. Switching it off pauses both persistent services across restarts
+and preserves each account’s preferences. UnifiedPush can still deliver Matrix
+alerts. The same page shows Android restrictions, permission status and a
+local notification test.
+
+Use **Settings → Chat accounts → iMessage** for local delivery and alerts.
+**Chat accounts → Matrix** manages the shared connection and push registration
+for all Matrix networks. Set notification defaults in **Notifications** and
+exceptions under each chat account.
+
+Earlier releases did not store an explicit Matrix
 off preference, so the first launch after upgrading enables direct sync.
 From this release on, switching it off is remembered on this device.
 

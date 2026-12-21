@@ -8,6 +8,7 @@ import "package:image_picker/image_picker.dart";
 
 import "control.dart";
 import "matrix_delivery.dart";
+import "notification_settings.dart";
 import "providers.dart";
 import "push.dart";
 import "src/components/photo.dart";
@@ -455,6 +456,8 @@ class _Devices extends ConsumerState<AccountDevices> {
                     detail: sync.hasError ? "Failed" : sync.value ?? "Unknown",
                   ),
                 ]),
+                if (real && pushSupported && !_signingOut)
+                  MatrixDeliveryControls(session: _live),
                 SettingsGroup("Security", [
                   SettingsRow(
                     "This device",

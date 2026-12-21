@@ -98,12 +98,12 @@ void main() {
       if (call.method == "import") return imported = true;
       return imported ? "ready" : "unsafe";
     });
-    check(find.textContaining("permissions")).findsOne();
+    check(find.textContaining("unexpected size or permissions")).findsOne();
     check(connect).findsNothing();
     await t.tap(pick);
     await t.pumpAndSettle();
     check(connect).findsOne();
-    check(find.textContaining("permissions")).findsNothing();
+    check(find.textContaining("unexpected size or permissions")).findsNothing();
   });
 
   testWidgets("a successful picker result alone cannot enable setup", (

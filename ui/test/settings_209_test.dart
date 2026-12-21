@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/chat_preferences.dart";
@@ -60,6 +61,19 @@ Future<void> _tap(WidgetTester tester, String text) async {
 
 void main() {
   testWidgets("Search opens Background delivery on Android", (t) async {
+    const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
+    const system = MethodChannel("dev.petalnet.loom/alerts");
+    final messenger = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(system, (call) async => {"permission": true})
+      ..setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == "globalEnabled",
+      );
+    addTearDown(() {
+      messenger
+        ..setMockMethodCallHandler(system, null)
+        ..setMockMethodCallHandler(channel, null);
+    });
     await _settings(t);
     await t.enterText(find.byType(TextField).first, "battery");
     await t.pumpAndSettle();
@@ -68,11 +82,25 @@ void main() {
     check(
       t
           .widget<SettingsRow>(
+            find.widgetWithText(SettingsRow, "Keep accounts connected"),
+          )
+          .value,
+    ).equals(true);
+    check(find.byType(Switch).evaluate()).length.equals(1);
+    check(find.text("Receive in background").evaluate()).isEmpty();
+    check(find.text("Message alerts").evaluate()).isEmpty();
+  });
+
+  testWidgets("Global message alerts remain in Notifications", (t) async {
+    await _settings(t);
+    await _tap(t, "Notifications");
+    check(
+      t
+          .widget<SettingsRow>(
             find.widgetWithText(SettingsRow, "Message alerts"),
           )
           .value,
     ).equals(true);
-    check(find.text("Receive in background").evaluate()).length.equals(1);
   });
 
   testWidgets(

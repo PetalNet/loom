@@ -5,14 +5,47 @@ import "package:crypto/crypto.dart";
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:path_provider/path_provider.dart";
 
 import "live.dart";
+import "loom.dart" show LoomSession;
 import "push.dart";
+import "src/features/openbubbles/application/alerts.dart";
+import "src/features/openbubbles/application/network.dart";
 import "src/features/session/data/saved_identity.dart"
     if (dart.library.js_interop) "src/features/session/data/saved_identity_web.dart";
 
 const _delivery = MethodChannel("dev.petalnet.loom/matrix_delivery");
+
+Future<bool> backgroundDeliveryEnabled() async {
+  final enabled = await _delivery.invokeMethod<bool>("globalEnabled");
+  if (enabled == null) throw StateError("No delivery preference");
+  return enabled;
+}
+
+/// Only change the device gate. Each service keeps its own opt-out and
+/// registration, including when the gate is changed during a reconnect.
+Future<void> setBackgroundDelivery(
+  bool enabled,
+  LoomSession? session,
+  WidgetRef ref,
+) async {
+  final local = enabled ? ref.read(openBubblesProvider) : null;
+  if (await _delivery.invokeMethod<bool>("setGlobalEnabled", enabled) != true) {
+    throw StateError("Could not update background delivery");
+  }
+  if (!enabled) {
+    if (await setIMessageBackground(false)) {
+      throw StateError("Local service still running");
+    }
+    return;
+  }
+  if (session is LiveSession) {
+    unawaited(resumeMatrixDelivery(session));
+  }
+  await local?.resumeBackground();
+}
 
 String matrixDeliveryScope(String user, String device) =>
     sha256.convert(utf8.encode(jsonEncode([user, device]))).toString();
