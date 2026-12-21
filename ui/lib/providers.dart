@@ -89,6 +89,7 @@ Event _eventFrom(Map<String, Object?> m) => (
   body: m["body"]! as String,
   time: DateTime.fromMillisecondsSinceEpoch(m["ts"]! as int),
   delivery: Delivery.values.byName(m["d"]! as String),
+  uploadPercent: null,
   readAt: null,
   // Older caches stored counts under "r"; they reload without reactions.
   reactions: {

@@ -12,6 +12,10 @@
         android:label="Loom"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Inline actions run in the plugin's background Flutter engine. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
         <service android:name="dev.petalcat.loom.bridges.openbubbles.OpenBubblesWorkerService"
             android:exported="false" android:process=":openbubbles" />
         <activity

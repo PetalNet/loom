@@ -99,6 +99,70 @@
         await window.wasm_bindgen({module_or_path: module ?? root + '_bg.wasm'});
       };
     }
+    // Unsent attachments stay in IndexedDB, separate from the startup cache.
+    // Keep this helper in index.html so offline shells get matching code.
+    window.loomMediaDrafts = (() => {
+      let pending;
+      const transaction = (db, mode, operation) => new Promise((resolve, reject) => {
+        const tx = db.transaction('drafts', mode);
+        tx.onabort = () => reject(tx.error || new Error('Draft transaction aborted'));
+        const request = operation(tx.objectStore('drafts'));
+        tx.oncomplete = () => resolve(request.result);
+      });
+      const connect = async () => {
+        const db = await new Promise((resolve, reject) => {
+          const open = indexedDB.open('loom-media-v1', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('drafts');
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+        db.onversionchange = () => { pending = null; db.close(); };
+        db.onclose = () => { pending = null; };
+        const getKey = () => transaction(db, 'readonly', s => s.get('key'));
+        let key = await getKey();
+        if (!key) {
+          key = await crypto.subtle.generateKey(
+            {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+          // A second tab may have created the key during generation.
+          try {
+            await transaction(db, 'readwrite', s => s.add(key, 'key'));
+          } catch (error) {
+            key = await getKey();
+            if (!key) throw error;
+          }
+        }
+        return {db, key};
+      };
+      const context = async (scope) => {
+        const {db, key} = await (pending ??= connect().catch(error => {
+          pending = null;
+          throw error;
+        }));
+        const additionalData = new TextEncoder().encode(scope);
+        const id = await crypto.subtle.digest('SHA-256', additionalData);
+        return {db, key, id, additionalData};
+      };
+      return {
+        async write(scope, data) {
+          const {db, key, id, additionalData} = await context(scope);
+          if (data == null) {
+            await transaction(db, 'readwrite', s => s.delete(id));
+            return;
+          }
+          const iv = crypto.getRandomValues(new Uint8Array(12));
+          const body = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData}, key, data);
+          await transaction(db, 'readwrite', s => s.put({iv, body}, id));
+        },
+        async read(scope) {
+          const {db, key, id, additionalData} = await context(scope);
+          const row = await transaction(db, 'readonly', s => s.get(id));
+          if (!row) return null;
+          return new Uint8Array(await crypto.subtle.decrypt(
+            {name:'AES-GCM', iv:row.iv, additionalData}, key, row.body));
+        }
+      };
+    })();
+
     // The offline caches (rooms, people, timelines) are sealed with an
     // AES-GCM key that can't be read out of this browser's IndexedDB, so
     // localStorage holds no message text. The key loads and the caches

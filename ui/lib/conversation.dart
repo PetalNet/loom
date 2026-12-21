@@ -2,11 +2,10 @@
 // ConversationTextField adapted from OpenBubbles / BlueBubbles (Apache-2.0).
 // Loom supplies projected Matrix events and composer routes; see third_party/openbubbles/NOTICE.
 import "dart:async";
-import "dart:io";
 import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:file_selector/file_selector.dart" show openFile;
+import "package:file_selector/file_selector.dart" show openFiles;
 import "package:flutter/gestures.dart" show PointerDeviceKind, kDoubleTapTimeout;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -15,8 +14,6 @@ import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
-import "package:path_provider/path_provider.dart";
-import "package:record/record.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "ago.dart";
@@ -43,8 +40,14 @@ import "shared_media.dart";
 import "shell.dart" show isWide;
 import "src/features/conversation/application/derived.dart";
 import "src/features/conversation/application/members.dart";
+import "src/features/conversation/application/outgoing_typing.dart";
 import "src/features/conversation/application/timeline_row.dart";
+import "src/features/conversation/presentation/jump_controls.dart";
 import "src/features/conversation/presentation/message_text.dart";
+import "src/features/media/data/staged_drafts.dart";
+import "src/features/media/data/voice_recorder.dart";
+import "src/features/media/presentation/audio_player.dart";
+import "src/features/media/presentation/review.dart";
 import "src/shared/browser_menu.dart";
 import "src/shared/console.dart";
 import "style.dart";
@@ -103,6 +106,18 @@ class _ConversationState extends ConsumerState<Conversation> {
   late final draft = MentionController(
     pill: (m) => _MentionPill(session: widget.session, mention: m),
   );
+  final _typing = OutgoingTyping();
+  late final AppLifecycleListener _typingLifecycle;
+
+  void _userChangedText(String value) {
+    if (editing != null || recording || uploading || value.trim().isEmpty ||
+        !ref.read(typingPreferenceProvider)) {
+      _typing.stop();
+      return;
+    }
+    _typing.input(widget.session, route.roomId);
+  }
+
   final _inputState = ValueNotifier<(bool, String?)>((false, null));
   void _updateInputState() {
     _inputState.value = (draft.text.trim().isNotEmpty, shortcode(draft.value));
@@ -236,7 +251,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   late final void Function() _stopAttachments;
   void saveDraft() {
     _draftTimer?.cancel();
-    if (editing == null) _drafts.write(route.roomId, draft.text, replyTo);
+    if (editing != null || uploading) return;
+    _drafts.write(route.roomId, _hasMedia ? "" : draft.text, replyTo);
+    unawaited(_storeMedia());
   }
 
   void queueDraft() {
@@ -279,11 +296,6 @@ class _ConversationState extends ConsumerState<Conversation> {
       setState(() => unreadBelow = rowTop >= bottom);
     }
   }
-  bool scrolledUp = false;
-  /// Messages from others that arrived while scrolled up; the jump-down
-  /// button's badge.
-  int newBelow = 0;
-
   /// Height of the controls under the timeline (composer, reply bar, drafts,
   /// panels). History scrolls on under them and eases out above them (#155,
   /// Beeper), so the list reaches past its own box by this much.
@@ -343,15 +355,29 @@ class _ConversationState extends ConsumerState<Conversation> {
   @override
   void initState() {
     super.initState();
+    _draftUser = widget.session.userId();
+    _persistMedia = !ref.read(offlinePreviewProvider) &&
+        (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
     restoreDraft();
+    unawaited(_restoreMedia());
     _updateInputState();
     draft.addListener(_stripTrackers);
     draft.addListener(_updateInputState);
     draft.addListener(queueDraft);
-    _stopPageListener = onPageExit(saveDraft);
+    _typingLifecycle = AppLifecycleListener(onInactive: _typing.stop, onHide: _typing.stop);
+    ref.listenManual(typingPreferenceProvider, (_, enabled) {
+      if (!enabled) _typing.stop();
+    });
+    field.addListener(() {
+      if (!field.hasFocus) _typing.stop();
+    });
+    _stopPageListener = onPageExit(() {
+      _typing.stop();
+      saveDraft();
+    });
     _stopAttachments = listenForAttachments(
       accepts: (point) {
-        if (uploading ||
+        if (uploading || voice != null || capturing ||
             recording ||
             editing != null ||
             ModalRoute.of(context)?.isCurrent != true) {
@@ -361,7 +387,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         final box = context.findRenderObject() as RenderBox?;
         return box != null && box.size.contains(box.globalToLocal(point));
       },
-      onFiles: (files) => setState(() => picks.addAll(files)),
+      onFiles: addPhotos,
     );
     ref.listenManual(
       syncStatusProvider(widget.session),
@@ -401,12 +427,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       final p = scroll.hasClients ? scroll.position : null;
       _pinned = p == null || p.pixels <= p.minScrollExtent + 1;
       final up = p != null && p.pixels - p.minScrollExtent > 240;
-      if (up != scrolledUp) {
-        setState(() {
-          scrolledUp = up;
-          if (!up) newBelow = 0;
-        });
-      }
+      _view.scroll(up: up);
     });
   }
 
@@ -431,7 +452,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   void jumpDown() {
-    setState(() => newBelow = 0);
+    _view.clearCount();
     if (!scroll.hasClients) return;
     final bottom = scroll.position.minScrollExtent;
     if (MediaQuery.disableAnimationsOf(context)) return scroll.jumpTo(bottom);
@@ -512,7 +533,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   );
 
   String? error;
-  final recorder = AudioRecorder();
+  final recorder = VoiceRecorder();
   bool recording = false;
   bool capturing = false;
 
@@ -527,8 +548,80 @@ class _ConversationState extends ConsumerState<Conversation> {
   bool get _inlineAndroidTray =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !isWide(context);
   Timer? _keyboardHandoff;
-  XFile? document;
-  File? voice;
+  VoiceDraft? voice;
+  final _captions = Map<XFile, String>.identity();
+  int _processed = 0;
+  int _total = 0;
+  bool _retry = false;
+  bool _storedMedia = false;
+  late final bool _persistMedia;
+  late final String _draftUser;
+  int _generation = 0;
+  bool get _hasMedia => voice != null || picks.isNotEmpty;
+  List<ReviewPick> get _items => [
+    if (voice case final v?) (file: v.file, caption: draft.text),
+    for (final (i, file) in picks.indexed)
+      (file: file, caption: i == 0 ? draft.text : _captions[file] ?? ""),
+  ];
+
+  Future<void> _restoreMedia() async {
+    if (!_persistMedia) return;
+    final version = ++_generation;
+    final room = route.roomId;
+    final text = draft.text;
+    try {
+      final saved = await StagedDrafts.load(_draftUser, room);
+      if (!mounted || version != _generation || saved.items.isEmpty ||
+          _hasMedia || editing != null || recording || capturing || draft.text != text) {
+        return;
+      }
+      setState(() {
+        _storedMedia = true;
+        if (saved.voiceMs case final ms?) {
+          voice = VoiceDraft(file: saved.items.single.file, durationMs: ms);
+          draft.text = saved.items.single.caption;
+        } else {
+          _replacePicks(saved.items);
+        }
+      });
+    } on Object {
+      if (mounted && version == _generation) setState(() => error = "Could not restore attachments.");
+    }
+  }
+
+  Future<void> _storeMedia() async {
+    if (!_persistMedia || (!_storedMedia && !_hasMedia)) return;
+    final version = ++_generation;
+    _storedMedia = _hasMedia;
+    try {
+      await StagedDrafts.save(_draftUser, route.roomId, _items, voice?.durationMs);
+    } on Object {
+      if (mounted && version == _generation) {
+        _storedMedia = true;
+        setState(() => error = "Could not save this draft. Keep the chat open. The limit is 32 MB.");
+      }
+    }
+  }
+
+  void _replacePicks(List<ReviewPick> items) {
+    picks
+      ..clear()
+      ..addAll(items.map((item) => item.file));
+    _captions
+      ..clear()
+      ..addEntries(items.map((item) => MapEntry(item.file, item.caption)));
+    draft.text = items.firstOrNull?.caption ?? "";
+  }
+
+  Future<void> _review() async {
+    if (uploading) return;
+    final result = await reviewMedia(context, _items);
+    if (mounted && result != null && !uploading) {
+      setState(() => _replacePicks(result));
+      saveDraft();
+    }
+  }
+
   bool uploading = false;
 
   /// The message the composer replies to (reply bar A1).
@@ -709,20 +802,28 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
   }
 
-  void togglePick(XFile x) => setState(() {
-    final i = picks.indexWhere((p) => p.path == x.path);
-    if (i >= 0) {
-      picks.removeAt(i);
-    } else {
-      picks.add(x);
-    }
-  });
+  void togglePick(XFile x) {
+    if (uploading || recording || voice != null) return;
+    setState(() {
+      final i = picks.contains(x) ? picks.indexOf(x) : picks.indexWhere((p) => p.path == x.path);
+      if (i >= 0) {
+        _replacePicks(_items..removeAt(i));
+        if (picks.isEmpty) _retry = false;
+      } else {
+        picks.add(x);
+      }
+    });
+    saveDraft();
+  }
 
-  /// Adds newly chosen photos to the grid and picks them.
-  void addPhotos(List<XFile> files) => setState(() {
-    library.insertAll(0, files);
-    picks.addAll(files);
-  });
+  void addPhotos(List<XFile> files) {
+    if (uploading || recording || voice != null || editing != null) return;
+    setState(() {
+      library.insertAll(0, files);
+      picks.addAll(files);
+    });
+    saveDraft();
+  }
 
   Future<void> browse() async {
     try {
@@ -744,12 +845,13 @@ class _ConversationState extends ConsumerState<Conversation> {
         }
       case "File":
         try {
-          final picked = await openFile();
-          if (mounted && picked != null) {
+          final picked = await openFiles();
+          if (mounted && picked.isNotEmpty && !uploading && !recording && voice == null) {
             setState(() {
-              document = picked;
+              picks.addAll(picked);
               attaching = false;
             });
+            saveDraft();
           }
         } on Object {
           if (mounted) setState(() => error = "Could not open this file.");
@@ -831,51 +933,50 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
   }
 
-  Future<void> media(ImageSource? source) async {
-    if (capturing) return;
+  Future<void> _record({bool discard = false}) async {
+    if (capturing || uploading || editing != null || picks.isNotEmpty) return;
+    _typing.stop();
     setState(() {
       capturing = true;
       error = null;
+      attaching = false;
     });
     try {
-      if (source != null) {
-        final f = await ImagePicker().pickImage(source: source);
-        if (mounted && f != null) addPhotos([f]);
-      } else if (recording) {
-        await recorder.stop();
-        if (mounted) setState(() => recording = false);
-      } else if (await recorder.hasPermission()) {
-        final dir = await getTemporaryDirectory();
+      if (discard) {
+        if (recording) await recorder.cancel();
         if (!mounted) return;
-        voice = File(
-          "${dir.path}/loom-voice-${DateTime.now().microsecondsSinceEpoch}.m4a",
-        );
-        await recorder.start(const RecordConfig(), path: voice!.path);
-        if (mounted) setState(() => recording = true);
-      } else if (mounted) {
-        setState(() => error = "Microphone permission is needed to record.");
+        voice = null;
+        recording = false;
+        draft.clear();
+      } else if (recording) {
+        final result = await recorder.stop();
+        if (!mounted) return;
+        voice = result;
+        recording = false;
+      } else if (await recorder.start()) {
+        recording = true;
+      } else {
+        error = "Microphone permission is needed to record.";
       }
+      if (mounted) saveDraft();
     } on Object {
-      if (mounted) setState(() => error = "Could not capture this attachment.");
+      recording = false;
+      error = "Could not capture this attachment.";
     } finally {
       if (mounted) setState(() => capturing = false);
     }
   }
 
-  Future<void> clearVoice() async {
-    final f = voice;
-    voice = null;
-    if (f != null && f.existsSync()) await f.delete();
-  }
-
   @override
   void dispose() {
+    _typing.stop();
+    _typingLifecycle.dispose();
     _offlineSoon?.cancel();
     _keyboardHandoff?.cancel();
     saveDraft();
     _stopPageListener();
     _stopAttachments();
-    unawaited(recorder.dispose().whenComplete(clearVoice));
+    unawaited(recorder.dispose());
     draft.dispose();
     field.dispose();
     _emojiFocus.dispose();
@@ -887,6 +988,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> send() async {
+    if (recording || capturing || uploading) return;
     final raw = draft.text.trim();
     if (raw.isEmpty) return;
     widget.tick();
@@ -906,6 +1008,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     // The field stays editable during a send (#120): clear it now, so text
     // typed meanwhile starts the next message, and put it back on failure.
     setState(() => replyTo = null);
+    _typing.stop();
     draft.clear();
     saveDraft();
     if (quoted != null) {
@@ -986,16 +1089,27 @@ class _ConversationState extends ConsumerState<Conversation> {
       .network;
 
   void pickRoute(Endpoint r) {
-    if (r == route) return;
+    if (r == route || uploading || recording || capturing) return;
+    _typing.stop();
     widget.tick();
     if (GoRouter.maybeOf(context) case final router?) {
       router.go(Uri(pathSegments: ["", "room", r.roomId]).toString());
       return;
     }
-    setState(() => route = r);
+    saveDraft();
+    setState(() {
+      route = r;
+      voice = null;
+      _storedMedia = false;
+      _replacePicks([]);
+      restoreDraft();
+    });
+    unawaited(_restoreMedia());
   }
 
   void startReply(Event e) {
+    if (_hasMedia || uploading || recording || capturing) return;
+    if (route.roomId != e.roomId) _typing.stop();
     if (editing != null) cancelEdit();
     if (route.roomId != e.roomId && GoRouter.maybeOf(context) != null) {
       _drafts.write(e.roomId, _drafts.read(e.roomId).text, e);
@@ -1196,6 +1310,8 @@ class _ConversationState extends ConsumerState<Conversation> {
   Event? editing;
 
   void edit(Event e) {
+    if (_hasMedia || uploading || recording || capturing) return;
+    _typing.stop();
     setState(() {
       editing = e;
       replyTo = null;
@@ -1590,22 +1706,10 @@ class _ConversationState extends ConsumerState<Conversation> {
                   Positioned(
                     right: 16,
                     bottom: 36,
-                    child: IgnorePointer(
-                      ignoring: !scrolledUp,
-                      child: ExcludeSemantics(
-                        excluding: !scrolledUp,
-                        child: AnimatedOpacity(
-                          opacity: scrolledUp ? 1 : 0,
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 150),
-                          curve: Curves.easeOut,
-                          child: _JumpDown(
-                            count: _forceDot ? 3 : newBelow,
-                            onTap: jumpDown,
-                          ),
-                        ),
-                      ),
+                    child: JumpControls(
+                      session: widget.session,
+                      personId: widget.person.id,
+                      onTap: jumpDown,
                     ),
                   ),
                 ],
@@ -1649,32 +1753,28 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               ),
-            if (voice != null || document != null)
-              ListTile(
-                leading: Icon(
-                  document == null
-                      ? Symbols.mic_rounded
-                      : Symbols.description_rounded,
+            if (uploading) ...[
+              LinearProgressIndicator(value: _processed / _total),
+              Text("Queueing attachment ${_processed + 1} of $_total"),
+            ] else if (_retry && _hasMedia)
+              TextButton(onPressed: sendDraft, child: const Text("Retry failed attachments")),
+            if (recording || voice != null)
+              Row(children: [
+                if (voice case final v?)
+                  Expanded(child: AudioPlayerTile(
+                    key: ObjectKey(v),
+                    load: v.file.readAsBytes,
+                    mime: v.file.mimeType ?? "audio/mp4",
+                    durationMs: v.durationMs,
+                  ))
+                else
+                  const Expanded(child: Center(child: Text("Recording…"))),
+                IconButton(
+                  tooltip: "Discard draft",
+                  onPressed: capturing || uploading ? null : () => _record(discard: true),
+                  icon: const Icon(Symbols.close_rounded),
                 ),
-                title: Text(
-                  recording ? "Recording…" : document?.name ?? "Voice draft",
-                ),
-                subtitle: Text(
-                  uploading ? "Sending…" : "Tap send to share it here.",
-                ),
-                trailing: recording
-                    ? null
-                    : IconButton(
-                        tooltip: "Discard draft",
-                        onPressed: () async {
-                          await clearVoice();
-                          if (mounted) {
-                            setState(() => document = null);
-                          }
-                        },
-                        icon: const Icon(Symbols.close_rounded),
-                      ),
-              ),
+              ]),
             ValueListenableBuilder(
               valueListenable: _inputState,
               builder: (c, state, _) {
@@ -1797,8 +1897,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           onPressed:
                               sending ||
                                   capturing ||
-                                  voice != null ||
-                                  document != null
+                                  recording || voice != null
                               ? null
                               : attach,
                           icon: Badge.count(
@@ -1869,7 +1968,6 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 }
                                 unawaited(
                                   picks.isNotEmpty ||
-                                          document != null ||
                                           voice != null
                                       ? sendDraft()
                                       : send(),
@@ -1904,6 +2002,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 StagedPicks(
                                   picks: picks,
                                   onRemove: togglePick,
+                                  onReview: uploading ? null : _review,
                                 ),
                               if (editing ?? replyTo case final r?)
                                 Padding(
@@ -1980,6 +2079,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 onKeyEvent: _mentionKeys,
                                 child: TextField(
                                   controller: draft,
+                                  readOnly: uploading || recording || capturing,
+                                  onChanged: _userChangedText,
                                   focusNode: field,
                                   onTap: () => setState(() {
                                     panel = false;
@@ -2102,12 +2203,10 @@ class _ConversationState extends ConsumerState<Conversation> {
                                             ? (
                                                 "Stop recording",
                                                 Symbols.stop_rounded,
-                                                capturing ? null : () => media(null),
+                                                capturing ? null : _record,
                                               )
                                             : typed ||
-                                                  kIsWeb ||
                                                   picks.isNotEmpty ||
-                                                  document != null ||
                                                   voice != null
                                             ? (
                                                 "Send message",
@@ -2115,7 +2214,6 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                 sending
                                                     ? null
                                                     : picks.isNotEmpty ||
-                                                          document != null ||
                                                           voice != null
                                                     ? sendDraft
                                                     : typed
@@ -2125,7 +2223,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                             : (
                                                 "Record voice",
                                                 Symbols.mic_rounded,
-                                                capturing || sending ? null : () => media(null),
+                                                capturing || sending ? null : _record,
                                               );
                                         return SizedBox.square(
                                           dimension: 48,
@@ -2463,6 +2561,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                 onRetry: (k) =>
                     unawaited(retryTapback(e, k)),
               ),
+              if (e.edited)
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(face ? 51 : 15, 3, 15, 0),
+                  child: Text("Edited", style: type(12, FontWeight.w500, c.muted)),
+                ),
               if (below.delivery)
                 DeliveryLine(
                   event: e,
@@ -2644,6 +2747,7 @@ class _ConversationState extends ConsumerState<Conversation> {
             child: MediaView(
               session: widget.session,
               media: media,
+              audio: e.kind == "audio",
               onOpen: _viewable(media)
                   ? () => unawaited(openLightbox(e))
                   : MediaView.isTile(media)
@@ -2723,7 +2827,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   void _onTimeline(List<Event> list) {
     final newest = list.lastOrNull?.id;
     if (newest != seen) {
-      if (seen != null && scrolledUp) {
+      if (seen != null && ref.read(timelineViewProvider(widget.session, widget.person.id)).jump.up) {
         final from = list.lastIndexWhere((e) => e.id == seen);
         final more = from < 0
             ? 1
@@ -2731,7 +2835,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   .skip(from + 1)
                   .where((e) => e.delivery == Delivery.received)
                   .length;
-        setState(() => newBelow += more);
+        _view.received(more);
       }
       seen = newest;
     }
@@ -2760,27 +2864,39 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// or voice draft, through the core's send queue. Bytes come from the
   /// XFile so this works with the web's blob URLs too.
   Future<void> sendDraft() async {
-    final files = [
-      ...picks,
-      ?document,
-      if (voice case final v?) XFile(v.path),
-    ];
-    if (files.isEmpty || uploading) return;
+    if (!_hasMedia || uploading || capturing || recording) return;
+    final target = route;
+    final audio = voice;
+    final native = target.network == Network.matrix;
+    if (audio != null && !native) {
+      final ok = await context.confirm(
+        title: "Send as audio?",
+        action: "Send audio",
+        network: target.network,
+        note: "This bridge may not support native voice notes. Send a playable audio file instead?",
+        destructive: false,
+      );
+      if (!ok || !mounted || target != route || voice != audio || uploading) return;
+    }
     widget.tick();
+    _typing.stop();
+    final session = widget.session;
+    final batch = _items;
+    final remaining = [...batch];
+    saveDraft();
     setState(() {
       uploading = true;
+      attaching = false;
       error = null;
+      _total = batch.length;
+      _processed = 0;
+      _retry = false;
     });
-    final target = route;
-    var caption = draft.text.trim();
-    draft.clear();
-    saveDraft();
-    // The file being read before its upload; sendMedia logs its own
-    // failures (#322), this logs the ones before it (#328).
-    XFile? reading;
-    try {
-      for (final x in files) {
-        reading = x;
+    for (final item in batch) {
+      final x = item.file;
+      final caption = item.caption.trim();
+      var reading = true;
+      try {
         final bytes = await x.readAsBytes();
         final name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
         final ext = name.split(".").last.toLowerCase();
@@ -2815,8 +2931,8 @@ class _ConversationState extends ConsumerState<Conversation> {
             // Size is optional metadata.
           }
         }
-        reading = null;
-        await widget.session.sendMedia(
+        reading = false;
+        await session.sendMedia(
           roomId: target.roomId,
           bytes: bytes,
           filename: name,
@@ -2824,30 +2940,37 @@ class _ConversationState extends ConsumerState<Conversation> {
           caption: caption.isEmpty ? null : caption,
           width: w,
           height: h,
-          durationMs: ms,
+          durationMs: native && audio != null ? audio.durationMs : ms,
         );
-        caption = "";
-        // A sent photo leaves the field at once, so a later failure
-        // retries only what is left.
-        if (mounted) setState(() => picks.remove(x));
+        remaining.remove(item);
+        if (_persistMedia) {
+          try {
+            await StagedDrafts.save(_draftUser, target.roomId, remaining, null);
+          } on Object {
+            if (mounted) error = "Could not update saved attachments.";
+          }
+        }
+      } on Object catch (e, stack) {
+        if (reading) {
+          consoleError(
+            "Attachment not read: ${x.name} (${x.mimeType})\n$e\n$stack",
+          );
+        }
       }
-      await clearVoice();
-      if (!mounted) return;
-      setState(() {
-        document = null;
-        attaching = false;
-      });
-    } on Object catch (e, stack) {
-      if (reading case final x?) {
-        consoleError(
-          "Attachment not read: ${x.name} (${x.mimeType})\n$e\n$stack",
-        );
-      }
-      if (caption.isNotEmpty) putBack(target, caption, null);
-      if (mounted) setState(() => error = "Attachment not sent.");
-    } finally {
-      if (mounted) setState(() => uploading = false);
+      if (mounted && _processed + 1 < _total) setState(() => _processed++);
     }
+    if (!mounted) return;
+    setState(() {
+      uploading = false;
+      _retry = remaining.isNotEmpty;
+      if (_retry) error = "Attachment not sent.";
+      if (audio == null || remaining.isEmpty) {
+        voice = null;
+        _replacePicks(remaining);
+      }
+      _storedMedia = remaining.isNotEmpty;
+    });
+    saveDraft();
   }
 
   Widget _stamp(String label, String time, [String? network]) => Text.rich(
@@ -2877,23 +3000,20 @@ class _ConversationState extends ConsumerState<Conversation> {
       ..add(DiagnosticsProperty<MenuController>("attachMenu", attachMenu))
       ..add(DiagnosticsProperty<ScrollController>("scroll", scroll))
       ..add(StringProperty("error", error))
-      ..add(DiagnosticsProperty<AudioRecorder>("recorder", recorder))
+      ..add(DiagnosticsProperty<VoiceRecorder>("recorder", recorder))
       ..add(DiagnosticsProperty<bool>("recording", recording))
       ..add(DiagnosticsProperty<bool>("capturing", capturing))
       ..add(IterableProperty<XFile>("picks", picks))
       ..add(IterableProperty<XFile>("library", library))
       ..add(DiagnosticsProperty<bool>("attaching", attaching))
-      ..add(DiagnosticsProperty<XFile?>("document", document))
-      ..add(DiagnosticsProperty<File?>("voice", voice))
+      ..add(DiagnosticsProperty<VoiceDraft?>("voice", voice))
       ..add(DiagnosticsProperty<bool>("panel", panel))
       ..add(DiagnosticsProperty<Event?>("reactTo", reactTo))
       ..add(DiagnosticsProperty<FocusNode>("field", field))
       ..add(IntProperty("unreadAtOpen", unreadAtOpen))
       ..add(FlagProperty("unreadBelow", value: unreadBelow, ifTrue: "unread below"))
       ..add(DiagnosticsProperty<GlobalKey>("firstUnread", firstUnread))
-      ..add(DiagnosticsProperty<bool>("scrolledUp", scrolledUp))
       ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
-      ..add(IntProperty("newBelow", newBelow))
       ..add(StringProperty("seen", seen))
       ..add(DiagnosticsProperty<bool>("uploading", uploading))
       ..add(DiagnosticsProperty<Event?>("replyTo", replyTo))
@@ -2966,79 +3086,7 @@ class _JumpPill extends StatelessWidget {
   }
 }
 
-/// Review switch: `?debug=j2dot` puts a count of 3 on the jump-down button
-/// whenever it shows, so it can be captured without sending a message.
-final bool _forceDot = Uri.base.queryParameters["debug"] == "j2dot";
-
 const _messageWidth = 480.0;
-
-/// The jump-down button: a small round tonal button with stock2b's double
-/// chevron, as Beeper sizes it (Eli 12-08 23:45), and a small badge on its
-/// corner counting what came in below.
-class _JumpDown extends StatelessWidget {
-  const new({required this.count, required this.onTap});
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    return Tooltip(
-      message: "Jump to latest",
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Material(
-            color: s.secondaryContainer,
-            shape: const CircleBorder(),
-            // Level 2 (3 dp): enough to float over history, no FAB bulk.
-            elevation: 3,
-            shadowColor: Colors.black,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox.square(
-                dimension: 40,
-                child: Icon(
-                  Symbols.keyboard_double_arrow_down_rounded,
-                  size: 20,
-                  color: s.onSecondaryContainer,
-                ),
-              ),
-            ),
-          ),
-          if (count > 0)
-            Positioned(
-              top: -4,
-              right: -4,
-              child: Container(
-                constraints: const BoxConstraints(minWidth: 16),
-                height: 16,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: s.primary,
-                  borderRadius: const BorderRadius.all(Radius.circular(8)),
-                ),
-                child: Text(
-                  count > 99 ? "99+" : "$count",
-                  style: type(10, FontWeight.w600, s.onPrimary),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(IntProperty("count", count))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
-  }
-}
 
 class _DayDivider extends StatelessWidget {
   const new(this.label);

@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         HistoryStore(this, messenger)
+        MediaDraftStore(this, messenger)
         picker = OpenBubblesPicker(this, messenger)
     }
 

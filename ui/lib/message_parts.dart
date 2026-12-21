@@ -10,10 +10,11 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "body_text.dart";
 import "providers.dart";
+import "src/features/media/presentation/audio_player.dart";
 import "style.dart";
 
 /// An image or video poster from the timeline, downloaded (and decrypted) by
-/// the core. Files and audio get a plain row with the file name.
+/// the core. Audio gets an inline player and other files keep their download action.
 class MediaView extends HookConsumerWidget {
   const new({
     required this.session,
@@ -21,10 +22,12 @@ class MediaView extends HookConsumerWidget {
     this.onOpen,
     this.onTap,
     this.radius = 12,
+    this.audio = false,
     super.key,
   });
   final LoomSession session;
   final MediaInfo media;
+  final bool audio;
 
   /// 20 for a tile standing alone in the timeline.
   final double radius;
@@ -45,6 +48,7 @@ class MediaView extends HookConsumerWidget {
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
+      ..add(DiagnosticsProperty<bool>("audio", audio))
       ..add(DoubleProperty("radius", radius));
   }
 
@@ -106,6 +110,15 @@ class MediaView extends HookConsumerWidget {
       // closure every build.
       // ignore_keys: data, retry
     }, [failed, attempt.value]);
+    if (audio || (media.mimetype ?? "").startsWith("audio/")) {
+      return AudioPlayerTile(
+        key: ValueKey((session, media.source)),
+        load: () async => Uint8List.fromList(await session.mediaBytes(source: media.source)),
+        mime: media.mimetype ?? "audio/mp4",
+        durationMs: media.durationMs?.toInt(),
+        onDownload: onOpen,
+      );
+    }
     if (!isTile(media)) {
       return Semantics(
         button: onOpen != null,
@@ -901,6 +914,21 @@ class DeliveryLine extends StatelessWidget {
     final small = type(12, FontWeight.w500, muted(c)).merge(figures);
     switch (event.delivery) {
       case Delivery.queued:
+        final progress = event.uploadPercent;
+        if (progress != null && progress < 100) {
+          return _row([
+            SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(
+                value: progress / 100,
+                strokeWidth: 2,
+                backgroundColor: scheme.surfaceContainerHighest,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text("Uploading $progress%", style: small),
+          ]);
+        }
         return _row([
           Icon(Symbols.schedule_rounded, size: 14, color: muted(c)),
           const SizedBox(width: 4),

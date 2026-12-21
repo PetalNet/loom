@@ -23,6 +23,11 @@ typedef LinkPreview = ({
   Uint8List? icon,
 });
 
+/// The device from the account record, available before sync resumes.
+abstract interface class RestoringDevice {
+  String? get restoringDeviceId;
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();
@@ -259,6 +264,10 @@ typedef Event = ({
   String body,
   DateTime time,
   Delivery delivery,
+
+  /// Transient SDK upload progress for an outgoing local echo. Even at 100
+  /// the server may still be processing the message.
+  int? uploadPercent,
   DateTime? readAt,
 
   /// Who reacted with each key, oldest first.

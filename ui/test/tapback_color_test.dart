@@ -20,6 +20,7 @@ void main() {
     body: "",
     time: DateTime(2026),
     delivery: own ? Delivery.sent : Delivery.received,
+    uploadPercent: null,
     readAt: null,
     reactions: reactions,
     media: null,
