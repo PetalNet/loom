@@ -389,7 +389,7 @@ class Inbox extends HookConsumerWidget {
                     IconButton(
                       tooltip: "Ghost Mode timer",
                       onPressed: () => showGhost(c, session, ids),
-                      icon: const Icon(Symbols.timer),
+                      icon: const Icon(Symbols.timer_rounded),
                     ),
                 ],
               ),

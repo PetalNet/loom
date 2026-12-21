@@ -181,8 +181,8 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings>
                   detail: p.description,
                   leading: Icon(
                     preview == p
-                        ? Symbols.radio_button_checked
-                        : Symbols.radio_button_unchecked,
+                        ? Symbols.radio_button_checked_rounded
+                        : Symbols.radio_button_unchecked_rounded,
                   ),
                   onTap: () =>
                       prefs.set("notificationPreview", p.name, scope: scope),

@@ -120,7 +120,7 @@ class BackupSection extends HookConsumerWidget {
         ),
       SettingsRow(
         backup == null ? "Import chat backup" : "Replace backup",
-        detail: "Choose an OpenBubbles chat export. Loom saves read-only history encrypted on this device. Attachments are excluded.",
+        detail: "Requires a legacy OpenBubbles chat backup. Version 2 syncs with iCloud instead. Loom keeps imported text encrypted on this device. Attachments are excluded.",
         leading: const Icon(Symbols.file_open_rounded),
         onTap: working.value ? null : () => unawaited(change()),
       ),

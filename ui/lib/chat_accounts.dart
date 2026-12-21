@@ -4,6 +4,7 @@ import "dart:convert";
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:intl/intl.dart";
 
 import "chat_preferences.dart";
 import "control.dart";
@@ -27,6 +28,36 @@ String originalAccount(String scope, Network n) {
   } on Object {
     return n.label;
   }
+}
+
+String _count(int n) => n == 1 ? "1 chat" : "$n chats";
+
+Widget _badge(
+  ColorScheme colors,
+  IconData icon,
+  String text, {
+  bool active = false,
+}) {
+  final ink = active ? colors.onSecondaryContainer : colors.onSurfaceVariant;
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      color: active
+          ? colors.secondaryContainer
+          : colors.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          Icon(icon, size: 16, color: ink),
+          Flexible(child: Text(text, style: type(13, FontWeight.w500, ink))),
+        ],
+      ),
+    ),
+  );
 }
 
 class ChatAccounts extends ConsumerWidget {
@@ -54,42 +85,125 @@ class ChatAccounts extends ConsumerWidget {
         (unresolved[networkOf(room.network)] ??= []).add(room);
       }
     }
+    final colors = Theme.of(c).colorScheme;
+    final counts = <String, int>{};
+    for (final room in rooms) {
+      if (p.account(room.id) case final id?) {
+        counts.update(id, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    Widget accountCard(String id, Network n) {
+      final original = originalAccount(id, n);
+      final custom = p.local("name", id) as String?;
+      final apple = id == localApple;
+      final detail = apple
+          ? "OpenBubbles · On this phone"
+          : n == Network.matrix
+          ? session.userId()
+          : _count(counts[id] ?? 0);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Material(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => c.openPage<void>(_AccountPage(session, n, id)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              child: Row(
+                spacing: 14,
+                children: [
+                  AccountMark(
+                    session: session,
+                    network: n,
+                    scope: id,
+                    size: 42,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 3,
+                      children: [
+                        Text(
+                          custom ?? (apple ? n.label : original),
+                          style: type(16, FontWeight.w600, colors.onSurface),
+                        ),
+                        Text(
+                          custom != null && !apple
+                              ? "$original · $detail"
+                              : detail,
+                          style: type(
+                            14,
+                            FontWeight.w400,
+                            colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (p.active(id) || p.active(null))
+                    Icon(
+                      Symbols.visibility_off_rounded,
+                      color: colors.primary,
+                      size: 19,
+                      semanticLabel: "Ghost Mode",
+                    ),
+                  Icon(
+                    Symbols.chevron_right_rounded,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text("Chat accounts")),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            SettingsGroup("On this device", [
-              for (final entry in accounts.entries)
-                SettingsRow(
-                  p.value("name", entry.value.label, scope: entry.key),
-                  detail: originalAccount(entry.key, entry.value),
-                  leading: AccountMark(
-                    session: session,
-                    network: entry.value,
-                    scope: entry.key,
-                    size: 32,
-                  ),
-                  onTap: () => c.openPage<void>(
-                    _AccountPage(session, entry.value, entry.key),
-                  ),
-                ),
-            ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
+              child: Text(
+                "On this device",
+                style: type(14, FontWeight.w600, colors.primary),
+              ),
+            ),
+            for (final entry in accounts.entries)
+              accountCard(entry.key, entry.value),
             if (unresolved.isNotEmpty)
               SettingsGroup("Unassigned chats", [
                 for (final group in unresolved.entries)
                   SettingsRow(
                     group.key.label,
-                    leading: Mark(group.key, size: 30),
-                    detail: "${group.value.length} chats · Review account",
+                    leading: Mark(group.key, size: 36),
+                    detail: "${_count(group.value.length)} · Review account",
                     onTap: () => c.openPage<void>(_Assign(session, group.key)),
                   ),
               ]),
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                "Assignments affect Loom preferences on this device. They never change where a message is sent.",
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 10,
+                children: [
+                  Icon(
+                    Symbols.info_rounded,
+                    color: colors.onSurfaceVariant,
+                    size: 19,
+                  ),
+                  Expanded(
+                    child: Text(
+                      "Assignments change preferences on this device only. Messages keep their original destination.",
+                      style: type(14, FontWeight.w400, colors.onSurfaceVariant),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -163,7 +277,7 @@ class _Assign extends HookConsumerWidget {
           content: SingleChildScrollView(
             child: Text(
               [
-                "${chosen.length} chats on this device only",
+                "${_count(chosen.length)} on this device only",
                 for (final r in chosen) r.name,
               ].join("\n"),
             ),
@@ -243,7 +357,7 @@ class _Assign extends HookConsumerWidget {
                               query.value = v.trim().toLowerCase(),
                           decoration: const InputDecoration(
                             hintText: "Find a chat",
-                            prefixIcon: Icon(Symbols.search),
+                            prefixIcon: Icon(Symbols.search_rounded),
                           ),
                         ),
                         Wrap(
@@ -293,7 +407,7 @@ class _Assign extends HookConsumerWidget {
               onPressed: selected.value.isNotEmpty && destination.value != null
                   ? commit
                   : null,
-              child: Text("Review ${selected.value.length} chats"),
+              child: Text("Review ${_count(selected.value.length)}"),
             ),
           ],
         ),
@@ -336,9 +450,14 @@ class _AccountPage extends HookConsumerWidget {
             ?.where((r) => p.account(r.id) == scope)
             .toList() ??
         [];
-    final last = rooms
-        .map((r) => r.lastTs?.toInt() ?? 0)
-        .fold<int>(0, (a, b) => a > b ? a : b);
+    final last =
+        (apple
+                ? local.chats.values
+                      .expand((chat) => chat.values)
+                      .map((row) => row["time"])
+                      .whereType<int>()
+                : rooms.map((r) => r.lastTs?.toInt() ?? 0))
+            .fold<int>(0, (a, b) => a > b ? a : b);
     final options = ref.watch(networkOptionsProvider(network));
     final typing = ref.watch(typingPreferenceProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
@@ -353,38 +472,159 @@ class _AccountPage extends HookConsumerWidget {
             ? IconButton(
                 tooltip: "Reset $title",
                 onPressed: () => p.set(key, null, scope: scope),
-                icon: const Icon(Symbols.restart_alt),
+                icon: const Icon(Symbols.restart_alt_rounded),
               )
             : null,
       );
     }
 
+    final colors = Theme.of(c).colorScheme;
+    final title = p.value("name", network.label, scope: scope);
+    final original = originalAccount(scope, network);
+    final matrix = network == Network.matrix;
+    final bridged = !apple && !matrix;
+    final remote = rooms.any((r) => r.localBridge != null);
+    final activity = last > 0
+        ? DateFormat.yMMMd().add_jm().format(
+            DateTime.fromMillisecondsSinceEpoch(last),
+          )
+        : null;
+    final count = apple ? local.chats.length : rooms.length;
+    final reacting = rooms.where((r) => r.reactions).length;
+    final status = apple
+        ? (local.connected ? "Connected" : "Setup · ${local.stage}")
+        : switch (sync) {
+            "synced" => "Matrix synced",
+            "running" => "Matrix connecting",
+            _ => "Sync unknown",
+          };
+    final capabilities = apple
+        ? "Direct text, replies, edits and unsend on eligible messages."
+        : matrix
+        ? "Text, files, voice, edits, typing and receipts."
+        : "Sending, edits, voice and receipts depend on the bridge.";
     return Scaffold(
-      appBar: AppBar(title: Text(p.value("name", network.label, scope: scope))),
+      appBar: AppBar(title: const Text("Chat account")),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            SettingsGroup("Identity", [
-              SettingsRow(
-                p.value("name", network.label, scope: scope),
-                detail: originalAccount(scope, network),
-                leading: AccountMark(
-                  session: session,
-                  network: network,
-                  scope: scope,
-                  size: 44,
-                ),
-                onTap: () => editIdentity(c, p, scope, network),
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(26),
               ),
-              SettingsRow(
-                "Edit name and icon",
-                detail: "On this device",
-                onTap: () => editIdentity(c, p, scope, network),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 14,
+                children: [
+                  Row(
+                    spacing: 14,
+                    children: [
+                      AccountMark(
+                        session: session,
+                        network: network,
+                        scope: scope,
+                        size: 56,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 3,
+                          children: [
+                            Text(
+                              title,
+                              style: type(
+                                23,
+                                FontWeight.w600,
+                                colors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              matrix
+                                  ? "$original · ${session.userId()}"
+                                  : original,
+                              style: type(
+                                14,
+                                FontWeight.w400,
+                                colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _badge(
+                        colors,
+                        apple
+                            ? Symbols.smartphone_rounded
+                            : Symbols.sync_rounded,
+                        status,
+                        active: apple ? local.connected : sync == "synced",
+                      ),
+                      _badge(colors, Symbols.forum_rounded, _count(count)),
+                    ],
+                  ),
+                  Row(
+                    spacing: 8,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Symbols.schedule_rounded,
+                        size: 18,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      Expanded(
+                        child: Text(
+                          activity == null
+                              ? "Last message time unknown"
+                              : "Last message · $activity",
+                          style: type(
+                            14,
+                            FontWeight.w400,
+                            colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (bridged)
+                    Text(
+                      remote
+                          ? "Local bridge on another device"
+                          : "Bridge status unknown. Check your bridge app.",
+                      style: type(14, FontWeight.w400, colors.onSurfaceVariant),
+                    ),
+                  FilledButton.tonalIcon(
+                    onPressed: () => editIdentity(c, p, scope, network),
+                    icon: const Icon(Symbols.edit_rounded, size: 18),
+                    label: Text(
+                      "Edit name and icon",
+                      style: type(
+                        14,
+                        FontWeight.w600,
+                        colors.onSecondaryContainer,
+                      ).copyWith(fontFamily: textFamily),
+                    ),
+                  ),
+                ],
               ),
-            ]),
+            ),
             if (apple)
               SettingsGroup("Local bridge", [
+                SettingsRow(
+                  "OpenBubbles settings",
+                  detail: "Import the engine, connect or read a backup",
+                  leading: const Icon(Symbols.smartphone_rounded),
+                  onTap: () => c.openPage<void>(const LocalIMessagePage()),
+                ),
                 SettingsRow(
                   "Engine · ARM64 1.15.0",
                   detail: engine.hasError
@@ -392,7 +632,7 @@ class _AccountPage extends HookConsumerWidget {
                       : engine.data ?? "Checking…",
                 ),
                 SettingsRow(
-                  local.connected ? "Connected" : "Setup · ${local.stage}",
+                  "Addresses",
                   detail:
                       local.error ??
                       (local.handles.isEmpty
@@ -403,72 +643,49 @@ class _AccountPage extends HookConsumerWidget {
                   "Saved history",
                   detail: local.historyFailed
                       ? "Couldn’t open history"
-                      : "${local.chats.length} conversations · ${local.backup == null ? "No backup open" : "Backup available"}",
+                      : "${_count(local.chats.length)} · ${local.backup == null ? "No backup open" : "Backup available"}",
                 ),
-                SettingsRow(
-                  "Open OpenBubbles settings",
-                  detail: "Engine import, setup, reconnect and backup reader",
-                  onTap: () => c.openPage<void>(const LocalIMessagePage()),
-                ),
-              ])
-            else
-              SettingsGroup("Connection", [
-                SettingsRow(
-                  network == Network.matrix
-                      ? "Matrix login"
-                      : "${network.label} via Matrix",
-                  detail: network == Network.matrix
-                      ? session.userId()
-                      : rooms.any((r) => r.localBridge != null)
-                      ? "Local bridge on another device"
-                      : "Bridge status unknown · Manage in your bridge app",
-                ),
-                SettingsRow(
-                  "Matrix sync",
-                  detail: sync == "synced"
-                      ? "Synced"
-                      : sync == "running"
-                      ? "Connecting"
-                      : "Unavailable",
-                ),
-                SettingsRow(
-                  "Last message activity",
-                  detail: last == 0
-                      ? "No timestamp available"
-                      : DateTime.fromMillisecondsSinceEpoch(last)
-                            .toLocal()
-                            .toString()
-                            .split(".")
-                            .first,
-                ),
-                if (network != Network.matrix)
-                  SettingsRow(
-                    "Review chat assignments",
-                    detail: "${rooms.length} chats assigned",
-                    onTap: () => c.openPage<void>(_Assign(session, network)),
-                  ),
               ]),
-            SettingsGroup("Capabilities", [
+            SettingsGroup("Messaging", [
+              if (bridged)
+                SettingsRow(
+                  "Review chat assignments",
+                  detail: "${_count(count)} assigned",
+                  leading: const Icon(Symbols.account_tree_rounded),
+                  onTap: () => c.openPage<void>(_Assign(session, network)),
+                ),
               SettingsRow(
                 "Reactions",
                 detail: apple
-                    ? "Six classic Tapbacks on eligible live messages"
-                    : rooms.isEmpty
-                    ? "Unknown"
-                    : "Available in ${rooms.where((r) => r.reactions).length} of ${rooms.length} chats",
+                    ? "Six classic Tapbacks"
+                    : count == 0
+                    ? "Support unknown"
+                    : reacting == count
+                    ? "Available in ${_count(count)}"
+                    : "Available in $reacting of ${_count(count)}",
+                leading: const Icon(Symbols.add_reaction_rounded),
+                onTap: () => c.openPage<void>(
+                  ReactionSettings(session: session, scope: scope),
+                ),
               ),
+              if (!apple)
+                SettingsRow(
+                  "Notifications",
+                  leading: const Icon(Symbols.notifications_rounded),
+                  onTap: () => c.openPage<void>(
+                    NotificationSettings(session: session, scope: scope),
+                  ),
+                ),
               SettingsRow(
-                "Messaging",
-                detail: apple
-                    ? "Direct text, replies, edits and unsend on eligible messages"
-                    : network == Network.matrix
-                    ? "Text, files, voice, edits, typing and receipts"
-                    : "Sending, editing, voice and receipts depend on the bridge. Support unknown.",
+                "Message support",
+                detail: capabilities,
+                leading: const Icon(Symbols.chat_bubble_outline_rounded),
               ),
             ]),
-            SettingsGroup("On this device", [
+            SettingsGroup("Privacy on this device", [
               SettingsRow(
                 "Ghost Mode",
+                leading: const Icon(Symbols.visibility_off_rounded),
                 detail: p.active(scope)
                     ? expiration(p.until(scope))
                     : p.active(null)
@@ -476,25 +693,17 @@ class _AccountPage extends HookConsumerWidget {
                     : "Off for this account",
                 onTap: () => showGhost(c, session, [], scope: scope),
               ),
-              SettingsRow(
-                "Reactions",
-                onTap: () => c.openPage<void>(
-                  ReactionSettings(session: session, scope: scope),
-                ),
-              ),
               if (!apple) ...[
-                SettingsRow(
-                  "Notifications",
-                  onTap: () => c.openPage<void>(
-                    NotificationSettings(session: session, scope: scope),
-                  ),
-                ),
                 option("typing", "Share typing activity", typing),
                 option(
                   "privateReceipts",
                   "Private Matrix receipts",
                   p.value("privateReceipts", false),
                 ),
+              ],
+            ]),
+            if (!apple)
+              SettingsGroup("Inbox appearance", [
                 for (final key in [
                   NetworkOption.inAll,
                   NetworkOption.icon,
@@ -512,8 +721,7 @@ class _AccountPage extends HookConsumerWidget {
                     }[key.name]!,
                     options.contains(key),
                   ),
-              ],
-            ]),
+              ]),
           ],
         ),
       ),

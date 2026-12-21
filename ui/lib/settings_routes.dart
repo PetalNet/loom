@@ -217,7 +217,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   },
                   title: Text(label(r)),
                   subtitle: Text("${r.network.label} · ${r.handle}"),
-                  trailing: r.roomId == id ? const Icon(Symbols.check) : null,
+                  trailing: r.roomId == id
+                      ? const Icon(Symbols.check_rounded)
+                      : null,
                   onTap: _busy
                       ? null
                       : () => setState(() {

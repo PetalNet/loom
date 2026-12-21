@@ -29,7 +29,7 @@ class SettingsPage extends HookConsumerWidget {
   final String? initialPage;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final wide = MediaQuery.sizeOf(c).width >= 820;
+    final wide = c.isWide;
     final page = useState<String?>(initialPage);
     final history = useMemoized(() => <String?>[]);
     final search = useTextEditingController();
@@ -57,7 +57,7 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "networks",
         title: "Chat accounts",
-        detail: "Connections, names and icons",
+        detail: "Networks, names and icons",
         icon: Symbols.hub_rounded,
         aliases:
             "networks bridges accounts reconnect openbubbles imessage engine backup history ${services.join(" ")}",
@@ -72,8 +72,11 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "notifications",
         title: "Notifications",
-        detail:
-            "${controls.value("notificationPreview", "full")} previews · delivery checks",
+        detail: switch (controls.value("notificationPreview", "full")) {
+          "sender" => "Sender only · Delivery checks",
+          "private" => "Private · Delivery checks",
+          _ => "Full previews · Delivery checks",
+        },
         icon: Symbols.notifications_rounded,
         aliases: "background battery push permission alerts sound test mute",
       ),
@@ -82,7 +85,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Privacy & security",
         detail: controls.anyGhost
             ? "Ghost Mode active"
-            : "Typing, read receipts and Ghost Mode",
+            : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
         aliases:
             "typing indicators share private read receipts invisible ghost",
@@ -136,55 +139,128 @@ class SettingsPage extends HookConsumerWidget {
     final matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
-    final menu = Scaffold(
-      appBar: AppBar(title: const Text("Settings")),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
-          children: [
-            TextField(
-              controller: search,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Symbols.search_rounded),
-                hintText: "Search settings",
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(26)),
-                ),
-              ),
-              onChanged: (text) => query.value = text,
+    final theme = Theme.of(c);
+    final colors = theme.colorScheme;
+    final text = theme.textTheme;
+    Widget category(_Category item, {required bool start, required bool end}) {
+      final selected = wide && active == item.id;
+      final (fill, ink) = switch (item.id) {
+        "account" ||
+        "networks" => (colors.primaryContainer, colors.onPrimaryContainer),
+        "privacy" || "notifications" => (
+          colors.tertiaryContainer,
+          colors.onTertiaryContainer,
+        ),
+        _ => (colors.secondaryContainer, colors.onSecondaryContainer),
+      };
+      return Padding(
+        padding: EdgeInsets.only(top: start ? 14 : 2),
+        child: Material(
+          color: selected ? colors.secondaryContainer : colors.surfaceContainer,
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(start ? 22 : 5),
+            bottom: Radius.circular(end ? 22 : 5),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsetsDirectional.only(
+              start: 16,
+              end: 12,
             ),
-            const SizedBox(height: 14),
-            if (needle.isEmpty)
-              ListTile(
-                leading: AccountPhoto(session: session, size: 42),
-                title: Text(
-                  preview ? "Avery Lane" : session.userId().split(":").first,
-                ),
-                subtitle: Text(
-                  session.userId(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () => open("account"),
+            minVerticalPadding: 12,
+            horizontalTitleGap: 14,
+            selected: selected,
+            selectedColor: colors.onSecondaryContainer,
+            leading: CircleAvatar(
+              radius: 20,
+              backgroundColor: selected ? colors.primary : fill,
+              foregroundColor: selected ? colors.onPrimary : ink,
+              child: Icon(item.icon, size: 22),
+            ),
+            title: Text(item.title, style: text.titleMedium),
+            subtitle: Text(
+              item.detail,
+              style: text.bodyMedium?.copyWith(
+                color: selected
+                    ? colors.onSecondaryContainer
+                    : colors.onSurfaceVariant,
               ),
-            if (matches.isEmpty)
-              const ListTile(
-                title: Text("No matching settings"),
-                subtitle: Text("Try “swipe”, “typing” or a service name."),
-              ),
-            for (final item in matches)
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
+            ),
+            trailing: wide
+                ? null
+                : Icon(
+                    Symbols.chevron_right_rounded,
+                    color: colors.onSurfaceVariant,
+                    size: 20,
+                  ),
+            onTap: () => open(item.id),
+          ),
+        ),
+      );
+    }
+
+    final menu = Scaffold(
+      body: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            SliverAppBar.medium(
+              title: const Text("Settings"),
+              actions: [
+                IconButton(
+                  tooltip: "My account",
+                  onPressed: () => open("account"),
+                  icon: AccountPhoto(session: session, size: 34),
                 ),
-                selected: wide && active == item.id,
-                selectedTileColor: Theme.of(c).colorScheme.secondaryContainer,
-                leading: Icon(item.icon),
-                title: Text(item.title),
-                subtitle: Text(item.detail),
-                trailing: const Icon(Symbols.chevron_right_rounded),
-                onTap: () => open(item.id),
+                const SizedBox(width: 12),
+              ],
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+              sliver: SliverList.list(
+                children: [
+                  SearchBar(
+                    controller: search,
+                    hintText: "Search settings",
+                    elevation: const WidgetStatePropertyAll(0),
+                    backgroundColor: WidgetStatePropertyAll(
+                      colors.surfaceContainerHigh,
+                    ),
+                    padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 16),
+                    ),
+                    leading: const Icon(Symbols.search_rounded),
+                    trailing: query.value.isEmpty
+                        ? null
+                        : [
+                            IconButton(
+                              tooltip: "Clear search",
+                              onPressed: () {
+                                search.clear();
+                                query.value = "";
+                              },
+                              icon: const Icon(Symbols.close_rounded),
+                            ),
+                          ],
+                    onChanged: (v) => query.value = v,
+                  ),
+                  if (matches.isEmpty)
+                    const ListTile(
+                      title: Text("No matching settings"),
+                      subtitle: Text(
+                        "Try “swipe”, “typing” or a service name.",
+                      ),
+                    ),
+                  for (final (i, item) in matches.indexed)
+                    category(
+                      item,
+                      start: i == 0 || needle.isEmpty && (i == 2 || i == 5),
+                      end:
+                          i == matches.length - 1 ||
+                          needle.isEmpty && (i == 1 || i == 4),
+                    ),
+                ],
               ),
+            ),
           ],
         ),
       ),
