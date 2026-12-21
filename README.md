@@ -20,8 +20,8 @@ Flutter interface for Android and the web.
 ## Features
 
 - **Matrix and bridged networks.** Sign in with a password on any Matrix
-  homeserver, or with a [Beeper](https://www.beeper.com/) emailed code on
-  Android, and see bridged chats alongside native Matrix rooms.
+  homeserver, or with your [Beeper](https://www.beeper.com/) account's
+  emailed code, and see bridged chats alongside native Matrix rooms.
 - **End-to-end encryption.** Encrypted rooms, key backup, recovery keys and
   device verification are handled by matrix-rust-sdk, not reimplemented.
 - **Fast, cached inbox.** Simplified sliding sync (MSC4186) keeps the room
@@ -44,9 +44,10 @@ Flutter interface for Android and the web.
 
 The [web demo](https://petalnet.github.io/loom-core/) runs the latest `main`
 build entirely in your browser. Choose **Explore offline preview** to look
-around with fictional contacts, or sign in with a password on your own Matrix
-homeserver; nothing passes through a Loom server. Link previews and Beeper
-email sign-in are not available on the web.
+around with fictional contacts, or sign in with your Beeper email or a
+password on any Matrix homeserver. Your client talks to your homeserver
+directly; nothing passes through a Loom server. Link previews are not
+available in the demo.
 
 ### Android
 
@@ -128,8 +129,7 @@ cd ui && bash tool/build_apk.sh android-arm64
 ```
 
 Web (always use the script; it builds the wasm core and the Flutter site as a
-matched pair). Beeper email sign-in is native-only, so web builds sign in with
-a Matrix password:
+matched pair):
 
 ```bash
 cd ui && bash tool/build_web.sh
