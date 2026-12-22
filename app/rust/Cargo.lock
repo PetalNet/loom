@@ -1937,21 +1937,25 @@ name = "loom-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bs58",
  "eyeball-im",
  "futures-util",
  "matrix-sdk",
  "matrix-sdk-base",
  "matrix-sdk-common",
+ "matrix-sdk-indexeddb",
  "matrix-sdk-ui",
  "mime",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "web-sys",
  "web-time",
  "webpki-root-certs",
+ "zeroize",
 ]
 
 [[package]]

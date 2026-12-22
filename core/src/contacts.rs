@@ -1,12 +1,43 @@
-//! The SDK owns all secret storage encryption and authentication. Keep the
-//! unlocked handle inside the session; never persist a recovery key in UI prefs.
+//! End-to-end encrypted contact and pin sync stored in Matrix global account
+//! data (`dev.petalnet.loom.contacts.v1`).
+//!
+//! Verified devices automatically derive a symmetric `SecretStorageKey` from
+//! their private `m.cross_signing.self_signing` seed (persisted in the SDK's
+//! crypto store after either recovery-key unlock or SAS device verification).
+//! This keeps contacts and pins synced across restarts and SAS-verified
+//! devices without ever persisting a 4S recovery key in UI preferences.
+//!
+//! Legacy books encrypted solely with the 4S recovery key remain readable once
+//! unlocked via `recover()` / `unlock_contacts()` and are automatically
+//! upgraded to the cross-signing-derived key so every verified device can
+//! decrypt them thereafter.
 use super::{LoomClient, SdkResult};
 use anyhow::{Result, ensure};
-use matrix_sdk::{encryption::secret_storage::SecretStore, ruma::TransactionId};
+use matrix_sdk::{
+    encryption::secret_storage::SecretStore,
+    ruma::{
+        TransactionId,
+        events::{
+            GlobalAccountDataEventType,
+            secret::request::SecretName,
+            secret_storage::{
+                key::{
+                    SecretStorageEncryptionAlgorithm, SecretStorageKeyEventContent,
+                    SecretStorageV1AesHmacSha2Properties,
+                },
+                secret::SecretEventContent,
+            },
+        },
+        serde::Raw,
+    },
+};
+use matrix_sdk_base::crypto::secret_storage::{AesHmacSha2EncryptedData, SecretStorageKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
-const BOOK: &str = "dev.petalnet.loom.contacts.v1";
+pub(crate) const BOOK: &str = "dev.petalnet.loom.contacts.v1";
 
 // Leave room for the SDK's base64, authentication data and JSON envelope.
 // Keep old single-event books readable, including an intentionally empty book.
@@ -15,6 +46,11 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PARTS: usize = MAX_BYTES / (CHUNK - 3) + 1;
 const MANIFEST: &str = "loom-contacts-chunks-v2\n";
 const WRITER: &[u8] = b"dev.petalnet.loom.contact-writer.v2";
+const SSK_KEY_ID_PREFIX: &str = "loom.ssk.";
+const SSK_KEY_ID_DOMAIN: &[u8] = b"dev.petalnet.loom.contacts.key_id.v1\0";
+const SSK_KEY_DOMAIN: &[u8] = b"dev.petalnet.loom.contacts.key.v1\0";
+const MATRIX_KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
+
 // One main/background writer at a time inside a process. Other devices use
 // independent opaque slots, so staging can never overwrite their active data.
 static WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -115,6 +151,95 @@ fn chunks(mut data: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// Derives a domain-separated `SecretStorageKey` from the user's cross-signing
+/// self-signing key pair. Every verified device (whether verified via recovery
+/// key or SAS emoji) holds this seed in its persistent crypto store.
+fn derive_cross_signing_key(public_key: &str, private_seed: &str) -> Result<SecretStorageKey> {
+    let mut id_hasher = Sha256::new();
+    id_hasher.update(SSK_KEY_ID_DOMAIN);
+    id_hasher.update(public_key.as_bytes());
+    let id_digest = id_hasher.finalize();
+    let mut key_id = String::with_capacity(SSK_KEY_ID_PREFIX.len() + 32);
+    key_id.push_str(SSK_KEY_ID_PREFIX);
+    for byte in &id_digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut key_id, "{byte:02x}");
+    }
+
+    let mut key_hasher = Sha256::new();
+    key_hasher.update(SSK_KEY_DOMAIN);
+    key_hasher.update(private_seed.as_bytes());
+    let key_digest = Zeroizing::new(key_hasher.finalize());
+
+    let mut raw = Zeroizing::new([0u8; 35]);
+    raw[0..2].copy_from_slice(&MATRIX_KEY_PREFIX);
+    raw[2..34].copy_from_slice(&key_digest[..32]);
+    raw[34] = raw[..34].iter().fold(0u8, |acc, &b| acc ^ b);
+
+    let encoded = Zeroizing::new(
+        bs58::encode(&raw[..])
+            .with_alphabet(bs58::Alphabet::BITCOIN)
+            .into_string(),
+    );
+    let info = SecretStorageKeyEventContent::new(
+        key_id,
+        SecretStorageEncryptionAlgorithm::V1AesHmacSha2(SecretStorageV1AesHmacSha2Properties::new(
+            None, None,
+        )),
+    );
+    SecretStorageKey::from_account_data(&encoded, info)
+        .map_err(|e| anyhow::anyhow!("Derived contacts key failed: {e}"))
+}
+
+fn decrypt_with_key(
+    content: &SecretEventContent,
+    key: &SecretStorageKey,
+    secret_name: &str,
+) -> Result<Option<String>> {
+    let Some(raw) = content.encrypted.get(key.key_id()) else {
+        return Ok(None);
+    };
+    let encrypted: AesHmacSha2EncryptedData = raw
+        .deserialize_as()
+        .map_err(|_| anyhow::anyhow!("Invalid encrypted contact payload"))?;
+    let name = SecretName::from(secret_name);
+    let decrypted = key
+        .decrypt(&encrypted, &name)
+        .map_err(|_| anyhow::anyhow!("Contact decryption failed"))?;
+    let plaintext =
+        String::from_utf8(decrypted).map_err(|_| anyhow::anyhow!("Invalid UTF-8 contact data"))?;
+    Ok(Some(plaintext))
+}
+
+enum ContactCipher<'a> {
+    Derived(&'a SecretStorageKey),
+    Legacy(&'a SecretStore),
+}
+
+impl ContactCipher<'_> {
+    fn key_id(&self) -> String {
+        match self {
+            Self::Derived(k) => k.key_id().to_owned(),
+            Self::Legacy(_) => "legacy-4s".to_owned(),
+        }
+    }
+}
+
+enum HeadState {
+    Empty,
+    Derived(String),
+    Legacy(String),
+}
+
+impl HeadState {
+    fn into_text(self) -> Option<String> {
+        match self {
+            Self::Empty => None,
+            Self::Derived(s) | Self::Legacy(s) => Some(s),
+        }
+    }
+}
+
 impl LoomClient {
     pub async fn unlock_contacts(&self, key: &str) -> Result<()> {
         let store = self
@@ -125,76 +250,184 @@ impl LoomClient {
             .await
             .sdk()?;
         *self.contact_store.lock().unwrap() = Some(Arc::new(store));
+        self.notify_contacts_changed();
         Ok(())
     }
 
-    async fn contacts_store(&self) -> Result<Arc<SecretStore>> {
-        let store = self
-            .contact_store
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("Unlock contact sync with recovery"))?;
+    async fn derived_contact_key(&self) -> Result<Option<SecretStorageKey>> {
+        let Some(crypto) = &self.crypto_store else {
+            return Ok(None);
+        };
+        let Some(identity) = crypto.load_identity().await.sdk()? else {
+            return Ok(None);
+        };
+        let Some(public_key) = identity
+            .self_signing_public_key()
+            .await
+            .and_then(|k| k.get_first_key())
+            .map(|k| k.to_base64())
+        else {
+            return Ok(None);
+        };
+        let Some(seed) = identity
+            .export_secret(&SecretName::CrossSigningSelfSigningKey)
+            .await
+        else {
+            return Ok(None);
+        };
+        let seed = Zeroizing::new(seed);
+        Ok(Some(derive_cross_signing_key(&public_key, &seed)?))
+    }
+
+    async fn contact_keys(&self) -> Result<(Option<SecretStorageKey>, Option<Arc<SecretStore>>)> {
         ensure!(
             self.e2ee_status().await?.device_verified,
             "Device verification required"
         );
-        Ok(store)
+        let derived = self.derived_contact_key().await?;
+        let legacy = self.contact_store.lock().unwrap().clone();
+        ensure!(
+            derived.is_some() || legacy.is_some(),
+            "Unlock contact sync with recovery"
+        );
+        Ok((derived, legacy))
     }
 
-    async fn contact_head(&self, store: &SecretStore) -> Result<Option<String>> {
-        let data = store.get_secret(BOOK).await.sdk()?;
-        if data.is_none() {
-            // An event under a different secret-storage key is not an empty book.
-            ensure!(
-                self.client
+    async fn get_secret_with_cipher(
+        &self,
+        cipher: &ContactCipher<'_>,
+        secret_name: &str,
+    ) -> Result<Option<String>> {
+        match cipher {
+            ContactCipher::Derived(key) => {
+                let event_type = GlobalAccountDataEventType::from(SecretName::from(secret_name));
+                let Some(raw) = self
+                    .client
                     .account()
-                    .fetch_account_data(BOOK.into())
+                    .fetch_account_data(event_type)
                     .await
                     .sdk()?
-                    .is_none(),
-                "Contact store key changed"
-            );
+                else {
+                    return Ok(None);
+                };
+                let content = raw
+                    .deserialize_as_unchecked::<SecretEventContent>()
+                    .map_err(|_| anyhow::anyhow!("Invalid encrypted contact event"))?;
+                decrypt_with_key(&content, key, secret_name)
+            }
+            ContactCipher::Legacy(store) => Ok(store.get_secret(secret_name).await.sdk()?),
         }
-        Ok(data)
     }
 
-    pub async fn read_contacts(&self) -> Result<Option<String>> {
-        let store = self.contacts_store().await?;
-        let Some(head) = self.contact_head(&store).await? else {
-            return Ok(None);
+    async fn put_secret_with_cipher(
+        &self,
+        cipher: &ContactCipher<'_>,
+        secret_name: &str,
+        value: &str,
+    ) -> Result<()> {
+        match cipher {
+            ContactCipher::Derived(key) => {
+                let name = SecretName::from(secret_name);
+                let event_type = GlobalAccountDataEventType::from(name.clone());
+                let encrypted = key.encrypt(value.as_bytes().to_vec(), &name);
+                let mut content = SecretEventContent::new(Default::default());
+                content.encrypted.insert(
+                    key.key_id().to_owned(),
+                    Raw::new(&encrypted)
+                        .map_err(|e| anyhow::anyhow!("Encode encrypted contact failed: {e}"))?
+                        .cast(),
+                );
+                let raw = Raw::from_json(serde_json::value::to_raw_value(&content)?);
+                self.client
+                    .account()
+                    .set_account_data_raw(event_type, raw)
+                    .await
+                    .sdk()?;
+                Ok(())
+            }
+            ContactCipher::Legacy(store) => {
+                store.put_secret(secret_name, value).await.sdk()?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn read_contact_head(
+        &self,
+        derived: Option<&SecretStorageKey>,
+        legacy: Option<&SecretStore>,
+    ) -> Result<HeadState> {
+        let Some(raw) = self
+            .client
+            .account()
+            .fetch_account_data(BOOK.into())
+            .await
+            .sdk()?
+        else {
+            return Ok(HeadState::Empty);
         };
-        let Some(m) = Manifest::parse(&head)? else {
-            return Ok(Some(head));
-        };
+        let content = raw
+            .deserialize_as_unchecked::<SecretEventContent>()
+            .map_err(|_| anyhow::anyhow!("Invalid contact book"))?;
+        if content.encrypted.is_empty() {
+            return Ok(HeadState::Empty);
+        }
+        if let Some(key) = derived
+            && let Some(head) = decrypt_with_key(&content, key, BOOK)?
+        {
+            return Ok(HeadState::Derived(head));
+        }
+        if let Some(store) = legacy
+            && let Some(head) = store.get_secret(BOOK).await.sdk()?
+        {
+            return Ok(HeadState::Legacy(head));
+        }
+        // An event encrypted under another key is never an empty book. If it
+        // holds a legacy 4S ciphertext and 4S hasn't been unlocked yet, ask for
+        // the recovery key once so we can decrypt and migrate it.
+        if legacy.is_none()
+            && content
+                .encrypted
+                .keys()
+                .any(|k| !k.starts_with(SSK_KEY_ID_PREFIX))
+        {
+            anyhow::bail!("Unlock contact sync with recovery");
+        }
+        anyhow::bail!("Contact store key changed");
+    }
+
+    async fn read_chunks(&self, cipher: &ContactCipher<'_>, m: &Manifest) -> Result<String> {
         let mut data = String::with_capacity(m.bytes);
         for index in 0..m.parts {
-            let value = store
-                .get_secret(m.name(index))
-                .await
-                .sdk()?
+            let value = self
+                .get_secret_with_cipher(cipher, &m.name(index))
+                .await?
                 .ok_or_else(|| anyhow::anyhow!("Missing contact chunk"))?;
             m.append(&mut data, index, &value)?;
         }
         ensure!(data.len() == m.bytes, "Incomplete contact snapshot");
-        Ok(Some(data))
+        Ok(data)
     }
 
-    pub async fn write_contacts(&self, data: &str) -> Result<()> {
-        ensure!(
-            data.len() <= MAX_BYTES && data.trim_start().starts_with('{'),
-            "Invalid or oversized contact book"
-        );
-        let _guard = WRITE_LOCK.lock().await;
-        let store = self.contacts_store().await?;
-        let previous = self.contact_head(&store).await?;
+    async fn write_contacts_locked(
+        &self,
+        data: &str,
+        derived: Option<&SecretStorageKey>,
+        legacy: Option<&SecretStore>,
+    ) -> Result<()> {
+        let cipher = match (derived, legacy) {
+            (Some(key), _) => ContactCipher::Derived(key),
+            (None, Some(store)) => ContactCipher::Legacy(store),
+            (None, None) => anyhow::bail!("Unlock contact sync with recovery"),
+        };
+        let previous = self.read_contact_head(derived, legacy).await?.into_text();
         let old = previous
             .as_deref()
             .map(Manifest::parse)
             .transpose()?
             .flatten();
         if data.len() <= CHUNK {
-            store.put_secret(BOOK, data).await.sdk()?;
+            self.put_secret_with_cipher(&cipher, BOOK, data).await?;
             return Ok(());
         }
         let state = self.client.state_store();
@@ -213,21 +446,78 @@ impl LoomClient {
         };
         let m = Manifest::stage(data, writer, old.as_ref())?;
         for (index, part) in chunks(data).enumerate() {
-            store
-                .put_secret(m.name(index), &m.encode(index, part))
-                .await
-                .sdk()?;
+            self.put_secret_with_cipher(&cipher, &m.name(index), &m.encode(index, part))
+                .await?;
         }
         // Publish the encrypted pointer last. Matrix account data has no CAS,
         // so recheck after a long upload and retry through the normal merge
         // loop if another device has advanced the book in the meantime.
-        let current = self.contacts_store().await?;
+        let (cur_derived, cur_legacy) = self.contact_keys().await?;
+        let cur_cipher = match (cur_derived.as_ref(), cur_legacy.as_deref()) {
+            (Some(key), _) => ContactCipher::Derived(key),
+            (None, Some(store)) => ContactCipher::Legacy(store),
+            (None, None) => anyhow::bail!("Unlock contact sync with recovery"),
+        };
+        let cur_head = self
+            .read_contact_head(cur_derived.as_ref(), cur_legacy.as_deref())
+            .await?
+            .into_text();
         ensure!(
-            Arc::ptr_eq(&current, &store) && self.contact_head(&store).await? == previous,
+            cur_cipher.key_id() == cipher.key_id() && cur_head == previous,
             "Contact snapshot changed during upload"
         );
-        store.put_secret(BOOK, &m.head()?).await.sdk()?;
+        self.put_secret_with_cipher(&cipher, BOOK, &m.head()?)
+            .await?;
         Ok(())
+    }
+
+    pub async fn read_contacts(&self) -> Result<Option<String>> {
+        let (derived, legacy) = self.contact_keys().await?;
+        let head = self
+            .read_contact_head(derived.as_ref(), legacy.as_deref())
+            .await?;
+        let (head_text, from_legacy) = match head {
+            HeadState::Empty => return Ok(None),
+            HeadState::Derived(s) => (s, false),
+            HeadState::Legacy(s) => (s, true),
+        };
+        let cipher = if from_legacy {
+            ContactCipher::Legacy(
+                legacy
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Unlock contact sync with recovery"))?,
+            )
+        } else {
+            ContactCipher::Derived(
+                derived
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Unlock contact sync with recovery"))?,
+            )
+        };
+        let data = match Manifest::parse(&head_text)? {
+            None => head_text,
+            Some(m) => self.read_chunks(&cipher, &m).await?,
+        };
+        // Seamlessly migrate legacy 4S-only books once read on a verified
+        // device with cross-signing keys so SAS-verified devices unlock too.
+        if from_legacy && let Some(key) = derived.as_ref() {
+            let _guard = WRITE_LOCK.lock().await;
+            let _ = self
+                .write_contacts_locked(&data, Some(key), legacy.as_deref())
+                .await;
+        }
+        Ok(Some(data))
+    }
+
+    pub async fn write_contacts(&self, data: &str) -> Result<()> {
+        ensure!(
+            data.len() <= MAX_BYTES && data.trim_start().starts_with('{'),
+            "Invalid or oversized contact book"
+        );
+        let _guard = WRITE_LOCK.lock().await;
+        let (derived, legacy) = self.contact_keys().await?;
+        self.write_contacts_locked(data, derived.as_ref(), legacy.as_deref())
+            .await
     }
 }
 
@@ -289,5 +579,425 @@ mod tests {
         m.bytes = CHUNK + 1;
         m.writer = "bad/name".into();
         assert!(Manifest::parse(&m.head().unwrap()).is_err());
+    }
+
+    #[test]
+    fn cross_signing_derived_key_is_deterministic_and_authenticates_payload() {
+        let k1 = derive_cross_signing_key("pub-A", "seed-secret-A").unwrap();
+        let k2 = derive_cross_signing_key("pub-A", "seed-secret-A").unwrap();
+        let other = derive_cross_signing_key("pub-B", "seed-secret-B").unwrap();
+        assert!(k1.key_id().starts_with(SSK_KEY_ID_PREFIX));
+        assert_eq!(k1.key_id(), k2.key_id());
+        assert_ne!(k1.key_id(), other.key_id());
+
+        let name = SecretName::from(BOOK);
+        let payload = r#"{"version":1,"fields":{"pin/a":[1,"d",true]}}"#;
+        let encrypted = k1.encrypt(payload.as_bytes().to_vec(), &name);
+        let mut event = SecretEventContent::new(Default::default());
+        event
+            .encrypted
+            .insert(k1.key_id().to_owned(), Raw::new(&encrypted).unwrap().cast());
+        assert_eq!(
+            decrypt_with_key(&event, &k2, BOOK).unwrap().as_deref(),
+            Some(payload)
+        );
+        assert_eq!(decrypt_with_key(&event, &other, BOOK).unwrap(), None);
+        // Wrong secret name must fail MAC check.
+        assert!(decrypt_with_key(&event, &k2, "other.event").is_err());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    mod integration {
+        use super::*;
+        use matrix_sdk::{
+            Client, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteStateStore,
+            SqliteStoreConfig,
+            authentication::matrix::MatrixSession,
+            config::StoreConfig,
+            ruma::{device_id, user_id},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use matrix_sdk_base::crypto::store::IntoCryptoStore;
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+
+        type AccountDataMap = Arc<Mutex<HashMap<String, serde_json::Value>>>;
+
+        async fn mount_account_data(server: &MatrixMockServer) -> AccountDataMap {
+            Mock::given(method("GET"))
+                .and(path_regex(r"^/_matrix/client/versions$"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "versions": ["v1.12"]
+                })))
+                .mount(server.server())
+                .await;
+
+            let store: AccountDataMap = Default::default();
+            let get_store = store.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(
+                    r"^/_matrix/client/v3/user/[^/]+/account_data/.+$",
+                ))
+                .respond_with(move |req: &Request| {
+                    let key = req
+                        .url
+                        .path()
+                        .rsplit_once("/account_data/")
+                        .map(|(_, k)| k.to_owned())
+                        .unwrap_or_default();
+                    match get_store.lock().unwrap().get(&key) {
+                        Some(v) => ResponseTemplate::new(200).set_body_json(v),
+                        None => ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                            "errcode": "M_NOT_FOUND",
+                            "error": "Account data not found"
+                        })),
+                    }
+                })
+                .mount(server.server())
+                .await;
+
+            let put_store = store.clone();
+            Mock::given(method("PUT"))
+                .and(path_regex(
+                    r"^/_matrix/client/v3/user/[^/]+/account_data/.+$",
+                ))
+                .respond_with(move |req: &Request| {
+                    let key = req
+                        .url
+                        .path()
+                        .rsplit_once("/account_data/")
+                        .map(|(_, k)| k.to_owned())
+                        .unwrap_or_default();
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&req.body).unwrap_or_default();
+                    put_store.lock().unwrap().insert(key, body);
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({}))
+                })
+                .mount(server.server())
+                .await;
+
+            store
+        }
+
+        async fn make_device(
+            server: &MatrixMockServer,
+            dir: &std::path::Path,
+            device: &str,
+        ) -> (
+            LoomClient,
+            Arc<matrix_sdk_base::crypto::store::DynCryptoStore>,
+        ) {
+            let path = dir.join(device);
+            std::fs::create_dir_all(&path).unwrap();
+            let cfg = SqliteStoreConfig::new(&path);
+            let state = SqliteStateStore::open_with_config(&cfg).await.unwrap();
+            let crypto = SqliteCryptoStore::open_with_config(&cfg)
+                .await
+                .unwrap()
+                .into_crypto_store();
+            let client = Client::builder()
+                .homeserver_url(server.uri())
+                .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
+                .store_config(
+                    StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                        .state_store(state)
+                        .crypto_store(crypto.clone()),
+                )
+                .build()
+                .await
+                .unwrap();
+            client
+                .restore_session(MatrixSession {
+                    meta: SessionMeta {
+                        user_id: user_id!("@parker:loom.test").to_owned(),
+                        device_id: device.into(),
+                    },
+                    tokens: SessionTokens {
+                        access_token: format!("tok-{device}"),
+                        refresh_token: None,
+                    },
+                })
+                .await
+                .unwrap();
+            let loom = LoomClient::with_crypto_store(client, path, Some(crypto.clone()));
+            (loom, crypto)
+        }
+
+        struct TempDir(std::path::PathBuf);
+        impl TempDir {
+            fn new() -> Self {
+                let p = std::env::temp_dir()
+                    .join(format!("loom-contacts-test-{}", TransactionId::new()));
+                std::fs::create_dir_all(&p).unwrap();
+                Self(p)
+            }
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+        }
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        struct CrossSigningFixture {
+            bundle: matrix_sdk_base::crypto::types::SecretsBundle,
+            master_pub: serde_json::Value,
+            ssk_pub: serde_json::Value,
+            usk_pub: serde_json::Value,
+        }
+
+        async fn verify_with_cross_signing(
+            client: &Client,
+            existing: Option<&CrossSigningFixture>,
+        ) -> CrossSigningFixture {
+            use matrix_sdk_base::crypto::types::requests::AnyIncomingResponse;
+            let user = user_id!("@parker:loom.test");
+            let dev_id = client.device_id().unwrap();
+
+            // Bootstrap or import cross-signing keys into the persistent CryptoStore.
+            let olm_guard = client.olm_machine_for_testing().await;
+            let olm = olm_guard.as_ref().unwrap();
+            let fixture = match existing {
+                None => {
+                    let reqs = olm.bootstrap_cross_signing(true).await.unwrap();
+                    let exported = olm.store().export_secrets_bundle().await.unwrap();
+                    CrossSigningFixture {
+                        bundle: exported,
+                        master_pub: serde_json::to_value(
+                            reqs.upload_signing_keys_req.master_key.unwrap(),
+                        )
+                        .unwrap(),
+                        ssk_pub: serde_json::to_value(
+                            reqs.upload_signing_keys_req.self_signing_key.unwrap(),
+                        )
+                        .unwrap(),
+                        usk_pub: serde_json::to_value(
+                            reqs.upload_signing_keys_req.user_signing_key.unwrap(),
+                        )
+                        .unwrap(),
+                    }
+                }
+                Some(f) => {
+                    olm.store().import_secrets_bundle(&f.bundle).await.unwrap();
+                    CrossSigningFixture {
+                        bundle: f.bundle.clone(),
+                        master_pub: f.master_pub.clone(),
+                        ssk_pub: f.ssk_pub.clone(),
+                        usk_pub: f.usk_pub.clone(),
+                    }
+                }
+            };
+
+            let own_device = olm.get_device(user, dev_id, None).await.unwrap().unwrap();
+            let mut signed_device_keys = serde_json::to_value(own_device.as_device_keys()).unwrap();
+            let sig_req = own_device.verify().await.unwrap();
+            let sig_json = serde_json::to_value(&sig_req.signed_keys).unwrap();
+            if let Some(new_sigs) = sig_json
+                .get(user.as_str())
+                .and_then(|u| u.get(dev_id.as_str()))
+                .and_then(|d| d.get("signatures"))
+                .and_then(|s| s.get(user.as_str()))
+                .and_then(|m| m.as_object())
+                && let Some(existing_sigs) =
+                    signed_device_keys["signatures"][user.as_str()].as_object_mut()
+            {
+                for (k, v) in new_sigs {
+                    existing_sigs.insert(k.clone(), v.clone());
+                }
+            }
+
+            fn raw_val<T>(v: &serde_json::Value) -> Raw<T> {
+                Raw::from_json(serde_json::value::to_raw_value(v).unwrap())
+            }
+            let mut query_resp = matrix_sdk::ruma::api::client::keys::get_keys::v3::Response::new();
+            query_resp.device_keys.insert(
+                user.to_owned(),
+                [(dev_id.to_owned(), raw_val(&signed_device_keys))]
+                    .into_iter()
+                    .collect(),
+            );
+            query_resp
+                .master_keys
+                .insert(user.to_owned(), raw_val(&fixture.master_pub));
+            query_resp
+                .self_signing_keys
+                .insert(user.to_owned(), raw_val(&fixture.ssk_pub));
+            query_resp
+                .user_signing_keys
+                .insert(user.to_owned(), raw_val(&fixture.usk_pub));
+
+            let (txn_id, _req) = olm.query_keys_for_users([user]);
+            olm.mark_request_as_sent(&txn_id, AnyIncomingResponse::KeysQuery(&query_resp))
+                .await
+                .unwrap();
+            drop(olm_guard);
+
+            assert!(
+                client
+                    .encryption()
+                    .get_own_device()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .is_cross_signed_by_owner(),
+                "test device should be cross-signed"
+            );
+            fixture
+        }
+
+        #[tokio::test]
+        async fn verified_devices_sync_small_and_chunked_books_without_recovery_key() {
+            let server = MatrixMockServer::new().await;
+            let account_data = mount_account_data(&server).await;
+            let tmp = TempDir::new();
+
+            let (dev_a, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            let (dev_b, _) = make_device(&server, tmp.path(), "IPAD2").await;
+
+            // Unverified device must be refused before any read/write.
+            let err = dev_a.read_contacts().await.unwrap_err().to_string();
+            assert!(err.contains("Device verification required"), "got: {err}");
+
+            // Bootstrap cross-signing on Phone, gossip bundle to iPad (SAS flow).
+            let fixture = verify_with_cross_signing(dev_a.client(), None).await;
+            verify_with_cross_signing(dev_b.client(), Some(&fixture)).await;
+
+            // Neither device has ever entered a 4S recovery key (`contact_store` is None).
+            assert_eq!(dev_a.read_contacts().await.unwrap(), None);
+
+            // Small single-event pin book written by Phone -> read by iPad.
+            let small =
+                r#"{"version":1,"fields":{"imported":[1,"a",true],"pin/alice":[2,"a",true]}}"#;
+            dev_a.write_contacts(small).await.unwrap();
+            assert_eq!(dev_b.read_contacts().await.unwrap().as_deref(), Some(small));
+
+            // Ensure plaintext never appears in account data on the homeserver.
+            let stored = account_data.lock().unwrap().get(BOOK).unwrap().to_string();
+            assert!(!stored.contains("alice"));
+
+            // Simulate app restart on Phone: fresh LoomClient over the same SQLite dir,
+            // with `contact_store = None`. It still reads & writes automatically!
+            let (dev_a_restarted, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            assert_eq!(
+                dev_a_restarted.read_contacts().await.unwrap().as_deref(),
+                Some(small)
+            );
+
+            // Large chunked book (> 32 KiB) written by restarted Phone -> read by iPad.
+            let large = format!(
+                r#"{{"version":1,"fields":{{"imported":[1,"a",true],"photo/alice":[2,"a","{}"]}}}}"#,
+                "B".repeat(CHUNK + 4096)
+            );
+            dev_a_restarted.write_contacts(&large).await.unwrap();
+            assert_eq!(
+                dev_b.read_contacts().await.unwrap().as_deref(),
+                Some(large.as_str())
+            );
+        }
+
+        #[tokio::test]
+        async fn legacy_4s_book_prompts_once_then_migrates_for_sas_devices() {
+            let server = MatrixMockServer::new().await;
+            let account_data = mount_account_data(&server).await;
+            let tmp = TempDir::new();
+
+            let (dev_a, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            let (dev_b, _) = make_device(&server, tmp.path(), "IPAD2").await;
+            let fixture = verify_with_cross_signing(dev_a.client(), None).await;
+            verify_with_cross_signing(dev_b.client(), Some(&fixture)).await;
+
+            // Seed a legacy 4S secret storage key + legacy-encrypted contacts book on server.
+            let legacy_key = SecretStorageKey::new();
+            let recovery_key = legacy_key.to_base58();
+            let legacy_key_id = legacy_key.key_id().to_owned();
+            let legacy_payload =
+                r#"{"version":1,"fields":{"imported":[1,"old",true],"pin/bob":[2,"old",true]}}"#;
+            let enc =
+                legacy_key.encrypt(legacy_payload.as_bytes().to_vec(), &SecretName::from(BOOK));
+            let mut legacy_event = SecretEventContent::new(Default::default());
+            legacy_event
+                .encrypted
+                .insert(legacy_key_id.clone(), Raw::new(&enc).unwrap().cast());
+            {
+                let mut map = account_data.lock().unwrap();
+                map.insert(
+                    "m.secret_storage.default_key".to_owned(),
+                    serde_json::json!({ "key": legacy_key_id }),
+                );
+                map.insert(
+                    legacy_key.event_type().to_string(),
+                    serde_json::to_value(legacy_key.event_content()).unwrap(),
+                );
+                map.insert(
+                    BOOK.to_owned(),
+                    serde_json::to_value(&legacy_event).unwrap(),
+                );
+            }
+
+            // Before recovery key unlock, neither device clobbers the legacy book:
+            // both ask to unlock with recovery.
+            let err = dev_b.read_contacts().await.unwrap_err().to_string();
+            assert!(err.contains("Unlock contact sync"), "got: {err}");
+
+            // Unlocking ONCE on Phone decrypts the legacy book AND migrates it to loom.ssk.*!
+            dev_a.unlock_contacts(&recovery_key).await.unwrap();
+            assert_eq!(
+                dev_a.read_contacts().await.unwrap().as_deref(),
+                Some(legacy_payload)
+            );
+
+            // Now SAS-verified iPad (which NEVER entered the recovery key) reads it automatically!
+            assert_eq!(
+                dev_b.read_contacts().await.unwrap().as_deref(),
+                Some(legacy_payload)
+            );
+        }
+
+        #[tokio::test]
+        async fn sync_contacts_account_data_notifies_subscribers_immediately() {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let loom = LoomClient::new(client, std::env::temp_dir());
+            let stop = crate::SubscriptionStop::default();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            loom.subscribe_contacts_until(stop.clone(), move |v| tx.send(v).is_ok())
+                .await
+                .unwrap();
+
+            // Mock a /sync response delivering dev.petalnet.loom.contacts.v1 in account_data.
+            server.mock_sync().ok_and_run(&loom.client, |_| {}).await;
+            let sync_body = serde_json::json!({
+                "next_batch": "s2",
+                "account_data": {
+                    "events": [{
+                        "type": BOOK,
+                        "content": { "encrypted": {} }
+                    }]
+                }
+            });
+            Mock::given(method("GET"))
+                .and(path_regex(r"^/_matrix/client/v3/sync"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(sync_body))
+                .mount(server.server())
+                .await;
+
+            loom.start_sync(|_| {}).await.unwrap();
+            let ver = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(ver >= 1);
+
+            stop.cancel();
+            loom.stop().await;
+            let _ = device_id!("UNUSED");
+        }
     }
 }

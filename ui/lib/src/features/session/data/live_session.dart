@@ -185,6 +185,16 @@ class LiveSession
     }
   }
 
+  Stream<BigInt> contactsUpdates() async* {
+    final session = await ready;
+    final stop = rust.SubscriptionCancellation.create();
+    try {
+      yield* session.contactsUpdates(cancellation: stop);
+    } finally {
+      stop.cancel();
+    }
+  }
+
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
     final session = await ready;
