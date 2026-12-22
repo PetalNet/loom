@@ -13,10 +13,12 @@ class PinDrag extends HookWidget {
     required this.onMenu,
     required this.onOpen,
     required this.child,
+    this.selected = false,
     super.key,
   });
   final String id;
   final bool enabled;
+  final bool selected;
   final void Function(String, String) onMove;
   final ValueChanged<bool> onDrag;
   final VoidCallback onMenu;
@@ -30,12 +32,20 @@ class PinDrag extends HookWidget {
     final displacement = useRef(Offset.zero);
     final moved = useRef(false);
     final scroller = useRef<EdgeDraggingAutoScroller?>(null);
-    final tile = InkWell(
-      onTap: onOpen,
-      onSecondaryTap: onMenu,
-      onLongPress: enabled ? null : onMenu,
-      borderRadius: BorderRadius.circular(16),
-      child: child,
+    final tile = Semantics(
+      selected: selected,
+      child: Material(
+        color: selected ? Theme.of(context).hoverColor : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          onSecondaryTap: onMenu,
+          onLongPress: enabled ? null : onMenu,
+          borderRadius: BorderRadius.circular(16),
+          child: child,
+        ),
+      ),
     );
     if (!enabled) return tile;
     return DragTarget<String>(
@@ -111,6 +121,7 @@ class PinDrag extends HookWidget {
     properties
       ..add(StringProperty("id", id))
       ..add(DiagnosticsProperty<bool>("enabled", enabled))
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(
         ObjectFlagProperty<void Function(String, String)>.has("onMove", onMove),
       )
