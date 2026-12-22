@@ -41,8 +41,23 @@ step "Rust $wasm_toolchain and wasm-pack $wasm_pack_version"
 if ! rustup run "$wasm_toolchain" rustc --version 2>/dev/null; then
   rustup toolchain install "$wasm_toolchain" --profile minimal --component rust-src --target wasm32-unknown-unknown
 fi
-# Does nothing when this version is already installed.
-(cd app/rust && cargo install --locked wasm-pack --version "$wasm_pack_version")
+# The release binary CI's `cargo install` would build, without a minute of
+# compiling.
+if [[ $(wasm-pack --version 2>/dev/null) != "wasm-pack $wasm_pack_version" ]]; then
+  wasm_pack_dir=$(mktemp -d)
+  curl -fsSL "https://github.com/wasm-bindgen/wasm-pack/releases/download/v$wasm_pack_version/wasm-pack-v$wasm_pack_version-x86_64-unknown-linux-musl.tar.gz" |
+    tar -xz -C "$wasm_pack_dir" --strip-components=1
+  install -m 755 "$wasm_pack_dir/wasm-pack" "$HOME/.cargo/bin/wasm-pack"
+  rm -rf "$wasm_pack_dir"
+fi
+wasm-pack --version
+
+# The web core needs neither Flutter nor the native core, so it builds while
+# they do. Its output follows the native build's.
+step "Web core build starts"
+web_log=$(mktemp)
+.agents/build-web-core >"$web_log" 2>&1 &
+web_pid=$!
 
 step "pub get"
 flutter config --no-analytics >/dev/null
@@ -54,6 +69,10 @@ step "Native core build"
 (cd ui && flutter test test/pin_label_test.dart)
 
 step "Web core build"
-.agents/build-web-core
+web_status=0
+wait "$web_pid" || web_status=$?
+cat "$web_log"
+rm -f "$web_log"
+((web_status == 0)) || exit "$web_status"
 
 step "Done"
