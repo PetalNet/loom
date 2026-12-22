@@ -3,12 +3,13 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/dto.dart" show InAppNotice;
 import "package:loom_ui_shell/inbox.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/splash.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
+import "package:loom_ui_shell/src/app/splash.dart";
+import "package:loom_ui_shell/src/features/session/data/dto.dart"
+    show InAppNotice;
 
 // Opening a room's URL on a cold start (Parker, 12-06): the inbox page sits
 // offstage under the room page, where its splash never leaves. Only splashes

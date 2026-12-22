@@ -14,8 +14,10 @@ class _Room extends Fake implements rust.LoomSession {
   String userId() => "@me:example";
 
   @override
-  Future<bool> markRead({required String roomId, required bool private}) async =>
-      accepted;
+  Future<bool> markRead({
+    required String roomId,
+    required bool private,
+  }) async => accepted;
 }
 
 void main() {
@@ -58,7 +60,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await dismissRoom(room, startedAtMs: 100);
     final prefs = await SharedPreferences.getInstance();
-    check(cancelled).deepEquals([room.hashCode & 0x7fffffff]);
+    check(cancelled).deepEquals([notificationId(room)]);
     check(prefs.containsKey(stackKey)).isFalse();
     check(prefs.getString("push.stack.other")).equals("other");
   });

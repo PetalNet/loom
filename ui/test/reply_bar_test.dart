@@ -59,17 +59,18 @@ void main() {
 
   /// The words in the reply bar above the composer.
   List<String> bar(WidgetTester t) => [
-    for (final e in find
-        .descendant(
-          of: find
-              .ancestor(
-                of: find.byTooltip("Cancel reply"),
-                matching: find.byType(Row),
-              )
-              .first,
-          matching: find.byType(Text),
-        )
-        .evaluate())
+    for (final e
+        in find
+            .descendant(
+              of: find
+                  .ancestor(
+                    of: find.byTooltip("Cancel reply"),
+                    matching: find.byType(Row),
+                  )
+                  .first,
+              matching: find.byType(Text),
+            )
+            .evaluate())
       (e.widget as Text).data ?? "",
   ];
 
@@ -88,31 +89,34 @@ void main() {
     check(bar(t)).deepEquals(["See you by the west doors."]);
   });
 
-  testWidgets("Esc closes the emoji popover, then the reply, keeping the draft", (
-    t,
-  ) async {
-    await open(t, "weekenders");
-    await replyTo(t, "It should be dry by Saturday.");
-    final field = find.byType(TextField);
-    await t.enterText(field, "count me in");
-    await t.pump();
+  testWidgets(
+    "Esc closes the emoji popover, then the reply, keeping the draft",
+    (
+      t,
+    ) async {
+      await open(t, "weekenders");
+      await replyTo(t, "It should be dry by Saturday.");
+      final field = find.byType(TextField);
+      await t.enterText(field, "count me in");
+      await t.pump();
 
-    await t.tap(find.byTooltip("Emoji"));
-    await t.pumpAndSettle();
-    check(find.byType(EmojiPanel)).findsOne();
-    await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    await t.pumpAndSettle();
-    check(find.byType(EmojiPanel)).findsNothing();
-    check(find.byTooltip("Cancel reply")).findsOne();
+      await t.tap(find.byTooltip("Emoji"));
+      await t.pumpAndSettle();
+      check(find.byType(EmojiPanel)).findsOne();
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      check(find.byType(EmojiPanel)).findsNothing();
+      check(find.byTooltip("Cancel reply")).findsOne();
 
-    // Closing the popover hands focus back to the composer.
-    await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    await t.pumpAndSettle();
-    check(find.byTooltip("Cancel reply")).findsNothing();
-    check(t.widget<TextField>(field).controller!.text).equals("count me in");
-    check(
-      t.widget<TextField>(field).focusNode!.hasFocus,
-      because: "Esc must not blur the composer",
-    ).isTrue();
-  });
+      // Closing the popover hands focus back to the composer.
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      check(find.byTooltip("Cancel reply")).findsNothing();
+      check(t.widget<TextField>(field).controller!.text).equals("count me in");
+      check(
+        t.widget<TextField>(field).focusNode!.hasFocus,
+        because: "Esc must not blur the composer",
+      ).isTrue();
+    },
+  );
 }

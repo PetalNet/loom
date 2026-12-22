@@ -2,6 +2,7 @@ import "dart:convert";
 import "dart:ui" as ui;
 
 import "package:flutter/services.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
 
@@ -41,9 +42,11 @@ class AccountMark extends ConsumerWidget {
   final double size;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final data = ref
-        .watch(controlProvider(session))
-        .value("iconData", "", scope: scope);
+    final data = ref.watch(
+      controlProvider(
+        session,
+      ).select((c) => c.value("iconData", "", scope: scope)),
+    );
     return customMark(data, network, size);
   }
 
@@ -82,15 +85,25 @@ Widget customMark(String data, Network network, double size) {
       }
     }
   } else if (data.startsWith("image:")) {
-    try {
-      art = Image.memory(
-        base64Decode(data.substring(6)),
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback,
-      );
-    } on FormatException {
-      return fallback;
-    }
+    // Preserve MemoryImage identity across inbox rebuilds. Dispose this
+    // per-widget cache with its account instead of retaining icons globally.
+    art = HookBuilder(
+      builder: (_) {
+        final bytes = useMemoized(() {
+          try {
+            return base64Decode(data.substring(6));
+          } on FormatException {
+            return null;
+          }
+        }, [data]);
+        if (bytes == null) return fallback;
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      },
+    );
   }
   if (art == null) return fallback;
   return ClipRRect(
@@ -249,11 +262,8 @@ Future<void> editIdentity(
   var revision = 0;
   var saving = false;
   String? error;
-  await showModalBottomSheet<void>(
+  await showLoomDialog<void>(
     context: c,
-    showDragHandle: true,
-    isScrollControlled: true,
-    useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: 540),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, update) {

@@ -6,29 +6,33 @@ import "../../../../style.dart";
 import "../../../shared/debug.dart";
 
 extension VerificationSheet on BuildContext {
-  /// Verifies this device with another of the account's devices, in a stock3
-  /// sheet: waiting, the seven emoji to compare, then done. The flow is a
+  /// Verifies this device with another of the account's devices, in a
+  /// dialog: waiting, the seven emoji to compare, then done. The flow is a
   /// request this device sent (to every device) or one it received.
   /// Returns true when the device ended up verified.
   Future<bool> showVerification(
     DeviceVerification verification, {
     String? incoming,
   }) async =>
-      await showModalBottomSheet<bool>(
+      await showLoomDialog<bool>(
         context: this,
-        showDragHandle: true,
-        isScrollControlled: true,
-        isDismissible: false,
+        barrierDismissible: false,
         useRootNavigator: true,
-        builder: (_) => _VerifySheet(verification: verification, incoming: incoming),
+        builder: (_) =>
+            _VerifySheet(verification: verification, incoming: incoming),
       ) ??
       false;
 }
 
 /// Asks the user about requests from their other devices while Loom is
-/// open; accepting opens the same sheet.
+/// open; accepting opens the same dialog.
 class IncomingVerification extends HookWidget {
-  const new({required this.session, required this.onVerified, required this.child, super.key});
+  const new({
+    required this.session,
+    required this.onVerified,
+    required this.child,
+    super.key,
+  });
   final LoomSession session;
   final Future<void> Function() onVerified;
   final Widget child;
@@ -69,7 +73,12 @@ class IncomingVerification extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(ObjectFlagProperty<Future<void> Function()>.has("onVerified", onVerified));
+      ..add(
+        ObjectFlagProperty<Future<void> Function()>.has(
+          "onVerified",
+          onVerified,
+        ),
+      );
   }
 }
 
@@ -149,7 +158,7 @@ class _VerifySheet extends HookWidget {
         live = false;
         t.cancel();
       };
-      // One polling loop for the sheet's life: it reads flow, snap and error
+      // One polling loop for the dialog's life: it reads flow, snap and error
       // through their notifiers on each tick, and v never changes.
       // ignore_keys: act, error.value, flow.value, snap.value, v
     }, const []);
@@ -366,7 +375,9 @@ class _VerifySheet extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<DeviceVerification>("verification", verification))
+      ..add(
+        DiagnosticsProperty<DeviceVerification>("verification", verification),
+      )
       ..add(StringProperty("incoming", incoming));
   }
 }

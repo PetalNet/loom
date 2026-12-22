@@ -71,7 +71,7 @@ final class RoomMembersProvider
   }
 }
 
-String _$roomMembersHash() => r'7efbd1afa40836fcb873756c54df0282ad7011c7';
+String _$roomMembersHash() => r'7273c739932bbf3aa58341102cbf88b1c05c1a7a';
 
 /// A room's members, for mentions, the header and reader names (#34). A
 /// failed fetch is no one, as before: names fall back to what messages say.

@@ -201,7 +201,11 @@ class LinkCard extends HookConsumerWidget {
                                         ),
                                         TextSpan(
                                           text: path,
-                                          style: type(14, FontWeight.w400, muted),
+                                          style: type(
+                                            14,
+                                            FontWeight.w400,
+                                            muted,
+                                          ),
                                         ),
                                       ],
                                     ),

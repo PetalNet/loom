@@ -87,6 +87,60 @@ void main() {
   );
 
   test(
+    "an account filter isolates cached previews, counts and actions",
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await PrefsStorage(prefs).write(
+        "rooms.$user",
+        jsonEncode([
+          for (final work in [false, true])
+            {
+              "id": work ? "!work" : "!personal",
+              "name": work ? "Colleague" : "Friend",
+              "net": work ? "discord" : "signal",
+              "account": work ? "work" : "personal",
+              "ids": ["tel:+14155550100"],
+              "unread": work ? 1 : 8,
+              "e2ee": true,
+              "body": work ? "Meeting" : "Dinner",
+              "ts": work ? 1000 : 2000,
+              "dm": true,
+              "fav": !work,
+              "mute": work,
+            },
+        ]),
+        offlineCache,
+      );
+      final session = LiveSession.restoring(user, "phone", () async => null);
+      final container = ProviderContainer.test(
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(prefs),
+          accountProvider.overrideWithBuild((_, _) async => session),
+        ],
+      );
+      final all = container.listen(inboxRowsProvider(session), (_, _) {});
+      final work = container.listen(
+        inboxRowsProvider(session, account: "account:discord:work"),
+        (_, _) {},
+      );
+      await container.pump();
+      check(all.read().requireValue.single.unread).equals(9);
+      final row = work.read().requireValue.single;
+      check(row.latest.body).equals("Meeting");
+      // Filtering narrows the route without replacing the person's identity.
+      final person = all.read().requireValue.single.contact;
+      check(row.contact.id).equals(person.id);
+      check(row.contact.name).equals(person.name);
+      check(person.name).equals("Friend");
+      check(row.contact.routes.single.roomId).equals("!work");
+      check(row.unread).equals(1);
+      check(row.pinned).isFalse();
+      check(row.muted).isTrue();
+    },
+  );
+
+  test(
     "restore starts once after paint and rejects a vanished account",
     () async {
       var calls = 0;

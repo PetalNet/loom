@@ -182,7 +182,9 @@ class _EmojiPanelState extends State<EmojiPanel> {
                                   child: Icon(
                                     t.$2,
                                     size: 20,
-                                    fill: i == tab && search.text.isEmpty ? 1 : 0,
+                                    fill: i == tab && search.text.isEmpty
+                                        ? 1
+                                        : 0,
                                     color: i == tab && search.text.isEmpty
                                         ? s.onSecondaryContainer
                                         : s.onSurfaceVariant,

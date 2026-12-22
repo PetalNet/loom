@@ -38,6 +38,7 @@ pub enum ItemAction {
     },
 }
 
+#[derive(Clone)]
 pub enum PushResult {
     Message {
         room: String,
@@ -136,8 +137,8 @@ impl LoomClient {
                     raw.get_field("content")?.context("no content")?;
                 content[crate::bridged::RETRY] =
                     serde_json::json!({"original_event_id": target.as_str(), "retry_count": 1});
-                self.bridge_retry(room_id, target.as_str(), |b| b.event(target.as_str()))
-                    .await?;
+                let b = self.bridged(room_id).await?;
+                self.bridge_retry(&b, target.as_str(), b.event(target.as_str()))?;
                 self.room(room_id)?
                     .send_queue()
                     .send_raw(
@@ -166,8 +167,7 @@ impl LoomClient {
                     .reaction_event(target.as_str(), &key)
                     .context("no reaction of ours")?
                     .to_owned();
-                self.bridge_retry(room_id, &reaction, |b| b.reaction(target.as_str(), &key))
-                    .await?;
+                self.bridge_retry(&b, &reaction, b.reaction(target.as_str(), &key))?;
                 // Toggle off (redacts the failed reaction), then on again.
                 tl.toggle_reaction(&id, &key).await.sdk()?;
                 tl.toggle_reaction(&id, &key).await.sdk()?;
@@ -183,8 +183,7 @@ impl LoomClient {
                     .edit_event(target.as_str())
                     .context("no edit of ours")?
                     .to_owned();
-                self.bridge_retry(room_id, &edit, |b| b.edit(target.as_str()))
-                    .await?;
+                self.bridge_retry(&b, &edit, b.edit(target.as_str()))?;
                 let msg = event.content().as_message().context("not a message")?;
                 tl.edit(
                     &id,
@@ -231,14 +230,13 @@ impl LoomClient {
     }
 
     /// Allows one re-send per failed event, and only for FAIL_RETRIABLE.
-    async fn bridge_retry(
+    fn bridge_retry(
         &self,
-        room_id: &str,
+        b: &crate::bridged::Bridged,
         failed_event: &str,
-        status: impl Fn(&crate::bridged::Bridged) -> Option<&crate::BridgeStatus>,
+        status: Option<&crate::BridgeStatus>,
     ) -> Result<()> {
-        let b = self.bridged(room_id).await?;
-        match status(&b).map(|s| s.status.as_str()) {
+        match status.map(|s| s.status.as_str()) {
             Some("FAIL_RETRIABLE") => {}
             Some("FAIL_PERMANENT") => anyhow::bail!("the bridge rejected this permanently"),
             _ => anyhow::bail!("nothing to retry"),
@@ -451,7 +449,7 @@ impl LoomClient {
 
     /// Account data holding the "Delete for me" list, synced to every
     /// device of this account and never sent to the room.
-    const HIDDEN: &'static str = "dev.petalnet.loom.hidden_events";
+    pub(crate) const HIDDEN: &'static str = "dev.petalnet.loom.hidden_events";
 
     pub(crate) async fn load_hidden(&self) {
         use matrix_sdk::ruma::events::GlobalAccountDataEventType as T;
@@ -463,13 +461,21 @@ impl LoomClient {
         else {
             return;
         };
-        if let Ok(v) = raw.deserialize_as::<serde_json::Value>()
-            && let Some(ids) = v["events"].as_array()
-        {
-            self.hidden
-                .lock()
-                .unwrap()
-                .extend(ids.iter().filter_map(|i| i.as_str().map(ToOwned::to_owned)));
+        if let Ok(v) = raw.deserialize_as::<serde_json::Value>() {
+            Self::merge_hidden(&self.hidden, &v);
+        }
+    }
+
+    pub(crate) fn merge_hidden(
+        hidden: &tokio::sync::watch::Sender<std::collections::HashSet<String>>,
+        content: &serde_json::Value,
+    ) {
+        if let Some(ids) = content["events"].as_array() {
+            hidden.send_if_modified(|seen| {
+                let before = seen.len();
+                seen.extend(ids.iter().filter_map(|i| i.as_str().map(ToOwned::to_owned)));
+                seen.len() != before
+            });
         }
     }
 
@@ -490,11 +496,8 @@ impl LoomClient {
     pub(crate) async fn hide_event(&self, id: String) -> Result<()> {
         use matrix_sdk::ruma::{events::GlobalAccountDataEventType as T, serde::Raw};
         self.load_hidden().await;
-        let all: Vec<String> = {
-            let mut h = self.hidden.lock().unwrap();
-            h.insert(id);
-            h.iter().cloned().collect()
-        };
+        let mut all: Vec<String> = self.hidden.borrow().iter().cloned().collect();
+        all.push(id.clone());
         let content = Raw::from_json(serde_json::value::to_raw_value(
             &serde_json::json!({ "events": all }),
         )?);
@@ -503,6 +506,7 @@ impl LoomClient {
             .set_account_data_raw(T::from(Self::HIDDEN), content)
             .await
             .sdk()?;
+        self.hidden.send_if_modified(|h| h.insert(id));
         Ok(())
     }
 
@@ -661,8 +665,45 @@ impl LoomClient {
         + matrix_sdk_common::SyncOutsideWasm
         + 'static,
     ) {
+        self.subscribe_notifications_until(move |room, event, notice| {
+            on(room, event, notice);
+            true
+        })
+        .await
+    }
+
+    /// The foreground app and background worker share one SDK handler,
+    /// but their Dart listeners have independent lifetimes and delivery rules.
+    pub async fn subscribe_notifications_until(
+        &self,
+        on: impl Fn(String, String, PushResult) -> bool
+        + matrix_sdk_common::SendOutsideWasm
+        + matrix_sdk_common::SyncOutsideWasm
+        + 'static,
+    ) {
+        let mut notices = self.notices.subscribe();
+        self.notice_handler
+            .get_or_init(|| self.install_notice_handler())
+            .await;
+        self.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match notices.recv().await {
+                    Ok((room, event, notice)) => {
+                        if !on(room, event, notice) {
+                            break;
+                        }
+                    }
+                    Err(RecvError::Lagged(n)) => tracing::warn!(n, "slow notice listener"),
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    async fn install_notice_handler(&self) {
         let since = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0);
-        let on = std::sync::Arc::new(on);
+        let on = self.notices.clone();
         self.client()
             .register_notification_handler(move |n, room, client| {
                 let on = on.clone();
@@ -675,13 +716,15 @@ impl LoomClient {
                     };
                     // The first sync after opening brings back what arrived
                     // while the app was closed; that is not new.
-                    if Some(parsed.sender()) == client.user_id()
+                    if on.receiver_count() == 0
+                        || Some(parsed.sender()) == client.user_id()
                         || u64::from(parsed.origin_server_ts().0) < since
                     {
                         return;
                     }
                     if let r @ PushResult::Message { .. } = push_result(&room, &parsed).await {
-                        on(room.room_id().to_string(), parsed.event_id().to_string(), r);
+                        let _ =
+                            on.send((room.room_id().to_string(), parsed.event_id().to_string(), r));
                     }
                 }
             })

@@ -1,4 +1,5 @@
 import "dart:async";
+
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
@@ -74,7 +75,10 @@ extension ConfirmDialog on BuildContext {
                         s.onSurface,
                       ).copyWith(height: 28 / 22),
                     ),
-                    if (subject != null) ...[const SizedBox(height: 14), subject],
+                    if (subject != null) ...[
+                      const SizedBox(height: 14),
+                      subject,
+                    ],
                     if (note != null) ...[
                       const SizedBox(height: 14),
                       Row(

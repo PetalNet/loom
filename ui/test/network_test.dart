@@ -67,7 +67,7 @@ void main() {
       bool pinned = false,
     }) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastMessage: last,
@@ -115,7 +115,7 @@ reactions: true,
   test("pins keep Beeper's order; unordered pins go last", () {
     RoomSummary room(String id, double? order) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastRead: false,
@@ -162,7 +162,7 @@ reactions: true,
   test("a merged person's pin sits at its lowest favourites_order index", () {
     RoomSummary room(String id, double? order, {String? tel}) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastRead: false,

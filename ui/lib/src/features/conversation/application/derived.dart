@@ -18,7 +18,18 @@ part "derived.g.dart";
 /// The person's merged timeline, oldest first, without what was hidden
 /// here.
 @riverpod
-IList<Event> timelineList(Ref ref, LoomSession session, String personId) {
+IList<Event> timelineList(
+  Ref ref,
+  LoomSession session,
+  String personId, {
+  String? room,
+}) {
+  if (room != null) {
+    return ref
+        .watch(timelineListProvider(session, personId))
+        .where((e) => e.roomId == room)
+        .toIList();
+  }
   final hidden = ref.watch(
     timelineViewProvider(session, personId).select((v) => v.hidden),
   );
@@ -39,15 +50,9 @@ IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) {
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IListConst([]);
-  final last = <String, DateTime>{
-    for (final e in ref.watch(timelineListProvider(session, personId)))
-      e.roomId: e.time,
-  };
-  final epoch = DateTime.fromMillisecondsSinceEpoch(0);
-  return ([...person.routes]..sort(
-        (a, b) => (last[b.roomId] ?? epoch).compareTo(last[a.roomId] ?? epoch),
-      ))
-      .lock;
+  // The contact projection also drives pin badges. A partially loaded
+  // timeline (especially missing a split route) must never reorder them.
+  return person.routes.toIList();
 }
 
 /// A reader under a bubble, with the name and photo to show for them.
@@ -61,21 +66,24 @@ typedef TimelineReaders = ({IMap<RowKey, IList<RowReader>> at, RowKey? last});
 TimelineReaders timelineReaders(
   Ref ref,
   LoomSession session,
-  String personId,
-) {
+  String personId, {
+  String? room,
+}) {
   final person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
       .firstOrNull;
-  final list = ref.watch(timelineListProvider(session, personId)).unlockView;
-  final rooms = {
-    for (final r
-        in ref.watch(roomListProvider(session)).value ??
-            const IListConst<RoomSummary>([]))
-      r.id: r,
-  };
-  final direct =
-      person?.routes.every((r) => rooms[r.roomId]?.isDirect == true) ?? false;
+  final list = ref
+      .watch(timelineListProvider(session, personId, room: room))
+      .unlockView;
+  // Only whether every route is a DM, not every room's update.
+  final direct = ref.watch(
+    roomMapProvider(session).select(
+      (rooms) =>
+          person?.routes.every((r) => rooms[r.roomId]?.isDirect == true) ??
+          false,
+    ),
+  );
   // Readers' names and photos come from the room's members (#34), in DMs
   // too: bridge bots and service accounts send receipts, and a DM would
   // otherwise name each of them after the person ("Seen by Parker and
@@ -140,15 +148,22 @@ typedef RowReply = ({
 IMap<RowKey, RowReply> replyLines(
   Ref ref,
   LoomSession session,
-  String personId,
-) {
-  final list = ref.watch(timelineListProvider(session, personId)).unlockView;
-  final rooms = {
-    for (final r
-        in ref.watch(roomListProvider(session)).value ??
-            const IListConst<RoomSummary>([]))
-      r.id: r,
-  };
+  String personId, {
+  String? room,
+}) {
+  final list = ref
+      .watch(timelineListProvider(session, personId, room: room))
+      .unlockView;
+  // Only which of the timeline's rooms are groups, not every room's update.
+  final ids = {for (final e in list) e.roomId};
+  final groups = ref.watch(
+    roomMapProvider(session).select(
+      (rooms) => ISet({
+        for (final id in ids)
+          if (rooms[id]?.isDirect == false) id,
+      }),
+    ),
+  );
   final originals = {
     for (final (i, e) in list.indexed)
       if (e.eventId != null && e.delivery != Delivery.system)
@@ -158,12 +173,11 @@ IMap<RowKey, RowReply> replyLines(
   // bubbles have; a reply to yours starts at a ring across from it.
   final lines = nearbyReplyLines(
     list,
-    gutter: (e) =>
-        e.delivery == Delivery.received && rooms[e.roomId]?.isDirect == false,
+    gutter: (e) => e.delivery == Delivery.received && groups.contains(e.roomId),
     ringed: (e) =>
         e.delivery != Delivery.received &&
         e.delivery != Delivery.system &&
-        rooms[e.roomId]?.isDirect == false,
+        groups.contains(e.roomId),
   );
   bool passesLeft(int i) =>
       list[i].delivery == Delivery.received &&

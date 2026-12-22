@@ -116,6 +116,9 @@ class LocalIMessageChannel(private val activity: Activity) {
                                 } else result.success(value)
                             }
                         }
+                    } else if (type == "blob" || type == "typing" || type == "read") {
+                        // Transfer chunks and control signals are ephemeral, never session snapshots.
+                        activity.runOnUiThread { result.success(value) }
                     } else io.execute {
                         try {
                             val store = history ?: LiveHistory(AndroidLiveSnapshots(app)).also { history = it }

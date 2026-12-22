@@ -105,15 +105,17 @@ class LiveSession
     return await rust.beeperRequestCode(email: email);
   }
 
-  static Future<LiveSession> login(String request, String code) async =>
-      LiveSession(
-        await rust.beeperLogin(
-          dataDir: await _dir,
-          request: request,
-          code: code,
-          deviceName: _device,
-        ),
-      );
+  static Future<LiveSession> login(String request, String code) async {
+    await _init;
+    return LiveSession(
+      await rust.beeperLogin(
+        dataDir: await _dir,
+        request: request,
+        code: code,
+        deviceName: _device,
+      ),
+    );
+  }
 
   static String get _device => kIsWeb ? "Loom (web)" : "Loom";
 
@@ -133,15 +135,18 @@ class LiveSession
     required String homeserver,
     required String user,
     required String password,
-  }) async => LiveSession(
-    await rust.passwordLogin(
-      dataDir: await _dir,
-      homeserver: homeserver,
-      user: user,
-      password: password,
-      deviceName: _device,
-    ),
-  );
+  }) async {
+    await _init;
+    return LiveSession(
+      await rust.passwordLogin(
+        dataDir: await _dir,
+        homeserver: homeserver,
+        user: user,
+        password: password,
+        deviceName: _device,
+      ),
+    );
+  }
 
   @override
   String userId() => _user;
@@ -171,12 +176,24 @@ class LiveSession
 
   @override
   Stream<List<RoomSummary>> rooms() async* {
-    yield* (await ready).rooms();
+    final session = await ready;
+    final stop = rust.SubscriptionCancellation.create();
+    try {
+      yield* session.rooms(cancellation: stop);
+    } finally {
+      stop.cancel();
+    }
   }
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
-    yield* (await ready).timeline(roomId: roomId);
+    final session = await ready;
+    final stop = rust.SubscriptionCancellation.create();
+    try {
+      yield* session.timeline(roomId: roomId, cancellation: stop);
+    } finally {
+      stop.cancel();
+    }
   }
 
   @override

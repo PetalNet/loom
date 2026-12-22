@@ -8,9 +8,9 @@ import "package:http/http.dart" as http;
 import "package:http/testing.dart";
 import "package:loom_ui_shell/body_text.dart";
 import "package:loom_ui_shell/link_card.dart";
-import "package:loom_ui_shell/link_preview.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/features/media/data/link_preview_service.dart";
 import "package:loom_ui_shell/style.dart";
 
 void main() {

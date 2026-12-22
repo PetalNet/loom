@@ -12,9 +12,7 @@ import "../../account.dart";
 import "../../debug.dart";
 import "../../live.dart";
 import "../../matrix_delivery.dart";
-import "../../mock.dart";
 import "../../onboarding.dart";
-import "../../preview.dart";
 import "../../providers.dart";
 import "../../push.dart";
 import "../../style.dart";
@@ -118,11 +116,7 @@ class LoomApp extends HookConsumerWidget {
         if (m == null) return log("not a message");
         if (!notify) return log("off in Settings");
         if (!tabInBackground) return log("Loom is in front");
-        final room = ref
-            .read(roomListProvider(s))
-            .value
-            ?.where((r) => r.id == n.roomId)
-            .firstOrNull;
+        final room = ref.read(roomMapProvider(s))[n.roomId];
         if (room != null && room.muted) return log("muted");
         final policy = await NoticePolicy.load(s, n.roomId, room: room);
         if (!c.mounted ||
@@ -201,7 +195,6 @@ class _AccountHome extends HookConsumerWidget {
                 ? "Couldn't open your saved session. Sign in to continue."
                 : null,
             onSession: actions.replace,
-            onPreview: () => preview.value = MockLoom(typingDemo: true),
           )
         : settings
         ? SettingsPage(session: session)
@@ -225,10 +218,11 @@ class _Started extends HookConsumerWidget {
   final String? room;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final rooms = ref.watch(roomListProvider(session));
+    final rooms = ref.watch(unifiedRoomsProvider(session));
     final status = ref.watch(syncStatusProvider(session));
     final missing =
         room != null &&
+        !room!.startsWith("local:") &&
         status.value == "synced" &&
         rooms.hasValue &&
         !rooms.isLoading &&

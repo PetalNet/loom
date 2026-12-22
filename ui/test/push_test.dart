@@ -9,6 +9,10 @@ import "package:loom_ui_shell/providers.dart";
 import "package:loom_ui_shell/push.dart";
 
 void main() {
+  test("tray IDs are deterministic across processes and releases", () {
+    check(notificationId("!dm:beeper.local")).equals(88550622);
+  });
+
   Stacked m(int ts, {String sender = "@eli:x"}) => (
     sender: sender,
     senderId: sender,
