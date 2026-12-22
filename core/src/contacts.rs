@@ -1,18 +1,27 @@
 //! End-to-end encrypted contact and pin sync stored in Matrix global account
 //! data (`dev.petalnet.loom.contacts.v1`).
 //!
-//! Verified devices automatically derive a symmetric `SecretStorageKey` from
-//! their private `m.cross_signing.self_signing` seed (persisted in the SDK's
-//! crypto store after either recovery-key unlock or SAS device verification).
-//! This keeps contacts and pins synced across restarts and SAS-verified
-//! devices without ever persisting a 4S recovery key in UI preferences.
+//! Verified devices derive the book's key with HKDF-SHA256 from their private
+//! `m.cross_signing.self_signing` seed (persisted in the SDK's crypto store
+//! after either recovery-key unlock or SAS device verification), and seal
+//! each value with XChaCha20-Poly1305 bound to its name and key ID. This
+//! keeps contacts and pins synced across restarts and SAS-verified devices
+//! without ever persisting a 4S recovery key in UI preferences.
 //!
-//! Legacy books encrypted solely with the 4S recovery key remain readable once
-//! unlocked via `recover()` / `unlock_contacts()` and are automatically
-//! upgraded to the cross-signing-derived key so every verified device can
-//! decrypt them thereafter.
+//! Two older forms stay readable and are rewritten sealed on the next read:
+//! books under the first cross-signing derivation, and books encrypted solely
+//! with the 4S recovery key once unlocked via `recover()` /
+//! `unlock_contacts()`. After a cross-signing reset nobody can read a book
+//! sealed under the old identity, so a device holding the identity the
+//! server publishes replaces it.
 use super::{LoomClient, SdkResult};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
+use hkdf::Hkdf;
 use matrix_sdk::{
     encryption::secret_storage::SecretStore,
     ruma::{
@@ -32,6 +41,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_base::crypto::secret_storage::{AesHmacSha2EncryptedData, SecretStorageKey};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -50,6 +60,11 @@ const SSK_KEY_ID_PREFIX: &str = "loom.ssk.";
 const SSK_KEY_ID_DOMAIN: &[u8] = b"dev.petalnet.loom.contacts.key_id.v1\0";
 const SSK_KEY_DOMAIN: &[u8] = b"dev.petalnet.loom.contacts.key.v1\0";
 const MATRIX_KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
+const BOOK_KEY_ID_PREFIX: &str = "loom.book.";
+const BOOK_KEY_SALT: &[u8] = b"dev.petalnet.loom.contacts";
+const BOOK_KEY_INFO: &[u8] = b"contact book key v2";
+/// The UI asks for the recovery key on this message.
+const LOCKED: &str = "Unlock contact sync with recovery";
 
 // One main/background writer at a time inside a process. Other devices use
 // independent opaque slots, so staging can never overwrite their active data.
@@ -151,9 +166,8 @@ fn chunks(mut data: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Derives a domain-separated `SecretStorageKey` from the user's cross-signing
-/// self-signing key pair. Every verified device (whether verified via recovery
-/// key or SAS emoji) holds this seed in its persistent crypto store.
+/// The first derivation of the book's key, kept to read books written with
+/// it: a hash of the self-signing seed shaped as a 4S key.
 fn derive_cross_signing_key(public_key: &str, private_seed: &str) -> Result<SecretStorageKey> {
     let mut id_hasher = Sha256::new();
     id_hasher.update(SSK_KEY_ID_DOMAIN);
@@ -211,7 +225,108 @@ fn decrypt_with_key(
     Ok(Some(plaintext))
 }
 
+/// The book's key, derived from the self-signing seed that every verified
+/// device holds. Its ID names the self-signing public key, so a book from a
+/// replaced identity is recognisable without its key.
+struct BookKey {
+    cipher: XChaCha20Poly1305,
+    key_id: String,
+}
+
+/// One sealed account data value. The homeserver sees its name, key ID and
+/// length; the name and key ID are authenticated.
+#[derive(Serialize, Deserialize)]
+struct Sealed {
+    key_id: String,
+    nonce: String,
+    ciphertext: String,
+}
+
+/// Binds a sealed value to its name and key, so the server cannot swap
+/// chunks or replay a value under another name.
+fn aad(name: &str, key_id: &str) -> Vec<u8> {
+    format!("{name}\n{key_id}").into_bytes()
+}
+
+fn book_key_id(public_key: &str) -> String {
+    let digest = Sha256::new()
+        .chain_update(BOOK_KEY_ID_PREFIX.as_bytes())
+        .chain_update(public_key.as_bytes())
+        .finalize();
+    let mut id = BOOK_KEY_ID_PREFIX.to_owned();
+    for byte in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut id, "{byte:02x}");
+    }
+    id
+}
+
+impl BookKey {
+    fn derive(public_key: &str, seed: &str) -> Result<Self> {
+        let seed = Zeroizing::new(
+            STANDARD_NO_PAD
+                .decode(seed.trim_end_matches('='))
+                .map_err(|_| anyhow::anyhow!("Invalid self-signing seed"))?,
+        );
+        let mut key = Zeroizing::new([0u8; 32]);
+        Hkdf::<Sha256>::new(Some(BOOK_KEY_SALT), &seed)
+            .expand(BOOK_KEY_INFO, &mut *key)
+            .map_err(|_| anyhow::anyhow!("Contact key derivation failed"))?;
+        Ok(Self {
+            cipher: XChaCha20Poly1305::new(&(*key).into()),
+            key_id: book_key_id(public_key),
+        })
+    }
+
+    fn seal(&self, name: &str, value: &str) -> Result<Sealed> {
+        let mut nonce = [0u8; 24];
+        rand::thread_rng().fill_bytes(&mut nonce);
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: value.as_bytes(),
+                    aad: &aad(name, &self.key_id),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("Contact encryption failed"))?;
+        Ok(Sealed {
+            key_id: self.key_id.clone(),
+            nonce: STANDARD_NO_PAD.encode(nonce),
+            ciphertext: STANDARD_NO_PAD.encode(ciphertext),
+        })
+    }
+
+    fn open(&self, name: &str, sealed: &Sealed) -> Result<String> {
+        ensure!(sealed.key_id == self.key_id, "Contact store key changed");
+        let nonce: [u8; 24] = STANDARD_NO_PAD
+            .decode(&sealed.nonce)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid contact nonce"))?;
+        let plain = self
+            .cipher
+            .decrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &STANDARD_NO_PAD.decode(&sealed.ciphertext)?,
+                    aad: &aad(name, &sealed.key_id),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("Contact decryption failed"))?;
+        String::from_utf8(plain).map_err(|_| anyhow::anyhow!("Invalid UTF-8 contact data"))
+    }
+}
+
+/// Both keys a verified device derives from its identity: the current one
+/// and the first derivation, to read and rewrite books it sealed.
+struct DerivedKeys {
+    book: BookKey,
+    first: SecretStorageKey,
+}
+
 enum ContactCipher<'a> {
+    Book(&'a BookKey),
     Derived(&'a SecretStorageKey),
     Legacy(&'a SecretStore),
 }
@@ -219,6 +334,7 @@ enum ContactCipher<'a> {
 impl ContactCipher<'_> {
     fn key_id(&self) -> String {
         match self {
+            Self::Book(k) => k.key_id.clone(),
             Self::Derived(k) => k.key_id().to_owned(),
             Self::Legacy(_) => "legacy-4s".to_owned(),
         }
@@ -227,6 +343,7 @@ impl ContactCipher<'_> {
 
 enum HeadState {
     Empty,
+    Book(String),
     Derived(String),
     Legacy(String),
 }
@@ -235,7 +352,7 @@ impl HeadState {
     fn into_text(self) -> Option<String> {
         match self {
             Self::Empty => None,
-            Self::Derived(s) | Self::Legacy(s) => Some(s),
+            Self::Book(s) | Self::Derived(s) | Self::Legacy(s) => Some(s),
         }
     }
 }
@@ -254,7 +371,7 @@ impl LoomClient {
         Ok(())
     }
 
-    async fn derived_contact_key(&self) -> Result<Option<SecretStorageKey>> {
+    async fn derived_contact_key(&self) -> Result<Option<DerivedKeys>> {
         let Some(crypto) = &self.crypto_store else {
             return Ok(None);
         };
@@ -276,20 +393,20 @@ impl LoomClient {
             return Ok(None);
         };
         let seed = Zeroizing::new(seed);
-        Ok(Some(derive_cross_signing_key(&public_key, &seed)?))
+        Ok(Some(DerivedKeys {
+            book: BookKey::derive(&public_key, &seed)?,
+            first: derive_cross_signing_key(&public_key, &seed)?,
+        }))
     }
 
-    async fn contact_keys(&self) -> Result<(Option<SecretStorageKey>, Option<Arc<SecretStore>>)> {
+    async fn contact_keys(&self) -> Result<(Option<DerivedKeys>, Option<Arc<SecretStore>>)> {
         ensure!(
             self.e2ee_status().await?.device_verified,
             "Device verification required"
         );
         let derived = self.derived_contact_key().await?;
         let legacy = self.contact_store.lock().unwrap().clone();
-        ensure!(
-            derived.is_some() || legacy.is_some(),
-            "Unlock contact sync with recovery"
-        );
+        ensure!(derived.is_some() || legacy.is_some(), LOCKED);
         Ok((derived, legacy))
     }
 
@@ -299,6 +416,21 @@ impl LoomClient {
         secret_name: &str,
     ) -> Result<Option<String>> {
         match cipher {
+            ContactCipher::Book(key) => {
+                let Some(raw) = self
+                    .client
+                    .account()
+                    .fetch_account_data(secret_name.into())
+                    .await
+                    .sdk()?
+                else {
+                    return Ok(None);
+                };
+                let sealed: Sealed = raw
+                    .deserialize_as_unchecked()
+                    .map_err(|_| anyhow::anyhow!("Invalid sealed contact event"))?;
+                key.open(secret_name, &sealed).map(Some)
+            }
             ContactCipher::Derived(key) => {
                 let event_type = GlobalAccountDataEventType::from(SecretName::from(secret_name));
                 let Some(raw) = self
@@ -326,6 +458,17 @@ impl LoomClient {
         value: &str,
     ) -> Result<()> {
         match cipher {
+            ContactCipher::Book(key) => {
+                let raw = Raw::from_json(serde_json::value::to_raw_value(
+                    &key.seal(secret_name, value)?,
+                )?);
+                self.client
+                    .account()
+                    .set_account_data_raw(secret_name.into(), raw)
+                    .await
+                    .sdk()?;
+                Ok(())
+            }
             ContactCipher::Derived(key) => {
                 let name = SecretName::from(secret_name);
                 let event_type = GlobalAccountDataEventType::from(name.clone());
@@ -354,7 +497,7 @@ impl LoomClient {
 
     async fn read_contact_head(
         &self,
-        derived: Option<&SecretStorageKey>,
+        derived: Option<&DerivedKeys>,
         legacy: Option<&SecretStore>,
     ) -> Result<HeadState> {
         let Some(raw) = self
@@ -366,14 +509,29 @@ impl LoomClient {
         else {
             return Ok(HeadState::Empty);
         };
-        let content = raw
-            .deserialize_as_unchecked::<SecretEventContent>()
+        let value: serde_json::Value = raw
+            .deserialize_as_unchecked()
             .map_err(|_| anyhow::anyhow!("Invalid contact book"))?;
+        // Deleted account data comes back as an empty object.
+        if value.as_object().is_some_and(|o| o.is_empty()) {
+            return Ok(HeadState::Empty);
+        }
+        if value.get("ciphertext").is_some() {
+            let sealed: Sealed = serde_json::from_value(value)
+                .map_err(|_| anyhow::anyhow!("Invalid contact book"))?;
+            let Some(keys) = derived else { bail!(LOCKED) };
+            if sealed.key_id == keys.book.key_id {
+                return keys.book.open(BOOK, &sealed).map(HeadState::Book);
+            }
+            return self.replaced_book().await;
+        }
+        let content: SecretEventContent =
+            serde_json::from_value(value).map_err(|_| anyhow::anyhow!("Invalid contact book"))?;
         if content.encrypted.is_empty() {
             return Ok(HeadState::Empty);
         }
-        if let Some(key) = derived
-            && let Some(head) = decrypt_with_key(&content, key, BOOK)?
+        if let Some(keys) = derived
+            && let Some(head) = decrypt_with_key(&content, &keys.first, BOOK)?
         {
             return Ok(HeadState::Derived(head));
         }
@@ -391,9 +549,44 @@ impl LoomClient {
                 .keys()
                 .any(|k| !k.starts_with(SSK_KEY_ID_PREFIX))
         {
-            anyhow::bail!("Unlock contact sync with recovery");
+            bail!(LOCKED);
         }
-        anyhow::bail!("Contact store key changed");
+        self.replaced_book().await
+    }
+
+    /// A book sealed under another cross-signing identity. After a reset no
+    /// device can read it, so a device holding the identity the server
+    /// publishes treats it as empty and the next write replaces it. A device
+    /// still holding an older identity must not overwrite a newer book.
+    async fn replaced_book(&self) -> Result<HeadState> {
+        let crypto = self
+            .crypto_store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Contact store key changed"))?;
+        let mine = match crypto.load_identity().await.sdk()? {
+            Some(identity) => identity
+                .master_public_key()
+                .await
+                .and_then(|k| k.get_first_key()),
+            None => None,
+        };
+        let user = self
+            .client
+            .user_id()
+            .ok_or_else(|| anyhow::anyhow!("Not signed in"))?
+            .to_owned();
+        let published = self
+            .client
+            .encryption()
+            .request_user_identity(&user)
+            .await
+            .sdk()?
+            .and_then(|identity| identity.master_key().get_first_key());
+        ensure!(
+            mine.is_some() && mine == published,
+            "Contact store key changed"
+        );
+        Ok(HeadState::Empty)
     }
 
     async fn read_chunks(&self, cipher: &ContactCipher<'_>, m: &Manifest) -> Result<String> {
@@ -412,13 +605,13 @@ impl LoomClient {
     async fn write_contacts_locked(
         &self,
         data: &str,
-        derived: Option<&SecretStorageKey>,
+        derived: Option<&DerivedKeys>,
         legacy: Option<&SecretStore>,
     ) -> Result<()> {
         let cipher = match (derived, legacy) {
-            (Some(key), _) => ContactCipher::Derived(key),
+            (Some(keys), _) => ContactCipher::Book(&keys.book),
             (None, Some(store)) => ContactCipher::Legacy(store),
-            (None, None) => anyhow::bail!("Unlock contact sync with recovery"),
+            (None, None) => bail!(LOCKED),
         };
         let previous = self.read_contact_head(derived, legacy).await?.into_text();
         let old = previous
@@ -454,9 +647,9 @@ impl LoomClient {
         // loop if another device has advanced the book in the meantime.
         let (cur_derived, cur_legacy) = self.contact_keys().await?;
         let cur_cipher = match (cur_derived.as_ref(), cur_legacy.as_deref()) {
-            (Some(key), _) => ContactCipher::Derived(key),
+            (Some(keys), _) => ContactCipher::Book(&keys.book),
             (None, Some(store)) => ContactCipher::Legacy(store),
-            (None, None) => anyhow::bail!("Unlock contact sync with recovery"),
+            (None, None) => bail!(LOCKED),
         };
         let cur_head = self
             .read_contact_head(cur_derived.as_ref(), cur_legacy.as_deref())
@@ -476,34 +669,33 @@ impl LoomClient {
         let head = self
             .read_contact_head(derived.as_ref(), legacy.as_deref())
             .await?;
-        let (head_text, from_legacy) = match head {
+        let missing = || anyhow::anyhow!(LOCKED);
+        let (head_text, cipher) = match head {
             HeadState::Empty => return Ok(None),
-            HeadState::Derived(s) => (s, false),
-            HeadState::Legacy(s) => (s, true),
-        };
-        let cipher = if from_legacy {
-            ContactCipher::Legacy(
-                legacy
-                    .as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("Unlock contact sync with recovery"))?,
-            )
-        } else {
-            ContactCipher::Derived(
-                derived
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Unlock contact sync with recovery"))?,
-            )
+            HeadState::Book(s) => (
+                s,
+                ContactCipher::Book(&derived.as_ref().ok_or_else(missing)?.book),
+            ),
+            HeadState::Derived(s) => (
+                s,
+                ContactCipher::Derived(&derived.as_ref().ok_or_else(missing)?.first),
+            ),
+            HeadState::Legacy(s) => (
+                s,
+                ContactCipher::Legacy(legacy.as_deref().ok_or_else(missing)?),
+            ),
         };
         let data = match Manifest::parse(&head_text)? {
             None => head_text,
             Some(m) => self.read_chunks(&cipher, &m).await?,
         };
-        // Seamlessly migrate legacy 4S-only books once read on a verified
-        // device with cross-signing keys so SAS-verified devices unlock too.
-        if from_legacy && let Some(key) = derived.as_ref() {
+        // Rewrite older books sealed, so SAS-verified devices read them too.
+        if !matches!(cipher, ContactCipher::Book(_))
+            && let Some(keys) = derived.as_ref()
+        {
             let _guard = WRITE_LOCK.lock().await;
             let _ = self
-                .write_contacts_locked(&data, Some(key), legacy.as_deref())
+                .write_contacts_locked(&data, Some(keys), legacy.as_deref())
                 .await;
         }
         Ok(Some(data))
@@ -579,6 +771,29 @@ mod tests {
         m.bytes = CHUNK + 1;
         m.writer = "bad/name".into();
         assert!(Manifest::parse(&m.head().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_sealed_value_opens_only_under_its_name_and_key() {
+        let seed = STANDARD_NO_PAD.encode([7u8; 32]);
+        let key = BookKey::derive("pub-A", &seed).unwrap();
+        let sealed = key.seal(BOOK, r#"{"secret":true}"#).unwrap();
+        assert!(sealed.key_id.starts_with(BOOK_KEY_ID_PREFIX));
+        assert!(!sealed.ciphertext.contains("secret"));
+        let again = BookKey::derive("pub-A", &seed).unwrap();
+        assert_eq!(again.open(BOOK, &sealed).unwrap(), r#"{"secret":true}"#);
+        // The server swapping a chunk in under another name breaks it.
+        assert!(key.open("other.event", &sealed).is_err());
+        let other = BookKey::derive("pub-A", &STANDARD_NO_PAD.encode([8u8; 32])).unwrap();
+        assert!(other.open(BOOK, &sealed).is_err());
+        let mut relabelled = key.seal(BOOK, "x").unwrap();
+        relabelled.key_id = book_key_id("pub-B");
+        assert!(
+            BookKey::derive("pub-B", &seed)
+                .unwrap()
+                .open(BOOK, &relabelled)
+                .is_err()
+        );
     }
 
     #[test]
@@ -900,6 +1115,68 @@ mod tests {
                 dev_b.read_contacts().await.unwrap().as_deref(),
                 Some(large.as_str())
             );
+        }
+
+        #[tokio::test]
+        async fn a_book_under_the_first_derivation_is_read_and_resealed() {
+            let server = MatrixMockServer::new().await;
+            let account_data = mount_account_data(&server).await;
+            let tmp = TempDir::new();
+            let (dev_a, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            let (dev_b, _) = make_device(&server, tmp.path(), "IPAD2").await;
+            let fixture = verify_with_cross_signing(dev_a.client(), None).await;
+            verify_with_cross_signing(dev_b.client(), Some(&fixture)).await;
+            let keys = dev_a.derived_contact_key().await.unwrap().unwrap();
+            let book = r#"{"version":1,"fields":{"pin/alice":[2,"a",true]}}"#;
+            dev_a
+                .put_secret_with_cipher(&ContactCipher::Derived(&keys.first), BOOK, book)
+                .await
+                .unwrap();
+            assert_eq!(dev_b.read_contacts().await.unwrap().as_deref(), Some(book));
+            let stored = account_data.lock().unwrap().get(BOOK).unwrap().clone();
+            assert_eq!(stored["key_id"], keys.book.key_id.as_str());
+            assert_eq!(dev_a.read_contacts().await.unwrap().as_deref(), Some(book));
+        }
+
+        #[tokio::test]
+        async fn after_a_cross_signing_reset_only_the_new_identity_replaces_the_book() {
+            let server = MatrixMockServer::new().await;
+            mount_account_data(&server).await;
+            let tmp = TempDir::new();
+            let (old, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            verify_with_cross_signing(old.client(), None).await;
+            old.write_contacts(r#"{"version":1,"fields":{}}"#)
+                .await
+                .unwrap();
+
+            // A reset: a new identity, which the server now publishes.
+            let (new, _) = make_device(&server, tmp.path(), "LAPTOP3").await;
+            let reset = verify_with_cross_signing(new.client(), None).await;
+            let user = "@parker:loom.test";
+            Mock::given(method("POST"))
+                .and(path_regex(r"/keys/query$"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "device_keys": {},
+                    "master_keys": {user: reset.master_pub},
+                    "self_signing_keys": {user: reset.ssk_pub},
+                    "user_signing_keys": {user: reset.usk_pub},
+                })))
+                .mount(server.server())
+                .await;
+
+            assert_eq!(new.read_contacts().await.unwrap(), None);
+            let fresh = r#"{"version":1,"fields":{"pin/b":[3,"c",true]}}"#;
+            new.write_contacts(fresh).await.unwrap();
+            assert_eq!(new.read_contacts().await.unwrap().as_deref(), Some(fresh));
+            // The device on the replaced identity can neither read nor
+            // overwrite the new book.
+            assert!(old.read_contacts().await.is_err());
+            assert!(
+                old.write_contacts(r#"{"version":1,"fields":{}}"#)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(new.read_contacts().await.unwrap().as_deref(), Some(fresh));
         }
 
         #[tokio::test]
