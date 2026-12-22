@@ -1,0 +1,47 @@
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
+import "package:material_ui/material_ui.dart";
+
+void main() {
+  // SettingsRow.value is a bool?, so value() was inferred as value<bool?>
+  // and an unset preference came back null instead of its default: no switch,
+  // and tapping the row did nothing.
+  for (final (page, title, key, initial) in [
+    ("chats", "Combine networks", "combined", true),
+    ("privacy", "Private Matrix receipts", "privateReceipts", false),
+  ]) {
+    testWidgets("$title has a working switch before it is ever changed", (
+      t,
+    ) async {
+      final session = MockLoom();
+      final container = ProviderContainer.test(
+        overrides: previewOverrides(session),
+      );
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: SettingsPage(session: session, initialPage: page),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final row = find.widgetWithText(SettingsRow, title);
+      final toggle = find.descendant(of: row, matching: find.byType(Switch));
+      check(toggle).findsOne();
+      check(t.widget<Switch>(toggle).value).equals(initial);
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      check(t.widget<Switch>(toggle).value).equals(!initial);
+      check(container.read(controlProvider(session)).value(key, initial))
+          .equals(!initial);
+    });
+  }
+}
