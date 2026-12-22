@@ -156,6 +156,16 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter test
 
+      # Goldens render differently on macOS, so a changed golden is taken from
+      # this Linux run's failure images rather than regenerated locally.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: golden-failures
+          path: ui/test/failures
+          if-no-files-found: ignore
+          retention-days: 7
+
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 60
