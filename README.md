@@ -23,7 +23,9 @@ without warning. The web version is unstable. Desktop and iOS are planned.
 - Android notifications without Google services, using
   [UnifiedPush](https://unifiedpush.org/) and a background connection
 - iMessage on arm64 Android (experimental). Needs a Mac and a copy of
-  OpenBubbles, see [the setup notes](tool/openbubbles_private/README.md)
+  OpenBubbles, see [the setup notes](tool/openbubbles_private/README.md).
+  Unofficial and not supported by Apple, which could block your account or Mac
+  from iMessage
 
 Not implemented yet:
 
