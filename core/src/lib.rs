@@ -161,6 +161,12 @@ pub struct RoomSummary {
     /// The bridged person's handles (`tel:+1555…`, `mailto:…`) from the DM
     /// ghost's `com.beeper.bridge.identifiers`; empty for groups and Matrix.
     pub dm_identifiers: Vec<String>,
+    /// The other person's user ID in a DM (a bridge's ghost, or the Matrix
+    /// account), when there is exactly one.
+    pub dm_user: Option<String>,
+    /// How many people have joined, from the server's summary: bridge bots
+    /// and this account count too. None before the first summary.
+    pub member_count: Option<u32>,
     pub is_direct: bool,
     /// The user flagged the room unread (`m.marked_unread`).
     pub marked_unread: bool,
@@ -3026,6 +3032,21 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         Some(local) if bridge.network == "matrix" || bridge.network == "bridge" => local.clone(),
         _ => bridge.network,
     };
+    let dm_user = is_direct
+        .then(|| match &bridge.peer {
+            Some(peer) => Some(peer.user_id.to_string()),
+            // Only m.direct names a Matrix DM's partner without a roster.
+            None if network == "matrix" => {
+                let mut others = room
+                    .direct_targets()
+                    .into_iter()
+                    .map(|u| u.to_string())
+                    .filter(|u| u.starts_with('@') && u != room.own_user_id().as_str());
+                others.next().filter(|_| others.next().is_none())
+            }
+            None => None,
+        })
+        .flatten();
     let dm_identifiers = if is_direct {
         bridge.identifiers
     } else {
@@ -3053,6 +3074,10 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         bridge_icon: bridge.icon.and_then(|u| avatar_source(&u)),
         bridge_account: bridge.account,
         dm_identifiers,
+        dm_user,
+        member_count: u32::try_from(room.joined_members_count())
+            .ok()
+            .filter(|n| *n > 0),
         is_direct,
         marked_unread: room.is_marked_unread(),
         invite: room.state() == matrix_sdk::RoomState::Invited,
@@ -4319,11 +4344,15 @@ mod tests {
             assert_eq!(row.network, p);
             if p == "gmessages-rcs" {
                 assert!(!row.is_direct && row.dm_identifiers.is_empty() && row.avatar.is_none());
+                assert_eq!((row.dm_user, row.member_count), (None, Some(5)));
                 assert_eq!(row.name, "Remote, Second");
             } else {
                 assert!(row.is_direct, "{p}");
                 assert_eq!(row.name, "Remote", "{p}");
                 assert_eq!(row.dm_identifiers, ["mailto:Remote@example.org"], "{p}");
+                // The other person, not the bot or this account's own ghost.
+                assert_eq!(row.dm_user, Some(format!("@sh-{p}_22:beeper.local")), "{p}");
+                assert_eq!(row.member_count, Some(4), "{p}");
                 assert!(
                     row.avatar.unwrap().contains("mxc://loom.test/Remote"),
                     "{p}"
@@ -4831,14 +4860,18 @@ mod tests {
             .await;
         client.sync_once(Default::default()).await.unwrap();
         let mut direct = std::collections::HashMap::new();
+        let mut partner = std::collections::HashMap::new();
         for id in ["!janet:mx.test", "!wa:beeper.local", "!ines:mx.test"] {
-            direct.insert(
-                id,
-                super::summarize(&loom.room(id).unwrap(), &serde_json::Value::Null)
-                    .await
-                    .is_direct,
-            );
+            let row = super::summarize(&loom.room(id).unwrap(), &serde_json::Value::Null).await;
+            direct.insert(id, row.is_direct);
+            partner.insert(id, row.dm_user);
         }
+        assert_eq!(partner["!janet:mx.test"], None, "a group has no partner");
+        assert_eq!(
+            partner["!wa:beeper.local"].as_deref(),
+            Some("@whatsapp_123:beeper.local")
+        );
+        assert_eq!(partner["!ines:mx.test"].as_deref(), Some("@ines:mx.test"));
         assert!(!direct["!janet:mx.test"], "three other people: a group");
         assert!(
             direct["!wa:beeper.local"],

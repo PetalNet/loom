@@ -320,6 +320,8 @@ class _ProfileState extends ConsumerState<_Profile> {
       for (final h in handles) _stripScheme(h).trim().toLowerCase(),
       for (final r in p.routes) r.handle.trim().toLowerCase(),
       for (final r in p.routes) _stripScheme(r.handle).trim().toLowerCase(),
+      for (final MapEntry(:key, :value) in book.profiles.entries)
+        if (value.contactId == p.id) key.toLowerCase(),
     }..removeWhere((s) => s.isEmpty);
 
     final matches = <RoomSummary>[];

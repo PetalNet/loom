@@ -19,6 +19,7 @@ import "package:material_ui/material_ui.dart";
 import "../features/auth/presentation/login_page.dart";
 import "../features/networks/registry.dart"
     show roomMapProvider, unifiedRoomsProvider;
+import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
 import "../features/preview/data/mock_session.dart";
@@ -145,7 +146,7 @@ class LoomApp extends HookConsumerWidget {
         }
         if (!policy.enabled) return log("disabled");
         final (title, body) = noticeText(
-          m,
+          asContact(m, ref.read(profilesProvider(s))),
           room: ref.read(roomNameProvider(s, n.roomId)),
           direct: room?.isDirect,
           preview: policy.preview,

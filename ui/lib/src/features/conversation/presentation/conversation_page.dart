@@ -71,6 +71,7 @@ import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/app_profile.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
 import "../../session/application/account.dart";
@@ -312,6 +313,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ?.unlockView ??
                 const [],
             q,
+            ref.read(profilesProvider(widget.session)),
           ),
           null => const [],
         };
@@ -339,7 +341,11 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   /// Up to five people whose name, a word of it, or user ID starts with [q].
-  List<Typer> mentionMatches(List<Typer> people, String q) {
+  List<Typer> mentionMatches(
+    List<Typer> people,
+    String q,
+    Profiles profiles,
+  ) {
     final l = q.toLowerCase();
     bool hit(Typer p) =>
         p.name
@@ -348,7 +354,10 @@ class _ConversationState extends ConsumerState<Conversation> {
             .any((w) => w.startsWith(l)) ||
         p.name.toLowerCase().startsWith(l) ||
         p.userId.toLowerCase().startsWith("@$l");
-    return people.where(hit).take(5).toList();
+    return people
+        .where((p) => hit(p) || hit(profiles.typer(p)))
+        .take(5)
+        .toList();
   }
 
   void completeMention(String query, Typer person) {
@@ -2599,6 +2608,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 ?.unlockView ??
                             const [],
                         query,
+                        ref.watch(profilesProvider(widget.session)),
                       );
                       if (matches.isEmpty) return const SizedBox.shrink();
                       return Align(
@@ -4572,6 +4582,7 @@ String _typingLine(List<String> names) => switch (names) {
   List<Endpoint> chips,
   String? shown,
 ) {
+  final profiles = ref.watch(profilesProvider(session));
   final byRoom = {
     for (final r in personRoutes)
       r.roomId: ref.watch(typingProvider(session, r.roomId)).value,
@@ -4583,7 +4594,8 @@ String _typingLine(List<String> names) => switch (names) {
     routes: routes,
     typers: {
       for (final r in routes)
-        if (shown == null || shown == r.roomId) ...?byRoom[r.roomId],
+        if (shown == null || shown == r.roomId)
+          ...?byRoom[r.roomId]?.map(profiles.typer),
     }.toList(),
   );
 }
@@ -4633,7 +4645,7 @@ class _HeaderStatus extends ConsumerWidget {
     final members = [
       if (membersRoom case final room?)
         for (final m
-            in ref.watch(roomMembersProvider(session, room)).value ??
+            in ref.watch(shownMembersProvider((session, room))) ??
                 const IListConst<Typer>([]))
           if (m.userId != session.userId()) m.name,
     ];
@@ -4875,13 +4887,14 @@ class _ReactionPills extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final members = loadMembers
-        ? ref.watch(roomMembersProvider(session, roomId)).value
+        ? ref.watch(shownMembersProvider((session, roomId)))
         : null;
     final byId = <String, ({String name, String? avatar})>{
       if (members != null)
         for (final m in members)
           m.userId: (name: m.name.trim(), avatar: m.avatar),
     };
+    final profiles = ref.watch(profilesProvider(session));
     final events = ref.read(timelineListProvider(session, personId));
     for (final row in events) {
       final sender = row.sender;
@@ -4905,7 +4918,12 @@ class _ReactionPills extends ConsumerWidget {
       onInspect: onInspect,
       onToggle: onToggle,
       avatar: (id, size) {
-        final info = byId[id];
+        final profile = profiles[id];
+        final info =
+            byId[id] ??
+            (profile == null
+                ? null
+                : (name: profile.name, avatar: profile.avatar));
         final display = id == session.userId()
             ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
             : (info?.name.isNotEmpty ?? false
@@ -5178,7 +5196,9 @@ class _MentionPill extends StatelessWidget {
 
 /// The @ picker: an M3 menu surface with a row per person (face, short
 /// name, handle) and the highlighted row tinted.
-class _MentionMenu extends StatelessWidget {
+/// The picker for a mention being typed. Contacts show as themselves, but
+/// [onPick] gets the room's own profile: its name is what the room is sent.
+class _MentionMenu extends ConsumerWidget {
   const new({
     required this.session,
     required this.people,
@@ -5191,8 +5211,9 @@ class _MentionMenu extends StatelessWidget {
   final ValueChanged<Typer> onPick;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     final s = Theme.of(c).colorScheme;
+    final profiles = ref.watch(profilesProvider(session));
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 360),
       child: Material(
@@ -5208,9 +5229,11 @@ class _MentionMenu extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final (i, p) in people.indexed)
+              for (final (i, (p, raw)) in [
+                for (final t in people) (profiles.typer(t), t),
+              ].indexed)
                 InkWell(
-                  onTap: () => onPick(p),
+                  onTap: () => onPick(raw),
                   child: Container(
                     height: 48,
                     color: i == highlight

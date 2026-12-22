@@ -33,6 +33,10 @@ pub struct RoomSummary {
     pub bridge_account: Option<String>,
     /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
     pub dm_identifiers: Vec<String>,
+    /// The other person's user ID in a DM, when there is exactly one.
+    pub dm_user: Option<String>,
+    /// How many people have joined, bridge bots and this account included.
+    pub member_count: Option<u32>,
     pub is_direct: bool,
     pub marked_unread: bool,
     pub invite: bool,
@@ -458,6 +462,8 @@ impl LoomSession {
                             bridge_icon: r.bridge_icon,
                             bridge_account: r.bridge_account,
                             dm_identifiers: r.dm_identifiers,
+                            dm_user: r.dm_user,
+                            member_count: r.member_count,
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
                             invite: r.invite,
