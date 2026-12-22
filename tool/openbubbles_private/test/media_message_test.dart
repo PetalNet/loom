@@ -210,6 +210,52 @@ void main() {
     });
   });
 
+  test("a received voice note is named and stays an audio attachment", () async {
+    final alerts = <Json>[];
+    final kept = <String>[];
+    final forgotten = <String>[];
+    final remote = DirectMessages(
+      onIncoming: alerts.add,
+      onAttachment: (source, file) {
+        expect(file.mime, "audio/x-caf");
+        kept.add(source);
+      },
+      onForget: forgotten.add,
+    )..handles = [peer];
+    final voice = op.voice(
+      operationId: id,
+      attachment: attachment(audio: true),
+      length: 12,
+    );
+    late n.MessageInst sent;
+    await voice.submit((message, {required authorize}) async => sent = message);
+    remote.receive(sent);
+    final row = remote.rows.single;
+    final media = row["media"]! as Json;
+    expect(row["text"], "Voice message");
+    expect(alerts.single["text"], "Voice message");
+    expect(media["voice"], isTrue);
+    expect(media["mimetype"], "audio/x-caf");
+    expect(kept, [media["source"]]);
+
+    remote.receive(
+      n.MessageInst(
+        id: thread,
+        sender: me,
+        sentTimestamp: sent.sentTimestamp + 1,
+        sendDelivered: false,
+        verificationFailed: false,
+        conversation: sent.conversation,
+        message: const n.Message.unsend(
+          n.UnsendMessage(tuuid: id, editPart: 0),
+        ),
+      ),
+    );
+    expect(remote.rows.single["unsent"], isTrue);
+    expect(remote.rows.single["media"], isNull);
+    expect(forgotten, kept);
+  });
+
   test("photo cannot be marked as voice", () {
     expect(
       () => op.voice(operationId: id, attachment: attachment(), length: 12),
