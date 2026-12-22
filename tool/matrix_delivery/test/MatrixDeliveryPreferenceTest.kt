@@ -1,7 +1,7 @@
 package dev.petalnet.loom_ui_shell
 
-// Standalone JVM checks. Compile with MatrixDeliveryService.kt and its Android
-// compile classpath. The tests need no emulator, real login or network.
+// Standalone JVM checks. Compile with the Android app and its compile
+// classpath. The tests need no emulator, real login or network.
 fun main() {
     val fresh = MatrixDeliveryPreference(null, false)
     val connected = checkNotNull(fresh.enroll("first", automatic = true))

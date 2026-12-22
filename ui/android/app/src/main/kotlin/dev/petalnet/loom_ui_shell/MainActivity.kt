@@ -25,7 +25,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MatrixDeliveryService.register(this, flutterEngine)
+        MatrixDelivery.register(this, flutterEngine)
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -119,7 +119,7 @@ class MainActivity : FlutterActivity() {
         diagnostics = null
         contacts.detach()
         engines.detach()
-        MatrixDeliveryService.detach(flutterEngine)
+        MatrixDelivery.detach(flutterEngine)
         localIMessage.detach()
         transcripts?.detach()
         transcripts = null

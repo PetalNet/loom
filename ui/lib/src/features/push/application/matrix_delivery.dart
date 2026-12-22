@@ -24,7 +24,7 @@ Future<bool> backgroundDeliveryEnabled() async {
   return enabled;
 }
 
-/// Only change the device gate. Each service keeps its own opt-out and
+/// Only change the device gate. Each connection keeps its own opt-out and
 /// registration, including when the gate is changed during a reconnect.
 Future<void> setBackgroundDelivery(
   bool enabled,
@@ -37,7 +37,7 @@ Future<void> setBackgroundDelivery(
   }
   if (!enabled) {
     if (await setIMessageBackground(false)) {
-      throw StateError("Local service still running");
+      throw StateError("Local connection still running");
     }
     return;
   }
