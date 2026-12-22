@@ -8,6 +8,8 @@ import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
 import "../features/media/application/media.dart";
+import "../features/people/application/address_book.dart";
+import "../features/people/domain/app_profile.dart";
 import "../features/session/domain/session.dart";
 import "../shared/debug.dart";
 
@@ -31,7 +33,11 @@ class MatrixPhoto extends HookConsumerWidget {
     final src = source;
     final px = size <= 48 ? 96 : (size * 2).round();
     Uint8List? bytes;
-    if (src != null) {
+    if (contactPhotoField(src) case final field?) {
+      bytes = ref.watch(
+        addressBookProvider(session).select((book) => book.photoField(field)),
+      );
+    } else if (src != null) {
       final photo = mediaBytesProvider(session, src, width: px, height: px);
       ref.listen(photo, (_, next) {
         if (next.hasError) trace("avatar: ${next.error}");

@@ -1,10 +1,14 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:crypto/crypto.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show defaultTargetPlatform, kIsWeb;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/legacy.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:loom_contacts/loom_contacts.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -15,6 +19,7 @@ import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../domain/app_profile.dart";
 import "../domain/people_book.dart";
 
 final ChangeNotifierProviderFamily<AddressBook, LoomSession>
@@ -54,6 +59,29 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
       book.start();
       return book;
     });
+
+/// Who each account is, for every screen that shows one ([Profiles]).
+final ProviderFamily<Profiles, LoomSession> profilesProvider = Provider
+    .autoDispose
+    .family<Profiles, LoomSession>(
+      (ref, session) => Profiles(
+        ref.watch(addressBookProvider(session).select((b) => b.profiles)),
+      ),
+    );
+
+/// The saved copy of [AddressBook.profiles], which notifications read when
+/// the app isn't running.
+String profilesKey(String user) => "profiles.v1.$user";
+
+/// This device's copy of the address book.
+String addressKey(String user) => "address.v1.$user";
+
+/// An account linked to a contact by hand, known only from group chats.
+/// `source` is its entry in the store.
+typedef LinkedAccount = ({String source, String userId, String name});
+
+/// The name of a card that has none.
+const unnamed = "Contact";
 
 abstract interface class ContactSyncPort {
   Future<void> unlockContacts({required String key});
@@ -108,13 +136,21 @@ class AddressBook extends ChangeNotifier {
   PeopleLinks? legacy;
   final store = ContactStore();
   final local = <String, String>{};
-  String get _cacheKey => "address.v1.${session.userId()}";
+  String get _cacheKey => addressKey(session.userId());
   List<Contact> cards = [];
   Map<String, String> names = {};
   List<RoomSummary> rooms = [];
   final sources = <String, String>{};
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
+
+  /// Accounts linked by hand, by contact.
+  Map<String, List<LinkedAccount>> accounts = {};
+
+  /// The contact each known account belongs to, by user ID, and by phone or
+  /// email for networks that name senders that way.
+  IMap<String, AppProfile> profiles = const IMapConst({});
+  final _photoHashes = <String, (String, String)>{};
   final _photos = <String, (String, Uint8List)>{};
   final _banners = <String, (String, Uint8List)>{};
 
@@ -162,6 +198,111 @@ class AddressBook extends ChangeNotifier {
       if (data != null) return data;
     }
     return null;
+  }
+
+  /// The photo a [contactPhoto] source names.
+  Uint8List? photoField(String field) {
+    final (kind, id) = switch (field.split("/")) {
+      [final kind, ...final id] => (kind, id.join("/")),
+      _ => ("", ""),
+    };
+    return switch (kind) {
+      "avatar" => customAvatar(id),
+      "photo" => memberPhoto(id),
+      _ => null,
+    };
+  }
+
+  /// What [photo] and [avatarSource] pick for [id], without decoding it.
+  String? _profileAvatar(String id, Iterable<RoomSummary> linked) {
+    String? stored(String field) {
+      final raw = store.get(field);
+      if (raw is! String || raw.isEmpty) return null;
+      final known = _photoHashes[field];
+      final hash = known != null && known.$1 == raw
+          ? known.$2
+          : "${sha256.convert(utf8.encode(raw))}".substring(0, 16);
+      _photoHashes[field] = (raw, hash);
+      return contactPhoto(field, hash);
+    }
+
+    return stored("avatar/$id") ??
+        avatarSource(id) ??
+        (members[id] ?? [id])
+            .map((m) => stored("photo/$m"))
+            .nonNulls
+            .firstOrNull ??
+        linked.map((r) => r.avatar).nonNulls.firstOrNull;
+  }
+
+  void _indexProfiles(Map<String, List<RoomSummary>> groups) {
+    accounts = {};
+    for (final source in store.ids("account")) {
+      final main = store.root(source);
+      final user = store.get("account/$source");
+      if (main == source || user is! String) continue;
+      (accounts[main] ??= []).add((
+        source: source,
+        userId: user,
+        name: store.get("accountName/$source") as String? ?? user,
+      ));
+    }
+    final next = <String, AppProfile>{};
+    final byHandle = <String, AppProfile>{};
+    final shared = <String>{};
+    final me = session.userId();
+    // Saved contacts first: of two chats with one account, theirs names it.
+    final people = [
+      for (final saved in [true, false])
+        for (final p in cards)
+          if (p.kind == Kind.chats && store.saved(p.id) == saved) p,
+    ];
+    for (final p in people) {
+      final linked = groups[p.id] ?? const <RoomSummary>[];
+      // A group is no one, and a card without a name has none to give.
+      if (linked.any((r) => !r.isDirect || r.isBridgeBot) ||
+          p.name == unnamed) {
+        continue;
+      }
+      // A chat titled with a bare number or user ID is worse than any name
+      // a room has.
+      if (!store.saved(p.id) &&
+          (p.name.startsWith("@") ||
+              RegExp(r"^[+\d\s().-]+$").hasMatch(p.name))) {
+        continue;
+      }
+      final AppProfile profile = (
+        contactId: p.id,
+        name: p.name,
+        avatar: _profileAvatar(p.id, linked),
+      );
+      for (final r in linked) {
+        if (r.dmUser case final user? when user != me) {
+          next.putIfAbsent(user, () => profile);
+        }
+      }
+      for (final key in handles(p.id).map(mergeKey).nonNulls.toSet()) {
+        if (byHandle.containsKey(key)) shared.add(key);
+        byHandle[key] = profile;
+      }
+      // A link made by hand always wins.
+      for (final a in accounts[p.id] ?? const <LinkedAccount>[]) {
+        next[a.userId] = profile;
+      }
+    }
+    byHandle.removeWhere((key, _) => shared.contains(key));
+    final all = IMap({...byHandle, ...next});
+    if (all == profiles) return;
+    profiles = all;
+    if (!preview && !_closed) {
+      unawaited(
+        cache?.write(
+          profilesKey(me),
+          encodeProfiles(all),
+          const StorageOptions(cacheTime: StorageCacheTime.unsafe_forever),
+        ),
+      );
+    }
   }
 
   /// Whether the user set any explicit avatar override (uploaded image or
@@ -462,8 +603,22 @@ class AddressBook extends ChangeNotifier {
       }
       if (ready && rooms.isNotEmpty) store.put("migrated", true);
     }
+    // An account linked by hand brings its chat along once there is one.
+    final byAccount = {
+      for (final source in store.ids("account"))
+        if (store.root(source) case final main when main != source)
+          store.get("account/$source"): main,
+    };
     for (final r in rooms.where((r) => r.isDirect)) {
       final id = sources[r.id]!;
+      final owner = byAccount[r.dmUser];
+      if (owner != null &&
+          store.get("saved/$owner") != false &&
+          store.root(id) != owner &&
+          !store.has("parent/$id") &&
+          store.get("apart/$id") != true) {
+        store.link(owner, id);
+      }
       if (store.get("apart/$id") == true ||
           store.has("parent/$id") ||
           store.get("saved/$id") == false) {
@@ -511,7 +666,7 @@ class AddressBook extends ChangeNotifier {
             store.get("profile/$id"),
             group.firstOrNull?.name,
           ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull ??
-          "Contact";
+          unnamed;
       for (final r in group) {
         names[r.id] = name;
       }
@@ -529,6 +684,7 @@ class AddressBook extends ChangeNotifier {
         ],
       ));
     }
+    _indexProfiles(groups);
     // Beeper's pins come over once the first sync has delivered the Matrix
     // rooms and their tags. Contact sync may still be locked: the import
     // lands in this device's copy and merges when it unlocks.
@@ -650,7 +806,24 @@ class AddressBook extends ChangeNotifier {
     await commit();
   }
 
+  /// Stages [userId], someone met only in group chats, as one of [main]'s
+  /// accounts; [commit] saves it. It has no chat, so it adds no route and no
+  /// inbox row. The entry carries no `profile/` field, so versions of Loom
+  /// from before this one skip it.
+  void linkAccount(String main, String userId, String name) {
+    final id = ContactStore.key(session.userId(), userId);
+    // Linking joins whole contacts, so take it off any other one first.
+    if (store.root(id) != id) store.unlink(id);
+    store
+      ..put("account/$id", userId)
+      ..put("accountName/$id", name)
+      ..link(main, id);
+  }
+
   Future<void> split(Contact p) async {
+    for (final a in accounts[p.id] ?? const <LinkedAccount>[]) {
+      store.unlink(a.source);
+    }
     (members[p.id] ?? [p.id]).forEach(store.unlink);
     await commit();
   }

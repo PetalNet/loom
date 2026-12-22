@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart" show roomMapProvider;
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
 import "../domain/room_events.dart";
@@ -105,7 +106,7 @@ TimelineReaders timelineReaders(
   );
   final members = {
     for (final (roomId, _) in facesAt.keys)
-      roomId: ref.watch(roomMembersProvider(session, roomId)).value,
+      roomId: ref.watch(shownMembersProvider((session, roomId))),
   };
   for (final key in facesAt.keys.toList()) {
     final people = members[key.$1];
@@ -117,6 +118,7 @@ TimelineReaders timelineReaders(
   // A reader's name: their room member name, else the name on their
   // messages here, else in a DM the person's, else the ID's localpart. A
   // group's own name is never a reader's (#34).
+  final profiles = ref.watch(profilesProvider(session));
   RowReader reader(String roomId, ReadReceipt r) {
     final member = members[roomId]
         ?.where((p) => p.userId == r.userId)
@@ -125,12 +127,13 @@ TimelineReaders timelineReaders(
       receipt: r,
       name:
           member?.name ??
+          profiles[r.userId]?.name ??
           list.reversed
               .where((e) => e.sender == r.userId && e.senderName != null)
               .firstOrNull
               ?.senderName ??
           (direct ? person.name : formatSenderId(r.userId)),
-      avatar: member?.avatar,
+      avatar: member?.avatar ?? profiles[r.userId]?.avatar,
     );
   }
 
