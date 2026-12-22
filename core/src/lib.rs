@@ -1763,7 +1763,7 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
                 };
                 (kind.into(), body.to_owned())
             }
-            MsgLikeKind::UnableToDecrypt(_) => ("utd".into(), "🔒 Unable to decrypt".into()),
+            MsgLikeKind::UnableToDecrypt(_) => ("utd".into(), "Unable to decrypt".into()),
             MsgLikeKind::Redacted => ("redacted".into(), "(deleted)".into()),
             MsgLikeKind::Sticker(s) => ("sticker".into(), s.content().body.clone()),
             MsgLikeKind::Poll(_) => ("other".into(), "(poll)".into()),
@@ -1816,7 +1816,7 @@ pub fn strip_reply_fallback(body: &str) -> &str {
     }
 }
 
-/// Room list previews read "📷 Photo" rather than a bridge's file name.
+/// Room list previews read "Photo" rather than a bridge's file name.
 fn preview_text(c: &TimelineItemContent) -> String {
     let (kind, mut body) = content_text(c);
     if let Some(text) = c
@@ -1828,10 +1828,17 @@ fn preview_text(c: &TimelineItemContent) -> String {
         body = text;
     }
     match kind.as_str() {
-        "image" => "📷 Photo".into(),
-        "video" => "🎥 Video".into(),
-        "audio" => "🎤 Audio".into(),
-        "file" => format!("📎 {body}"),
+        "image" => "Photo".into(),
+        "video" => "Video".into(),
+        "audio" => "Voice message".into(),
+        "file" => {
+            if body.trim().is_empty() {
+                "File".into()
+            } else {
+                body
+            }
+        }
+        "location" => "Location".into(),
         "sticker" => "Sticker".into(),
         "redacted" => "Message deleted".into(),
         // Bridges sometimes send a message with no text (Google Voice MMS).
@@ -2567,10 +2574,11 @@ fn fallback(
     let text = match v["type"].as_str().unwrap_or_default() {
         "m.room.encrypted" => "Encrypted message".to_owned(),
         "m.room.message" => match c["msgtype"].as_str().unwrap_or_default() {
-            "m.image" => "📷 Photo".into(),
-            "m.video" => "🎥 Video".into(),
-            "m.audio" => "🎤 Audio".into(),
-            "m.file" => "📎 File".into(),
+            "m.image" => "Photo".into(),
+            "m.video" => "Video".into(),
+            "m.audio" => "Voice message".into(),
+            "m.file" => "File".into(),
+            "m.location" => "Location".into(),
             _ => match (
                 c["format"].as_str(),
                 c["formatted_body"].as_str(),
@@ -4953,5 +4961,27 @@ mod tests {
         let empty = message(serde_json::json!({"msgtype": "m.text", "body": "fine",
             "format": "org.matrix.custom.html", "formatted_body": "<mx-reply>x</mx-reply>"}));
         assert_eq!(super::fallback(&empty).unwrap().1, "fine");
+    }
+
+    #[test]
+    fn media_previews_use_plain_labels_without_emojis() {
+        let message = |content: serde_json::Value| {
+            ev(
+                serde_json::json!({"type": "m.room.message", "sender": "@b:x",
+            "event_id": "$m", "origin_server_ts": 5, "content": content}),
+            )
+        };
+        for (msgtype, expected) in [
+            ("m.image", "Photo"),
+            ("m.video", "Video"),
+            ("m.audio", "Voice message"),
+            ("m.file", "File"),
+            ("m.location", "Location"),
+        ] {
+            let item = message(serde_json::json!({"msgtype": msgtype, "body": "raw.bin"}));
+            let (_, text, ..) = super::fallback(&item).unwrap();
+            assert_eq!(text, expected);
+            assert!(text.is_ascii(), "expected plain ASCII label, got {text:?}");
+        }
     }
 }
