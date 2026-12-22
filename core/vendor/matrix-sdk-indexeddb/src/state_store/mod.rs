@@ -13,13 +13,16 @@
 // limitations under the License.
 
 use std::{
+    cell::{Cell, RefCell},
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    rc::Rc,
     str::FromStr as _,
     sync::Arc,
 };
 
 use async_trait::async_trait;
+use futures_util::future::try_join_all;
 use gloo_utils::format::JsValueSerdeExt;
 use growable_bloom_filter::GrowableBloom;
 use indexed_db_futures::{
@@ -30,6 +33,7 @@ use matrix_sdk_base::{
     MinimalRoomMemberEvent, ROOM_VERSION_FALLBACK, ROOM_VERSION_RULES_FALLBACK, RoomInfo,
     RoomMemberships, StateStoreDataKey, StateStoreDataValue, ThreadSubscriptionCatchupToken,
     deserialized_responses::{DisplayName, RawAnySyncOrStrippedState},
+    executor::spawn,
     store::{
         ChildTransactionId, ComposerDraft, DependentQueuedRequest, DependentQueuedRequestKind,
         QueuedRequest, QueuedRequestKind, RetentionConfigurationResponse, RoomLoadSettings,
@@ -58,6 +62,7 @@ use ruma::{
     serde::Raw,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned, ser::Error};
+use tokio::sync::oneshot;
 use tracing::{debug, warn};
 use wasm_bindgen::JsValue;
 
@@ -65,7 +70,10 @@ mod migrations;
 
 pub use self::migrations::MigrationConflictStrategy;
 use self::migrations::{upgrade_inner_db, upgrade_meta_db};
-use crate::{error::GenericError, serializer::safe_encode::traits::SafeEncode};
+use crate::{
+    error::GenericError,
+    serializer::safe_encode::traits::{KEY_SEPARATOR, SafeEncode},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexeddbStateStoreError {
@@ -322,15 +330,34 @@ impl IndexeddbStateStoreBuilder {
         let inner =
             upgrade_inner_db(&name, store_cipher.as_deref(), migration_strategy, &meta).await?;
 
-        Ok(IndexeddbStateStore { name, inner, meta, store_cipher })
+        Ok(IndexeddbStateStore {
+            name,
+            inner: Rc::new(inner),
+            meta,
+            store_cipher,
+            state_reads: Default::default(),
+        })
     }
 }
 
 pub struct IndexeddbStateStore {
     name: String,
-    pub(crate) inner: Database,
+    // Loom: shared with the task that serves `state_reads`.
+    pub(crate) inner: Rc<Database>,
     pub(crate) meta: Database,
     pub(crate) store_cipher: Option<Arc<StoreCipher>>,
+    state_reads: Rc<StateReads>,
+}
+
+/// Loom: a room, a state type, and where to send that type's events.
+type StateRead = ((OwnedRoomId, StateEventType), oneshot::Sender<Vec<RawAnySyncOrStrippedState>>);
+
+/// Loom: `get_state_events` calls waiting for the next shared transaction, and
+/// whether a task is serving them.
+#[derive(Default)]
+struct StateReads {
+    queue: RefCell<Vec<StateRead>>,
+    serving: Cell<bool>,
 }
 
 #[cfg(not(tarpaulin_include))]
@@ -341,6 +368,67 @@ impl std::fmt::Debug for IndexeddbStateStore {
 }
 
 type Result<A, E = IndexeddbStateStoreError> = std::result::Result<A, E>;
+
+/// Loom: read all the events of each room and state type, in one
+/// transaction. As upstream, a room's stripped events win over its synced
+/// ones, but the stripped store's keys are listed first, once: only rooms
+/// that are in it (invites, not joined rooms) are looked up there.
+async fn read_state_events(
+    db: &Database,
+    cipher: Option<&StoreCipher>,
+    reads: &[(OwnedRoomId, StateEventType)],
+) -> Result<Vec<Vec<RawAnySyncOrStrippedState>>> {
+    /// With this many stripped keys, look up every room instead.
+    const MAX_KEYS: u32 = 256;
+
+    let txn = db
+        .transaction([keys::STRIPPED_ROOM_STATE, keys::ROOM_STATE])
+        .with_mode(TransactionMode::Readonly)
+        .build()?;
+    let stripped = txn.object_store(keys::STRIPPED_ROOM_STATE)?;
+    let synced = txn.object_store(keys::ROOM_STATE)?;
+
+    let stripped_keys = stripped
+        .get_all_keys::<JsValue>()
+        .with_limit(MAX_KEYS)
+        .await?
+        .filter_map(|key| key.ok()?.as_string())
+        .collect::<Vec<_>>();
+
+    let (stripped, synced, stripped_keys) = (&stripped, &synced, &stripped_keys);
+    try_join_all(reads.iter().map(|(room_id, event_type)| async move {
+        let key = (&**room_id, event_type);
+        let prefix = encode_key(cipher, keys::STRIPPED_ROOM_STATE, key).as_string();
+        let prefix = prefix.unwrap_or_default() + KEY_SEPARATOR;
+
+        if stripped_keys.len() >= MAX_KEYS as usize
+            || stripped_keys.iter().any(|key| key.starts_with(&prefix))
+        {
+            let events = stripped
+                .get_all()
+                .with_query(&encode_to_range(cipher, keys::STRIPPED_ROOM_STATE, key))
+                .await?
+                .filter_map(Result::ok)
+                .filter_map(|f| {
+                    deserialize_value(cipher, &f).ok().map(RawAnySyncOrStrippedState::Stripped)
+                })
+                .collect::<Vec<_>>();
+
+            if !events.is_empty() {
+                return Ok(events);
+            }
+        }
+
+        Ok(synced
+            .get_all()
+            .with_query(&encode_to_range(cipher, keys::ROOM_STATE, key))
+            .await?
+            .filter_map(Result::ok)
+            .filter_map(|f| deserialize_value(cipher, &f).ok().map(RawAnySyncOrStrippedState::Sync))
+            .collect::<Vec<_>>())
+    }))
+    .await
+}
 
 impl IndexeddbStateStore {
     /// Generate a IndexeddbStateStoreBuilder with default parameters
@@ -1224,38 +1312,41 @@ impl_state_store!({
         room_id: &RoomId,
         event_type: StateEventType,
     ) -> Result<Vec<RawAnySyncOrStrippedState>> {
-        let stripped_range =
-            self.encode_to_range(keys::STRIPPED_ROOM_STATE, (room_id, &event_type));
-        // Loom: one transaction for both stores, not one each.
-        let txn = self
-            .inner
-            .transaction([keys::STRIPPED_ROOM_STATE, keys::ROOM_STATE])
-            .with_mode(TransactionMode::Readonly)
-            .build()?;
-        let stripped_events = txn
-            .object_store(keys::STRIPPED_ROOM_STATE)?
-            .get_all()
-            .with_query(&stripped_range)
-            .await?
-            .filter_map(Result::ok)
-            .filter_map(|f| {
-                self.deserialize_value(&f).ok().map(RawAnySyncOrStrippedState::Stripped)
-            })
-            .collect::<Vec<_>>();
+        // Loom: calls that arrive during a read, such as one per room in a list,
+        // share the next transaction. A task of its own reads for them, so a
+        // caller that is dropped or not polled holds up nobody else.
+        let read = (room_id.to_owned(), event_type);
+        let (sender, receiver) = oneshot::channel();
+        self.state_reads.queue.borrow_mut().push((read.clone(), sender));
 
-        if !stripped_events.is_empty() {
-            return Ok(stripped_events);
+        if !self.state_reads.serving.replace(true) {
+            let (db, cipher) = (self.inner.clone(), self.store_cipher.clone());
+            let state_reads = self.state_reads.clone();
+            spawn(async move {
+                loop {
+                    let queue = state_reads.queue.take();
+                    if queue.is_empty() {
+                        state_reads.serving.set(false);
+                        break;
+                    }
+                    let (reads, senders): (Vec<_>, Vec<_>) = queue.into_iter().unzip();
+                    if let Ok(events) = read_state_events(&db, cipher.as_deref(), &reads).await {
+                        for (sender, events) in senders.into_iter().zip(events) {
+                            let _ = sender.send(events);
+                        }
+                    }
+                }
+            });
         }
 
-        let range = self.encode_to_range(keys::ROOM_STATE, (room_id, event_type));
-        Ok(txn
-            .object_store(keys::ROOM_STATE)?
-            .get_all()
-            .with_query(&range)
-            .await?
-            .filter_map(Result::ok)
-            .filter_map(|f| self.deserialize_value(&f).ok().map(RawAnySyncOrStrippedState::Sync))
-            .collect::<Vec<_>>())
+        match receiver.await {
+            Ok(events) => Ok(events),
+            // The shared read failed: read alone, for this call's own result.
+            Err(_) => {
+                let cipher = self.store_cipher.as_deref();
+                Ok(read_state_events(&self.inner, cipher, &[read]).await?.remove(0))
+            }
+        }
     }
 
     async fn get_state_events_for_keys(
