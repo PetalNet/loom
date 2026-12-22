@@ -264,6 +264,8 @@ void main() {
     };
     final events = localEvents("me", id, _direct, rows);
     check(events[1].reply!.body).equals("first");
+    check(events[1].reply!.sender).equals(_direct.peer);
+    check(events[1].reply!.senderName).equals("+14155550100");
     check(events[1].edited).isTrue();
     check(events[1].rejected).isNotNull();
     check(events.last.geo).equals("geo:38.600000,-90.200000");

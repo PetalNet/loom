@@ -55,7 +55,7 @@ String? address(String input) {
 }
 
 String appleHandleLabel(String handle) =>
-    handle.replaceFirst(RegExp("^(mailto:|tel:)"), "");
+    handle.replaceFirst(RegExp("^(mailto:|tel:)", caseSensitive: false), "");
 
 String _uuid() {
   final random = Random.secure();
