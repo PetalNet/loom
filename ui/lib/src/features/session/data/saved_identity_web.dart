@@ -11,14 +11,68 @@ Future<bool> hasSavedSession(String dir) async {
   }
 }
 
-/// The record the core returned from a login, which [writeSessionRecord]
-/// saved; null when there is none.
-Future<String?> readSessionRecord(String dir) async =>
-    web.window.localStorage.getItem("$dir/session.json");
+@JS("loomCache")
+external JSPromise<_Seal?>? get _loomCache;
 
-/// index.html reads this key before Dart starts, and other tabs watch it.
-Future<void> writeSessionRecord(String dir, String record) async =>
-    web.window.localStorage.setItem("$dir/session.json", record);
+/// The AES-GCM key index.html loads for the offline caches (#13).
+extension type _Seal._(JSObject _) implements JSObject {
+  external JSPromise<JSString> seal(String name, String plain);
+  external JSPromise<JSString> open(String name, String sealed);
+}
+
+Future<_Seal?> _seal() async {
+  try {
+    return await _loomCache?.toDart;
+  } on Object {
+    return null;
+  }
+}
+
+/// The record the core returned from a login, which [writeSessionRecord]
+/// saved, with its access token unsealed; null when there is none.
+Future<String?> readSessionRecord(String dir) async {
+  final key = "$dir/session.json";
+  final raw = web.window.localStorage.getItem(key);
+  if (raw == null) return null;
+  final record = jsonDecode(raw) as Map<String, Object?>;
+  final token = record["access_token"];
+  if (token is! String) return raw;
+  final seal = await _seal();
+  if (token.startsWith("e1:")) {
+    if (seal == null) throw StateError("The saved session can't be unsealed");
+    record["access_token"] = (await seal.open(key, token).toDart).toDart;
+    return jsonEncode(record);
+  }
+  // An older build saved the token in plaintext: seal it in place, unless
+  // another tab changed the record meanwhile.
+  if (seal != null) {
+    final sealed = await _sealToken(seal, key, raw);
+    if (web.window.localStorage.getItem(key) == raw) {
+      web.window.localStorage.setItem(key, sealed);
+    }
+  }
+  return raw;
+}
+
+/// Keeps the record with its access token sealed under the page's
+/// non-extractable key. index.html reads this key before Dart starts, and
+/// other tabs watch it, so the rest of the record stays as it was. Without
+/// a key (no IndexedDB or WebCrypto) the token is not stored at all: the
+/// session lasts until the tab closes.
+Future<void> writeSessionRecord(String dir, String record) async {
+  final key = "$dir/session.json";
+  final seal = await _seal();
+  if (seal == null) return;
+  web.window.localStorage.setItem(key, await _sealToken(seal, key, record));
+}
+
+Future<String> _sealToken(_Seal seal, String key, String record) async {
+  final map = jsonDecode(record) as Map<String, Object?>;
+  final token = map["access_token"]! as String;
+  // The record's own key is bound in, as for the caches.
+  map["access_token"] = (await seal.seal(key, token).toDart).toDart;
+  return jsonEncode(map);
+}
 
 Map<String, Object?>? _saved() {
   try {
