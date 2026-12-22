@@ -81,6 +81,7 @@ impl IndexeddbEventCacheStoreBuilder {
         Ok(IndexeddbEventCacheStore {
             inner: Rc::new(open_and_upgrade_db(&self.database_name).await?),
             serializer: IndexedTypeSerializer::new(SafeEncodeSerializer::new(self.store_cipher)),
+            lease: Default::default(),
         })
     }
 }

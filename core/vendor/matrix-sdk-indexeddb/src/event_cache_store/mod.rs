@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), allow(unused))]
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -73,6 +74,8 @@ pub struct IndexeddbEventCacheStore {
     inner: Rc<Database>,
     // A serializer with functionality tailored to `IndexeddbEventCacheStore`
     serializer: IndexedTypeSerializer,
+    // Loom: the lease this store last committed; see `try_take_leased_lock`.
+    lease: Rc<RefCell<Option<Lease>>>,
 }
 
 impl IndexeddbEventCacheStore {
@@ -113,11 +116,31 @@ impl EventCacheStore for IndexeddbEventCacheStore {
         key: &str,
         holder: &str,
     ) -> Result<Option<CrossProcessLockGeneration>, IndexeddbEventCacheStoreError> {
+        let now = Duration::from_millis(MilliSecondsSinceUnixEpoch::now().get().into());
+        let lease_duration = Duration::from_millis(lease_duration_ms.into());
+        let expiration = now + lease_duration;
+
+        // Loom: the event cache takes this lock several times per room and sync,
+        // each time in its own readwrite transaction. No other holder can take
+        // a lease before it expires, so while at least 4/5 of ours is left,
+        // taking it again can't fail or change its generation: skip the
+        // transaction. Releasing (a duration of 0) or a clock that went back
+        // leaves `expiration` before the held lease's, and goes to the
+        // database. The held lease is forgotten until the transaction commits.
+        let held = self.lease.take();
+        if let Some(lease) = held
+            && lease.key == key
+            && lease.holder == holder
+            && lease.expiration <= expiration
+            && lease.expiration + lease_duration / 5 >= expiration
+        {
+            let generation = lease.generation;
+            self.lease.replace(Some(lease));
+            return Ok(Some(generation));
+        }
+
         let transaction =
             self.transaction(&[Lease::OBJECT_STORE], IdbTransactionMode::Readwrite)?;
-
-        let now = Duration::from_millis(MilliSecondsSinceUnixEpoch::now().get().into());
-        let expiration = now + Duration::from_millis(lease_duration_ms.into());
 
         let lease = match transaction.get_lease_by_id(key).await? {
             Some(mut lease) => {
@@ -157,7 +180,9 @@ impl EventCacheStore for IndexeddbEventCacheStore {
             transaction.put_lease(&lease)?;
             transaction.commit().await?;
 
-            Some(lease.generation)
+            let generation = lease.generation;
+            self.lease.replace(Some(lease));
+            Some(generation)
         } else {
             None
         })
