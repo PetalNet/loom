@@ -169,10 +169,10 @@ void main() {
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
 
-      // Hero & Action dock.
+      // Hero & Action dock (Chat also appears in the bento tile).
       check(find.text("Lola Hennrich")).findsOne();
       check(find.text("Call")).findsOne();
-      check(find.text("Chat")).findsOne();
+      check(find.text("Chat")).findsExactly(2);
       check(find.text("Channels")).findsOne();
 
       // Phone number is deduplicated once with both network chips underneath.
@@ -310,7 +310,8 @@ void main() {
       check(find.text("Link (1)")).findsOne();
       await t.tap(find.text("Link (1)"));
       await t.pumpAndSettle();
-      check(find.text("Instagram")).findsOne();
+      check(find.text("@lola")).findsOne();
+      check(find.text("Instagram")).findsAtLeast(1);
     },
   );
 
