@@ -20,6 +20,9 @@ String _prefix(String user) =>
     "loom.controls.${base64Url.encode(utf8.encode(user))}.";
 const localApple = "local:imessage";
 
+/// Prefixes icon data that is a media source rather than a chosen icon.
+const mediaMark = "media:";
+
 abstract interface class PresenceControl {
   Future<void> setGhostPresence({required bool offline});
 }
@@ -136,6 +139,7 @@ class Control extends ChangeNotifier {
   final _values = <String, Map<String, Object>>{};
   final _rooms = <String, String>{};
   final _services = <String, String>{};
+  final _bridges = <String, ({String? name, String? icon})>{};
   final attempts = <String, ({DateTime at, String result})>{};
   DateTime? lastSync;
   bool _invalid = false;
@@ -180,6 +184,7 @@ class Control extends ChangeNotifier {
   void observe(RoomSummary room) {
     final n = networkOf(room.network).name;
     _services[room.id] = n;
+    _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
     final id = room.bridgeAccount;
     _rooms[room.id] = id != null
         ? "account:$n:$id"
@@ -190,10 +195,15 @@ class Control extends ChangeNotifier {
 
   void updateRooms(Iterable<RoomSummary> rooms) {
     var changed = false;
+    var redraw = false;
     for (final room in rooms) {
       final previous = _rooms[room.id];
       final service = _services[room.id];
+      final bridge = _bridges[room.id] ?? (name: null, icon: null);
       observe(room);
+      if (networkOf(room.network).generic && bridge != _bridges[room.id]) {
+        redraw = true;
+      }
       if (previous != _rooms[room.id] || service != _services[room.id]) {
         changed = true;
       }
@@ -207,6 +217,10 @@ class Control extends ChangeNotifier {
           }),
         ),
       );
+    }
+    if (redraw) {
+      appearanceRevision++;
+      notifyListeners();
     }
   }
 
@@ -285,9 +299,40 @@ class Control extends ChangeNotifier {
     return fallback;
   }
 
-  String label(String id, String fallback) =>
-      value("name", fallback, scope: roomScope(id));
+  /// A bridge Loom doesn't know goes by its own name, not "Bridge".
+  String label(String id, String fallback) => value(
+    "name",
+    fallback == Network.bridge.label
+        ? _bridges[id]?.name ?? fallback
+        : fallback,
+    scope: roomScope(id),
+  );
   String? icon(String id) => local("iconData", account(id)) as String?;
+
+  /// What a room's network badge shows, for `customMark`: the icon chosen
+  /// for its account, else the bridge's own when Loom has no logo for it.
+  String mark(String id) => icon(id) ?? _bridgeMark(id) ?? "";
+
+  /// [mark] for an account or room [scope].
+  String scopeMark(String scope) {
+    final chosen = value("iconData", "", scope: scope);
+    if (chosen.isNotEmpty) return chosen;
+    if (scope.startsWith("room:")) return _bridgeMark(scope.substring(5)) ?? "";
+    return _bridges.keys
+            .where((id) => account(id) == scope)
+            .map(_bridgeMark)
+            .nonNulls
+            .firstOrNull ??
+        "";
+  }
+
+  String? _bridgeMark(String id) {
+    final icon = _bridges[id]?.icon;
+    if (icon == null) return null;
+    final net = Network.values.asNameMap()[_services[id]];
+    return net != null && net.generic ? "$mediaMark$icon" : null;
+  }
+
   Future<void> set(String key, Object? value, {String? scope}) async {
     final s = scope ?? "global";
     final items = _values.putIfAbsent(s, () => {});

@@ -506,6 +506,11 @@ class RoomSummary {
 
   /// `m.bridge` protocol ID (gvoice, instagramgo, googlechat, …) or "matrix".
   final String network;
+
+  /// The bridge's own name and icon (a source for `media_bytes`), for
+  /// networks Loom has no mark for.
+  final String? bridgeName;
+  final String? bridgeIcon;
   final String? bridgeAccount;
 
   /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
@@ -564,6 +569,8 @@ class RoomSummary {
     required this.unread,
     required this.encrypted,
     required this.network,
+    this.bridgeName,
+    this.bridgeIcon,
     this.bridgeAccount,
     required this.dmIdentifiers,
     required this.isDirect,
@@ -596,6 +603,8 @@ class RoomSummary {
       unread.hashCode ^
       encrypted.hashCode ^
       network.hashCode ^
+      bridgeName.hashCode ^
+      bridgeIcon.hashCode ^
       bridgeAccount.hashCode ^
       dmIdentifiers.hashCode ^
       isDirect.hashCode ^
@@ -630,6 +639,8 @@ class RoomSummary {
           unread == other.unread &&
           encrypted == other.encrypted &&
           network == other.network &&
+          bridgeName == other.bridgeName &&
+          bridgeIcon == other.bridgeIcon &&
           bridgeAccount == other.bridgeAccount &&
           dmIdentifiers == other.dmIdentifiers &&
           isDirect == other.isDirect &&

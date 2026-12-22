@@ -19,6 +19,7 @@ import "package:url_launcher/url_launcher.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
+import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/timeline.dart";
@@ -1762,7 +1763,7 @@ class _NetworkRouteChip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   spacing: 7,
                   children: [
-                    Mark(item.route.network, size: 18),
+                    routeMark(chipCtx, item.route, 18),
                     Text(
                       item.label,
                       style: type(12.5, FontWeight.w500, cs.onSurface),
