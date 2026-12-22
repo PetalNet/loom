@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/body_blocks.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/expandable_body.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -18,17 +19,19 @@ void main() {
               reverse: true,
               children: [
                 const SizedBox(height: 80),
-                ExpandableBody(
-                  TextSpan(
-                    text: "x" * length,
-                    style: const TextStyle(
-                      fontFamily: "Ahem",
-                      fontSize: 10,
-                      height: 1,
-                      letterSpacing: 0,
+                ExpandableBody([
+                  BodyBlock(
+                    TextSpan(
+                      text: "x" * length,
+                      style: const TextStyle(
+                        fontFamily: "Ahem",
+                        fontSize: 10,
+                        height: 1,
+                        letterSpacing: 0,
+                      ),
                     ),
                   ),
-                ),
+                ]),
                 const SizedBox(height: 800),
               ],
             ),
@@ -69,9 +72,9 @@ void main() {
             reverse: true,
             children: [
               const SizedBox(height: 1300),
-              ExpandableBody(
-                TextSpan(text: List.filled(120, "line").join("\n")),
-              ),
+              ExpandableBody([
+                BodyBlock(TextSpan(text: List.filled(120, "line").join("\n"))),
+              ]),
               const SizedBox(height: 900),
             ],
           ),
@@ -95,5 +98,46 @@ void main() {
     await t.pumpAndSettle();
     check(more.hitTestable()).findsOne();
     check(t.getCenter(more).dy).isCloseTo(controlY, .5);
+  });
+
+  testWidgets("a quoted list clamps by its lines, blank ones included", (
+    t,
+  ) async {
+    const style = TextStyle(fontFamily: "Ahem", fontSize: 10, height: 1);
+    const quote = QuoteFrame(Color(0xff000000));
+    // 100 px less the quote's 13 and the bullet's 10 fits 7 glyphs a line.
+    const item = ListItemFrame("•", style, chars: 1);
+    Future<void> show(int length) => t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 100,
+              child: ExpandableBody([
+                const BodyBlock(
+                  TextSpan(text: "xx", style: style),
+                  frames: [quote],
+                ),
+                BodyBlock(
+                  TextSpan(text: "y" * length, style: style),
+                  frames: const [quote, item],
+                  gap: 1,
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    final body = find.byType(ExpandableBody);
+    await show(15 * 7);
+    check(find.text("Show more")).findsNothing();
+    check(t.getSize(body).height).equals(170);
+    await show(15 * 7 + 1);
+    check(t.getTopLeft(find.text("Show more")).dy).equals(150);
+    await t.tap(find.text("Show more"));
+    await t.pumpAndSettle();
+    check(t.getTopLeft(find.text("Show less")).dy).equals(180);
   });
 }

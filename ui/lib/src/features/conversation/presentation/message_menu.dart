@@ -14,6 +14,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../session/domain/session.dart";
+import "body_blocks.dart";
 import "bubble_style.dart";
 import "html_body.dart";
 import "select_text.dart";
@@ -67,7 +68,11 @@ class PlainBubble extends StatelessWidget {
     final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
     final rich = html == null
         ? null
-        : htmlSpan(html!, style, link: own ? s.onPrimaryContainer : s.primary);
+        : htmlBlocks(
+            html!,
+            style,
+            link: own ? s.onPrimaryContainer : s.primary,
+          );
     return Container(
       constraints: const BoxConstraints(maxWidth: 480),
       padding: bubblePadding,
@@ -84,7 +89,7 @@ class PlainBubble extends StatelessWidget {
               ]
             : null,
       ),
-      child: rich == null ? Text(text, style: style) : Text.rich(rich),
+      child: rich == null ? Text(text, style: style) : BodyBlocks(rich),
     );
   }
 
