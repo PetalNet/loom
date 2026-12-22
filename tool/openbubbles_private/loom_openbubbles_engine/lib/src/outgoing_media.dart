@@ -28,10 +28,21 @@ Never _invalid() =>
 /// CANONICAL plain upload metadata, matching the core's durable photo record.
 /// A filename is display metadata; paths and native owners never cross here.
 class OpenBubblesOutgoingPhoto {
+  static const _attachments = {
+    ..._photoTypes,
+    'audio/mp4': ('com.apple.m4a-audio', 'm4a'),
+    'audio/mpeg': ('public.mp3', 'mp3'),
+    'video/mp4': ('public.mpeg-4', 'mp4'),
+    'video/quicktime': ('com.apple.quicktime-movie', 'mov'),
+    'application/pdf': ('com.adobe.pdf', 'pdf'),
+    'text/plain': ('public.plain-text', 'txt'),
+    'application/octet-stream': ('public.data', 'bin'),
+  };
   const OpenBubblesOutgoingPhoto._(this.operationId, this.mime, this.name,
       this.caption, this.length, this.sha256);
 
-  factory OpenBubblesOutgoingPhoto.fromJson(Object? value) {
+  factory OpenBubblesOutgoingPhoto.fromJson(Object? value,
+      {bool allowFiles = false}) {
     if (value is! Map ||
         value.length != 7 ||
         value.keys.toSet().difference(const {
@@ -60,7 +71,7 @@ class OpenBubblesOutgoingPhoto {
     final length = value['length'] as int;
     final digest = value['sha256'] as String;
     if (!openBubblesMediaTicket(id) ||
-        !_photoTypes.containsKey(mime) ||
+        !(allowFiles ? _attachments : _photoTypes).containsKey(mime) ||
         name.isEmpty ||
         name == '.' ||
         name == '..' ||
@@ -79,8 +90,8 @@ class OpenBubblesOutgoingPhoto {
   final String operationId, mime, name, sha256;
   final String? caption;
   final int length;
-  String get uti => _photoTypes[mime]!.$1;
-  String get extension => _photoTypes[mime]!.$2;
+  String get uti => _attachments[mime]!.$1;
+  String get extension => _attachments[mime]!.$2;
 
   Map<String, Object?> toJson() => {
         'schema': 1,

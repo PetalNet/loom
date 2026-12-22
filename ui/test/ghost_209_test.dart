@@ -97,7 +97,15 @@ class _Chat {
   }
 
   Future<void> close(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox.shrink());
+    // Keep the container's scope mounted so its auto-dispose pass still runs,
+    // then outlast the chat's grace period so its streams are cancelled.
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const SizedBox.shrink(),
+      ),
+    );
+    await t.pump(const Duration(minutes: 1));
     await session.updates.close();
   }
 }

@@ -10,11 +10,44 @@ import "notification_settings.dart";
 import "providers.dart";
 import "push.dart";
 import "src/features/conversation/application/outgoing_typing.dart";
+import "src/features/networks/registry.dart" show networkRegistryProvider;
 import "style.dart";
+
+bool combinedChat(Control prefs) => prefs.value("combined", true);
+
+/// These labels are only for presentation. A recipient handle alone never
+/// identifies the account that will send. Unresolved duplicates get a stable
+/// number instead of changing as messages reorder the chip row.
+Map<String, String> senderLabels(
+  Control prefs,
+  List<Endpoint> routes, {
+  required String? Function(String room) senderLabel,
+}) {
+  final names = {
+    for (final r in routes) r.roomId: prefs.label(r.roomId, r.network.label),
+  };
+  final detailed = Map.of(names);
+  for (final r in routes) {
+    final id = r.roomId;
+    final name = names[id]!;
+    if (!routes.any((a) => a.roomId != id && names[a.roomId] == name)) continue;
+    final sender = senderLabel(id)?.trim();
+    if (sender != null && sender.isNotEmpty) detailed[id] = "$name · $sender";
+  }
+  final result = Map.of(detailed);
+  for (final r in routes) {
+    final name = detailed[r.roomId]!;
+    final same = routes.where((a) => detailed[a.roomId] == name).toList()
+      ..sort((a, b) => a.roomId.compareTo(b.roomId));
+    if (same.length < 2) continue;
+    final number = same.indexWhere((a) => a.roomId == r.roomId) + 1;
+    result[r.roomId] = "$number · $name";
+  }
+  return result;
+}
 
 const _keys = [
   "typing",
-  "privateReceipts",
   "reaction.favorite",
   "reaction.quick",
   "notifications",
@@ -105,29 +138,33 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final routes = {for (final r in widget.person.routes) r.roomId: r};
     final id = _selected;
     final scope = roomScope(id);
-    final room = ref
-        .watch(roomListProvider(session))
-        .value
-        ?.where((r) => r.id == id)
-        .firstOrNull;
+    final registry = ref.watch(networkRegistryProvider(session));
+    final adapter = registry.forRoom(id);
+    final local = adapter.deviceOnly;
+    final receipt = adapter.receiptPreference;
+    final room = ref.watch(roomMapProvider(session))[id];
     final protected = prefs.protected(id);
     final attempt = prefs.attempts[id];
     final typingDefault = ref.watch(typingPreferenceProvider);
     final reactions = reactionsFor(ref, session, scope);
     final values = <String, Object>{
       "typing": prefs.value("typing", typingDefault, scope: scope),
-      "privateReceipts": prefs.value("privateReceipts", false, scope: scope),
       "reaction.favorite": reactions.favorite,
       "reaction.quick": jsonEncode(reactions.quick),
       "notifications": prefs.value("notifications", true, scope: scope),
       "notificationPreview": prefs.value(
         "notificationPreview",
-        "full",
+        local ? "private" : "full",
         scope: scope,
       ),
     };
     String source(String key) => routeSource(prefs, id, key);
-    String label(Endpoint r) => prefs.label(r.roomId, r.network.label);
+    final names = senderLabels(
+      prefs,
+      widget.person.routes,
+      senderLabel: (room) => registry.forRoom(room).senderLabel(room),
+    );
+    String label(Endpoint r) => names[r.roomId]!;
     String stamp(DateTime? time) =>
         time?.toLocal().toString().split(".").first ?? "Unknown";
     Widget toggle(String title, String key, String hint) => SettingsRow(
@@ -153,7 +190,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  "Copy the selected chat’s typing, receipts, reactions and alerts to these chats on this device. Ghost Mode, mute and future links stay unchanged.",
+                  "Copy typing, reactions and alerts to these chats on this device. Read receipts, Ghost Mode, mute and future links stay unchanged.",
                 ),
                 for (final r in targets.values)
                   ListTile(
@@ -177,7 +214,11 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       );
       if (ok != true || !mounted) return;
       await _run(() async {
-        final failed = await applyRouteSettings(prefs, targets.keys, values);
+        final failed = await applyRouteSettings(
+          prefs,
+          targets.keys,
+          values,
+        );
         return failed.isEmpty
             ? "Updated ${targets.length} routes on this device"
             : "Couldn’t save every setting for ${failed.map((key) => "${label(targets[key]!)} · ${targets[key]!.handle}").join(", ")}";
@@ -193,7 +234,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final result = confirmed
         ? "Confirmed"
         : attempt?.result ?? "No attempt this session";
-    final muted = room?.muted;
+    final muted = local
+        ? prefs.value("muted", false, scope: scope)
+        : room?.muted;
     final preview = NoticePreview.parse(
       values["notificationPreview"]! as String,
     );
@@ -236,17 +279,38 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                     : "Off",
                 onTap: () => showGhost(context, session, [id], swipe: false),
               ),
-              toggle(
-                "Share typing activity",
-                "typing",
-                protected ? "Paused by Ghost Mode" : "New messages only",
-              ),
-              toggle(
-                "Private Matrix receipts",
-                "privateReceipts",
-                protected ? "Paused by Ghost Mode" : "Clear your unread count privately. Bridges may behave differently.",
-              ),
-              if (room?.reactions ?? true)
+              if (adapter.readOnly)
+                const SettingsRow(
+                  "Read-only history",
+                  detail: "This source only contains imported messages.",
+                )
+              else ...[
+                toggle(
+                  "Share typing activity",
+                  "typing",
+                  protected ? "Paused by Ghost Mode" : "New messages only",
+                ),
+                SettingsRow(
+                  receipt.label,
+                  detail: protected
+                      ? "Paused by Ghost Mode"
+                      : local
+                      ? "Let this person see when you read their messages."
+                      : "Clear your unread count privately. Bridges may behave differently.",
+                  value: prefs.value(
+                    receipt.key,
+                    receipt.fallback,
+                    scope: scope,
+                  ),
+                  onChanged: _busy
+                      ? null
+                      : (on) => _run(() async {
+                          await prefs.set(receipt.key, on, scope: scope);
+                          return null;
+                        }),
+                ),
+              ],
+              if (!adapter.readOnly && (room?.reactions ?? true))
                 SettingsRow(
                   "Tapbacks",
                   detail:
@@ -268,7 +332,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   NotificationSettings(session: session, scope: scope),
                 ),
               ),
-              if (_keys.any((key) => prefs.local(key, scope) != null))
+              if (prefs.local(receipt.key, scope) != null ||
+                  _keys.any((key) => prefs.local(key, scope) != null))
                 SettingsRow(
                   "Reset chat overrides",
                   detail:
@@ -276,6 +341,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   onTap: _busy
                       ? null
                       : () => _run(() async {
+                          await prefs.set(receipt.key, null, scope: scope);
                           final failed = await applyRouteSettings(
                             prefs,
                             [id],
@@ -295,22 +361,27 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
               if (_result case final result?) SettingsRow(result),
             ]),
-            SettingsGroup("Matrix account", [
-              SettingsRow(
-                "Mute chat",
-                detail: muted == null
-                    ? "Status unknown"
-                    : "Changes alerts across your Matrix clients",
-                value: muted,
-                onChanged: _busy || muted == null
-                    ? null
-                    : (on) => _run(() async {
-                        await session.setMuted(roomId: id, on: on);
-                        if (on) await dismissRoom(id);
-                        return null;
-                      }),
-              ),
-            ]),
+            SettingsGroup(
+              local ? "On this device" : "Across devices",
+              [
+                SettingsRow(
+                  "Mute chat",
+                  detail: local
+                      ? "Silence this conversation on this device"
+                      : muted == null
+                      ? "Status unknown"
+                      : "Changes alerts across your connected clients",
+                  value: muted,
+                  onChanged: _busy || muted == null
+                      ? null
+                      : (on) => _run(() async {
+                          await adapter.setMuted(id, on);
+                          if (on) await dismissRoom(id);
+                          return null;
+                        }),
+                ),
+              ],
+            ),
             SettingsGroup("Read status on this device", [
               SettingsRow(
                 "Unread messages",
@@ -330,7 +401,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                     ? result
                     : "$result · ${stamp(attempt.at)}",
               ),
-              SettingsRow("Last sync", detail: stamp(prefs.lastSync)),
+              if (!local)
+                SettingsRow("Last sync", detail: stamp(prefs.lastSync)),
               ListTile(
                 title: const Text("Retry mark as read"),
                 subtitle: protected

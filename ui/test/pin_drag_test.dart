@@ -1,0 +1,58 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
+import "package:material_ui/material_ui.dart";
+
+void main() {
+  final events = <String>[];
+  Widget grid({bool enabled = true}) => MaterialApp(
+    home: Scaffold(
+      body: GridView.count(
+        crossAxisCount: 3,
+        children: [
+          for (final id in ["A", "B", "C"])
+            PinDrag(
+              id: id,
+              enabled: enabled,
+              onMove: (from, to) => events.add("$from-$to"),
+              onDrag: (on) => events.add("drag:$on"),
+              onMenu: () => events.add("menu:$id"),
+              onOpen: () => events.add("open:$id"),
+              child: Center(child: Text(id)),
+            ),
+        ],
+      ),
+    ),
+  );
+  setUp(events.clear);
+  testWidgets("tapping opens and releasing a stationary hold opens the menu", (
+    t,
+  ) async {
+    await t.pumpWidget(grid());
+    await t.tap(find.text("B"));
+    final gesture = await t.startGesture(t.getCenter(find.text("A")));
+    await t.pump(const Duration(milliseconds: 600));
+    check(events).deepEquals(["open:B", "drag:true"]);
+    await gesture.up();
+    await t.pumpAndSettle();
+    check(events).deepEquals(["open:B", "drag:true", "drag:false", "menu:A"]);
+  });
+  testWidgets(
+    "dragging after hold moves the source once without opening menu",
+    (t) async {
+      await t.pumpWidget(grid());
+      final gesture = await t.startGesture(t.getCenter(find.text("A")));
+      await t.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(t.getCenter(find.text("C")));
+      await t.pump();
+      await gesture.up();
+      await t.pumpAndSettle();
+      check(events).deepEquals(["drag:true", "A-C", "drag:false"]);
+    },
+  );
+  testWidgets("filtered views keep the menu but cannot reorder", (t) async {
+    await t.pumpWidget(grid(enabled: false));
+    await t.longPress(find.text("B"));
+    check(events).deepEquals(["menu:B"]);
+  });
+}

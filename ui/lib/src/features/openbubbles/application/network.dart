@@ -1,15 +1,21 @@
 import "dart:async";
 import "dart:convert";
+import "dart:io" show Platform;
 import "dart:math";
+import "dart:typed_data" show BytesBuilder;
 
+import "package:crypto/crypto.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../networks/reaction_catalog.dart";
 import "../data/backup.dart";
 import "../data/store.dart";
 import "alerts.dart";
+
+export "../../networks/reaction_catalog.dart" show tapbacks;
 
 bool get localAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -17,7 +23,7 @@ bool get localAndroid =>
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
   final network = OpenBubblesNetwork();
   ref.onDispose(network.dispose);
-  if (localAndroid) {
+  if (localAndroid && Platform.isAndroid) {
     unawaited(network.loadHistory());
     final listener = AppLifecycleListener(
       onResume: () => unawaited(network.resumeBackground()),
@@ -66,15 +72,6 @@ String _uuid() {
   ].join("-");
 }
 
-const tapbacks = {
-  "heart": "❤️",
-  "like": "👍",
-  "dislike": "👎",
-  "laugh": "😂",
-  "emphasize": "‼️",
-  "question": "❓",
-};
-
 bool canRespond(Wire? row) =>
     row != null &&
     row["actionable"] == true &&
@@ -86,6 +83,7 @@ bool canChange(Wire row, {required bool unsend}) {
   if (!canRespond(row) ||
       row["mine"] != true ||
       row["status"] != "submitted" ||
+      (!unsend && row["media"] != null) ||
       (!unsend && (row["editCount"] as int? ?? 0) >= 5) ||
       row["time"] is! int) {
     return false;
@@ -226,11 +224,192 @@ class OpenBubblesNetwork extends ChangeNotifier {
   String? _scope;
   String? get historyScope => _scope;
 
+  /// Reserve a destination without sending a message or manufacturing an
+  /// event. A new conversation can now start with media or an encrypted draft.
+  bool beginDirect(Direct route) {
+    if (_closed || !_validRoute(route)) return false;
+    if (!chats.containsKey(route)) {
+      chats[route] = {};
+      notifyListeners();
+    }
+    return true;
+  }
+
+  void releaseDirect(Direct route, String? scope) {
+    if (_closed || scope != historyScope || chats[route]?.isEmpty != true) {
+      return;
+    }
+    chats.remove(route);
+    notifyListeners();
+  }
+
   bool _validRoute(Direct route) =>
       connected &&
       handles.contains(route.sender) &&
       address(route.peer) == route.peer &&
       !handles.any((h) => h.toLowerCase() == route.peer.toLowerCase());
+
+  bool isTyping(Direct route) =>
+      connected &&
+      (state["typing"] as List<Object?>? ?? const []).whereType<Wire>().any(
+        (entry) =>
+            entry["sender"] == route.sender && entry["peer"] == route.peer,
+      );
+
+  // Ephemeral signals must not occupy the composer busy state, replace a
+  // newer snapshot, trigger a restore or be replayed after a disconnect.
+  Future<void> signal(Direct route, {bool? typing, String? read}) async {
+    if (_closed || !_validRoute(route) || (typing == null) == (read == null)) {
+      return;
+    }
+    if (read != null) {
+      final row = chats[route]?[read];
+      if (row == null || row["mine"] != false || !canRespond(row)) return;
+    }
+    try {
+      await _channel.invokeMethod<String>(
+        "request",
+        jsonEncode({
+          "type": typing == null ? "read" : "typing",
+          "sender": route.sender,
+          "recipient": route.peer,
+          "at": DateTime.now().millisecondsSinceEpoch,
+          "share": true,
+          if (typing != null) ...{"id": _uuid(), "active": typing},
+          "targetId": ?read,
+        }),
+      );
+    } on Object {
+      // Never queue an activity signal.
+    }
+  }
+
+  static const int _limit = 16 * 1024 * 1024;
+
+  static Future<Wire> _blob(Wire fields) async {
+    final result = await _channel.invokeMethod<String>(
+      "request",
+      jsonEncode({"type": "blob", ...fields}),
+    );
+    return jsonDecode(result!) as Wire;
+  }
+
+  static Future<Uint8List> mediaBytes(
+    String source, {
+    Completer<void>? cancellation,
+  }) async {
+    if (!RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$").hasMatch(source)) {
+      throw StateError("Invalid local attachment");
+    }
+    final ticket = _uuid();
+    final clock = Stopwatch()..start();
+    Future<Wire> request(String op, [int? offset]) async {
+      if ((cancellation?.isCompleted ?? false) ||
+          clock.elapsed > const Duration(minutes: 3)) {
+        throw StateError("Attachment request cancelled");
+      }
+      final result = await _blob({
+        "ticket": ticket,
+        "source": source,
+        "op": op,
+        "offset": ?offset,
+      });
+      if (result["ticket"] != ticket) {
+        throw StateError("Local attachment unavailable");
+      }
+      return result;
+    }
+
+    try {
+      var result = await request("media_start");
+      while (result["state"] == "pending") {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        result = await request("media_status");
+      }
+      if (result["state"] != "complete") {
+        throw StateError("Attachment unavailable");
+      }
+      final length = result["length"]! as int;
+      if (length <= 0 || length > _limit) {
+        throw StateError("Invalid attachment size");
+      }
+      final bytes = BytesBuilder(copy: false);
+      while (bytes.length < length) {
+        final chunk = await request("media_chunk", bytes.length);
+        if (chunk["offset"] != bytes.length || chunk["state"] != "chunk") {
+          throw StateError("Invalid chunk");
+        }
+        final part = base64Decode(chunk["data"]! as String);
+        if (part.isEmpty || part.length + bytes.length > length) {
+          throw StateError("Invalid length");
+        }
+        bytes.add(part);
+      }
+      final data = bytes.takeBytes();
+      if (sha256.convert(data).toString() != result["sha256"]) {
+        throw StateError("Invalid attachment");
+      }
+      return data;
+    } finally {
+      try {
+        await _blob({
+          "ticket": ticket,
+          "source": source,
+          "op": "media_release",
+        });
+      } on Object {
+        // Worker jobs also expire on their own.
+      }
+    }
+  }
+
+  Future<bool> sendMedia(
+    Direct route,
+    Uint8List bytes, {
+    required String name,
+    required String mime,
+    String caption = "",
+    bool voice = false,
+  }) async {
+    final scope = _scope;
+    if (!_validRoute(route) || scope == null || _closed) return false;
+    if (bytes.isEmpty || bytes.length > _limit || caption.length > 16384) {
+      error = "Choose a nonempty attachment up to 16 MB and a shorter caption.";
+      return false;
+    }
+    final id = _uuid();
+    const chunk = 36 * 1024;
+    try {
+      for (var offset = 0; offset < bytes.length; offset += chunk) {
+        if (_closed || _scope != scope || !_validRoute(route)) return false;
+        final end = min(offset + chunk, bytes.length);
+        final result = await _blob({
+          "op": "stage",
+          "scope": scope,
+          "ticket": id,
+          "offset": offset,
+          "data": base64Encode(Uint8List.sublistView(bytes, offset, end)),
+        });
+        if (result["offset"] != end) {
+          throw StateError("Staging failed");
+        }
+      }
+      if (_closed || _scope != scope || !_validRoute(route)) return false;
+      return await request("sendMedia", {
+        "id": id,
+        "sender": route.sender,
+        "recipient": route.peer,
+        "name": voice ? "voice.m4a" : name,
+        "mime": mime,
+        "voice": voice,
+        "caption": caption,
+        "sha256": sha256.convert(bytes).toString(),
+      });
+    } on Object {
+      error = "Couldn’t prepare the iMessage attachment.";
+      return false;
+    }
+  }
 
   Future<bool> send(Direct route, String text, {String? replyTo}) async {
     if (!_validRoute(route) ||
@@ -301,6 +480,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     }
     final mutation = const {
       "send",
+      "sendMedia",
       "edit",
       "reaction",
       "unsend",

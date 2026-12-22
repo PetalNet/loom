@@ -97,6 +97,11 @@ Future<MessageChoice?> showMessageMenu(
 
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
+  bool hide = true,
+  bool reply = true,
+  bool edit = true,
+  bool delete = true,
+  bool moreReactions = true,
   List<String> shortcuts = quickReactions,
 }) => showGeneralDialog<MessageChoice>(
   context: context,
@@ -108,6 +113,11 @@ Future<MessageChoice?> showMessageMenu(
     event: event,
     own: own,
     from: from,
+    hide: hide,
+    reply: reply,
+    edit: edit,
+    delete: delete,
+    moreReactions: moreReactions,
     reactions: reactions,
     shortcuts: shortcuts,
   ),
@@ -120,12 +130,22 @@ class _MessageMenu extends StatefulWidget {
     required this.event,
     required this.own,
     required this.from,
+    required this.hide,
+    required this.reply,
+    required this.edit,
+    required this.delete,
+    required this.moreReactions,
     required this.reactions,
     required this.shortcuts,
   });
   final Event event;
   final bool own;
   final Rect from;
+  final bool hide;
+  final bool reply;
+  final bool edit;
+  final bool delete;
+  final bool moreReactions;
   final bool reactions;
   final List<String> shortcuts;
 
@@ -140,6 +160,11 @@ class _MessageMenu extends StatefulWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(IterableProperty<String>("shortcuts", shortcuts))
+      ..add(DiagnosticsProperty<bool>("hide", hide))
+      ..add(DiagnosticsProperty<bool>("reply", reply))
+      ..add(DiagnosticsProperty<bool>("edit", edit))
+      ..add(DiagnosticsProperty<bool>("delete", delete))
+      ..add(DiagnosticsProperty<bool>("moreReactions", moreReactions))
       ..add(DiagnosticsProperty<bool>("reactions", reactions));
   }
 }
@@ -184,8 +209,13 @@ class _MessageMenuState extends State<_MessageMenu> {
     void pick(MessageChoice v) => Navigator.pop(c, v);
 
     final rows = <Widget>[
-      MenuRow(Symbols.reply_rounded, "Reply", () => pick(MessageAction.reply)),
-      if (own)
+      if (widget.reply)
+        MenuRow(
+          Symbols.reply_rounded,
+          "Reply",
+          () => pick(MessageAction.reply),
+        ),
+      if (own && widget.edit)
         MenuRow(Symbols.edit_rounded, "Edit", () => pick(MessageAction.edit)),
       if (copied)
         MenuRow(Symbols.check_rounded, "Copied", () {}, done: true)
@@ -196,14 +226,14 @@ class _MessageMenuState extends State<_MessageMenu> {
           () => unawaited(copyAll()),
           onHold: hold,
         ),
-      if (own)
+      if (own && widget.delete)
         MenuRow(
           Symbols.delete_rounded,
           "Delete",
           () => pick(MessageAction.delete),
           danger: true,
         )
-      else
+      else if (!own && widget.hide)
         MenuRow(
           Symbols.delete_rounded,
           "Delete for me",
@@ -268,15 +298,16 @@ class _MessageMenuState extends State<_MessageMenu> {
                     ),
                   ),
                 // Opens the emoji panel (stock1, 3) to react with any emoji.
-                _Cell(
-                  label: "More reactions",
-                  onTap: () => pick(MessageAction.moreReactions),
-                  child: Icon(
-                    Symbols.add_reaction_rounded,
-                    size: 22,
-                    color: s.onSurfaceVariant,
+                if (widget.moreReactions)
+                  _Cell(
+                    label: "More reactions",
+                    onTap: () => pick(MessageAction.moreReactions),
+                    child: Icon(
+                      Symbols.add_reaction_rounded,
+                      size: 22,
+                      color: s.onSurfaceVariant,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

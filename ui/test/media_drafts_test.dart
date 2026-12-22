@@ -4,6 +4,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
 
 class _Large extends XFile {
   new() : super("large.bin");
@@ -52,6 +53,19 @@ void main() {
           }
           return null;
         });
+  });
+  test("Apple text, reply and media drafts use distinct scopes", () async {
+    const local = "local:imessage:room";
+    await saveAppleDraft(local, "Draft", "guid");
+    await MediaDrafts.save("local:imessage", local, [image]);
+    check(storage).length.equals(2);
+    check(await loadAppleDraft(local)).equals((text: "Draft", reply: "guid"));
+    check((await loadAppleDraft("local:imessage:other")).text).isEmpty();
+    check(await MediaDrafts.load(user, local)).isEmpty();
+    await saveAppleDraft(local, "", null);
+    check(storage).length.equals(1);
+    check((await MediaDrafts.load("local:imessage", local)).single.name)
+        .equals("🌿.png");
   });
   test(
     "binary media and captions survive reload, scoped to user and room",

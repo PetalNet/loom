@@ -40,6 +40,31 @@ bool canHover(BuildContext c) => c.canHover;
 Duration motion(BuildContext c) => c.motion;
 Future<T?> go<T>(BuildContext c, Widget page) => c.openPage<T>(page);
 
+/// Centered Material 3 surface for interactive pickers and detail views.
+/// Dialog handles the keyboard insets and supplies a bounded layout.
+Future<T?> showLoomDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool useRootNavigator = false,
+  Color? backgroundColor,
+  BoxConstraints constraints = const BoxConstraints(maxWidth: 560),
+}) => showDialog<T>(
+  context: context,
+  barrierDismissible: barrierDismissible,
+  useRootNavigator: useRootNavigator,
+  builder: (_) => Dialog(
+    constraints: constraints,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+    clipBehavior: Clip.antiAlias,
+    backgroundColor: backgroundColor,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Builder(builder: builder),
+    ),
+  ),
+);
+
 /// A message bubble's text: 16 px on 21 px lines, and its padding, which
 /// with one line make Beeper's 41 dp bubble (Parker 12-08).
 TextStyle bubbleText(Color color) =>

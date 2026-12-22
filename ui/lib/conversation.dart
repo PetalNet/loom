@@ -52,12 +52,16 @@ import "src/features/conversation/application/timeline_row.dart";
 import "src/features/conversation/presentation/chat_visuals.dart";
 import "src/features/conversation/presentation/jump_controls.dart";
 import "src/features/conversation/presentation/message_text.dart";
+import "src/features/media/application/source_resolver.dart";
 import "src/features/media/data/staged_drafts.dart";
 import "src/features/media/data/voice_recorder.dart";
 import "src/features/media/presentation/audio_player.dart";
 import "src/features/media/presentation/review.dart";
+import "src/features/networks/chat_adapter.dart";
+import "src/features/networks/reaction_catalog.dart" show tapbacks;
+import "src/features/networks/registry.dart";
+import "src/features/people/presentation/contact_profile.dart";
 import "src/shared/browser_menu.dart";
-import "src/shared/console.dart";
 import "style.dart";
 import "tapback.dart";
 import "video_source.dart";
@@ -68,15 +72,6 @@ import "web_notify.dart";
 Color _sent(BuildContext c) => Theme.of(c).colorScheme.primaryContainer;
 Color _received(BuildContext c) => Theme.of(c).colorScheme.surfaceContainerHigh;
 
-const _reactions = {
-  "love": "❤️",
-  "like": "👍",
-  "dislike": "👎",
-  "laugh": "😂",
-  "emphasize": "‼️",
-  "question": "❓",
-};
-
 class Conversation extends ConsumerStatefulWidget {
   const new({
     required this.session,
@@ -84,10 +79,14 @@ class Conversation extends ConsumerStatefulWidget {
     required this.tick,
     super.key,
     this.initialRoom,
+    this.matches = const [],
   });
   final LoomSession session;
   final Contact person;
   final String? initialRoom;
+
+  /// Search hits, newest first, identified within their original room.
+  final List<(String, String)> matches;
   final VoidCallback tick;
   @override
   ConsumerState<Conversation> createState() => _ConversationState();
@@ -99,6 +98,7 @@ class Conversation extends ConsumerStatefulWidget {
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(StringProperty("initialRoom", initialRoom))
+      ..add(IntProperty("matchCount", matches.length))
       ..add(ObjectFlagProperty<VoidCallback>.has("tick", tick));
   }
 }
@@ -108,6 +108,60 @@ class _ConversationState extends ConsumerState<Conversation> {
     (r) => r.roomId == widget.initialRoom,
     orElse: () => widget.person.routes.first,
   );
+  String? get _visibleRoom =>
+      widget.person.routes.length > 1 &&
+          !combinedChat(ref.read(controlProvider(widget.session)))
+      ? route.roomId
+      : null;
+
+  // All per-row derivations, unread boundaries, pagination triggers and
+  // automatic receipts must agree on which messages are actually visible.
+  TimelineListProvider get _visibleTimeline => timelineListProvider(
+    widget.session,
+    widget.person.id,
+    room: _visibleRoom,
+  );
+  String? _shownRoom;
+
+  /// The shown timeline's subscription: the rows' keys and the unread and
+  /// receipt bookkeeping follow it outside build, and it moves with the
+  /// shown room.
+  ProviderSubscription<IList<Event>>? _timelineSub;
+
+  void _listenTimeline() {
+    _timelineSub?.close();
+    _timelineSub = ref.listenManual(_visibleTimeline, (_, next) {
+      _indexRows(next.unlockView);
+      _onTimeline(next.unlockView);
+    });
+    _indexRows(_timelineSub!.read().unlockView);
+  }
+
+  /// Resets what belonged to the previously shown room once the shown room
+  /// changes: a route pick, the combined-chat setting, or new routes. Those
+  /// events call this; build only reads [_shownRoom].
+  void _syncVisibleRoom() {
+    if (_shownRoom == _visibleRoom) return;
+    _shownRoom = _visibleRoom;
+    _pageGeneration++;
+    paging = false;
+    atStart = false;
+    _splitKey = null;
+    _splitIndex = -1;
+    unreadAtOpen = 0;
+    _listenTimeline();
+    seen = _timelineSub!.read().lastOrNull?.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _view.clearCount();
+      if (scroll.hasClients) scroll.jumpTo(scroll.position.minScrollExtent);
+      if (ref.read(_visibleTimeline).isEmpty && !paging && !atStart) {
+        unawaited(older());
+      }
+      _scheduleRead();
+    });
+  }
+
   EventAnnotations? get annotations => widget.session is EventAnnotations
       ? widget.session as EventAnnotations
       : null;
@@ -117,29 +171,93 @@ class _ConversationState extends ConsumerState<Conversation> {
   final _typing = OutgoingTyping();
   late final AppLifecycleListener _typingLifecycle;
 
+  int _composerEpoch = 0;
+
+  // Probe existing route-scoped drafts only on first opening a combined
+  // contact. A user interaction always wins over a delayed storage read.
+  Future<void> _preferDraft() async {
+    if (_visibleRoom != null ||
+        widget.person.routes.length < 2 ||
+        replyTo != null ||
+        draft.text.isNotEmpty) {
+      return;
+    }
+    final epoch = _composerEpoch;
+    bool untouched() =>
+        mounted &&
+        epoch == _composerEpoch &&
+        _visibleRoom == null &&
+        !field.hasFocus &&
+        editing == null &&
+        draft.text.isEmpty &&
+        replyTo == null &&
+        !_hasMedia &&
+        !recording &&
+        !capturing &&
+        !uploading &&
+        !attaching &&
+        !panel;
+    for (final candidate in [
+      route,
+      ...widget.person.routes.where((r) => r.roomId != route.roomId),
+    ]) {
+      if (!untouched()) return;
+      final room = candidate.roomId;
+      final adapter = _chat(room);
+      if (adapter.readOnly) continue;
+      try {
+        final saved = await adapter.load(_drafts, room);
+        if (!untouched()) return;
+        if (saved.text.isEmpty &&
+            saved.reply == null &&
+            (!_persistMedia ||
+                (await StagedDrafts.load(
+                  adapter.draftOwner,
+                  room,
+                )).items.isEmpty)) {
+          continue;
+        }
+        if (untouched() &&
+            room != route.roomId &&
+            widget.person.routes.any((r) => r.roomId == room)) {
+          setState(() => _activate(candidate));
+        }
+        return;
+      } on Object {
+        // Never replace an unreadable draft. A manual switch can retry it.
+        return;
+      }
+    }
+  }
+
+  /// Ghost Mode and the typing setting (device-wide or this room's) allow
+  /// sending typing notices here.
+  bool _typingAllowed(Control policy) =>
+      !policy.protected(route.roomId) &&
+      policy.value(
+        "typing",
+        ref.read(typingPreferenceProvider),
+        scope: roomScope(route.roomId),
+      );
+
   void _userChangedText(String value) {
+    _composerEpoch++;
+    if (_chat(route.roomId).readOnly) return;
     if (editing != null ||
         recording ||
         uploading ||
         value.trim().isEmpty ||
-        ref.read(controlProvider(widget.session)).protected(route.roomId) ||
-        !ref
-            .read(controlProvider(widget.session))
-            .value(
-              "typing",
-              ref.read(typingPreferenceProvider),
-              scope: roomScope(route.roomId),
-            )) {
+        !_typingAllowed(ref.read(controlProvider(widget.session)))) {
       _typing.stop();
       return;
     }
-    _typing.input(widget.session, route.roomId);
+    _typing.input(_registry.forRoom(route.roomId), route.roomId);
   }
 
   final _inputState = ValueNotifier<(bool, String?)>((false, null));
   void _updateInputState() {
     _inputState.value = (draft.text.trim().isNotEmpty, shortcode(draft.value));
-    final q = _caretOk(draft.value)
+    final q = _chat(route.roomId).members && _caretOk(draft.value)
         ? mentionQuery(draft.text, draft.selection.start)
         : null;
     if (q != _mentionQuery.value) _mentionPick.value = 0;
@@ -152,17 +270,19 @@ class _ConversationState extends ConsumerState<Conversation> {
   final _mentionPick = ValueNotifier<int>(0);
 
   /// The picker's people for the query being typed, if it shows.
-  List<Typer> get _mentionRows => switch (_mentionQuery.value) {
-    final q? => mentionMatches(
-      ref
-              .read(roomMembersProvider(widget.session, route.roomId))
-              .value
-              ?.unlockView ??
-          const [],
-      q,
-    ),
-    null => const [],
-  };
+  List<Typer> get _mentionRows => !_chat(route.roomId).members
+      ? const []
+      : switch (_mentionQuery.value) {
+          final q? => mentionMatches(
+            ref
+                    .read(roomMembersProvider(widget.session, route.roomId))
+                    .value
+                    ?.unlockView ??
+                const [],
+            q,
+          ),
+          null => const [],
+        };
 
   /// Arrows move the picker's highlight and Tab picks, while it shows;
   /// Enter and Esc are in the composer's shortcuts.
@@ -287,10 +407,20 @@ class _ConversationState extends ConsumerState<Conversation> {
   Timer? _draftTimer;
   late final void Function() _stopPageListener;
   late final void Function() _stopAttachments;
+  late NetworkRegistry _registry;
+  ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
+  final _draftTickets = <String, Object>{};
+  bool _loadingDraft = false;
+
   void saveDraft() {
     _draftTimer?.cancel();
     if (editing != null || uploading) return;
-    _drafts.write(route.roomId, _hasMedia ? "" : draft.text, replyTo);
+    final room = route.roomId;
+    if (_chat(room).readOnly) return;
+    if (!_loadingDraft || draft.text.isNotEmpty || replyTo != null) {
+      _loadingDraft = false;
+      unawaited(_saveText(room, _hasMedia ? "" : draft.text, replyTo));
+    }
     unawaited(_storeMedia());
   }
 
@@ -299,17 +429,81 @@ class _ConversationState extends ConsumerState<Conversation> {
     _draftTimer = Timer(const Duration(milliseconds: 300), saveDraft);
   }
 
+  Future<void> _saveText(String room, String text, Event? reply) async {
+    try {
+      await _chat(room).save(_drafts, room, (text: text, reply: reply));
+    } on Object {
+      if (mounted && route.roomId == room) {
+        setState(() => error = "Could not save this draft.");
+      }
+    }
+  }
+
+  Future<void> _finishRestore(
+    String room,
+    Future<ChatDraft> loading,
+    Object ticket,
+  ) async {
+    try {
+      final saved = await loading;
+      if (!mounted ||
+          route.roomId != room ||
+          _draftTickets[room] != ticket ||
+          !_loadingDraft ||
+          draft.text.isNotEmpty ||
+          editing != null ||
+          _hasMedia) {
+        return;
+      }
+      setState(() {
+        draft.text = saved.text;
+        _reply ??= saved.reply;
+      });
+    } on Object {
+      if (mounted && route.roomId == room) {
+        setState(() => error = "Could not restore this draft.");
+      }
+    } finally {
+      if (mounted && route.roomId == room && _draftTickets[room] == ticket) {
+        _loadingDraft = false;
+      }
+    }
+  }
+
   void restoreDraft() {
-    final saved = _drafts.read(route.roomId);
-    draft.text = saved.text;
-    _reply = saved.reply;
+    final room = route.roomId;
+    _loadingDraft = false;
+    _reply = ref.read(pendingRepliesProvider).remove(room);
+    final adapter = _chat(room);
+    if (adapter.readOnly) {
+      draft.clear();
+      return;
+    }
+    final saved = adapter.load(_drafts, room);
+    if (saved is Future<ChatDraft>) {
+      draft.clear();
+      _loadingDraft = true;
+      final ticket = _draftTickets[room] = Object();
+      unawaited(_finishRestore(room, saved, ticket));
+    } else {
+      draft.text = saved.text;
+      _reply ??= saved.reply;
+    }
   }
 
   /// Unread count across this person's rooms when the chat opened (the
   /// SDK's count of others' messages); the pill shows until it is used or
   /// the first unread has been on screen (#28).
   int unreadAtOpen = 0;
-  GlobalKey? firstUnread;
+
+  /// The first unread row's key, worked out when asked rather than on
+  /// every build.
+  GlobalKey? get firstUnread {
+    final list = _timelineSub?.read().unlockView;
+    if (list == null) return null;
+    final i = firstUnreadIndex(list, unreadAtOpen);
+    return i == null ? null : _rows[(list[i].roomId, list[i].id)];
+  }
 
   /// The first unread is built and below the view, so the pill points down.
   bool unreadBelow = false;
@@ -373,13 +567,21 @@ class _ConversationState extends ConsumerState<Conversation> {
   int _syncFailures = 0;
   Timer? _offlineSoon;
 
-  void _onSync(AsyncValue<String>? _, AsyncValue<String> sync) {
-    final failing =
-        sync.hasError ||
-        sync.value == "terminated" ||
-        (sync.value?.startsWith("error") ?? false);
-    if (!failing) {
-      if (sync.isLoading) return;
+  VoidCallback? _disconnectStatus;
+
+  void _observeConnection() {
+    _disconnectStatus?.call();
+    _offlineSoon?.cancel();
+    _offlineSoon = null;
+    offline = false;
+    _syncFailures = 0;
+    _disconnectStatus = _chat(route.roomId)
+        .listenConnection(ref, _onConnection);
+  }
+
+  void _onConnection(bool connected) {
+    if (!mounted) return;
+    if (connected) {
       if (_syncFailures > 0 || _retryReads.isNotEmpty) _scheduleRead();
       _syncFailures = 0;
       _offlineSoon?.cancel();
@@ -401,12 +603,31 @@ class _ConversationState extends ConsumerState<Conversation> {
   @override
   void initState() {
     super.initState();
-    _draftUser = widget.session.userId();
+    _registry = ref.read(networkRegistryProvider(widget.session));
+    // A new registry can change what every adapter allows (link previews,
+    // members), so the kept row widgets are dropped with the old one. The
+    // watch in build rebuilds; these listeners only keep state in step and
+    // never call setState, which a provider flush during a build forbids.
+    ref.listenManual(networkRegistryProvider(widget.session), (_, next) {
+      _registry = next;
+      _rowWidgets.clear();
+    });
+    // Ghost Mode or the typing setting turning off stops a typing notice
+    // already sent, without rebuilding the chat for every Control change.
+    ref.listenManual(controlProvider(widget.session), (_, policy) {
+      if (!_typingAllowed(policy)) _typing.stop();
+    });
+    // The combined-chat setting decides whether one room or all show.
+    ref.listenManual(
+      controlProvider(widget.session).select(combinedChat),
+      (_, _) => _syncVisibleRoom(),
+    );
     _persistMedia =
         !ref.read(offlinePreviewProvider) &&
         (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
     restoreDraft();
     unawaited(_restoreMedia());
+    unawaited(_preferDraft());
     _updateInputState();
     draft.addListener(_stripTrackers);
     draft.addListener(_updateInputState);
@@ -428,7 +649,8 @@ class _ConversationState extends ConsumerState<Conversation> {
     });
     _stopAttachments = listenForAttachments(
       accepts: (point) {
-        if (uploading ||
+        if (_chat(route.roomId).readOnly ||
+            uploading ||
             voice != null ||
             capturing ||
             recording ||
@@ -442,13 +664,13 @@ class _ConversationState extends ConsumerState<Conversation> {
       },
       onFiles: addPhotos,
     );
-    ref.listenManual(
-      syncStatusProvider(widget.session),
-      _onSync,
-      fireImmediately: true,
-    );
-    final rooms = ref.read(roomListProvider(widget.session)).value;
-    final ids = {for (final r in widget.person.routes) r.roomId};
+    _observeConnection();
+    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value;
+    _shownRoom = _visibleRoom;
+    final ids = {
+      for (final r in widget.person.routes)
+        if (_shownRoom == null || r.roomId == _shownRoom) r.roomId,
+    };
     for (final r in rooms ?? const <RoomSummary>[]) {
       if (!ids.contains(r.id) || r.unread == BigInt.zero) continue;
       unreadAtOpen += r.unread.toInt();
@@ -457,16 +679,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     // unread check below uses it), and again on the SizeChangedLayoutNotifier
     // around it in build.
     WidgetsBinding.instance.addPostFrameCallback((_) => _measureUnder());
-    ref.listenManual(
-      timelineListProvider(widget.session, widget.person.id),
-      (_, list) => _onTimeline(list.unlockView),
-      fireImmediately: true,
-    );
+    _listenTimeline();
+    _onTimeline(_timelineSub!.read().unlockView);
     // Nothing to show yet: a new room's create and join events are hidden,
     // so page back until history shows or the start is reached (#330).
-    if (ref
-        .read(timelineListProvider(widget.session, widget.person.id))
-        .isEmpty) {
+    if (_timelineSub!.read().isEmpty) {
       unawaited(older());
     }
     scroll.addListener(() {
@@ -486,23 +703,41 @@ class _ConversationState extends ConsumerState<Conversation> {
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Coming back to this route sends the receipts held while covered.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current && !_wasCurrent) _scheduleRead();
+    _wasCurrent = current;
+    // A wide window shows the attach panel as a popover; a narrow one in
+    // the keyboard's place.
+    if (attaching && isWide(context) != attachMenu.isOpen) _syncAttachMenu();
+  }
+
   /// v3 sync hands the timeline only what arrived live, so history comes
   /// from back-pagination: on open, then whenever the top is near.
   bool paging = false;
   bool atStart = false;
+  int _pageGeneration = 0;
+
+  Iterable<Endpoint> get _visibleRoutes => widget.person.routes.where(
+    (r) => _shownRoom == null || _shownRoom == r.roomId,
+  );
 
   Future<void> older() async {
+    final version = _pageGeneration;
     setState(() => paging = true);
     try {
       final done = await Future.wait([
-        for (final r in widget.person.routes)
-          widget.session.paginateBack(roomId: r.roomId, count: 30),
+        for (final r in _visibleRoutes) _chat(r.roomId).older(r.roomId),
       ]);
+      if (version != _pageGeneration) return;
       atStart = done.every((d) => d);
     } on Object {
       // Offline or the room is gone; the header already says so.
     } finally {
-      if (mounted) setState(() => paging = false);
+      if (mounted && version == _pageGeneration) setState(() => paging = false);
     }
   }
 
@@ -541,9 +776,25 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (mounted) setState(() => unreadAtOpen = 0);
   }
 
+  int _match = 0;
+  bool _openedMatch = false;
+
+  void _jumpToMatch(int index) {
+    final key = widget.matches[index];
+    final event = ref
+        .read(_visibleTimeline)
+        .where((e) => (e.roomId, e.id) == key)
+        .firstOrNull;
+    if (event == null || !_rows.containsKey(key)) return;
+    final older = index >= _match;
+    setState(() => _match = index);
+    unawaited(jumpToEvent(event, older: older));
+  }
+
   /// The original may be on either side of the tapped row in a merged chat.
   Future<void> jumpToEvent(Event e, {required bool older}) async {
     if (!scroll.hasClients) return;
+    _flashTimer?.cancel();
     final seq = ++_jumpSeq;
     final key = (e.roomId, e.id);
     final row = _rows[key]!;
@@ -578,8 +829,9 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
     if (!mounted || seq != _jumpSeq || !target.mounted) return;
     _view.flash(key);
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (mounted && seq == _jumpSeq) _view.flash(null);
+    _flashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted && seq == _jumpSeq) _view.flash(null);
+    });
   }
 
   /// The open time, the jump flash and what was hidden here (#291).
@@ -599,7 +851,35 @@ class _ConversationState extends ConsumerState<Conversation> {
   final library = <XFile>[];
 
   /// The attach panel (stock2b, 5) in the keyboard's place.
-  bool attaching = false;
+  bool get attaching => _attaching;
+  set attaching(bool open) {
+    if (open == _attaching) return;
+    _attaching = open;
+    _syncAttachMenu();
+  }
+
+  bool _attaching = false;
+  bool _attachMenuSync = false;
+
+  /// The attach popover follows [attaching] on wide layouts. MenuController
+  /// opens and closes outside build, so this runs after the frame, once
+  /// [attaching] or the layout width changed.
+  void _syncAttachMenu() {
+    if (_attachMenuSync) return;
+    _attachMenuSync = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _attachMenuSync = false;
+      if (!mounted) return;
+      final open = isWide(context) && attaching;
+      if (open == attachMenu.isOpen) return;
+      if (open) {
+        attachMenu.open();
+      } else {
+        attachMenu.close();
+      }
+    });
+  }
+
   bool get _inlineAndroidTray =>
       !kIsWeb &&
       defaultTargetPlatform == TargetPlatform.android &&
@@ -612,7 +892,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   bool _retry = false;
   bool _storedMedia = false;
   late final bool _persistMedia;
-  late final String _draftUser;
+  String get _draftUser => _chat(route.roomId).draftOwner;
   int _generation = 0;
   bool get _hasMedia => voice != null || picks.isNotEmpty;
   List<ReviewPick> get _items => [
@@ -622,7 +902,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   ];
 
   Future<void> _restoreMedia() async {
-    if (!_persistMedia) return;
+    if (!_persistMedia || _chat(route.roomId).readOnly) return;
     final version = ++_generation;
     final room = route.roomId;
     final text = draft.text;
@@ -705,6 +985,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   int _jumpSeq = 0;
+  Timer? _flashTimer;
 
   /// The newest row of the center sliver (see the timeline in build), by key
   /// and by its index last build, for when that row is replaced.
@@ -744,18 +1025,45 @@ class _ConversationState extends ConsumerState<Conversation> {
   Map<(String, String), GlobalKey> _rows = {};
 
   /// The original's face beside each reply's pill, where its thread
-  /// line starts.
+  /// line starts. Pruned with [_rows], so rows that left (another room
+  /// picked, a message hidden or removed) don't keep their keys.
   final _pillFaces = <(String, String), GlobalKey>{};
 
-  /// The timeline's width, from its last layout.
-  double _pane = 0;
+  /// Each shown row's widget, by row and the room shown, kept so a rebuild
+  /// of the chat (the composer, typing, a room update) hands every row the
+  /// identical widget and Flutter skips it. A row still rebuilds alone when
+  /// its [TimelineRow] changes (#291).
+  final _rowWidgets = <((String, String), String?), Widget>{};
 
-  double _bubbleMax(BuildContext c) => bubbleMax(c, _pane);
+  /// Keys each message row of [list], and drops what belonged to rows no
+  /// longer shown. Runs as the shown timeline changes, not in build.
+  void _indexRows(List<Event> list) {
+    _rows = {
+      for (final e in list)
+        if (e.delivery != Delivery.system)
+          (e.roomId, e.id): _rows[(e.roomId, e.id)] ?? GlobalKey(),
+    };
+    _pillFaces.removeWhere((key, _) => !_rows.containsKey(key));
+    _rowWidgets.removeWhere(
+      (key, _) => key.$2 != _shownRoom || !_rows.containsKey(key.$1),
+    );
+    if (!_openedMatch &&
+        widget.matches.isNotEmpty &&
+        _rows.containsKey(widget.matches.first)) {
+      _openedMatch = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _jumpToMatch(0);
+      });
+    }
+  }
+
+  double _bubbleMax(BuildContext c) => bubbleMax(c, _Screen.paneOf(c));
 
   /// Newest event per room this device sent a read receipt for.
   final _readUpTo = <String, String>{};
 
   void insert(String value) {
+    if (_chat(route.roomId).readOnly) return;
     final selection = draft.selection;
     final start = selection.isValid ? selection.start : draft.text.length;
     draft.value = TextEditingValue(
@@ -833,21 +1141,14 @@ class _ConversationState extends ConsumerState<Conversation> {
       panel = false;
       reactTo = null;
     });
-    try {
-      await widget.session.react(
-        roomId: target.roomId,
-        itemId: target.id,
-        key: e,
-      );
-    } on Object {
-      if (mounted) setState(() => error = "Reaction not confirmed.");
-    }
+    await toggleTapback(target, e);
   }
 
   /// The add button opens the attach panel; with the panel open it is the
   /// keyboard button that closes it (stock2b, 5). Wide layouts show the
   /// panel as a popover over the add button.
   void attach() {
+    if (_chat(route.roomId).readOnly) return;
     widget.tick();
     _keyboardHandoff?.cancel();
     if (attaching) {
@@ -871,6 +1172,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   void togglePick(XFile x) {
+    if (_chat(route.roomId).readOnly) return;
     if (uploading || recording || voice != null) return;
     setState(() {
       final i = picks.contains(x)
@@ -887,6 +1189,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   void addPhotos(List<XFile> files) {
+    if (_chat(route.roomId).readOnly) return;
     if (uploading || recording || voice != null || editing != null) return;
     setState(() {
       library.insertAll(0, files);
@@ -896,6 +1199,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> browse() async {
+    if (_chat(route.roomId).readOnly) return;
     try {
       final files = await ImagePicker().pickMultipleMedia();
       if (mounted && files.isNotEmpty) addPhotos(files);
@@ -905,6 +1209,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> attachAction(String action) async {
+    if (_chat(route.roomId).readOnly) return;
     switch (action) {
       case "Camera":
         try {
@@ -935,12 +1240,12 @@ class _ConversationState extends ConsumerState<Conversation> {
       case "Contact":
         final people = ref
             .read(contactsProvider(widget.session))
-            .where((p) => p.kind == Kind.chats);
-        final handle = await showModalBottomSheet<String>(
+            .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
+        final handle = await showDialog<String>(
           context: context,
-          showDragHandle: true,
-          builder: (c) => SafeArea(
+          builder: (c) => Dialog(
             child: ListView(
+              shrinkWrap: true,
               children: [
                 const Section("Share a contact"),
                 for (final p in people)
@@ -962,6 +1267,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Location from the attach panel: the browser or Android asks for
   /// permission on this tap, then Loom shows exactly what it will send.
   Future<void> shareLocation() async {
+    if (_chat(route.roomId).readOnly) return;
     if (capturing) return;
     setState(() {
       capturing = true;
@@ -992,11 +1298,9 @@ class _ConversationState extends ConsumerState<Conversation> {
         note: "Sent once to ${widget.person.name} via ${net.label}",
       );
       if (!ok || !mounted) return;
-      await widget.session.sendLocation(
-        roomId: route.roomId,
-        body: "Location: ${coords(point)}",
-        geoUri: geoUri(point),
-      );
+      final issue = await _chat(route.roomId)
+          .location(route.roomId, "Location: ${coords(point)}", geoUri(point));
+      if (mounted && issue != null) setState(() => error = issue);
       if (mounted) setState(() => attaching = false);
     } on LocationUnavailable catch (e) {
       if (mounted) setState(() => error = e.reason);
@@ -1008,6 +1312,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> _record({bool discard = false}) async {
+    if (_chat(route.roomId).readOnly) return;
     if (capturing || uploading || editing != null || picks.isNotEmpty) return;
     _typing.stop();
     setState(() {
@@ -1044,7 +1349,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   @override
   void dispose() {
     _typing.stop();
+    _disconnectStatus?.call();
     _typingLifecycle.dispose();
+    _flashTimer?.cancel();
     _readTimer?.cancel();
     _offlineSoon?.cancel();
     _keyboardHandoff?.cancel();
@@ -1064,6 +1371,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> send() async {
+    if (_chat(route.roomId).readOnly) return;
     if (recording || capturing || uploading) return;
     final raw = draft.text.trim();
     if (raw.isEmpty) return;
@@ -1074,11 +1382,15 @@ class _ConversationState extends ConsumerState<Conversation> {
     final text = draft.toMarkdown(raw);
     if (editing case final e?) {
       if (raw == e.body) return cancelEdit();
-      if (await submitEdit(ref, widget.session, e, text)) {
+      if (await _chat(e.roomId).edit(ref, e, raw, text)) {
         if (mounted) cancelEdit();
       } else if (mounted) {
         setState(() => error = "Edit not confirmed.");
       }
+      return;
+    }
+    if (quoted != null && quoted.roomId != target.roomId) {
+      setState(() => error = "Choose the original network to reply.");
       return;
     }
     // The field stays editable during a send (#120): clear it now, so text
@@ -1087,23 +1399,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     _typing.stop();
     draft.clear();
     saveDraft();
-    if (quoted != null) {
-      try {
-        await widget.session.reply(
-          roomId: quoted.roomId,
-          // The event ID outlives this session's item IDs, so a reply
-          // draft restored after a reload still reaches its original.
-          itemId: quoted.eventId ?? quoted.id,
-          body: text,
-        );
-      } on Object {
-        putBack(target, raw, quoted);
-        if (mounted) setState(() => error = "Reply not sent.");
-      }
-      return;
-    }
-    if (!await submitText(ref, widget.session, target.roomId, text)) {
-      putBack(target, raw, null);
+    final issue = await _chat(target.roomId)
+        .send(ref, target.roomId, raw, text, quoted);
+    if (issue != null) {
+      putBack(target, raw, quoted);
+      if (mounted && route == target) setState(() => error = issue);
       return;
     }
     if (mounted && route == target) {
@@ -1130,8 +1430,21 @@ class _ConversationState extends ConsumerState<Conversation> {
       draft.text = text;
       setState(() => replyTo = reply);
       saveDraft();
-    } else if (_drafts.read(target.roomId).text.trim().isEmpty) {
-      _drafts.write(target.roomId, text, reply);
+    } else {
+      unawaited(_restoreFailed(target.roomId, text, reply));
+    }
+  }
+
+  Future<void> _restoreFailed(String room, String text, Event? reply) async {
+    try {
+      final existing = await _chat(room).load(_drafts, room);
+      if (existing.text.trim().isEmpty && existing.reply == null) {
+        await _saveText(room, text, reply);
+      }
+    } on Object {
+      if (mounted) {
+        setState(() => error = "Could not recover the failed draft.");
+      }
     }
   }
 
@@ -1147,7 +1460,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     try {
       await saveAttachment(
         bytes: Uint8List.fromList(
-          await widget.session.mediaBytes(source: media.source),
+          await widget.session.resolveMediaBytes(source: media.source),
         ),
         filename: switch (name) {
           "" || "." || ".." => "attachment",
@@ -1164,39 +1477,76 @@ class _ConversationState extends ConsumerState<Conversation> {
       .firstWhere((r) => r.roomId == roomId, orElse: () => route)
       .network;
 
-  void pickRoute(Endpoint r) {
-    if (r == route || uploading || recording || capturing) return;
-    _typing.stop();
-    widget.tick();
-    if (GoRouter.maybeOf(context) case final router?) {
-      router.go(Uri(pathSegments: ["", "room", r.roomId]).toString());
+  @override
+  void didUpdateWidget(Conversation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _followRoutes(oldWidget);
+    // One route left or a second arrived: the chat may now show one room
+    // or all of them.
+    _syncVisibleRoom();
+    if (widget.person.id != oldWidget.person.id) _listenTimeline();
+  }
+
+  void _followRoutes(Conversation oldWidget) {
+    final routes = widget.person.routes;
+    final current = routes.where((r) => r.roomId == route.roomId).firstOrNull;
+    final target = widget.initialRoom;
+    final next = target == oldWidget.initialRoom
+        ? current
+        : routes.where((r) => r.roomId == target).firstOrNull ?? current;
+    if (next?.roomId == route.roomId) {
+      route = next!;
       return;
     }
+    if (routes.isEmpty || uploading || recording || capturing) return;
+    if (editing != null) cancelEdit();
+    _typing.stop();
+    _activate(next ?? routes.first);
+  }
+
+  void pickRoute(Endpoint r) {
+    _composerEpoch++;
+    if (r == route || editing != null || uploading || recording || capturing) {
+      return;
+    }
+    _typing.stop();
+    widget.tick();
+    setState(() => _activate(r));
+    if (GoRouter.maybeOf(context) case final router?) {
+      router.go(Uri(pathSegments: ["", "room", r.roomId]).toString());
+    }
+  }
+
+  void _activate(Endpoint next) {
+    _composerEpoch++;
     saveDraft();
-    setState(() {
-      route = r;
-      voice = null;
-      _storedMedia = false;
-      _replacePicks([]);
-      restoreDraft();
-    });
+    _generation++;
+    route = next;
+    _syncVisibleRoom();
+    _observeConnection();
+    error = null;
+    voice = null;
+    _storedMedia = false;
+    _replacePicks([]);
+    restoreDraft();
     unawaited(_restoreMedia());
   }
 
   void startReply(Event e) {
+    if (!_chat(e.roomId).canReply(e)) {
+      setState(() => error = "This message can no longer receive replies.");
+      return;
+    }
     if (_hasMedia || uploading || recording || capturing) return;
     if (route.roomId != e.roomId) _typing.stop();
     if (editing != null) cancelEdit();
-    if (route.roomId != e.roomId && GoRouter.maybeOf(context) != null) {
-      _drafts.write(e.roomId, _drafts.read(e.roomId).text, e);
+    if (route.roomId != e.roomId) {
+      ref.read(pendingRepliesProvider)[e.roomId] = e;
       pickRoute(widget.person.routes.firstWhere((r) => r.roomId == e.roomId));
       return;
     }
     setState(() {
       replyTo = e;
-      if (route.roomId != e.roomId) {
-        route = widget.person.routes.firstWhere((r) => r.roomId == e.roomId);
-      }
     });
     field.requestFocus();
   }
@@ -1206,6 +1556,13 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// button, in global coordinates) when given, else above the composer's
   /// emoji button.
   void openEmoji(Event? e, {Rect? at}) {
+    final choices = e == null
+        ? null
+        : _chat(e.roomId).reactions(networkOf(e.roomId));
+    if (e != null && choices != null) {
+      if (_reacts(e)) unawaited(_reactionPicker(e, choices));
+      return;
+    }
     field.unfocus();
     final popover = isWide(context);
     setState(() {
@@ -1247,15 +1604,42 @@ class _ConversationState extends ConsumerState<Conversation> {
     return topLeft - screen.globalToLocal(anchor.localToGlobal(Offset.zero));
   }
 
-  /// Whether [e]'s network takes reactions (#35); unknown rooms do.
+  Future<void> _reactionPicker(Event e, List<String> choices) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (c) => Dialog(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(
+            children: [
+              for (final emoji in choices)
+                TextButton(
+                  onPressed: () => Navigator.pop(c, emoji),
+                  child: Text(
+                    emoji,
+                    style: const TextStyle(
+                      fontFamily: emojiFamily,
+                      fontSize: 24,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice != null && mounted) await toggleTapback(e, choice);
+  }
+
   bool _reacts(Event e) =>
-      ref
-          .read(roomListProvider(widget.session))
-          .value
-          ?.where((r) => r.id == e.roomId)
-          .firstOrNull
-          ?.reactions ??
-      true;
+      _chat(e.roomId).canReact(e) &&
+      (ref
+              .read(unifiedRoomsProvider(widget.session))
+              .value
+              ?.where((r) => r.id == e.roomId)
+              .firstOrNull
+              ?.reactions ??
+          true);
 
   /// Long-press on a bubble: the locked menu (longpress3). Delete asks first
   /// with the locked confirm dialog (confirm2, L1).
@@ -1264,13 +1648,23 @@ class _ConversationState extends ConsumerState<Conversation> {
     final box = bubble.findRenderObject()! as RenderBox;
     final own = e.delivery != Delivery.received;
     final from = box.localToGlobal(Offset.zero) & box.size;
+    final adapter = _chat(e.roomId);
+    final choices = adapter.reactions(networkOf(e.roomId));
+    final quick = reactionsFor(ref, widget.session, roomScope(e.roomId)).quick;
     final picked = await showMessageMenu(
       context,
       event: e,
       own: own,
       from: from,
       reactions: _reacts(e),
-      shortcuts: reactionsFor(ref, widget.session, roomScope(e.roomId)).quick,
+      reply: adapter.canReply(e),
+      edit: adapter.canChange(e, unsend: false),
+      delete: adapter.canChange(e, unsend: true),
+      hide: !adapter.readOnly,
+      moreReactions: choices == null,
+      shortcuts: choices == null
+          ? quick
+          : {...quick.where(choices.contains), ...choices}.toList(),
     );
     if (!mounted) return;
     switch (picked) {
@@ -1281,7 +1675,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       case MessageAction.hide:
         _view.hide((e.roomId, e.id));
         try {
-          await widget.session.hideForMe(roomId: e.roomId, itemId: e.id);
+          await adapter.hide(ref.read(controlProvider(widget.session)), e);
         } on Object {
           if (mounted) {
             _view.hide((e.roomId, e.id), hidden: false);
@@ -1313,22 +1707,16 @@ class _ConversationState extends ConsumerState<Conversation> {
             child: PlainBubble(e.body, own: own, html: e.html),
           ),
           network: net,
-          note: net == Network.matrix
-              ? "Removed for everyone in this chat"
-              : "Also removed on ${net.label} for everyone",
+          note: adapter.removalNotice(net),
         );
         if (!ok || !mounted) return;
         try {
-          await widget.session.redact(roomId: e.roomId, itemId: e.id);
+          await adapter.remove(e);
         } on Object {
           if (mounted) setState(() => error = "Delete not confirmed.");
         }
       case ReactWith(:final key):
-        try {
-          await widget.session.react(roomId: e.roomId, itemId: e.id, key: key);
-        } on Object {
-          if (mounted) setState(() => error = "Reaction not confirmed.");
-        }
+        await toggleTapback(e, key);
     }
   }
 
@@ -1336,11 +1724,11 @@ class _ConversationState extends ConsumerState<Conversation> {
   Future<void> openLightbox(Event at) {
     final p = widget.person;
     final photos = [
-      for (final e in ref.read(timelineListProvider(widget.session, p.id)))
+      for (final e in ref.read(_visibleTimeline))
         if (_viewable(e.media)) e,
     ];
     // Groups name and show the actual sender, as their bubbles do.
-    final rooms = ref.read(roomListProvider(widget.session)).value?.unlock;
+    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value?.unlock;
     final group = p.routes.any(
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
@@ -1385,10 +1773,29 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Edit happens in the composer: the bar above the field says what is
   /// being edited, the draft holds its text, and send saves it.
   Event? editing;
+  (TextEditingValue, Event?)? _beforeEdit;
 
   void edit(Event e) {
-    if (_hasMedia || uploading || recording || capturing) return;
+    if (_hasMedia ||
+        uploading ||
+        recording ||
+        capturing ||
+        _chat(e.roomId).readOnly) {
+      return;
+    }
+    if (route.roomId != e.roomId) {
+      final next = widget.person.routes
+          .where((r) => r.roomId == e.roomId)
+          .firstOrNull;
+      if (next == null) return;
+      if (editing != null) cancelEdit();
+      pickRoute(next);
+    }
     _typing.stop();
+    if (editing == null) {
+      saveDraft();
+      _beforeEdit = (draft.value, replyTo);
+    }
     setState(() {
       editing = e;
       replyTo = null;
@@ -1405,28 +1812,22 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   void cancelEdit() => setState(() {
     editing = null;
-    draft.clear();
+    draft.value = _beforeEdit?.$1 ?? TextEditingValue.empty;
+    replyTo = _beforeEdit?.$2;
+    _beforeEdit = null;
   });
 
   @override
   Widget build(BuildContext c) {
+    // Side effects live in initState, didChangeDependencies, the listeners
+    // and the events that cause them; build only reads. These two watches
+    // only rebuild: the listeners in initState already moved [_registry]
+    // and [_shownRoom].
+    ref
+      ..watch(networkRegistryProvider(widget.session))
+      ..watch(controlProvider(widget.session).select(combinedChat));
     final p = widget.person;
-    final current = ModalRoute.isCurrentOf(c) ?? true;
-    if (current && !_wasCurrent) _scheduleRead();
-    _wasCurrent = current;
     final widePicker = isWide(c);
-    // The attach popover follows [attaching]; MenuController opens and
-    // closes outside build.
-    if ((widePicker && attaching) != attachMenu.isOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (isWide(context) && attaching) {
-          attachMenu.open();
-        } else {
-          attachMenu.close();
-        }
-      });
-    }
     final attachPanel = AttachPanel(
       picks: picks,
       library: library,
@@ -1434,79 +1835,89 @@ class _ConversationState extends ConsumerState<Conversation> {
       onBrowse: () => unawaited(browse()),
       onAction: (a) => unawaited(attachAction(a)),
     );
-    final s = ref.watch(mergedConversationProvider(widget.session, p.id));
-    final list = ref
-        .watch(timelineListProvider(widget.session, p.id))
-        .unlockView;
+    // Only whether the chat loaded: each new snapshot already rebuilds
+    // through the timeline below when it changes what shows.
+    final s = ref.watch(
+      mergedConversationProvider(
+        widget.session,
+        p.id,
+      ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
+    );
+    final list = ref.watch(_visibleTimeline).unlockView;
     final command = ref.watch(sendMessage((widget.session, route.roomId)));
     final sending = command is MutationPending || uploading;
-    final rooms = {
-      for (final r
-          in ref.watch(roomListProvider(widget.session)).value?.unlock ??
-              const <RoomSummary>[])
-        r.id: r,
-    };
-    final policy = ref.watch(controlProvider(widget.session));
-    if (policy.protected(route.roomId) ||
-        !policy.value(
-          "typing",
-          ref.read(typingPreferenceProvider),
-          scope: roomScope(route.roomId),
-        )) {
-      _typing.stop();
-    }
-    final local = rooms[route.roomId]?.localBridge;
-    // Faces only make sense with more than one other reader possible.
-    final group = p.routes.any((r) => rooms[r.roomId]?.isDirect == false);
-    final direct = p.routes.every((r) => rooms[r.roomId]?.isDirect == true);
     final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
-    _rows = {
-      for (final e in list)
-        if (e.delivery != Delivery.system)
-          (e.roomId, e.id): _rows[(e.roomId, e.id)] ?? GlobalKey(),
-    };
-    final unread = firstUnreadIndex(list, unreadAtOpen);
-    firstUnread = unread == null
-        ? null
-        : _rows[(list[unread].roomId, list[unread].id)];
+    // Only what this chat reads from its own rooms, so another room's
+    // update (a message elsewhere, its unread count) leaves it alone.
+    final rooms = ref.watch(
+      roomMapProvider(widget.session).select((all) {
+        final mine = {
+          for (final r in [...p.routes, ...chips]) r.roomId,
+        };
+        return (
+          local: all[route.roomId]?.localBridge,
+          // Faces only make sense with more than one other reader possible.
+          group: p.routes.any((r) => all[r.roomId]?.isDirect == false),
+          direct: p.routes.every((r) => all[r.roomId]?.isDirect == true),
+          inGroup: all[route.roomId]?.isDirect == false,
+          unread: ISet({
+            for (final id in mine)
+              if (all[id] case final room?
+                  when room.markedUnread || room.unread > BigInt.zero)
+                id,
+          }),
+        );
+      }),
+    );
+    final local = rooms.local;
+    final group = rooms.group;
+    final direct = rooms.direct;
+    final reads = ref.watch(
+      roomReadsProvider(
+        widget.session,
+      ).select(
+        (read) => ISet({...chips.map((r) => r.roomId).where(read.contains)}),
+      ),
+    );
     // Header per the mocks: 64 dp, 40 dp avatar with its badge, name, and a
     // status line ("Active on X · 2m", from their latest message here).
     final heard = list.where((e) => e.delivery == Delivery.received).lastOrNull;
     final heardOn = heard == null
         ? null
         : p.routes.where((r) => r.roomId == heard.roomId).firstOrNull?.network;
-    // Typing (stock2, 7): "Ava is typing…" in the header, plus a dots
-    // bubble where their message will land. Every network of the person
-    // counts, since their messages land in this one merged timeline.
-    final typers = {
-      for (final r in p.routes)
-        ...?ref.watch(typingProvider(widget.session, r.roomId)).value,
-    }.toList();
-    // Connection trouble lives in the header, in the error colour (stock1,
-    // 2), once it has lasted ([offline]).
-    // The mocks' second line (stock2, msgstates2): who is in a group, else
-    // where a DM lives, with when they were last active when known.
-    final inGroup = rooms[route.roomId]?.isDirect == false;
-    final members = [
-      for (final m
-          in ref
-                  .watch(roomMembersProvider(widget.session, route.roomId))
-                  .value ??
-              const IListConst<Typer>([]))
-        if (m.userId != widget.session.userId()) m.name,
-    ];
+    // Only the Control values this chat shows (#291's audit): network
+    // names, Ghost Mode on a shown room, and the header's labels.
+    final policy = ref.watch(
+      controlProvider(widget.session).select(
+        (policy) => (
+          names: IMap(
+            senderLabels(
+              policy,
+              chips,
+              senderLabel: (room) => _registry.forRoom(room).senderLabel(room),
+            ),
+          ),
+          ghost: _visibleRoutes.any((r) => policy.protected(r.roomId)),
+          heardLabel: heard == null || heardOn == null
+              ? null
+              : policy.label(heard.roomId, heardOn.label),
+          routeLabel: policy.label(route.roomId, route.network.label),
+        ),
+      ),
+    );
+    final names = policy.names.unlockView;
     return Scaffold(
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !(attaching && _inlineAndroidTray),
       appBar: AppBar(
         toolbarHeight: 64,
-        bottom: p.routes.any((r) => policy.protected(r.roomId))
+        bottom: policy.ghost
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(46),
                 child: GhostChip(
                   session: widget.session,
-                  rooms: [for (final r in p.routes) r.roomId],
+                  rooms: [for (final r in _visibleRoutes) r.roomId],
                 ),
               )
             : null,
@@ -1547,7 +1958,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 badges:
                     !(direct &&
                         p.routes.length == 1 &&
-                        p.routes.single.network == Network.matrix),
+                        !_chat(route.roomId).showBadge(route.network)),
               ),
             ),
             const SizedBox(width: 12),
@@ -1555,61 +1966,45 @@ class _ConversationState extends ConsumerState<Conversation> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    ref.watch(roomNameProvider(widget.session, route.roomId)) ??
-                        p.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(20),
-                  ),
-                  if (offline)
-                    Row(
-                      spacing: 4,
-                      children: [
-                        Icon(
-                          Symbols.cloud_off_rounded,
-                          size: 14,
-                          color: Theme.of(c).colorScheme.error,
-                        ),
-                        Text(
-                          "Offline · reconnecting",
-                          style: type(
-                            12,
-                            FontWeight.w400,
-                            Theme.of(c).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                    )
-                  else if (typers.isNotEmpty)
-                    Text(
-                      _typingLine([for (final t in typers) t.name]),
+                  InkWell(
+                    onTap: direct
+                        ? () => openContactProfile(
+                            c,
+                            widget.session,
+                            widget.person,
+                          )
+                        : null,
+                    child: Text(
+                      !_chat(route.roomId).members
+                          ? p.name
+                          : ref.watch(
+                                  roomNameProvider(
+                                    widget.session,
+                                    route.roomId,
+                                  ),
+                                ) ??
+                                p.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: type(12, FontWeight.w400, muted(c)),
-                    )
-                  // A two-person room flagged as a group would just repeat
-                  // the name, so it reads like a DM instead.
-                  else if (inGroup &&
-                      (members.length > 1 || members.any((m) => m != p.name)))
-                    Text(
-                      members.join(", "),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(12, FontWeight.w400, muted(c)),
-                    )
-                  else if (heard != null && heardOn != null)
-                    Ago(
-                      heard.time,
-                      prefix:
-                          "Active on ${policy.label(heard.roomId, heardOn.label)} · ",
-                      style: type(12, FontWeight.w400, muted(c)),
-                    )
-                  else
-                    Text(
-                      policy.label(route.roomId, route.network.label),
-                      style: type(12, FontWeight.w400, muted(c)),
+                      style: type(20),
                     ),
+                  ),
+                  _HeaderStatus(
+                    session: widget.session,
+                    person: p,
+                    chips: chips,
+                    shownRoom: _shownRoom,
+                    names: names,
+                    offline: offline,
+                    direct: direct,
+                    inGroup: rooms.inGroup,
+                    membersRoom: _chat(route.roomId).members
+                        ? route.roomId
+                        : null,
+                    heard: heard,
+                    heardLabel: policy.heardLabel,
+                    routeLabel: policy.routeLabel,
+                  ),
                 ],
               ),
             ),
@@ -1621,11 +2016,53 @@ class _ConversationState extends ConsumerState<Conversation> {
         child: Column(
           key: _body,
           children: [
+            if (widget.matches.isNotEmpty)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: "Older match",
+                    onPressed: _match + 1 < widget.matches.length
+                        ? () => _jumpToMatch(_match + 1)
+                        : null,
+                    icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+                  ),
+                  Text("${_match + 1} of ${widget.matches.length}"),
+                  IconButton(
+                    tooltip: "Newer match",
+                    onPressed: _match > 0
+                        ? () => _jumpToMatch(_match - 1)
+                        : null,
+                    icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+                  ),
+                ],
+              ),
+            for (final r in p.routes)
+              if (_visibleRoom == null || _visibleRoom == r.roomId)
+                ?_chat(r.roomId).visibility(r.roomId),
             if (p.routes.length > 1)
-              _NetworkChips(
-                routes: chips,
-                current: route,
-                onPick: pickRoute,
+              // Typing marks a chip; watched here so it rebuilds the chips,
+              // not the chat.
+              Consumer(
+                builder: (c, ref, _) => _NetworkChips(
+                  names: names,
+                  routes: chips,
+                  typing: _watchTyping(
+                    ref,
+                    widget.session,
+                    p.routes,
+                    chips,
+                    _shownRoom,
+                  ).routes,
+                  unread: {
+                    for (final r in chips)
+                      if (!reads.contains(r.roomId) &&
+                          rooms.unread.contains(r.roomId))
+                        r.roomId,
+                  },
+                  current: route,
+                  onPick: pickRoute,
+                ),
               )
             else
               const SizedBox(height: 4),
@@ -1697,122 +2134,136 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 );
                               }
                               final key = (e.roomId, e.id);
-                              return ProviderScope(
+                              // The same widget as last build, so a chat
+                              // rebuild skips the row (see [_rowWidgets]).
+                              return _rowWidgets[(
+                                key,
+                                _shownRoom,
+                              )] ??= ProviderScope(
                                 key: ValueKey(key),
                                 overrides: [
-                                  currentRowKeyProvider.overrideWithValue(key),
+                                  currentRowKeyProvider.overrideWithValue(
+                                    key,
+                                  ),
                                 ],
-                                child: const _TimelineRow(),
+                                child: _TimelineRow(room: _shownRoom),
                               );
                             }
 
                             const edge = EdgeInsets.symmetric(horizontal: 16);
                             return RepaintBoundary(
-                              child:
-                                  NotificationListener<
-                                    ScrollMetricsNotification
-                                  >(
-                                    onNotification: (_) {
-                                      _holdBottom();
-                                      return false;
-                                    },
-                                    // Bubbles size to the pane, not the window.
-                                    child: LayoutBuilder(
-                                      builder: (_, box) {
-                                        _pane = box.maxWidth;
-                                        return _Screen(
-                                          state: this,
-                                          pane: box.maxWidth,
-                                          child: CustomScrollView(
-                                            controller: scroll,
-                                            reverse: true,
-                                            physics:
-                                                const BouncingScrollPhysics(),
-                                            center: _center,
-                                            slivers: [
-                                              // The newest message sits clear of the controls and
-                                              // of the eased edge above them.
-                                              SliverToBoxAdapter(
-                                                child: SizedBox(
-                                                  height: _under + _edge,
-                                                ),
-                                              ),
-                                              if (typers.isNotEmpty)
-                                                SliverPadding(
-                                                  padding: edge,
-                                                  sliver: SliverToBoxAdapter(
-                                                    // Each typer's own face, even when
-                                                    // they sent the message above (Eli
-                                                    // 12-09: "I don't know who's typing").
-                                                    child: _TypingBubble(
-                                                      face: group
-                                                          ? _TypingFaces(
-                                                              session: widget
-                                                                  .session,
-                                                              typers: typers,
-                                                            )
-                                                          : null,
-                                                    ),
+                              child: NotificationListener<ScrollMetricsNotification>(
+                                onNotification: (_) {
+                                  _holdBottom();
+                                  return false;
+                                },
+                                // Bubbles size to the pane, not the window.
+                                child: LayoutBuilder(
+                                  builder: (_, box) {
+                                    return _Screen(
+                                      state: this,
+                                      pane: box.maxWidth,
+                                      child: CustomScrollView(
+                                        controller: scroll,
+                                        reverse: true,
+                                        physics: const BouncingScrollPhysics(),
+                                        center: _center,
+                                        slivers: [
+                                          // The newest message sits clear of the controls and
+                                          // of the eased edge above them.
+                                          SliverToBoxAdapter(
+                                            child: SizedBox(
+                                              height: _under + _edge,
+                                            ),
+                                          ),
+                                          // Typing is watched here, so it
+                                          // rebuilds this sliver alone.
+                                          Consumer(
+                                            builder: (_, ref, _) {
+                                              final typers = _watchTyping(
+                                                ref,
+                                                widget.session,
+                                                p.routes,
+                                                chips,
+                                                _shownRoom,
+                                              ).typers;
+                                              if (typers.isEmpty) {
+                                                return const SliverToBoxAdapter();
+                                              }
+                                              return SliverPadding(
+                                                padding: edge,
+                                                sliver: SliverToBoxAdapter(
+                                                  // Each typer's own face, even when
+                                                  // they sent the message above (Eli
+                                                  // 12-09: "I don't know who's typing").
+                                                  child: _TypingBubble(
+                                                    face: group
+                                                        ? _TypingFaces(
+                                                            session:
+                                                                widget.session,
+                                                            typers: typers,
+                                                          )
+                                                        : null,
                                                   ),
                                                 ),
-                                              SliverPadding(
-                                                padding: edge,
-                                                sliver: SliverList.builder(
-                                                  itemCount:
-                                                      list.length - split - 1,
-                                                  itemBuilder: (c, k) =>
-                                                      row(c, split + 1 + k),
-                                                ),
-                                              ),
-                                              SliverPadding(
-                                                key: _center,
-                                                padding: edge,
-                                                // The oldest slot (top) says where history
-                                                // stands: loading more, or the very start.
-                                                sliver: SliverList.builder(
-                                                  itemCount:
-                                                      split +
-                                                      1 +
-                                                      (paging ||
-                                                              atStart ||
-                                                              local != null
-                                                          ? 1
-                                                          : 0),
-                                                  itemBuilder: (c, k) =>
-                                                      k <= split
-                                                      ? row(c, split - k)
-                                                      : local != null && !paging
-                                                      ? _StartDivider(
-                                                          onAnotherDevice(
-                                                            local,
-                                                          ),
-                                                        )
-                                                      : atStart && !paging
-                                                      ? const _StartDivider()
-                                                      : const Padding(
-                                                          padding:
-                                                              EdgeInsets.all(
-                                                                12,
-                                                              ),
-                                                          child: SizedBox.square(
-                                                            dimension: 32,
-                                                            child: FittedBox(
-                                                              child:
-                                                                  KnotLoader(),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                ),
-                                              ),
-                                              const SliverToBoxAdapter(
-                                                child: SizedBox(height: 8),
-                                              ),
-                                            ],
+                                              );
+                                            },
                                           ),
-                                        );
-                                      },
-                                    ),
-                                  ),
+                                          SliverPadding(
+                                            padding: edge,
+                                            sliver: SliverList.builder(
+                                              itemCount:
+                                                  list.length - split - 1,
+                                              itemBuilder: (c, k) =>
+                                                  row(c, split + 1 + k),
+                                            ),
+                                          ),
+                                          SliverPadding(
+                                            key: _center,
+                                            padding: edge,
+                                            // The oldest slot (top) says where history
+                                            // stands: loading more, or the very start.
+                                            sliver: SliverList.builder(
+                                              itemCount:
+                                                  split +
+                                                  1 +
+                                                  (paging ||
+                                                          atStart ||
+                                                          local != null
+                                                      ? 1
+                                                      : 0),
+                                              itemBuilder: (c, k) => k <= split
+                                                  ? row(c, split - k)
+                                                  : local != null && !paging
+                                                  ? _StartDivider(
+                                                      onAnotherDevice(
+                                                        local,
+                                                      ),
+                                                    )
+                                                  : atStart && !paging
+                                                  ? const _StartDivider()
+                                                  : const Padding(
+                                                      padding: EdgeInsets.all(
+                                                        12,
+                                                      ),
+                                                      child: SizedBox.square(
+                                                        dimension: 32,
+                                                        child: FittedBox(
+                                                          child: KnotLoader(),
+                                                        ),
+                                                      ),
+                                                    ),
+                                            ),
+                                          ),
+                                          const SliverToBoxAdapter(
+                                            child: SizedBox(height: 8),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
                             );
                           },
                         ),
@@ -1867,560 +2318,612 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ),
               ),
             ),
-            if (error != null || command is MutationError)
-              // Composer errors take stock3's red failed treatment: the
-              // error icon and colour. A blocked location opens the app's
-              // settings on Android.
-              GestureDetector(
-                onTap:
-                    error == LocationUnavailable.blocked &&
-                        !kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android
-                    ? () => unawaited(Geolocator.openAppSettings())
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    spacing: 6,
-                    children: [
-                      Icon(
-                        Symbols.error_rounded,
-                        size: 16,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      Flexible(
-                        child: Text(
-                          error ?? "Send not confirmed. Check the conversation before trying again.",
-                          style: type(
-                            13,
-                            FontWeight.w500,
-                            Theme.of(context).colorScheme.error,
+            if (_chat(route.roomId).readOnly)
+              const ListTile(
+                leading: Icon(Symbols.lock_rounded),
+                title: Text("Read-only history"),
+              )
+            else ...[
+              if (error != null || command is MutationError)
+                // Composer errors take stock3's red failed treatment: the
+                // error icon and colour. A blocked location opens the app's
+                // settings on Android.
+                GestureDetector(
+                  onTap:
+                      error == LocationUnavailable.blocked &&
+                          !kIsWeb &&
+                          defaultTargetPlatform == TargetPlatform.android
+                      ? () => unawaited(Geolocator.openAppSettings())
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 6,
+                      children: [
+                        Icon(
+                          Symbols.error_rounded,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        Flexible(
+                          child: Text(
+                            error ?? "Send not confirmed. Check the conversation before trying again.",
+                            style: type(
+                              13,
+                              FontWeight.w500,
+                              Theme.of(context).colorScheme.error,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            if (uploading) ...[
-              LinearProgressIndicator(value: _processed / _total),
-              Text("Queueing attachment ${_processed + 1} of $_total"),
-            ] else if (_retry && _hasMedia)
-              TextButton(
-                onPressed: sendDraft,
-                child: const Text("Retry failed attachments"),
-              ),
-            if (recording || voice != null)
-              Row(
-                children: [
-                  if (voice case final v?)
-                    Expanded(
-                      child: AudioPlayerTile(
-                        key: ObjectKey(v),
-                        load: v.file.readAsBytes,
-                        mime: v.file.mimeType ?? "audio/mp4",
-                        durationMs: v.durationMs,
-                      ),
-                    )
-                  else
-                    const Expanded(child: Center(child: Text("Recording…"))),
-                  IconButton(
-                    tooltip: "Discard draft",
-                    onPressed: capturing || uploading
-                        ? null
-                        : () => _record(discard: true),
-                    icon: const Icon(Symbols.close_rounded),
-                  ),
-                ],
-              ),
-            ValueListenableBuilder(
-              valueListenable: _inputState,
-              builder: (c, state, _) {
-                final prefix = state.$2;
-                if (prefix == null) return const SizedBox.shrink();
-                final matches = shortcodeMatches(prefix.toLowerCase()).take(5);
-                if (matches.isEmpty) return const SizedBox.shrink();
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final alias in matches)
-                        TextButton(
-                          onPressed: () => completeEmoji(prefix, alias.value),
-                          child: Text("${alias.value} :${alias.key}:"),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
-            // The @ picker (M3 menu, no mock): above the composer at the
-            // field's start, a row per person with their face, name and
-            // handle; arrows move the highlight, Enter or Tab picks, Esc
-            // closes it.
-            ValueListenableBuilder(
-              valueListenable: _mentionQuery,
-              builder: (c, query, _) {
-                if (query == null) return const SizedBox.shrink();
-                return Consumer(
-                  builder: (c, ref, _) {
-                    final matches = mentionMatches(
-                      ref
-                              .watch(
-                                roomMembersProvider(
-                                  widget.session,
-                                  route.roomId,
-                                ),
-                              )
-                              .value
-                              ?.unlockView ??
-                          const [],
-                      query,
-                    );
-                    if (matches.isEmpty) return const SizedBox.shrink();
-                    return Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                          60,
-                          0,
-                          12,
-                          6,
-                        ),
-                        child: ValueListenableBuilder(
-                          valueListenable: _mentionPick,
-                          builder: (c, pick, _) => _MentionMenu(
-                            session: widget.session,
-                            people: matches,
-                            highlight: pick.clamp(0, matches.length - 1),
-                            onPick: (p) => completeMention(query, p),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-            // Composer per the mocks: add_circle, a 48 dp surfaceContainer
-            // field with the emoji button, and a separate 48 dp
-            // primaryContainer circle (mic when empty on devices that can
-            // record, otherwise send). It spans the timeline column, like
-            // the message list above it (Eli 12-05).
-            SizedBox(
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+              if (uploading) ...[
+                LinearProgressIndicator(value: _processed / _total),
+                Text("Queueing attachment ${_processed + 1} of $_total"),
+              ] else if (_retry && _hasMedia)
+                TextButton(
+                  onPressed: sendDraft,
+                  child: const Text("Retry failed attachments"),
+                ),
+              if (recording || voice != null)
+                Row(
                   children: [
-                    MenuAnchor(
-                      controller: attachMenu,
-                      onClose: () {
-                        if (attaching) setState(() => attaching = false);
-                      },
-                      // Above the composer, which grows by the staged row.
-                      alignmentOffset: Offset(
-                        0,
-                        -panelHeight - 56 - (picks.isEmpty ? 0 : stagedHeight),
-                      ),
-                      reservedPadding: const EdgeInsets.all(12),
-                      clipBehavior: Clip.antiAlias,
-                      style: const MenuStyle(
-                        shape: WidgetStatePropertyAll(
-                          RoundedRectangleBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(16)),
+                    if (voice case final v?)
+                      Expanded(
+                        child: AudioPlayerTile(
+                          key: ObjectKey(v),
+                          load: v.file.readAsBytes,
+                          mime: v.file.mimeType ?? "audio/mp4",
+                          durationMs: v.durationMs,
+                        ),
+                      )
+                    else
+                      const Expanded(child: Center(child: Text("Recording…"))),
+                    IconButton(
+                      tooltip: "Discard draft",
+                      onPressed: capturing || uploading
+                          ? null
+                          : () => _record(discard: true),
+                      icon: const Icon(Symbols.close_rounded),
+                    ),
+                  ],
+                ),
+              ValueListenableBuilder(
+                valueListenable: _inputState,
+                builder: (c, state, _) {
+                  final prefix = state.$2;
+                  if (prefix == null) return const SizedBox.shrink();
+                  final matches = shortcodeMatches(prefix.toLowerCase())
+                      .take(5);
+                  if (matches.isEmpty) return const SizedBox.shrink();
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final alias in matches)
+                          TextButton(
+                            onPressed: () => completeEmoji(prefix, alias.value),
+                            child: Text("${alias.value} :${alias.key}:"),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              // The @ picker (M3 menu, no mock): above the composer at the
+              // field's start, a row per person with their face, name and
+              // handle; arrows move the highlight, Enter or Tab picks, Esc
+              // closes it.
+              ValueListenableBuilder(
+                valueListenable: _mentionQuery,
+                builder: (c, query, _) {
+                  if (query == null || !_chat(route.roomId).members) {
+                    return const SizedBox.shrink();
+                  }
+                  return Consumer(
+                    builder: (c, ref, _) {
+                      final matches = mentionMatches(
+                        ref
+                                .watch(
+                                  roomMembersProvider(
+                                    widget.session,
+                                    route.roomId,
+                                  ),
+                                )
+                                .value
+                                ?.unlockView ??
+                            const [],
+                        query,
+                      );
+                      if (matches.isEmpty) return const SizedBox.shrink();
+                      return Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            60,
+                            0,
+                            12,
+                            6,
+                          ),
+                          child: ValueListenableBuilder(
+                            valueListenable: _mentionPick,
+                            builder: (c, pick, _) => _MentionMenu(
+                              session: widget.session,
+                              people: matches,
+                              highlight: pick.clamp(0, matches.length - 1),
+                              onPick: (p) => completeMention(query, p),
+                            ),
                           ),
                         ),
-                        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                      );
+                    },
+                  );
+                },
+              ),
+              // Keep the sender visible when the selected chip scrolls off
+              // screen. The picker grows from this label (hold3).
+              if (p.routes.length > 1)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    // Each room's newest message, watched here: the label
+                    // rebuilds when one changes, not with every snapshot.
+                    child: Consumer(
+                      builder: (_, ref, _) => _SendLabel(
+                        names: names,
+                        routes: chips,
+                        current: route,
+                        last: ref
+                            .watch(
+                              mergedConversationProvider(
+                                widget.session,
+                                p.id,
+                              ).select(
+                                (s) => IMap({
+                                  for (final e
+                                      in s.value ?? const IListConst<Event>([]))
+                                    if (e.delivery != Delivery.system)
+                                      e.roomId: e.time,
+                                }),
+                              ),
+                            )
+                            .unlockView,
+                        onPick: pickRoute,
                       ),
-                      menuChildren: [
-                        if (widePicker)
-                          SizedBox(width: 384, child: attachPanel),
-                      ],
-                      // Beeper's place and 48 dp target, the mocks' plain
-                      // outlined add_circle (stock2, threads4).
-                      child: SizedBox(
-                        height: 48,
-                        child: IconButton(
-                          style: IconButton.styleFrom(
-                            fixedSize: const Size.square(48),
+                    ),
+                  ),
+                ),
+              // Composer per the mocks: add_circle, a 48 dp surfaceContainer
+              // field with the emoji button, and a separate 48 dp
+              // primaryContainer circle (mic when empty on devices that can
+              // record, otherwise send). It spans the timeline column, like
+              // the message list above it (Eli 12-05).
+              SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      MenuAnchor(
+                        controller: attachMenu,
+                        onClose: () {
+                          if (attaching) setState(() => attaching = false);
+                        },
+                        // Above the composer, which grows by the staged row.
+                        alignmentOffset: Offset(
+                          0,
+                          -panelHeight -
+                              56 -
+                              (picks.isEmpty ? 0 : stagedHeight),
+                        ),
+                        reservedPadding: const EdgeInsets.all(12),
+                        clipBehavior: Clip.antiAlias,
+                        style: const MenuStyle(
+                          shape: WidgetStatePropertyAll(
+                            RoundedRectangleBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(16),
+                              ),
+                            ),
                           ),
-                          tooltip: attaching && !widePicker
-                              ? "Keyboard"
-                              : "Attachments",
-                          color: attaching
-                              ? Theme.of(c).colorScheme.primary
-                              : Theme.of(c).colorScheme.onSurfaceVariant,
-                          onPressed:
-                              sending || capturing || recording || voice != null
-                              ? null
-                              : attach,
-                          icon: Badge.count(
-                            count: picks.length,
-                            isLabelVisible: picks.isNotEmpty,
-                            child: Icon(
-                              attaching && !widePicker
-                                  ? Symbols.keyboard_rounded
-                                  : Symbols.add_circle_rounded,
-                              size: 24,
+                          padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                        ),
+                        menuChildren: [
+                          if (widePicker)
+                            SizedBox(width: 384, child: attachPanel),
+                        ],
+                        // Beeper's place and 48 dp target, the mocks' plain
+                        // outlined add_circle (stock2, threads4).
+                        child: SizedBox(
+                          height: 48,
+                          child: IconButton(
+                            style: IconButton.styleFrom(
+                              fixedSize: const Size.square(48),
+                            ),
+                            tooltip: attaching && !widePicker
+                                ? "Keyboard"
+                                : "Attachments",
+                            color: attaching
+                                ? Theme.of(c).colorScheme.primary
+                                : Theme.of(c).colorScheme.onSurfaceVariant,
+                            onPressed:
+                                sending ||
+                                    capturing ||
+                                    recording ||
+                                    voice != null
+                                ? null
+                                : attach,
+                            icon: Badge.count(
+                              count: picks.length,
+                              isLabelVisible: picks.isNotEmpty,
+                              child: Icon(
+                                attaching && !widePicker
+                                    ? Symbols.keyboard_rounded
+                                    : Symbols.add_circle_rounded,
+                                size: 24,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    if (p.routes.length > 1)
-                      _SendLabel(
-                        routes: chips,
-                        current: route,
-                        last: {
-                          for (final e in list)
-                            if (e.delivery != Delivery.system) e.roomId: e.time,
-                        },
-                        onPick: pickRoute,
-                      ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: composerSurface(
-                        c,
-                        // With a hardware keyboard, Enter sends and Shift+Enter
-                        // adds a line.
-                        child: CallbackShortcuts(
-                          bindings: {
-                            if (kIsWeb ||
-                                defaultTargetPlatform == TargetPlatform.linux ||
-                                defaultTargetPlatform == TargetPlatform.macOS ||
-                                defaultTargetPlatform == TargetPlatform.windows)
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: composerSurface(
+                          c,
+                          // With a hardware keyboard, Enter sends and Shift+Enter
+                          // adds a line.
+                          child: CallbackShortcuts(
+                            bindings: {
+                              if (kIsWeb ||
+                                  defaultTargetPlatform ==
+                                      TargetPlatform.linux ||
+                                  defaultTargetPlatform ==
+                                      TargetPlatform.macOS ||
+                                  defaultTargetPlatform ==
+                                      TargetPlatform.windows)
+                                const SingleActivator(
+                                  LogicalKeyboardKey.enter,
+                                ): () {
+                                  if (_mentionQuery.value case final q?) {
+                                    final rows = _mentionRows;
+                                    if (rows.isNotEmpty) {
+                                      completeMention(
+                                        q,
+                                        rows[_mentionPick.value.clamp(
+                                          0,
+                                          rows.length - 1,
+                                        )],
+                                      );
+                                      return;
+                                    }
+                                  }
+                                  final prefix = shortcode(draft.value);
+                                  if (prefix != null) {
+                                    final alias = shortcodeMatches(
+                                      prefix.toLowerCase(),
+                                    ).firstOrNull;
+                                    if (alias != null) {
+                                      completeEmoji(prefix, alias.value);
+                                      return;
+                                    }
+                                  }
+                                  unawaited(
+                                    picks.isNotEmpty || voice != null
+                                        ? sendDraft()
+                                        : send(),
+                                  );
+                                },
                               const SingleActivator(
-                                LogicalKeyboardKey.enter,
+                                LogicalKeyboardKey.escape,
                               ): () {
-                                if (_mentionQuery.value case final q?) {
-                                  final rows = _mentionRows;
-                                  if (rows.isNotEmpty) {
-                                    completeMention(
-                                      q,
-                                      rows[_mentionPick.value.clamp(
-                                        0,
-                                        rows.length - 1,
-                                      )],
-                                    );
-                                    return;
-                                  }
-                                }
-                                final prefix = shortcode(draft.value);
-                                if (prefix != null) {
-                                  final alias = shortcodeMatches(
-                                    prefix.toLowerCase(),
-                                  ).firstOrNull;
-                                  if (alias != null) {
-                                    completeEmoji(prefix, alias.value);
-                                    return;
-                                  }
-                                }
-                                unawaited(
-                                  picks.isNotEmpty || voice != null
-                                      ? sendDraft()
-                                      : send(),
-                                );
-                              },
-                            const SingleActivator(
-                              LogicalKeyboardKey.escape,
-                            ): () {
-                              // Esc closes the topmost thing first: a popover
-                              // or panel, then an edit, then the reply. The
-                              // draft and focus stay (Eli 12-05).
-                              if (_mentionRows.isNotEmpty) {
-                                _mentionQuery.value = null;
-                              } else if (emojiMenu.isOpen) {
-                                emojiMenu.close();
-                              } else if (panel || attaching) {
-                                setState(() {
-                                  panel = false;
-                                  attaching = false;
-                                });
-                              } else if (editing != null) {
-                                cancelEdit();
-                              } else if (replyTo != null) {
-                                setState(() => replyTo = null);
-                              }
-                            },
-                          },
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (picks.isNotEmpty)
-                                StagedPicks(
-                                  picks: picks,
-                                  onRemove: togglePick,
-                                  onReview: uploading ? null : _review,
-                                ),
-                              if (editing ?? replyTo case final r?)
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    8,
-                                    4,
-                                    0,
-                                  ),
-                                  child: Row(
-                                    spacing: 6,
-                                    children: [
-                                      Icon(
-                                        editing != null
-                                            ? Symbols.edit_rounded
-                                            : Symbols.reply_rounded,
-                                        size: 16,
-                                        color: muted(c),
-                                      ),
-                                      // A1: who wrote the message, in their
-                                      // hue, never the chat's name; without
-                                      // a sender, only the preview (Eli 12-05).
-                                      if (editing != null
-                                              ? "Editing"
-                                              : r.delivery != Delivery.received
-                                              ? "You"
-                                              : r.senderName
-                                          case final who?)
-                                        Text(
-                                          who,
-                                          style: type(
-                                            13,
-                                            FontWeight.w600,
-                                            editing == null &&
-                                                    r.delivery ==
-                                                        Delivery.received
-                                                ? nameHue(r.sender ?? who)
-                                                : Theme.of(c)
-                                                      .colorScheme
-                                                      .primary,
-                                          ),
-                                        ),
-                                      Expanded(
-                                        child: Text(
-                                          r.media != null
-                                              ? "Photo"
-                                              : previewOf(r.body),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: type(
-                                            13,
-                                            FontWeight.w400,
-                                            muted(c),
-                                          ),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: editing != null
-                                            ? "Cancel edit"
-                                            : "Cancel reply",
-                                        visualDensity: VisualDensity.compact,
-                                        iconSize: 18,
-                                        onPressed: editing != null
-                                            ? cancelEdit
-                                            : () => setState(
-                                                () => replyTo = null,
-                                              ),
-                                        icon: const Icon(Symbols.close_rounded),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              Focus(
-                                canRequestFocus: false,
-                                skipTraversal: true,
-                                onKeyEvent: _mentionKeys,
-                                child: composerField(
-                                  c,
-                                  hint: picks.isNotEmpty
-                                      ? "Add a caption"
-                                      : "Message",
-                                  controller: draft,
-                                  readOnly: uploading || recording || capturing,
-                                  onChanged: _userChangedText,
-                                  focusNode: field,
-                                  onTap: () => setState(() {
+                                // Esc closes the topmost thing first: a popover
+                                // or panel, then an edit, then the reply. The
+                                // draft and focus stay (Eli 12-05).
+                                if (_mentionRows.isNotEmpty) {
+                                  _mentionQuery.value = null;
+                                } else if (emojiMenu.isOpen) {
+                                  emojiMenu.close();
+                                } else if (panel || attaching) {
+                                  setState(() {
                                     panel = false;
                                     attaching = false;
-                                  }),
-                                  actions: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (canHover(c))
-                                        MenuAnchor(
-                                          controller: emojiMenu,
-                                          alignmentOffset: Offset(
-                                            -emojiPopoverSize.width,
-                                            -emojiPopoverSize.height - 8,
+                                  });
+                                } else if (editing != null) {
+                                  cancelEdit();
+                                } else if (replyTo != null) {
+                                  setState(() => replyTo = null);
+                                }
+                              },
+                            },
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (picks.isNotEmpty)
+                                  StagedPicks(
+                                    picks: picks,
+                                    onRemove: togglePick,
+                                    onReview: uploading ? null : _review,
+                                  ),
+                                if (editing ?? replyTo case final r?)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      8,
+                                      4,
+                                      0,
+                                    ),
+                                    child: Row(
+                                      spacing: 6,
+                                      children: [
+                                        Icon(
+                                          editing != null
+                                              ? Symbols.edit_rounded
+                                              : Symbols.reply_rounded,
+                                          size: 16,
+                                          color: muted(c),
+                                        ),
+                                        // A1: who wrote the message, in their
+                                        // hue, never the chat's name; without
+                                        // a sender, only the preview (Eli 12-05).
+                                        if (editing != null
+                                                ? "Editing"
+                                                : r.delivery !=
+                                                      Delivery.received
+                                                ? "You"
+                                                : r.senderName
+                                            case final who?)
+                                          Text(
+                                            who,
+                                            style: type(
+                                              13,
+                                              FontWeight.w600,
+                                              editing == null &&
+                                                      r.delivery ==
+                                                          Delivery.received
+                                                  ? nameHue(r.sender ?? who)
+                                                  : Theme.of(c)
+                                                        .colorScheme
+                                                        .primary,
+                                            ),
                                           ),
-                                          reservedPadding: const EdgeInsets.all(
-                                            12,
+                                        Expanded(
+                                          child: Text(
+                                            r.media != null
+                                                ? "Photo"
+                                                : previewOf(r.body),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: type(
+                                              13,
+                                              FontWeight.w400,
+                                              muted(c),
+                                            ),
                                           ),
-                                          clipBehavior: Clip.antiAlias,
-                                          style: const MenuStyle(
-                                            alignment:
-                                                AlignmentDirectional.topEnd,
-                                            shape: WidgetStatePropertyAll(
-                                              RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.all(
-                                                  Radius.circular(16),
+                                        ),
+                                        IconButton(
+                                          tooltip: editing != null
+                                              ? "Cancel edit"
+                                              : "Cancel reply",
+                                          visualDensity: VisualDensity.compact,
+                                          iconSize: 18,
+                                          onPressed: editing != null
+                                              ? cancelEdit
+                                              : () => setState(
+                                                  () => replyTo = null,
+                                                ),
+                                          icon: const Icon(
+                                            Symbols.close_rounded,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                Focus(
+                                  canRequestFocus: false,
+                                  skipTraversal: true,
+                                  onKeyEvent: _mentionKeys,
+                                  child: composerField(
+                                    c,
+                                    hint: picks.isNotEmpty
+                                        ? "Add a caption"
+                                        : "Message",
+                                    controller: draft,
+                                    readOnly:
+                                        uploading || recording || capturing,
+                                    onChanged: _userChangedText,
+                                    focusNode: field,
+                                    onTap: () => setState(() {
+                                      panel = false;
+                                      attaching = false;
+                                    }),
+                                    actions: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (canHover(c))
+                                          MenuAnchor(
+                                            controller: emojiMenu,
+                                            alignmentOffset: Offset(
+                                              -emojiPopoverSize.width,
+                                              -emojiPopoverSize.height - 8,
+                                            ),
+                                            reservedPadding:
+                                                const EdgeInsets.all(
+                                                  12,
+                                                ),
+                                            clipBehavior: Clip.antiAlias,
+                                            style: const MenuStyle(
+                                              alignment:
+                                                  AlignmentDirectional.topEnd,
+                                              shape: WidgetStatePropertyAll(
+                                                RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.all(
+                                                        Radius.circular(16),
+                                                      ),
                                                 ),
                                               ),
+                                              padding: WidgetStatePropertyAll(
+                                                EdgeInsets.zero,
+                                              ),
                                             ),
-                                            padding: WidgetStatePropertyAll(
-                                              EdgeInsets.zero,
-                                            ),
-                                          ),
-                                          menuChildren: [
-                                            // Esc closes the picker first; see
-                                            // openEmoji.
-                                            CallbackShortcuts(
-                                              bindings: {
-                                                const SingleActivator(
-                                                  LogicalKeyboardKey.escape,
-                                                ): emoji,
-                                              },
-                                              child: Focus(
-                                                focusNode: _emojiFocus,
-                                                child: SizedBox(
-                                                  width: emojiPopoverSize.width,
-                                                  child: EmojiPanel(
-                                                    popover: true,
-                                                    onPick: (e) => unawaited(
-                                                      pickEmoji(e),
+                                            menuChildren: [
+                                              // Esc closes the picker first; see
+                                              // openEmoji.
+                                              CallbackShortcuts(
+                                                bindings: {
+                                                  const SingleActivator(
+                                                    LogicalKeyboardKey.escape,
+                                                  ): emoji,
+                                                },
+                                                child: Focus(
+                                                  focusNode: _emojiFocus,
+                                                  child: SizedBox(
+                                                    width:
+                                                        emojiPopoverSize.width,
+                                                    child: EmojiPanel(
+                                                      popover: true,
+                                                      onPick: (e) => unawaited(
+                                                        pickEmoji(e),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
-                                          child: IconButton(
-                                            key: _emojiButton,
-                                            tooltip: panel && !widePicker
-                                                ? "Keyboard"
-                                                : "Emoji",
-                                            color: muted(c),
-                                            onPressed: sending ? null : emoji,
-                                            icon: Icon(
-                                              panel && !widePicker
-                                                  ? Symbols.keyboard_rounded
-                                                  : Symbols.mood_rounded,
-                                              size: 22,
+                                            ],
+                                            child: IconButton(
+                                              key: _emojiButton,
+                                              tooltip: panel && !widePicker
+                                                  ? "Keyboard"
+                                                  : "Emoji",
+                                              color: muted(c),
+                                              onPressed: sending ? null : emoji,
+                                              icon: Icon(
+                                                panel && !widePicker
+                                                    ? Symbols.keyboard_rounded
+                                                    : Symbols.mood_rounded,
+                                                size: 22,
+                                              ),
                                             ),
                                           ),
+                                        ValueListenableBuilder(
+                                          valueListenable: _inputState,
+                                          builder: (c, state, _) {
+                                            final typed = state.$1;
+                                            final (
+                                              tip,
+                                              icon,
+                                              action,
+                                            ) = recording
+                                                ? (
+                                                    "Stop recording",
+                                                    Symbols.stop_rounded,
+                                                    capturing ? null : _record,
+                                                  )
+                                                : typed ||
+                                                      picks.isNotEmpty ||
+                                                      voice != null
+                                                ? (
+                                                    "Send message",
+                                                    Symbols
+                                                        .arrow_upward_rounded,
+                                                    sending
+                                                        ? null
+                                                        : picks.isNotEmpty ||
+                                                              voice != null
+                                                        ? sendDraft
+                                                        : typed
+                                                        ? send
+                                                        : null,
+                                                  )
+                                                : (
+                                                    "Record voice",
+                                                    Symbols.mic_rounded,
+                                                    capturing || sending
+                                                        ? null
+                                                        : _record,
+                                                  );
+                                            return composerButton(
+                                              c,
+                                              tip: tip,
+                                              icon: icon,
+                                              action: action,
+                                            );
+                                          },
                                         ),
-                                      ValueListenableBuilder(
-                                        valueListenable: _inputState,
-                                        builder: (c, state, _) {
-                                          final typed = state.$1;
-                                          final (
-                                            tip,
-                                            icon,
-                                            action,
-                                          ) = recording
-                                              ? (
-                                                  "Stop recording",
-                                                  Symbols.stop_rounded,
-                                                  capturing ? null : _record,
-                                                )
-                                              : typed ||
-                                                    picks.isNotEmpty ||
-                                                    voice != null
-                                              ? (
-                                                  "Send message",
-                                                  Symbols.arrow_upward_rounded,
-                                                  sending
-                                                      ? null
-                                                      : picks.isNotEmpty ||
-                                                            voice != null
-                                                      ? sendDraft
-                                                      : typed
-                                                      ? send
-                                                      : null,
-                                                )
-                                              : (
-                                                  "Record voice",
-                                                  Symbols.mic_rounded,
-                                                  capturing || sending
-                                                      ? null
-                                                      : _record,
-                                                );
-                                          return composerButton(
-                                            c,
-                                            tip: tip,
-                                            icon: icon,
-                                            action: action,
-                                          );
-                                        },
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            ListenableBuilder(
-              listenable: draft,
-              builder: (c, _) {
-                final n = _stripped.fold(0, (a, s) => a + s.count);
-                if (n == 0) return const SizedBox.shrink();
-                final cs = Theme.of(c).colorScheme;
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      Icon(
-                        Symbols.verified_user_rounded,
-                        size: 16,
-                        fill: 1,
-                        color: cs.primary,
-                      ),
-                      Text(
-                        "$n tracker${n == 1 ? "" : "s"} removed",
-                        style: type(12, FontWeight.w500, muted(c)),
-                      ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: _undoStrip,
-                        child: const Text("Undo"),
-                      ),
                     ],
                   ),
-                );
-              },
-            ),
-            if (panel && !widePicker)
-              CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): emoji,
+                ),
+              ),
+              ListenableBuilder(
+                listenable: draft,
+                builder: (c, _) {
+                  final n = _stripped.fold(0, (a, s) => a + s.count);
+                  if (n == 0) return const SizedBox.shrink();
+                  final cs = Theme.of(c).colorScheme;
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
+                    child: Row(
+                      spacing: 6,
+                      children: [
+                        Icon(
+                          Symbols.verified_user_rounded,
+                          size: 16,
+                          fill: 1,
+                          color: cs.primary,
+                        ),
+                        Text(
+                          "$n tracker${n == 1 ? "" : "s"} removed",
+                          style: type(12, FontWeight.w500, muted(c)),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _undoStrip,
+                          child: const Text("Undo"),
+                        ),
+                      ],
+                    ),
+                  );
                 },
-                child: Focus(
-                  focusNode: _emojiFocus,
-                  child: EmojiPanel(onPick: (e) => unawaited(pickEmoji(e))),
-                ),
               ),
-            if (attaching && !widePicker)
-              attachPanel
-            else if (!widePicker &&
-                !panel &&
-                _keyboardHandoff?.isActive == true)
-              SizedBox(
-                height: math.max(
-                  0,
-                  panelHeight - MediaQuery.viewInsetsOf(c).bottom,
+              if (panel && !widePicker)
+                CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): emoji,
+                  },
+                  child: Focus(
+                    focusNode: _emojiFocus,
+                    child: EmojiPanel(onPick: (e) => unawaited(pickEmoji(e))),
+                  ),
                 ),
-              ),
+              if (attaching && !widePicker)
+                attachPanel
+              else if (!widePicker &&
+                  !panel &&
+                  _keyboardHandoff?.isActive == true)
+                SizedBox(
+                  height: math.max(
+                    0,
+                    panelHeight - MediaQuery.viewInsetsOf(c).bottom,
+                  ),
+                ),
+            ],
           ],
         ),
       ),
@@ -2429,7 +2932,8 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   /// One message row (#291), drawn from its [TimelineRow]: the row
   /// rebuilds only when that changes, not with the rest of the chat.
-  Widget _row(BuildContext c, TimelineRow r) {
+  /// [networkLabel] names the network under an open time.
+  Widget _row(BuildContext c, TimelineRow r, {String? networkLabel}) {
     final e = r.event;
     final prev = r.prev;
     final next = r.next;
@@ -2622,7 +3126,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   child: Tapbacks(
                                     entries: taps,
                                     own: own,
-                                    label: (k) => _reactions[k] ?? k,
+                                    label: (k) => tapbacks[k] ?? k,
                                     onInspect: (k) =>
                                         unawaited(_whoReacted(c, e, k)),
                                     onToggle: (k) => unawaited(
@@ -2687,11 +3191,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     e.delivery == Delivery.read && read == null
                         ? ""
                         : clock(read ?? e.time),
-                    tapped
-                        ? ref
-                              .read(controlProvider(widget.session))
-                              .label(e.roomId, r.network.label)
-                        : null,
+                    tapped ? networkLabel : null,
                   ),
                 ),
             ],
@@ -2707,7 +3207,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         e.media == null && e.geo == null && e.delivery != Delivery.failed
         ? firstLink(e.body)
         : null;
-    if (link == null) return bubble;
+    if (link == null || !_chat(e.roomId).linkPreviews) return bubble;
     return LinkCard(
       session: widget.session,
       uri: link.uri,
@@ -2898,13 +3398,14 @@ class _ConversationState extends ConsumerState<Conversation> {
         if (entry.value.contains(widget.session.userId())) entry.key,
     };
     final token = (e.roomId, e.id, emoji);
-    if (mine.any((key) => (_reactions[key] ?? key) == emoji) ||
+    if (mine.any((key) => (tapbacks[key] ?? key) == emoji) ||
         _favoritesPending.contains(token)) {
       return;
     }
     final service = networkOf(e.roomId);
-    if ((service == Network.imessage && !_reactions.containsValue(emoji)) ||
-        (service != Network.matrix && mine.isNotEmpty)) {
+    final adapter = _chat(e.roomId);
+    if (!(adapter.reactions(service)?.contains(emoji) ?? true) ||
+        (!adapter.multipleReactions(service) && mine.isNotEmpty)) {
       openEmoji(e);
       return;
     }
@@ -2940,10 +3441,12 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
     return showReactionPeople(
       c,
-      emoji: _reactions[key] ?? key,
+      emoji: tapbacks[key] ?? key,
       senders: senders,
       self: widget.session.userId(),
-      source: (session: widget.session, room: e.roomId),
+      source: !_chat(e.roomId).members
+          ? null
+          : (session: widget.session, room: e.roomId),
       names: {
         for (final row in list)
           if (row.roomId == e.roomId &&
@@ -2957,29 +3460,28 @@ class _ConversationState extends ConsumerState<Conversation> {
   Future<void> toggleTapback(Event e, String key) async {
     widget.tick();
     try {
-      await widget.session.react(roomId: e.roomId, itemId: e.id, key: key);
+      await _chat(e.roomId).react(e, key);
     } on Object {
+      _favoritesPending.remove((e.roomId, e.id, key));
       if (mounted) setState(() => error = "Reaction not confirmed.");
     }
   }
 
   Future<void> retryTapback(Event e, String key) async {
+    if (!_chat(e.roomId).canRetry) return;
     widget.tick();
     try {
-      await widget.session.retryReaction(
-        roomId: e.roomId,
-        itemId: e.id,
-        key: key,
-      );
+      await _chat(e.roomId).retry(e, reaction: key);
     } on Object {
       if (mounted) setState(() => error = "Retry failed.");
     }
   }
 
   Future<void> retry(Event e) async {
+    if (!_chat(e.roomId).canRetry) return;
     widget.tick();
     try {
-      await widget.session.retry(roomId: e.roomId, itemId: e.id);
+      await _chat(e.roomId).retry(e);
     } on Object {
       if (mounted) setState(() => error = "Retry failed.");
     }
@@ -3035,9 +3537,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       if (!mounted || !_wasCurrent || !_pinned || tabInBackground) return;
       final state = WidgetsBinding.instance.lifecycleState;
       if (state != null && state != AppLifecycleState.resumed) return;
-      final list = ref.read(
-        timelineListProvider(widget.session, widget.person.id),
-      );
+      final list = ref.read(_visibleTimeline);
       final policy = ref.read(controlProvider(widget.session));
       final incoming = <String, Event>{};
       final newest = <String, String>{};
@@ -3054,6 +3554,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       }
       for (final route in widget.person.routes) {
         final room = route.roomId;
+        if (_shownRoom != null && room != _shownRoom) continue;
         if (!policy.allowAutomatic(
           room,
           incoming[room]?.time,
@@ -3100,10 +3601,17 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// or voice draft, through the core's send queue. Bytes come from the
   /// XFile so this works with the web's blob URLs too.
   Future<void> sendDraft() async {
+    if (_chat(route.roomId).readOnly) return;
     if (!_hasMedia || uploading || capturing || recording) return;
     final target = route;
     final audio = voice;
-    final native = target.network == Network.matrix;
+    final adapter = _chat(target.roomId);
+    final issue = adapter.mediaIssue(target.roomId, replyTo);
+    if (issue != null) {
+      setState(() => error = issue);
+      return;
+    }
+    final native = adapter.nativeVoice(target.network);
     if (audio != null && !native) {
       final ok = await context.confirm(
         title: "Send as audio?",
@@ -3118,7 +3626,6 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
     widget.tick();
     _typing.stop();
-    final session = widget.session;
     final batch = _items;
     final remaining = [...batch];
     saveDraft();
@@ -3170,16 +3677,20 @@ class _ConversationState extends ConsumerState<Conversation> {
           }
         }
         reading = false;
-        await session.sendMedia(
-          roomId: target.roomId,
+        final problem = await adapter.media(target.roomId, (
           bytes: bytes,
-          filename: name,
-          mimetype: mime,
-          caption: caption.isEmpty ? null : caption,
+          name: name,
+          mime: mime,
+          caption: caption,
           width: w,
           height: h,
           durationMs: native && audio != null ? audio.durationMs : ms,
-        );
+          voice: native && audio != null,
+        ));
+        if (problem != null) {
+          if (mounted) error = problem;
+          break;
+        }
         remaining.remove(item);
         if (_persistMedia) {
           try {
@@ -3189,18 +3700,14 @@ class _ConversationState extends ConsumerState<Conversation> {
           }
         }
       } on Object catch (e, stack) {
-        if (reading) {
-          consoleError(
-            "Attachment not read: ${x.name} (${x.mimeType})\n$e\n$stack",
-          );
-        }
+        if (reading) adapter.reportReadError(x.name, x.mimeType, e, stack);
       }
       if (mounted && _processed + 1 < _total) setState(() => _processed++);
     }
     if (!mounted) return;
     setState(() {
       uploading = false;
-      _retry = remaining.isNotEmpty;
+      _retry = remaining.isNotEmpty && error == null;
       if (_retry) error = "Attachment not sent.";
       if (audio == null || remaining.isEmpty) {
         voice = null;
@@ -3355,66 +3862,182 @@ class _Bookend extends StatelessWidget {
 
 /// D4 network chip row: shown only with more than one network, in the bottom
 /// bar's pill style; the selected chip is where sends go. No "All".
-class _NetworkChips extends StatelessWidget {
+class _NetworkChips extends HookWidget {
   const new({
+    required this.names,
     required this.routes,
     required this.current,
+    required this.typing,
+    required this.unread,
     required this.onPick,
   });
+  final Map<String, String> names;
   final List<Endpoint> routes;
   final Endpoint current;
+  final List<Endpoint> typing;
+  final Set<String> unread;
   final ValueChanged<Endpoint> onPick;
 
   @override
-  Widget build(BuildContext c) => SizedBox(
-    height: 52,
-    child: ListView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      children: [
-        for (final r in routes)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Semantics(
-              button: true,
-              selected: r == current,
-              label: routeName(c, r),
-              child: Material(
-                color: r == current
-                    ? Theme.of(c).colorScheme.secondaryContainer
-                    : plate(c),
-                shape: const StadiumBorder(),
-                child: InkWell(
-                  customBorder: const StadiumBorder(),
-                  onTap: () => onPick(r),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      children: [
-                        routeMark(c, r, 18),
-                        if (r == current) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            routeName(c, r),
-                            style: type(13, FontWeight.w600),
+  Widget build(BuildContext c) {
+    final scroll = useScrollController();
+    final viewport = useMemoized(GlobalKey.new);
+    final keys = useMemoized(
+      () => {for (final r in routes) r.roomId: GlobalKey()},
+      [routes],
+    );
+    final peek = useState<(Endpoint, bool)?>(null);
+    void measure() {
+      if (!c.mounted) return;
+      final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      for (final r in typing) {
+        final chip =
+            keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
+        if (chip == null || !chip.hasSize) continue;
+        final x = chip.localToGlobal(Offset.zero, ancestor: box).dx;
+        if (x < -1 || x + chip.size.width > box.size.width + 1) {
+          peek.value = (r, x < 0);
+          return;
+        }
+      }
+      peek.value = null;
+    }
+
+    useEffect(() {
+      scroll.addListener(measure);
+      return () => scroll.removeListener(measure);
+    });
+    final colors = Theme.of(c).colorScheme;
+    final tint = colors.surfaceContainerHigh;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Material(
+        color: tint,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => measure());
+            return Stack(
+              key: viewport,
+              children: [
+                SingleChildScrollView(
+                  controller: scroll,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.all(4),
+                  child: Row(
+                    children: [
+                      for (final r in routes)
+                        Semantics(
+                          key: keys[r.roomId],
+                          button: true,
+                          selected: current.roomId == r.roomId,
+                          label: names[r.roomId] ?? routeName(c, r),
+                          value: unread.contains(r.roomId) ? "Unread" : null,
+                          excludeSemantics: true,
+                          onTap: () => onPick(r),
+                          child: Material(
+                            color: current.roomId == r.roomId
+                                ? colors.secondaryContainer
+                                : tint,
+                            shape: const StadiumBorder(),
+                            child: InkWell(
+                              customBorder: const StadiumBorder(),
+                              onTap: () => onPick(r),
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minHeight: 40,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: Row(
+                                  children: [
+                                    routeMark(c, r, 20),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: constraints.maxWidth * .55,
+                                      ),
+                                      child: Text(
+                                        names[r.roomId] ?? routeName(c, r),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type(
+                                          14,
+                                          FontWeight.w600,
+                                          current.roomId == r.roomId
+                                              ? colors.onSecondaryContainer
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                    if (unread.contains(r.roomId))
+                                      const Padding(
+                                        padding: EdgeInsetsDirectional.only(
+                                          start: 6,
+                                        ),
+                                        child: Badge(),
+                                      ),
+                                    if (typing.contains(r)) const Text(" •••"),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                        ],
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
                 ),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
+                if (peek.value case (final r, final left)
+                    when typing.contains(r))
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: left ? 0 : null,
+                    right: left ? null : 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 52,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: left
+                                ? Alignment.centerLeft
+                                : Alignment.centerRight,
+                            end: left
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            colors: [tint, tint, tint.withValues(alpha: 0)],
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Badge(
+                          label: const Text("•••"),
+                          backgroundColor: colors.surfaceContainerHighest,
+                          textColor: colors.onSurface,
+                          alignment: Alignment.bottomRight,
+                          child: routeMark(c, r, 18),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
       ..add(IterableProperty<Endpoint>("routes", routes))
+      ..add(IterableProperty<String>("unread", unread))
+      ..add(IterableProperty<Endpoint>("typing", typing))
       ..add(DiagnosticsProperty<Endpoint>("current", current))
       ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick));
   }
@@ -3427,11 +4050,13 @@ class _NetworkChips extends StatelessWidget {
 /// a horizontal swipe steps through the chips.
 class _SendLabel extends HookWidget {
   const new({
+    required this.names,
     required this.routes,
     required this.current,
     required this.last,
     required this.onPick,
   });
+  final Map<String, String> names;
   final List<Endpoint> routes;
   final Endpoint current;
 
@@ -3450,7 +4075,10 @@ class _SendLabel extends HookWidget {
     final drag = useState<double>(0);
     // Opened by a tap: stays until a row is picked or a tap outside.
     final sticky = useState(false);
+    // The picker must not move under a held finger on live delivery.
+    final frozen = useRef<List<Endpoint>?>(null);
     void close() {
+      frozen.value = null;
       portal.hide();
       hover.value = null;
       sticky.value = false;
@@ -3458,9 +4086,15 @@ class _SendLabel extends HookWidget {
 
     final s = Theme.of(c).colorScheme;
     // Most recent nearest the thumb: the list reads upward from the label.
-    final stack = [current, ...routes.where((r) => r != current)];
+    final stack = frozen.value ?? routes;
+    void select(Endpoint target) {
+      final route = routes.where((r) => r.roomId == target.roomId).firstOrNull;
+      if (route != null && route.roomId != current.roomId) onPick(route);
+    }
+
     void step(int by) {
-      final i = routes.indexOf(current);
+      final i = routes.indexWhere((r) => r.roomId == current.roomId);
+      if (i < 0) return;
       final next = routes[(i + by).clamp(0, routes.length - 1)];
       if (next != current) onPick(next);
     }
@@ -3470,9 +4104,13 @@ class _SendLabel extends HookWidget {
       children: [
         routeMark(c, current, 16),
         const SizedBox(width: 6),
-        Text(
-          routeName(c, current),
-          style: type(13, FontWeight.w600, ink(current.network)),
+        Flexible(
+          child: Text(
+            names[current.roomId] ?? routeName(c, current),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: type(13, FontWeight.w600, ink(current.network)),
+          ),
         ),
         if (routes.length > 1)
           Icon(Symbols.unfold_more_rounded, size: 16, color: muted(c)),
@@ -3512,14 +4150,15 @@ class _SendLabel extends HookWidget {
                         children: [
                           for (final (i, r) in stack.indexed.toList().reversed)
                             _SendRow(
+                              name: names[r.roomId] ?? routeName(c, r),
                               route: r,
                               last: last[r.roomId],
-                              current: r == current,
+                              current: r.roomId == current.roomId,
                               lit: hover.value == i,
                               onTap: sticky.value
                                   ? () {
                                       close();
-                                      if (r != current) onPick(r);
+                                      select(r);
                                     }
                                   : null,
                               onHover: sticky.value
@@ -3547,7 +4186,7 @@ class _SendLabel extends HookWidget {
           ],
         ),
         child: Tooltip(
-          message: "Send via ${routeName(c, current)}",
+          message: "Send via ${names[current.roomId] ?? routeName(c, current)}",
           child: MouseRegion(
             cursor: routes.length < 2
                 ? MouseCursor.defer
@@ -3557,6 +4196,7 @@ class _SendLabel extends HookWidget {
               onTap: routes.length < 2
                   ? null
                   : () {
+                      frozen.value = stack;
                       sticky.value = true;
                       hover.value = null;
                       portal.show();
@@ -3568,8 +4208,9 @@ class _SendLabel extends HookWidget {
               },
               onLongPressStart: (_) {
                 if (routes.length < 2) return;
+                frozen.value = stack;
                 sticky.value = false;
-                hover.value = 0;
+                hover.value = null;
                 portal.show();
                 unawaited(HapticFeedback.selectionClick());
               },
@@ -3591,15 +4232,16 @@ class _SendLabel extends HookWidget {
                   }
                 }
               },
+              onLongPressCancel: close,
               onLongPressEnd: (_) {
                 if (!portal.isShowing) return;
-                portal.hide();
-                if (hover.value case final i?) onPick(stack[i]);
-                hover.value = null;
+                final chosen = hover.value;
+                close();
+                if (chosen != null) select(stack[chosen]);
               },
-              child: SizedBox.square(
-                dimension: 48,
-                child: Center(child: routeMark(c, current, 22)),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: label,
               ),
             ),
           ),
@@ -3612,6 +4254,7 @@ class _SendLabel extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
       ..add(IterableProperty<Endpoint>("routes", routes))
       ..add(DiagnosticsProperty<Endpoint>("current", current))
       ..add(DiagnosticsProperty<Map<String, DateTime>>("last", last))
@@ -3623,6 +4266,7 @@ class _SendLabel extends HookWidget {
 /// when its last message was, lit under the thumb or pointer.
 class _SendRow extends StatelessWidget {
   const new({
+    required this.name,
     required this.route,
     required this.last,
     required this.current,
@@ -3630,6 +4274,7 @@ class _SendRow extends StatelessWidget {
     required this.onTap,
     required this.onHover,
   });
+  final String name;
   final Endpoint route;
   final DateTime? last;
   final bool current;
@@ -3661,7 +4306,7 @@ class _SendRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        routeName(c, route),
+                        name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type(
@@ -3697,6 +4342,7 @@ class _SendRow extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(StringProperty("name", name))
       ..add(DiagnosticsProperty<Endpoint>("route", route))
       ..add(DiagnosticsProperty<DateTime?>("last", last))
       ..add(DiagnosticsProperty<bool>("current", current))
@@ -3712,6 +4358,146 @@ String _typingLine(List<String> names) => switch (names) {
   [final a, final b] => "$a and $b are typing…",
   _ => "${names.length} people are typing…",
 };
+
+/// Who is typing in the person's rooms: the chips (in [chips] order) with
+/// someone typing, and the typers in the shown room, or in all of them when
+/// [shown] is null. Each caller watches typing itself (the header line, the
+/// chips, the typing bubble), so a typing notice rebuilds only those.
+({List<Endpoint> routes, List<Typer> typers}) _watchTyping(
+  WidgetRef ref,
+  LoomSession session,
+  List<Endpoint> personRoutes,
+  List<Endpoint> chips,
+  String? shown,
+) {
+  final byRoom = {
+    for (final r in personRoutes)
+      r.roomId: ref.watch(typingProvider(session, r.roomId)).value,
+  };
+  final routes = chips
+      .where((r) => byRoom[r.roomId]?.isNotEmpty ?? false)
+      .toList();
+  return (
+    routes: routes,
+    typers: {
+      for (final r in routes)
+        if (shown == null || shown == r.roomId) ...?byRoom[r.roomId],
+    }.toList(),
+  );
+}
+
+/// The header's second line: connection trouble, who is typing, a group's
+/// members, or where and when the person was last active. Typing and the
+/// members are watched here, so they rebuild this line, not the chat.
+class _HeaderStatus extends ConsumerWidget {
+  const new({
+    required this.session,
+    required this.person,
+    required this.chips,
+    required this.shownRoom,
+    required this.names,
+    required this.offline,
+    required this.direct,
+    required this.inGroup,
+    required this.membersRoom,
+    required this.heard,
+    required this.heardLabel,
+    required this.routeLabel,
+  });
+  final LoomSession session;
+  final Contact person;
+  final List<Endpoint> chips;
+  final String? shownRoom;
+  final Map<String, String> names;
+  final bool offline;
+  final bool direct;
+  final bool inGroup;
+
+  /// The room whose members the line may list, when its network has them.
+  final String? membersRoom;
+
+  /// Their latest message here, and the label of the network it came on.
+  final Event? heard;
+  final String? heardLabel;
+  final String routeLabel;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final p = person;
+    final typing = _watchTyping(ref, session, p.routes, chips, shownRoom);
+    final typers = typing.typers;
+    // The mocks' second line (stock2, msgstates2): who is in a group, else
+    // where a DM lives, with when they were last active when known.
+    final members = [
+      if (membersRoom case final room?)
+        for (final m
+            in ref.watch(roomMembersProvider(session, room)).value ??
+                const IListConst<Typer>([]))
+          if (m.userId != session.userId()) m.name,
+    ];
+    final style = type(12, FontWeight.w400, muted(c));
+    // Connection trouble lives in the header, in the error colour (stock1,
+    // 2), once it has lasted ([offline]).
+    if (offline) {
+      return Row(
+        spacing: 4,
+        children: [
+          Icon(
+            Symbols.cloud_off_rounded,
+            size: 14,
+            color: Theme.of(c).colorScheme.error,
+          ),
+          Text(
+            "Offline · reconnecting",
+            style: type(12, FontWeight.w400, Theme.of(c).colorScheme.error),
+          ),
+        ],
+      );
+    }
+    if (typers.isNotEmpty) {
+      return Text(
+        direct && p.routes.length > 1 && shownRoom == null
+            ? "Typing on ${names[typing.routes.first.roomId]}…"
+            : _typingLine([for (final t in typers) t.name]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    // A two-person room flagged as a group would just repeat the name, so
+    // it reads like a DM instead.
+    if (inGroup && (members.length > 1 || members.any((m) => m != p.name))) {
+      return Text(
+        members.join(", "),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    if (heard case final heard? when heardLabel != null) {
+      return Ago(heard.time, prefix: "Active on $heardLabel · ", style: style);
+    }
+    return Text(routeLabel, style: style);
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<Contact>("person", person))
+      ..add(IterableProperty<Endpoint>("chips", chips))
+      ..add(StringProperty("shownRoom", shownRoom))
+      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
+      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
+      ..add(FlagProperty("direct", value: direct, ifTrue: "direct"))
+      ..add(FlagProperty("inGroup", value: inGroup, ifTrue: "group"))
+      ..add(StringProperty("membersRoom", membersRoom))
+      ..add(DiagnosticsProperty<Event?>("heard", heard))
+      ..add(StringProperty("heardLabel", heardLabel))
+      ..add(StringProperty("routeLabel", routeLabel));
+  }
+}
 
 /// stock2, 7: three dots in a received bubble, where their message lands.
 /// The dots pulse in turn; with reduced motion they stay still.
@@ -4234,6 +5020,10 @@ class _Screen extends InheritedWidget {
   static _ConversationState of(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()!.state;
 
+  /// The pane width bubbles size to, for a row under the timeline.
+  static double paneOf(BuildContext c) =>
+      c.dependOnInheritedWidgetOfExactType<_Screen>()?.pane ?? 0;
+
   @override
   bool updateShouldNotify(_Screen old) => pane != old.pane;
 
@@ -4250,7 +5040,14 @@ class _Screen extends InheritedWidget {
 /// [TimelineRow].
 @Dependencies([currentRowKey])
 class _TimelineRow extends ConsumerWidget {
-  const new();
+  const new({required this.room});
+  final String? room;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("room", room));
+  }
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -4260,8 +5057,19 @@ class _TimelineRow extends ConsumerWidget {
       timelineRowsProvider(
         screen.widget.session,
         screen.widget.person.id,
+        room: room,
       ).select((rows) => rows[key]),
     );
-    return row == null ? const SizedBox.shrink() : screen._row(c, row);
+    if (row == null) return const SizedBox.shrink();
+    // Only an open time names the network, and only its own label is
+    // watched, so renaming a network rebuilds just those rows.
+    final label = row.below.expanded
+        ? ref.watch(
+            controlProvider(screen.widget.session).select(
+              (p) => p.label(row.event.roomId, row.network.label),
+            ),
+          )
+        : null;
+    return screen._row(c, row, networkLabel: label);
   }
 }
