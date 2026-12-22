@@ -3946,6 +3946,8 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_unread = <u64>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
         let mut var_network = <String>::sse_decode(deserializer);
+        let mut var_bridgeName = <Option<String>>::sse_decode(deserializer);
+        let mut var_bridgeIcon = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeAccount = <Option<String>>::sse_decode(deserializer);
         let mut var_dmIdentifiers = <Vec<String>>::sse_decode(deserializer);
         let mut var_isDirect = <bool>::sse_decode(deserializer);
@@ -3975,6 +3977,8 @@ impl SseDecode for crate::api::loom::RoomSummary {
             unread: var_unread,
             encrypted: var_encrypted,
             network: var_network,
+            bridge_name: var_bridgeName,
+            bridge_icon: var_bridgeIcon,
             bridge_account: var_bridgeAccount,
             dm_identifiers: var_dmIdentifiers,
             is_direct: var_isDirect,
@@ -4713,6 +4717,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.unread.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
             self.network.into_into_dart().into_dart(),
+            self.bridge_name.into_into_dart().into_dart(),
+            self.bridge_icon.into_into_dart().into_dart(),
             self.bridge_account.into_into_dart().into_dart(),
             self.dm_identifiers.into_into_dart().into_dart(),
             self.is_direct.into_into_dart().into_dart(),
@@ -5467,6 +5473,8 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <u64>::sse_encode(self.unread, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
         <String>::sse_encode(self.network, serializer);
+        <Option<String>>::sse_encode(self.bridge_name, serializer);
+        <Option<String>>::sse_encode(self.bridge_icon, serializer);
         <Option<String>>::sse_encode(self.bridge_account, serializer);
         <Vec<String>>::sse_encode(self.dm_identifiers, serializer);
         <bool>::sse_encode(self.is_direct, serializer);

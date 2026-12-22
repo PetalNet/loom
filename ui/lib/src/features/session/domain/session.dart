@@ -216,6 +216,9 @@ enum Network {
 
   /// The dark theme's variant, for marks that are black on white.
   final String? darkBadge;
+
+  /// Loom has no logo for it, so a bridge's own icon is better.
+  bool get generic => badge == "generic-matrix-bridge.svg";
 }
 
 enum Kind { chats, channels, agents }
