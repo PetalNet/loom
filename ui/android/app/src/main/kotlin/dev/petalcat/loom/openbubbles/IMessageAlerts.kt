@@ -170,8 +170,20 @@ internal object IMessageAlerts {
                     "alertsVisible" -> {
                         val foreground = call.argument<Boolean>("foreground") == true
                         val visible = if (foreground) route() else null
+                        val currentBoot = boot()
+                        val prevVisible = state.optString("visible").ifEmpty { null }
+                        val prevSeen = state.optLong("seenAt", -1L)
+                        val prevBoot = state.optInt("boot", -1)
+                        val sameForeground = foreground == (prevSeen >= 0)
+                        if (sameForeground &&
+                            visible == prevVisible &&
+                            currentBoot == prevBoot &&
+                            (!foreground || (now - prevSeen in 0L..10_000L)) &&
+                            (visible == null || visible != state.optString("posted"))) {
+                            return@locked null
+                        }
                         state.put("seenAt", if (foreground) now else -1L)
-                        state.put("boot", boot())
+                        state.put("boot", currentBoot)
                         state.put("visible", visible)
                         if (visible != null && visible == state.optString("posted")) {
                             manager.cancel(TAG, ID)
