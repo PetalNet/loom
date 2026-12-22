@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -103,4 +104,55 @@ void main() {
     check(top).findsOne();
     check(t.getRect(bottom)).equals(rest);
   });
+
+  testWidgets(
+    "the scrollbar paints over the fades and stops at the composer",
+    (t) async {
+      // One scrollbar per list, with the list's fades inside it.
+      Finder barOver(Finder list) {
+        final bar = find.ancestor(of: list, matching: find.byType(Scrollbar));
+        check(bar).findsOne();
+        check(find.descendant(of: bar, matching: top)).findsOne();
+        check(find.descendant(of: bar, matching: bottom)).findsOne();
+        return bar;
+      }
+
+      final session = MockLoom();
+      await show(t, session, Inbox(session: session));
+      barOver(find.byType(CustomScrollView));
+
+      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      await show(
+        t,
+        session,
+        Conversation(
+          session: session,
+          person: person,
+          initialRoom: person.routes.first.roomId,
+          tick: () {},
+        ),
+      );
+      final list = find.byWidgetPredicate(
+        (w) => w is CustomScrollView && w.reverse,
+      );
+      final bar = barOver(list);
+      check(t.getRect(bar).bottom).isLessThan(t.getRect(list).bottom);
+
+      // At rest the thumb sits at the bottom of its track. Dragging it from
+      // there, above the controls, scrolls the history.
+      final scroll = t.widget<CustomScrollView>(list).controller!;
+      final mouse = await t.startGesture(
+        t.getRect(bar).bottomRight - const Offset(5, 8),
+        kind: PointerDeviceKind.mouse,
+      );
+      await t.pump(const Duration(milliseconds: 100));
+      await mouse.moveBy(const Offset(0, -30));
+      await mouse.moveBy(const Offset(0, -30));
+      await t.pump();
+      check(scroll.offset).isGreaterThan(60);
+      await mouse.up();
+      await t.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 }

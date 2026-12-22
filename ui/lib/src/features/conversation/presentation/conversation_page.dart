@@ -2209,261 +2209,273 @@ class _ConversationState extends ConsumerState<Conversation> {
                   return true;
                 },
                 child: SizeChangedLayoutNotifier(
-                  child: Stack(
-                    key: _timelineArea,
-                    // History paints on under the controls, which paint after it.
-                    clipBehavior: Clip.none,
-                    children: [
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        right: 0,
-                        bottom: -_under,
-                        child: Builder(
-                          builder: (c) {
-                            if (!s.hasValue || s.hasError) {
-                              // Errors are red, in the error colour (stock3, 11).
-                              return s.hasError
-                                  ? const EmptyState(
-                                      Symbols.error_rounded,
-                                      "Can't load this chat",
-                                      "Loom will retry when the connection is back.",
-                                    )
-                                  : const KnotLoader();
-                            }
-                            // Loaded back to the room's start with nothing to
-                            // show (#330, Eli 12-10).
-                            if (list.isEmpty && atStart && !paging) {
-                              return const EmptyState(
-                                Symbols.chat_bubble_rounded,
-                                "No messages yet",
-                                "Send a message to start the chat.",
-                              );
-                            }
-                            // J2 overlays history. Reserve only the normal inset
-                            // below the newest message, not a row for the button.
-                            // What you are reading holds still (Eli 12-05):
-                            // history up to the split row is the center sliver,
-                            // so older pages add above it, and newer rows and
-                            // the typing bubble sit below it, where growing
-                            // never moves what is on screen.
-                            final split = _splitAt(list);
-                            Widget row(BuildContext c, int i) {
-                              final e = list[i];
-                              if (e.delivery == Delivery.system) {
-                                return Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(8),
-                                    child: e.kind == "utd"
-                                        ? Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            spacing: 6,
-                                            children: [
-                                              Icon(
-                                                Symbols.lock_rounded,
-                                                size: 15,
-                                                color: c.muted,
-                                              ),
-                                              Flexible(
-                                                child: Text(
-                                                  e.body,
-                                                  style: type(
-                                                    13,
-                                                    FontWeight.w400,
-                                                    c.muted,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : Text(
-                                            e.body,
-                                            style: type(
-                                              13,
-                                              FontWeight.w400,
-                                              c.muted,
-                                            ),
-                                          ),
-                                  ),
+                  child: UnfadedScrollbar(
+                    controller: scroll,
+                    overhang: _under,
+                    child: Stack(
+                      key: _timelineArea,
+                      // History paints on under the controls, which paint after it.
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          right: 0,
+                          bottom: -_under,
+                          child: Builder(
+                            builder: (c) {
+                              if (!s.hasValue || s.hasError) {
+                                // Errors are red, in the error colour (stock3, 11).
+                                return s.hasError
+                                    ? const EmptyState(
+                                        Symbols.error_rounded,
+                                        "Can't load this chat",
+                                        "Loom will retry when the connection is back.",
+                                      )
+                                    : const KnotLoader();
+                              }
+                              // Loaded back to the room's start with nothing to
+                              // show (#330, Eli 12-10).
+                              if (list.isEmpty && atStart && !paging) {
+                                return const EmptyState(
+                                  Symbols.chat_bubble_rounded,
+                                  "No messages yet",
+                                  "Send a message to start the chat.",
                                 );
                               }
-                              final key = (e.roomId, e.id);
-                              // The same widget as last build, so a chat
-                              // rebuild skips the row (see [_rowWidgets]).
-                              return _rowWidgets[(
-                                key,
-                                _shownRoom,
-                              )] ??= ProviderScope(
-                                key: ValueKey(key),
-                                overrides: [
-                                  currentRowKeyProvider.overrideWithValue(key),
-                                ],
-                                child: _TimelineRow(room: _shownRoom),
-                              );
-                            }
-
-                            const edge = EdgeInsets.symmetric(horizontal: 16);
-                            return RepaintBoundary(
-                              child: NotificationListener<ScrollMetricsNotification>(
-                                onNotification: (_) {
-                                  _holdBottom();
-                                  return false;
-                                },
-                                // Bubbles size to the pane, not the window.
-                                child: LayoutBuilder(
-                                  builder: (_, box) {
-                                    return _Screen(
-                                      state: this,
-                                      pane: box.maxWidth,
-                                      child: CustomScrollView(
-                                        controller: scroll,
-                                        reverse: true,
-                                        physics: const BouncingScrollPhysics(),
-                                        center: _center,
-                                        slivers: [
-                                          // The newest message sits clear of the controls and
-                                          // of the eased edge above them.
-                                          SliverToBoxAdapter(
-                                            child: SizedBox(
-                                              height: _under + _edge,
-                                            ),
-                                          ),
-                                          // Typing is watched here, so it
-                                          // rebuilds this sliver alone.
-                                          Consumer(
-                                            builder: (_, ref, _) {
-                                              final typers = _watchTyping(
-                                                ref,
-                                                widget.session,
-                                                p.routes,
-                                                chips,
-                                                _shownRoom,
-                                              ).typers;
-                                              if (typers.isEmpty) {
-                                                return const SliverToBoxAdapter();
-                                              }
-                                              return SliverPadding(
-                                                padding: edge,
-                                                sliver: SliverToBoxAdapter(
-                                                  // Each typer's own face, even when
-                                                  // they sent the message above (Eli
-                                                  // 12-09: "I don't know who's typing").
-                                                  child: _TypingBubble(
-                                                    face: group
-                                                        ? _TypingFaces(
-                                                            session:
-                                                                widget.session,
-                                                            typers: typers,
-                                                          )
-                                                        : null,
+                              // J2 overlays history. Reserve only the normal inset
+                              // below the newest message, not a row for the button.
+                              // What you are reading holds still (Eli 12-05):
+                              // history up to the split row is the center sliver,
+                              // so older pages add above it, and newer rows and
+                              // the typing bubble sit below it, where growing
+                              // never moves what is on screen.
+                              final split = _splitAt(list);
+                              Widget row(BuildContext c, int i) {
+                                final e = list[i];
+                                if (e.delivery == Delivery.system) {
+                                  return Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: e.kind == "utd"
+                                          ? Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              spacing: 6,
+                                              children: [
+                                                Icon(
+                                                  Symbols.lock_rounded,
+                                                  size: 15,
+                                                  color: c.muted,
+                                                ),
+                                                Flexible(
+                                                  child: Text(
+                                                    e.body,
+                                                    style: type(
+                                                      13,
+                                                      FontWeight.w400,
+                                                      c.muted,
+                                                    ),
                                                   ),
                                                 ),
-                                              );
-                                            },
-                                          ),
-                                          SliverPadding(
-                                            padding: edge,
-                                            sliver: SliverList.builder(
-                                              itemCount:
-                                                  list.length - split - 1,
-                                              itemBuilder: (c, k) =>
-                                                  row(c, split + 1 + k),
+                                              ],
+                                            )
+                                          : Text(
+                                              e.body,
+                                              style: type(
+                                                13,
+                                                FontWeight.w400,
+                                                c.muted,
+                                              ),
                                             ),
+                                    ),
+                                  );
+                                }
+                                final key = (e.roomId, e.id);
+                                // The same widget as last build, so a chat
+                                // rebuild skips the row (see [_rowWidgets]).
+                                return _rowWidgets[(
+                                  key,
+                                  _shownRoom,
+                                )] ??= ProviderScope(
+                                  key: ValueKey(key),
+                                  overrides: [
+                                    currentRowKeyProvider.overrideWithValue(
+                                      key,
+                                    ),
+                                  ],
+                                  child: _TimelineRow(room: _shownRoom),
+                                );
+                              }
+
+                              const edge = EdgeInsets.symmetric(horizontal: 16);
+                              return RepaintBoundary(
+                                child: NotificationListener<ScrollMetricsNotification>(
+                                  onNotification: (_) {
+                                    _holdBottom();
+                                    return false;
+                                  },
+                                  // Bubbles size to the pane, not the window.
+                                  child: LayoutBuilder(
+                                    builder: (_, box) {
+                                      return _Screen(
+                                        state: this,
+                                        pane: box.maxWidth,
+                                        child: CustomScrollView(
+                                          controller: scroll,
+                                          scrollBehavior: UnfadedScrollbar.none(
+                                            c,
                                           ),
-                                          SliverPadding(
-                                            key: _center,
-                                            padding: edge,
-                                            // The oldest slot (top) says where history
-                                            // stands: loading more, or the very start.
-                                            sliver: SliverList.builder(
-                                              itemCount:
-                                                  split +
-                                                  1 +
-                                                  (paging ||
-                                                          atStart ||
-                                                          local != null
-                                                      ? 1
-                                                      : 0),
-                                              itemBuilder: (c, k) => k <= split
-                                                  ? row(c, split - k)
-                                                  : local != null && !paging
-                                                  ? _StartDivider(
-                                                      onAnotherDevice(local),
-                                                    )
-                                                  : atStart && !paging
-                                                  ? const _StartDivider()
-                                                  : const Padding(
-                                                      padding: EdgeInsets.all(
-                                                        12,
-                                                      ),
-                                                      child: SizedBox.square(
-                                                        dimension: 32,
-                                                        child: FittedBox(
-                                                          child: KnotLoader(),
+                                          reverse: true,
+                                          physics:
+                                              const BouncingScrollPhysics(),
+                                          center: _center,
+                                          slivers: [
+                                            // The newest message sits clear of the controls and
+                                            // of the eased edge above them.
+                                            SliverToBoxAdapter(
+                                              child: SizedBox(
+                                                height: _under + _edge,
+                                              ),
+                                            ),
+                                            // Typing is watched here, so it
+                                            // rebuilds this sliver alone.
+                                            Consumer(
+                                              builder: (_, ref, _) {
+                                                final typers = _watchTyping(
+                                                  ref,
+                                                  widget.session,
+                                                  p.routes,
+                                                  chips,
+                                                  _shownRoom,
+                                                ).typers;
+                                                if (typers.isEmpty) {
+                                                  return const SliverToBoxAdapter();
+                                                }
+                                                return SliverPadding(
+                                                  padding: edge,
+                                                  sliver: SliverToBoxAdapter(
+                                                    // Each typer's own face, even when
+                                                    // they sent the message above (Eli
+                                                    // 12-09: "I don't know who's typing").
+                                                    child: _TypingBubble(
+                                                      face: group
+                                                          ? _TypingFaces(
+                                                              session: widget
+                                                                  .session,
+                                                              typers: typers,
+                                                            )
+                                                          : null,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            SliverPadding(
+                                              padding: edge,
+                                              sliver: SliverList.builder(
+                                                itemCount:
+                                                    list.length - split - 1,
+                                                itemBuilder: (c, k) =>
+                                                    row(c, split + 1 + k),
+                                              ),
+                                            ),
+                                            SliverPadding(
+                                              key: _center,
+                                              padding: edge,
+                                              // The oldest slot (top) says where history
+                                              // stands: loading more, or the very start.
+                                              sliver: SliverList.builder(
+                                                itemCount:
+                                                    split +
+                                                    1 +
+                                                    (paging ||
+                                                            atStart ||
+                                                            local != null
+                                                        ? 1
+                                                        : 0),
+                                                itemBuilder: (c, k) =>
+                                                    k <= split
+                                                    ? row(c, split - k)
+                                                    : local != null && !paging
+                                                    ? _StartDivider(
+                                                        onAnotherDevice(local),
+                                                      )
+                                                    : atStart && !paging
+                                                    ? const _StartDivider()
+                                                    : const Padding(
+                                                        padding: EdgeInsets.all(
+                                                          12,
+                                                        ),
+                                                        child: SizedBox.square(
+                                                          dimension: 32,
+                                                          child: FittedBox(
+                                                            child: KnotLoader(),
+                                                          ),
                                                         ),
                                                       ),
-                                                    ),
+                                              ),
                                             ),
-                                          ),
-                                          const SliverToBoxAdapter(
-                                            child: SizedBox(height: 8),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
+                                            const SliverToBoxAdapter(
+                                              child: SizedBox(height: 8),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      if (s.hasValue && !s.hasError) ...[
-                        const ScrollEdgeFade(extent: 20),
-                        // History eases out above the controls and on under them,
-                        // always, with no threshold to pop in at (Eli 12-05,
-                        // #155; Beeper). At rest it lies over empty background,
-                        // so the newest message is never covered.
-                        // The ramp runs on 12 px under the controls' top edge, so
-                        // history meets the composer half-faded, as in Beeper,
-                        // rather than stopping short of it.
-                        ScrollEdgeFade(
-                          extent: _under + _edge,
-                          clearance: math.max(0, _under - 12),
-                          overhang: _under,
-                          bottom: true,
-                        ),
-                      ],
-                      // Jump up (jumpdown2, P2): a tonal pill under the header that
-                      // jumps to the first unread from when the chat was opened.
-                      if (firstUnreadIndex(list, unreadAtOpen) case final i?)
-                        Positioned(
-                          top: 8,
-                          left: 0,
-                          right: 0,
-                          child: Center(
-                            child: _JumpPill(
-                              "$unreadAtOpen unread since ${clock(list[i].time)}",
-                              down: unreadBelow,
-                              onTap: () => unawaited(jumpToUnread(list.length)),
-                            ),
+                              );
+                            },
                           ),
                         ),
-                      // Jump down (stock2b, 6): a small round button at the bottom right,
-                      // floating over history only while scrolled up, with a
-                      // count of what came in since (Eli 12-08 19:06). It fades
-                      // in and out quickly, as Beeper's does, rather than
-                      // popping.
-                      Positioned(
-                        right: 16,
-                        bottom: 36,
-                        child: JumpControls(
-                          session: widget.session,
-                          personId: widget.person.id,
-                          onTap: jumpDown,
+                        if (s.hasValue && !s.hasError) ...[
+                          const ScrollEdgeFade(extent: 20),
+                          // History eases out above the controls and on under them,
+                          // always, with no threshold to pop in at (Eli 12-05,
+                          // #155; Beeper). At rest it lies over empty background,
+                          // so the newest message is never covered.
+                          // The ramp runs on 12 px under the controls' top edge, so
+                          // history meets the composer half-faded, as in Beeper,
+                          // rather than stopping short of it.
+                          ScrollEdgeFade(
+                            extent: _under + _edge,
+                            clearance: math.max(0, _under - 12),
+                            overhang: _under,
+                            bottom: true,
+                          ),
+                        ],
+                        // Jump up (jumpdown2, P2): a tonal pill under the header that
+                        // jumps to the first unread from when the chat was opened.
+                        if (firstUnreadIndex(list, unreadAtOpen) case final i?)
+                          Positioned(
+                            top: 8,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: _JumpPill(
+                                "$unreadAtOpen unread since ${clock(list[i].time)}",
+                                down: unreadBelow,
+                                onTap: () =>
+                                    unawaited(jumpToUnread(list.length)),
+                              ),
+                            ),
+                          ),
+                        // Jump down (stock2b, 6): a small round button at the bottom right,
+                        // floating over history only while scrolled up, with a
+                        // count of what came in since (Eli 12-08 19:06). It fades
+                        // in and out quickly, as Beeper's does, rather than
+                        // popping.
+                        Positioned(
+                          right: 16,
+                          bottom: 36,
+                          child: JumpControls(
+                            session: widget.session,
+                            personId: widget.person.id,
+                            onTap: jumpDown,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
