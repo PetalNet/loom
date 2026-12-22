@@ -272,6 +272,11 @@
           b.set(out, 12);
           return 'e1:' + base64(b);
         },
+        // What seal returned for the same name, or a rejection.
+        open: async (name, sealed) => {
+          const b = bytes(sealed.slice(3));
+          return text.decode(await crypto.subtle.decrypt(params(name, b.subarray(0, 12)), key, b.subarray(12)));
+        },
       };
     })().catch(() => null);
     // The formation: formation.webm once, then loop.webm, which picks up
