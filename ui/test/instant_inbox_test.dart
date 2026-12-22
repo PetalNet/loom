@@ -17,6 +17,7 @@ void main() {
       final dir = await Directory.systemTemp.createTemp("loom-identity-");
       addTearDown(() => dir.delete(recursive: true));
       final file = File("${dir.path}/session.json");
+      check(await hasSavedSession(dir.path)).isFalse();
       check(await readSavedIdentity(dir.path)).isNull();
       for (final raw in [
         "{",
@@ -24,6 +25,7 @@ void main() {
         jsonEncode({"user_id": user, "device_id": "phone"}),
       ]) {
         await file.writeAsString(raw);
+        check(await hasSavedSession(dir.path)).isTrue();
         check(await readSavedIdentity(dir.path)).isNull();
       }
       await file.writeAsString(

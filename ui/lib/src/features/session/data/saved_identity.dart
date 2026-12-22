@@ -1,6 +1,9 @@
 import "dart:convert";
 import "dart:io";
 
+Future<bool> hasSavedSession(String dir) async =>
+    File("$dir/session.json").existsSync();
+
 /// Select a cache from the same app-private record Rust is about to restore.
 /// Never infer an account from whichever preferences were written most recently.
 Future<({String user, String device})?> readSavedIdentity(String dir) async {
