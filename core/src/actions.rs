@@ -733,7 +733,7 @@ impl LoomClient {
 }
 
 /// A notification's text, sender and media for a fetched or synced event.
-async fn push_result(
+pub(crate) async fn push_result(
     room: &matrix_sdk::Room,
     parsed: &matrix_sdk::ruma::events::AnySyncTimelineEvent,
 ) -> PushResult {
@@ -756,6 +756,13 @@ async fn push_result(
                 MessageType::Video(v) => v.caption().unwrap_or("Video").to_owned(),
                 MessageType::Audio(a) => a.caption().unwrap_or("Voice message").to_owned(),
                 MessageType::Location(_) => "Location".to_owned(),
+                // As the inbox previews it: without markup or Markdown links.
+                other
+                    if let Some(text) = crate::html_body(other).map(|h| crate::html_text(&h))
+                        && !text.is_empty() =>
+                {
+                    text
+                }
                 other
                     if matches!(
                         m.content.relates_to,
@@ -781,23 +788,17 @@ async fn push_result(
         ),
         _ => (parsed.sender().to_string(), None),
     };
-    let name = match room.cached_display_name() {
-        Some(n) => n.to_string(),
-        None => room
-            .display_name()
-            .await
-            .map(|n| n.to_string())
-            .unwrap_or_default(),
-    };
+    let accounts = crate::bridge_accounts(&room.client()).await;
+    let identity = crate::identity(room, &accounts, &crate::Roster::default()).await;
     PushResult::Message {
-        room: name,
+        room: identity.name,
         sender,
         sender_id: parsed.sender().to_string(),
         sender_avatar,
-        room_avatar: room.avatar_url().as_deref().and_then(crate::avatar_source),
+        room_avatar: identity.avatar.as_deref().and_then(crate::avatar_source),
         body,
         image,
-        is_direct: room.is_direct().await.unwrap_or(false),
+        is_direct: identity.is_direct,
         ts: parsed.origin_server_ts().0.into(),
     }
 }
@@ -1206,6 +1207,12 @@ mod read_tests {
             (
                 json!({"msgtype": "m.location", "body": "geo:38.6,-90.3", "geo_uri": "geo:38.6,-90.3"}),
                 "Location",
+            ),
+            (
+                json!({"msgtype": "m.text", "body": "[https://a.example/x](https://a.example/x)",
+                    "format": "org.matrix.custom.html",
+                    "formatted_body": "<a href=\"https://a.example/x\">https://a.example/x</a>"}),
+                "https://a.example/x",
             ),
         ];
         for (content, expected) in cases {

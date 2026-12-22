@@ -1002,14 +1002,7 @@ impl LoomClient {
                     full_at = Instant::now();
                 }
                 let latest = client.latest_events().await;
-                let accounts = client
-                    .account()
-                    .account_data_raw("com.beeper.bridge_state".into())
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
-                    .unwrap_or_default();
+                let accounts = bridge_accounts(&client).await;
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
@@ -1537,15 +1530,7 @@ impl LoomClient {
         if !room.are_members_synced() {
             room.sync_members().await.sdk()?;
         }
-        let accounts = self
-            .client
-            .account()
-            .account_data_raw("com.beeper.bridge_state".into())
-            .await
-            .ok()
-            .flatten()
-            .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
-            .unwrap_or_default();
+        let accounts = bridge_accounts(&self.client).await;
         let roster = Roster::default();
         let bridge = bridge_info(&room, &accounts, &roster).await;
         let mut people = joined_people(&room, &bridge.excluded, &roster).await;
@@ -2787,7 +2772,38 @@ async fn has_preview(room: &matrix_sdk::Room) -> bool {
     }
 }
 
-async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
+/// Beeper's bridge accounts, which `bridge_info` reads to tell this
+/// account's own ghosts from other people.
+async fn bridge_accounts(client: &Client) -> serde_json::Value {
+    client
+        .account()
+        .account_data_raw("com.beeper.bridge_state".into())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+        .unwrap_or_default()
+}
+
+/// Who a room is with, for the inbox and notifications alike: the SDK alone
+/// counts bridge bots and ghosts as people ("Parker, and 2 others") and
+/// misses DMs that only the bridge declares.
+struct Identity {
+    name: String,
+    is_direct: bool,
+    avatar: Option<matrix_sdk::ruma::OwnedMxcUri>,
+    /// Nobody else is in the room.
+    alone: bool,
+    /// Alone, and nobody is known to have left.
+    solo: bool,
+    bridge: Bridge,
+}
+
+async fn identity(
+    room: &matrix_sdk::Room,
+    accounts: &serde_json::Value,
+    roster: &Roster,
+) -> Identity {
     let name = match room.cached_display_name() {
         Some(n) => n.to_string(),
         None => room
@@ -2799,6 +2815,66 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
                 room.room_id().to_string()
             }),
     };
+    let mut bridge = bridge_info(room, accounts, roster).await;
+    let present = if is_alone(room) {
+        present_name(room, &bridge.excluded, roster).await
+    } else {
+        None
+    };
+    let alone = is_alone(room) && present.is_none();
+    let is_direct = match bridge.direct {
+        Some(value) => value,
+        None => {
+            room.is_direct().await.unwrap_or(false)
+                && !has_other_people(room, &bridge.excluded, roster).await
+        }
+    };
+    let avatar = match room.avatar_url() {
+        Some(u) => Some(u),
+        None if is_direct => match &bridge.peer {
+            Some(p) if p.avatar_url.is_some() => p.avatar_url.clone(),
+            peer => {
+                dm_avatar(
+                    room,
+                    &bridge.excluded,
+                    peer.as_ref().map(|p| p.user_id.as_str()),
+                )
+                .await
+            }
+        },
+        // A two-person room that isn't a DM (Beeper's "PetalCat", outside
+        // m.direct) shows the other person's photo, as Element does (#118).
+        None => sole_other_avatar(room, &bridge.excluded, roster).await,
+    };
+    let former = if alone {
+        former_members(room, &bridge.excluded, roster).await
+    } else {
+        None
+    };
+    // Only you, and nobody known to have left: Beeper's "Notes to self".
+    // Rooms everyone left keep their former members' names (#114).
+    let solo = bridge.name.is_none()
+        && former.is_none()
+        && present.is_none()
+        && local_bridge(room.room_id()).is_none()
+        && room.state() == matrix_sdk::RoomState::Joined
+        && room.joined_members_count() == 1
+        && room.invited_members_count() == 0;
+    Identity {
+        name: match bridge.name.take() {
+            Some(name) => name,
+            None if solo => NOTES_TO_SELF.to_owned(),
+            None => present.or(former).unwrap_or(name),
+        },
+        is_direct,
+        avatar,
+        alone,
+        solo,
+        bridge,
+    }
+}
+
+async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
     // latest event while the preview loaded.
@@ -2858,21 +2934,15 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }
     let roster = Roster::default();
-    let bridge = bridge_info(room, accounts, &roster).await;
-    let present = if is_alone(room) {
-        present_name(room, &bridge.excluded, &roster).await
-    } else {
-        None
-    };
-    let alone = is_alone(room) && present.is_none();
+    let Identity {
+        name,
+        is_direct,
+        avatar,
+        alone,
+        solo,
+        bridge,
+    } = identity(room, accounts, &roster).await;
     let is_channel = bridge.channel;
-    let is_direct = match bridge.direct {
-        Some(value) => value,
-        None => {
-            room.is_direct().await.unwrap_or(false)
-                && !has_other_people(room, &bridge.excluded, &roster).await
-        }
-    };
     let local_bridge = local_bridge(room.room_id()).map(ToOwned::to_owned);
     let network = match &local_bridge {
         Some(local) if bridge.network == "matrix" || bridge.network == "bridge" => local.clone(),
@@ -2883,50 +2953,15 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
     } else {
         Vec::new()
     };
-    let avatar = match room.avatar_url() {
-        Some(u) => Some(u),
-        None if is_direct => match &bridge.peer {
-            Some(p) if p.avatar_url.is_some() => p.avatar_url.clone(),
-            peer => {
-                dm_avatar(
-                    room,
-                    &bridge.excluded,
-                    peer.as_ref().map(|p| p.user_id.as_str()),
-                )
-                .await
-            }
-        },
-        // A two-person room that isn't a DM (Beeper's "PetalCat", outside
-        // m.direct) shows the other person's photo, as Element does (#118).
-        None => sole_other_avatar(room, &bridge.excluded, &roster).await,
-    };
     let last_read = match (latest_id, room.client().user_id()) {
         (Some(id), Some(me)) if last_sender.as_deref() == Some(me.as_str()) => {
             read_by_others(room, &id, me, &bridge.excluded).await
         }
         _ => false,
     };
-    let former = if alone {
-        former_members(room, &bridge.excluded, &roster).await
-    } else {
-        None
-    };
-    // Only you, and nobody known to have left: Beeper's "Notes to self".
-    // Rooms everyone left keep their former members' names (#114).
-    let solo = bridge.name.is_none()
-        && former.is_none()
-        && present.is_none()
-        && local_bridge.is_none()
-        && room.state() == matrix_sdk::RoomState::Joined
-        && room.joined_members_count() == 1
-        && room.invited_members_count() == 0;
     RoomSummary {
         id: room.room_id().to_string(),
-        name: match bridge.name {
-            Some(name) => name,
-            None if solo => NOTES_TO_SELF.to_owned(),
-            None => present.or(former).unwrap_or(name),
-        },
+        name,
         preview_settled: last_message.is_some() || local_bridge.is_some(),
         last_sender,
         last_message,
@@ -4078,7 +4113,12 @@ mod tests {
         }
         server
             .mock_sync()
-            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": rooms}, "account_data": {"events": [
+                    {"type": "com.beeper.bridge_state", "content": accounts},
+                ]}}),
+            )
             .mount()
             .await;
         client.sync_once(Default::default()).await.unwrap();
@@ -4087,6 +4127,25 @@ mod tests {
             let row = super::summarize(&client.get_room(&room_id).unwrap(), &accounts).await;
             let bots = super::bridge_bots(&client.get_room(&room_id).unwrap()).await;
             assert!(bots.contains(&format!("@sh-{p}bot:beeper.local")), "{p}");
+            // A notification names the chat as the inbox does.
+            let message = serde_json::from_value(json!({"type": "m.room.message",
+                "sender": format!("@sh-{p}_22:beeper.local"), "event_id": "$m", "origin_server_ts": 2,
+                "content": {"msgtype": "m.text", "body": "hi"}}))
+            .unwrap();
+            let super::actions::PushResult::Message {
+                room,
+                room_avatar,
+                is_direct,
+                ..
+            } = super::actions::push_result(&client.get_room(&room_id).unwrap(), &message).await
+            else {
+                panic!("{p}: expected a message");
+            };
+            assert_eq!(
+                (&room, is_direct, &room_avatar),
+                (&row.name, row.is_direct, &row.avatar),
+                "{p}"
+            );
             assert_eq!(row.network, p);
             if p == "gmessages-rcs" {
                 assert!(!row.is_direct && row.dm_identifiers.is_empty() && row.avatar.is_none());
