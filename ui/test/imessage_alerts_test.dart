@@ -177,6 +177,15 @@ void main() {
       check(visible.last["local"]).equals(local);
       check(visible.last["chat"]).equals(peer);
       check(prefs["preview"]).equals("private");
+      final hash = "a" * 64;
+      final scope = roomScope("$localApple:$hash");
+      await control.set("muted", true, scope: roomScope("matrix"));
+      await control.set("muted", true, scope: scope);
+      await t.pump();
+      check((prefs["mutedRooms"]! as List).single).equals(hash);
+      await control.set("muted", false, scope: scope);
+      await t.pump();
+      check(prefs["mutedRooms"]! as List).isEmpty();
       await control.set("notificationPreview", "full");
       await t.pump();
       check(prefs["preview"]).equals("full");

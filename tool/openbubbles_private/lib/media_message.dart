@@ -95,6 +95,7 @@ final class MediaOperation {
     required String operationId,
     required native.Attachment attachment,
     required int length,
+    String? caption,
   }) {
     _claim(operationId);
     final name = attachment.name;
@@ -111,7 +112,7 @@ final class MediaOperation {
       _ => false,
     };
     if (!valid) _invalid();
-    return _prepare(attachment, length, voice: true);
+    return _prepare(attachment, length, voice: true, caption: caption);
   }
 
   PreparedMedia _prepare(

@@ -3,6 +3,7 @@ publish_to: none
 environment:
   sdk: ^3.14.0
 dependencies:
+  crypto: ^3.0.8
   flutter:
     sdk: flutter
   loom_openbubbles_engine:

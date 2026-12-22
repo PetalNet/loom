@@ -2,10 +2,13 @@ import "package:checks/checks.dart";
 import "package:flutter/widgets.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/control.dart";
 import "package:loom_ui_shell/inbox.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/providers.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/app/shell.dart";
 
 void main() {
   // #287: a finger on one chat row, such as the start of every scroll,
@@ -46,4 +49,44 @@ void main() {
     );
     check(inbox).equals(0);
   });
+
+  // Performance audit: the inbox and shell watched Control whole, so any
+  // preference saved from a chat or settings page rebuilt the window.
+  testWidgets(
+    "an unrelated preference write rebuilds neither inbox nor shell",
+    (
+      t,
+    ) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(MockLoom())],
+          child: const LoomApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        t.element(find.byType(Inbox)),
+      );
+      final session = container.read(accountProvider).requireValue!;
+      final control = container.read(controlProvider(session));
+
+      var inbox = 0;
+      var shell = 0;
+      debugOnRebuildDirtyWidget = (e, _) {
+        if (e.widget is Inbox) inbox++;
+        if (e.widget is Shell) shell++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      await control.set("typing", false);
+      await t.pumpAndSettle();
+      check(inbox).equals(0);
+      check(shell).equals(0);
+
+      // A preference the inbox draws still redraws it.
+      await control.set("pins.expanded", true);
+      await t.pumpAndSettle();
+      debugOnRebuildDirtyWidget = null;
+      check(inbox).equals(1);
+    },
+  );
 }

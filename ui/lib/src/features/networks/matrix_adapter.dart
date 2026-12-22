@@ -1,0 +1,73 @@
+part of "registry.dart";
+
+class MatrixAdapter implements NetworkAdapter {
+  new(this.session, this.prefs);
+  final LoomSession session;
+  final Control prefs;
+  @override
+  bool owns(String id) => !id.startsWith("local:");
+  @override
+  bool get deviceOnly => false;
+  @override
+  bool get readOnly => false;
+  @override
+  late final ChatAdapter chat = MatrixChatAdapter(session);
+  @override
+  String? senderLabel(String id) {
+    final account = prefs.account(id);
+    if (account == null || !account.startsWith("account:")) return null;
+    final raw = account.split(":").skip(2).join(":");
+    if (raw.startsWith("manual-")) return null;
+    try {
+      final pair = jsonDecode(raw);
+      if (pair is List && pair.isNotEmpty) return pair.last.toString();
+    } on FormatException {
+      return raw.isEmpty ? null : raw;
+    }
+    return null;
+  }
+
+  @override
+  ReceiptPreference get receiptPreference => (
+    key: "privateReceipts",
+    label: "Private Matrix receipts",
+    fallback: false,
+  );
+  @override
+  Future<void> fillPreviews() => session.fillPreviews();
+  @override
+  AsyncValue<IList<RoomSummary>> rooms(Ref ref) =>
+      ref.watch(roomListProvider(session));
+  @override
+  Stream<IList<Event>> timeline(Ref ref, String id) {
+    final events = RoomEvents(session.userId(), id);
+    return session
+        .timeline(roomId: id)
+        .map((entries) => events(entries).lockUnsafe);
+  }
+
+  @override
+  Stream<List<Typer>> typing(Ref ref, String id) => session.typing(roomId: id);
+  @override
+  Future<List<Typer>> members(String id) =>
+      session.mentionCandidates(roomId: id);
+  @override
+  Future<void> sendTyping(String id, bool active) =>
+      session.sendTyping(roomId: id, typing: active);
+  @override
+  Future<void> markRead(String id, RoomSummary? room) => session.markRead(
+    roomId: id,
+    private: prefs.value("privateReceipts", false, scope: roomScope(id)),
+  );
+  @override
+  Future<void> markUnread(String id) => session.markUnread(roomId: id);
+  @override
+  Future<void> setMuted(String id, bool on) =>
+      session.setMuted(roomId: id, on: on);
+  @override
+  Future<void> setLowPriority(String id, bool on) =>
+      session.setLowPriority(roomId: id, on: on);
+  @override
+  Future<void> setArchived(String id, bool on) =>
+      session.setArchived(roomId: id, on: on);
+}

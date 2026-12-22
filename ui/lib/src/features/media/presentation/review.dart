@@ -5,16 +5,13 @@ import "../../../../style.dart";
 
 typedef ReviewPick = ({XFile file, String caption});
 
-/// Keep edits local to the sheet until Done. A swipe, Back or Cancel discards
+/// Keep edits local to the dialog until Done. Back or Cancel discards
 /// the edits without changing the staged files or their order.
 Future<List<ReviewPick>?> reviewMedia(
   BuildContext context,
   List<ReviewPick> items,
-) => showModalBottomSheet<List<ReviewPick>>(
+) => showLoomDialog<List<ReviewPick>>(
   context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  showDragHandle: true,
   constraints: const BoxConstraints(maxWidth: 620),
   builder: (_) => _Review(items),
 );

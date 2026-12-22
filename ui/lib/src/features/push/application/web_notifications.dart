@@ -1,6 +1,9 @@
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../shared/storage.dart";
+import "../../../../control.dart";
+import "../../session/application/account.dart";
 
 part "web_notifications.g.dart";
 
@@ -9,11 +12,20 @@ part "web_notifications.g.dart";
 /// asks the browser; saved on this device.
 @Riverpod(keepAlive: true)
 class WebNotifications extends _$WebNotifications {
-  static const _key = "notify.web";
   @override
-  bool build() => ref.watch(deviceSettingsProvider)?.getBool(_key) ?? false;
+  bool build() {
+    final session = ref.watch(accountProvider).value;
+    if (session == null) return false;
+    return ref.watch(
+      controlProvider(session)
+          .select((prefs) => prefs.value("notify.web", false)),
+    );
+  }
+
   Future<void> change({required bool enabled}) async {
-    state = enabled;
-    await ref.read(deviceSettingsProvider)?.setBool(_key, enabled);
+    final session = ref.read(accountProvider).value;
+    if (session != null) {
+      await ref.read(controlProvider(session)).set("notify.web", enabled);
+    }
   }
 }

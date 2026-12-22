@@ -29,6 +29,9 @@ pub struct BridgeStatus {
 /// the event they act on.
 #[derive(Default)]
 pub struct Bridged {
+    /// Collected while indexing the event cache so backup recovery does
+    /// not deserialize every event a second time on each timeline update.
+    pub(crate) encrypted_sessions: std::collections::BTreeSet<String>,
     status: HashMap<String, BridgeStatus>,
     /// (target, key) → our newest reaction event.
     reaction: HashMap<(String, String), String>,
@@ -59,6 +62,11 @@ impl Bridged {
             };
             let sender = v["sender"].as_str().unwrap_or_default();
             let c = &v["content"];
+            if v["type"] == "m.room.encrypted"
+                && let Some(session) = c["session_id"].as_str()
+            {
+                b.encrypted_sessions.insert(session.to_owned());
+            }
             let Some(id) = v["event_id"].as_str() else {
                 continue;
             };

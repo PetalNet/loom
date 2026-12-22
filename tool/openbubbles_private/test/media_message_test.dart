@@ -5,6 +5,7 @@ import "package:loom_openbubbles_engine/loom_openbubbles_bridge.dart";
 import "package:loom_openbubbles_engine/loom_openbubbles_engine_generated.dart"
     as n;
 import "package:loom_openbubbles_private/media_message.dart";
+import "package:loom_openbubbles_private/adapter.dart";
 
 const id = "88997a50-662e-432f-a36c-cbd1410990a1";
 const thread = "22456789-662e-432f-a36c-cbd1410990a1";
@@ -70,6 +71,34 @@ void main() {
     op = reserve();
     current = op;
   });
+
+  test(
+    "live attachment projection exposes metadata and an opaque source only",
+    () async {
+      final remote = DirectMessages()..handles = [peer];
+      final prepared = await op.photo(
+        upload(caption: "caption"),
+        restore: (_) => attachment(),
+      );
+      await prepared.submit((message, {required authorize}) async {
+        expect(await authorize(), isTrue);
+        remote.receive(message);
+        final media = remote.rows.single["media"]! as Json;
+        expect(
+          media["source"],
+          matches(RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$")),
+        );
+        expect(remote.rows.single["actionable"], isTrue);
+        expect(media["filename"], "one.jpg");
+        expect(media["size"], 12);
+        expect(media["caption"], "caption");
+        expect(media["mimetype"], "image/jpeg");
+        expect(remote.rows.toString(), isNot(contains("https://example.test")));
+        remote.clearHistory();
+        expect(remote.rows, isEmpty);
+      });
+    },
+  );
 
   test(
     "caption follows attachment, runtime owns receipts and retains operation",

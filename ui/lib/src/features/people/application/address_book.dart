@@ -1,0 +1,452 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:flutter/services.dart";
+import "package:hooks_riverpod/experimental/persist.dart";
+import "package:hooks_riverpod/legacy.dart";
+import "package:loom_contacts/loom_contacts.dart";
+
+import "../../../../control.dart";
+import "../../../../providers.dart";
+import "../../../../style.dart";
+import "../../session/data/live_session.dart";
+
+final ChangeNotifierProviderFamily<AddressBook, LoomSession>
+addressBookProvider = ChangeNotifierProvider.autoDispose
+    .family<AddressBook, LoomSession>((ref, session) {
+      ref.retainSession(session);
+      final preview = ref.watch(offlinePreviewProvider);
+      final prefs = ref.read(controlProvider(session));
+      final legacy = prefs.local("deviceLinks", null) as String?;
+      final book = AddressBook(
+        session,
+        ref.watch(cacheStorageProvider) as PrefsStorage?,
+        legacy == null ? noLinks : parseLinks(legacy),
+        preview: preview,
+      );
+      ref
+        ..listen(unifiedRoomsProvider(session), (_, next) {
+          final rows = next.value;
+          if (rows == null) return;
+          prefs.updateRooms(rows);
+          book.update(rows.toList());
+        }, fireImmediately: true)
+        ..listen(syncStatusProvider(session), (_, next) {
+          if (next.value == "synced" && !book.ready) {
+            book.ready = true;
+            unawaited(book.loadLegacy());
+          }
+        }, fireImmediately: true);
+      book.start();
+      return book;
+    });
+
+class AddressBook extends ChangeNotifier {
+  new(
+    this.session,
+    this.cache,
+    this.deviceLinks, {
+    required this.preview,
+  }) {
+    final raw = cache?.read(_cacheKey)?.data;
+    if (raw != null) {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      store.merge(data["store"] as String);
+      local.addAll((data["local"] as Map).cast<String, String>());
+      pending = data["pending"] == true;
+    }
+  }
+  final LoomSession session;
+  final PrefsStorage? cache;
+  final bool preview;
+  final PeopleLinks deviceLinks;
+  PeopleLinks? legacy;
+  final store = ContactStore();
+  final local = <String, String>{};
+  String get _cacheKey => "address.v1.${session.userId()}";
+  List<Contact> cards = [];
+  Map<String, String> names = {};
+  List<RoomSummary> rooms = [];
+  final sources = <String, String>{};
+  Map<String, List<String>> members = {};
+  List<String> pinIds = [];
+  final _photos = <String, (String, Uint8List)>{};
+  Uint8List? photo(String id) {
+    for (final key in members[id] ?? [id]) {
+      final value = store.get("photo/$key");
+      if (value is! String || value.isEmpty) continue;
+      if (_photos[key]?.$1 == value) return _photos[key]!.$2;
+      try {
+        final data = base64Decode(value);
+        _photos[key] = (value, data);
+        return data;
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  bool pending = false;
+  bool ready = false;
+  bool _busy = false;
+  bool _closed = false;
+  Timer? _timer;
+  Timer? _flush;
+  String status = "Pending";
+  bool locked = false;
+  Future<void> loadLegacy() async {
+    if (_closed || preview) return;
+    try {
+      legacy = store.has("migrated")
+          ? noLinks
+          : parseLinks(await session.peopleLinks());
+      if (_closed) return;
+      update(rooms);
+      await sync();
+    } on Object {
+      // Preserve unimported links until the account is available again.
+    }
+  }
+
+  void start() {
+    if (preview) return;
+    scheduleMicrotask(() => unawaited(sync()));
+    unawaited(importPhone(automatic: true).catchError((Object _) {}));
+    _timer = Timer.periodic(
+      const Duration(minutes: 2),
+      (_) => unawaited(sync()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _timer?.cancel();
+    _flush?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _persist() async {
+    if (_closed) return;
+    await cache?.write(
+      _cacheKey,
+      jsonEncode({"store": store.encode(), "local": local, "pending": pending}),
+      const StorageOptions(cacheTime: StorageCacheTime.unsafe_forever),
+    );
+  }
+
+  void _changed() {
+    pending = true;
+    status = "Pending";
+    unawaited(_persist());
+    if (!preview) {
+      _flush?.cancel();
+      _flush = Timer(const Duration(seconds: 3), () => unawaited(sync()));
+    }
+  }
+
+  Future<void> sync({String? recoveryKey}) async {
+    final s = session;
+    if (_closed || _busy || s is! LiveSession) return;
+    final previous = (store.revision, status, pending, locked);
+    _busy = true;
+    try {
+      final h = await s.ready;
+      if (_closed) return;
+      if (recoveryKey != null) await h.unlockContacts(key: recoveryKey);
+      final remote = await h.readContacts();
+      if (ready && legacy == null) legacy = parseLinks(await s.peopleLinks());
+      if (_closed) return;
+      locked = false;
+      if (remote != null) store.merge(remote);
+      // Only initialize after the server answered AND a real room snapshot
+      // arrived. A cleared list still has the import marker.
+      update(rooms, notify: false);
+      if (!store.has("imported") &&
+          ready &&
+          legacy != null &&
+          rooms.isNotEmpty) {
+        _import();
+      }
+      pinIds = store.pins;
+      final data = store.encode();
+      final version = store.revision;
+      if (remote != data && store.has("imported")) {
+        await h.writeContacts(data: data);
+      }
+      pending = store.revision != version || !store.has("imported");
+      status = pending ? "Pending" : "Synced";
+    } on Object catch (e) {
+      locked =
+          e.toString().contains("Unlock contact sync") || recoveryKey != null;
+      status = locked ? "Unlock with recovery key" : "Pending";
+    } finally {
+      _busy = false;
+      if (!_closed && previous != (store.revision, status, pending, locked)) {
+        if (previous.$1 != store.revision || previous.$3 != pending) {
+          await _persist();
+        }
+        if (!_closed) notifyListeners();
+      }
+    }
+  }
+
+  void _import() {
+    final entries = rooms.where((r) => r.favourite && !r.isSpace).toList()
+      ..sort((a, b) {
+        final localOrder = (a.id.startsWith("local:") ? 1 : 0).compareTo(
+          b.id.startsWith("local:") ? 1 : 0,
+        );
+        if (localOrder != 0) return localOrder;
+        final order = (a.pinOrder ?? double.infinity).compareTo(
+          b.pinOrder ?? double.infinity,
+        );
+        return order != 0 ? order : a.id.compareTo(b.id);
+      });
+    store.importPins(entries.map((r) => sources[r.id]).nonNulls);
+  }
+
+  void update(List<RoomSummary> next, {bool notify = true}) {
+    final before = store.revision;
+    rooms = next;
+    sources.clear();
+    final groups = <String, List<RoomSummary>>{};
+    final byHandle = <String, Set<String>>{};
+    for (final id in {...store.ids("phone"), ...store.ids("edited")}) {
+      if (!store.saved(id)) continue;
+      for (final key in handles(id).map(mergeKey).nonNulls) {
+        (byHandle[key] ??= {}).add(store.root(id));
+      }
+    }
+    final direct = <String>{};
+    // Match a previously observed source before considering a new chat.
+    // Never give a new, more recent room ownership of an existing pin.
+    for (final source in store.ids("profile")) {
+      final owner = store.root(source);
+      if (store.get("apart/$source") == true ||
+          store.get("saved/$owner") == false) {
+        continue;
+      }
+      if (!store.saved(owner) && !store.pinned(owner)) continue;
+      for (final key in store.handles(source).map(mergeKey).nonNulls) {
+        if (!byHandle.containsKey(key)) byHandle[key] = {owner};
+      }
+    }
+    for (final r in rooms) {
+      if (r.isSpace) continue;
+      final seed = local.putIfAbsent(
+        r.id,
+        () => r.id.startsWith("local:")
+            ? ContactStore.id()
+            : ContactStore.key(session.userId(), r.id),
+      );
+      final id = store.get("route/$seed") as String? ?? seed;
+      sources[r.id] = id;
+      if (!r.isDirect) continue;
+      direct.add(r.id);
+      if (!store.has("profile/$id") || store.get("profile/$id") == "") {
+        store.put("profile/$id", r.name);
+      }
+      if (!store.has("handles/$id") && r.dmIdentifiers.isNotEmpty) {
+        store.put(
+          "handles/$id",
+          jsonEncode(
+            r.dmIdentifiers
+                .where((h) => !r.id.startsWith("local:") || mergeKey(h) != null)
+                .toList(),
+          ),
+        );
+      }
+    }
+    if (ready && legacy != null && !store.has("migrated")) {
+      for (final links in [legacy!, deviceLinks]) {
+        links.apart.map((r) => sources[r]).nonNulls.forEach(store.unlink);
+        for (final link in links.links) {
+          final ids = link
+              .where(direct.contains)
+              .map((r) => sources[r]!)
+              .toList();
+          for (final id in ids.skip(1)) {
+            store.link(ids.first, id);
+          }
+        }
+      }
+      if (ready && rooms.isNotEmpty) store.put("migrated", true);
+    }
+    for (final r in rooms.where((r) => r.isDirect)) {
+      final id = sources[r.id]!;
+      if (store.get("apart/$id") == true ||
+          store.has("parent/$id") ||
+          store.get("saved/$id") == false) {
+        continue;
+      }
+      final keys = r.dmIdentifiers.map(mergeKey).nonNulls.toList();
+      final candidates = {for (final key in keys) ...?byHandle[key]};
+      if (candidates.length > 1) continue;
+      if (candidates.length == 1 && candidates.first != id) {
+        store.link(candidates.first, id);
+      }
+      for (final key in keys) {
+        (byHandle[key] ??= {}).add(store.root(id));
+      }
+    }
+    for (final r in rooms) {
+      final source = sources[r.id];
+      if (source == null) continue;
+      (groups[store.root(source)] ??= []).add(r);
+    }
+    members = {};
+    for (final id in {
+      ...store.ids("profile"),
+      ...store.ids("phone"),
+      ...store.ids("saved"),
+    }) {
+      final main = store.root(id);
+      (members[main] ??= []).add(id);
+      if (store.saved(main)) groups.putIfAbsent(main, () => []);
+    }
+    cards = [];
+    names = {};
+    for (final entry in groups.entries) {
+      final id = entry.key;
+      final group = entry.value;
+      final ids = members[id] ?? [id];
+      final name =
+          [
+            store.get("name/$id"),
+            for (final i in ids) store.get("phone/$i"),
+            for (final source in ids)
+              if (store.get("profile/$source") case final String name)
+                if (!store.handles(source).any((h) => h.endsWith(":$name")))
+                  name,
+            store.get("profile/$id"),
+            group.firstOrNull?.name,
+          ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull ??
+          "Contact";
+      for (final r in group) {
+        names[r.id] = name;
+      }
+      cards.add((
+        id: id,
+        name: name,
+        kind: group.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
+        routes: [
+          for (final r in group)
+            (
+              roomId: r.id,
+              network: networkOf(r.network),
+              handle: r.dmIdentifiers.firstOrNull ?? r.id,
+            ),
+        ],
+      ));
+    }
+    if (preview && !store.has("imported") && rooms.isNotEmpty) _import();
+    pinIds = store.pins;
+    if (store.revision != before) _changed();
+    if (notify) notifyListeners();
+  }
+
+  List<String> handles(String id) {
+    final edited = store.get("edited/$id") as String?;
+    return {
+      for (final source in members[id] ?? [id])
+        for (final handle in store.handles(source))
+          if (edited == null || mergeKey(handle) == null) handle,
+      if (edited != null)
+        for (final line
+            in edited
+                .split("\n")
+                .map((s) => s.trim())
+                .where((s) => s.isNotEmpty))
+          if (line.contains("@")) "mailto:$line" else "tel:$line",
+    }.toList();
+  }
+
+  String detach(String main, String source) {
+    var removed = source;
+    if (main == source) {
+      final next = ContactStore.id();
+      removed = next;
+      store
+        ..put("profile/$next", store.get("profile/$main"))
+        ..put("handles/$next", store.get("handles/$main"))
+        ..put("handles/$main", "[]")
+        ..put("route/$main", next)
+        ..unlink(next);
+    } else {
+      store.unlink(source);
+    }
+    unawaited(commit());
+    return removed;
+  }
+
+  static const _channel = MethodChannel("dev.petalnet.loom/contacts");
+  Future<void> importPhone({bool automatic = false}) async {
+    if (preview || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    if (automatic && local["import"] != "yes") return;
+    if (automatic && await _channel.invokeMethod<bool>("permitted") != true) {
+      return;
+    }
+    final rows = await _channel.invokeListMethod<Object?>("read");
+    if (rows == null || _closed) return;
+    local["import"] = "yes";
+    final missing = local.keys.where((k) => k.startsWith("phone:")).toSet();
+    for (final row in rows) {
+      final data = (row! as Map).cast<String, Object?>();
+      final key = "phone:${data["id"]}";
+      missing.remove(key);
+      final id = local.putIfAbsent(key, ContactStore.id);
+      store.phone(
+        id,
+        data["name"]! as String,
+        (data["handles"]! as List).cast<String>(),
+        photo: data["photo"] as String?,
+      );
+    }
+    for (final key in missing) {
+      final id = local[key]!;
+      if (store.get("phone/$id") != null) {
+        store
+          ..put("phone/$id", null)
+          ..put("photo/$id", null)
+          ..put("handles/$id", "[]");
+        _photos.remove(id);
+      }
+    }
+    await commit();
+  }
+
+  Future<void> commit() async {
+    if (_closed) return;
+    update(rooms, notify: false);
+    _changed();
+    notifyListeners();
+  }
+
+  Future<void> pin(String id, bool value) async {
+    final card = cards.where((p) => p.id == id).firstOrNull;
+    if (card != null && !store.has("profile/$id")) {
+      store.put("profile/$id", card.name);
+    }
+    store.pin(id, value);
+    await commit();
+  }
+
+  Future<void> move(String id, int newIndex) async {
+    store.move(id, newIndex);
+    await commit();
+  }
+
+  Future<void> link(Contact main, Contact child) async {
+    store.link(main.id, child.id);
+    await commit();
+  }
+
+  Future<void> split(Contact p) async {
+    (members[p.id] ?? [p.id]).forEach(store.unlink);
+    await commit();
+  }
+}

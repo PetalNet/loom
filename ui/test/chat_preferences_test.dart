@@ -93,7 +93,6 @@ void main() {
       check(
         decodeShortcuts(
           prefs.value("reaction.quick", "", scope: scope),
-          local: false,
         ).first,
       ).equals("😂");
       await t.tap(find.byTooltip("Reset quick reactions"));
@@ -138,11 +137,12 @@ void main() {
     },
   );
   test("local shortcuts only accept the six native reactions", () {
-    check(decodeShortcuts("broken", local: false)).deepEquals(quickReactions);
-    check(decodeShortcuts(jsonEncode(quickReactions), local: true))
-        .deepEquals(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
+    check(decodeShortcuts("broken")).deepEquals(quickReactions);
+    check(
+      decodeShortcuts(jsonEncode(quickReactions), service: Network.imessage),
+    ).deepEquals(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
     final custom = quickReactions.reversed.toList();
-    check(decodeShortcuts(jsonEncode(custom), local: false)).deepEquals(custom);
+    check(decodeShortcuts(jsonEncode(custom))).deepEquals(custom);
   });
   testWidgets("first swipe reveals the gear without invoking a chat action", (
     t,

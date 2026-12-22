@@ -42,7 +42,7 @@ class SettingsPage extends HookConsumerWidget {
     final typing = ref.watch(typingPreferenceProvider);
     final services = {
       for (final r
-          in ref.watch(roomListProvider(session)).value ?? <RoomSummary>[])
+          in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network).label,
     };
     final items = <_Category>[
@@ -68,7 +68,8 @@ class SettingsPage extends HookConsumerWidget {
         title: "Chats",
         detail: "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "conversation gestures double tap",
+        aliases:
+            "combined combine networks split conversation gestures double tap",
       ),
       (
         id: "notifications",
@@ -145,6 +146,7 @@ class SettingsPage extends HookConsumerWidget {
 
     final active = page.value ?? (wide ? "account" : null);
     final needle = query.value.trim().toLowerCase();
+    const startsSection = {"chats", "privacy"};
     final matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
@@ -262,10 +264,13 @@ class SettingsPage extends HookConsumerWidget {
                   for (final (i, item) in matches.indexed)
                     category(
                       item,
-                      start: i == 0 || needle.isEmpty && (i == 2 || i == 5),
+                      start:
+                          i == 0 ||
+                          needle.isEmpty && startsSection.contains(item.id),
                       end:
                           i == matches.length - 1 ||
-                          needle.isEmpty && (i == 1 || i == 4),
+                          needle.isEmpty &&
+                              startsSection.contains(matches[i + 1].id),
                     ),
                 ],
               ),
@@ -309,6 +314,14 @@ class SettingsPage extends HookConsumerWidget {
       "reactions" => ReactionSettings(session: session),
       "chats" => section("Chats", [
         SettingsGroup("On this device", [
+          SettingsRow(
+            "Combine networks",
+            detail: controls.value("combined", true)
+                ? "Combined · Chips choose where to send."
+                : "Split · Chips switch the chat and sender.",
+            value: controls.value("combined", true),
+            onChanged: (enabled) => controls.set("combined", enabled),
+          ),
           SettingsRow(
             "Swipe actions",
             detail: "Configure left and right",

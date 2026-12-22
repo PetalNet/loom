@@ -74,7 +74,7 @@ final class InboxRowsProvider
     with $Provider<AsyncValue<IList<ThreadRow>>> {
   InboxRowsProvider._({
     required InboxRowsFamily super.from,
-    required (LoomSession, {bool all}) super.argument,
+    required (LoomSession, {bool all, String? account}) super.argument,
   }) : super(
          retry: null,
          name: r'inboxRowsProvider',
@@ -101,8 +101,14 @@ final class InboxRowsProvider
 
   @override
   AsyncValue<IList<ThreadRow>> create(Ref ref) {
-    final argument = this.argument as (LoomSession, {bool all});
-    return inboxRows(ref, argument.$1, all: argument.all);
+    final argument =
+        this.argument as (LoomSession, {bool all, String? account});
+    return inboxRows(
+      ref,
+      argument.$1,
+      all: argument.all,
+      account: argument.account,
+    );
   }
 
   /// {@macro riverpod.override_with_value}
@@ -124,13 +130,13 @@ final class InboxRowsProvider
   }
 }
 
-String _$inboxRowsHash() => r'e4e173d21140c61ece0b6d03dede31c90f0716b0';
+String _$inboxRowsHash() => r'f110360b5f0f68140ed324d92012cba00a1440ca';
 
 final class InboxRowsFamily extends $Family
     with
         $FunctionalFamilyOverride<
           AsyncValue<IList<ThreadRow>>,
-          (LoomSession, {bool all})
+          (LoomSession, {bool all, String? account})
         > {
   InboxRowsFamily._()
     : super(
@@ -141,8 +147,14 @@ final class InboxRowsFamily extends $Family
         isAutoDispose: true,
       );
 
-  InboxRowsProvider call(LoomSession session, {bool all = false}) =>
-      InboxRowsProvider._(argument: (session, all: all), from: this);
+  InboxRowsProvider call(
+    LoomSession session, {
+    bool all = false,
+    String? account,
+  }) => InboxRowsProvider._(
+    argument: (session, all: all, account: account),
+    from: this,
+  );
 
   @override
   String toString() => r'inboxRowsProvider';

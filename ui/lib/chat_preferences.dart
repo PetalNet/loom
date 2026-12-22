@@ -5,7 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "control.dart";
 import "emoji_panel.dart";
 import "message_menu.dart";
-import "src/features/openbubbles/application/network.dart" show tapbacks;
+import "src/features/networks/reaction_catalog.dart";
 import "style.dart";
 
 enum SwipeChoice {
@@ -175,14 +175,17 @@ class SwipeSettings extends ConsumerWidget {
 const _favorite = "reaction.favorite";
 const _quick = "reaction.quick";
 
-List<String> decodeShortcuts(String value, {required bool local}) {
-  final defaults = local ? tapbacks.values.toList() : quickReactions;
+List<String> decodeShortcuts(String value, {Network? service}) {
+  final supported = reactionCatalog(service);
+  final defaults = supported?.values.toList() ?? quickReactions;
   try {
     final result = (jsonDecode(value) as List<Object?>)
         .whereType<String>()
         .toSet();
     if (result.length == 6 &&
-        result.every((s) => s.isNotEmpty && (!local || defaults.contains(s)))) {
+        result.every(
+          (s) => s.isNotEmpty && (supported == null || defaults.contains(s)),
+        )) {
       return result.toList();
     }
   } on Object {
@@ -201,7 +204,7 @@ List<String> decodeShortcuts(String value, {required bool local}) {
     favorite: prefs?.value<String>(_favorite, "❤️", scope: scope) ?? "❤️",
     quick: decodeShortcuts(
       prefs?.value<String>(_quick, "[]", scope: scope) ?? "[]",
-      local: scope == localApple,
+      service: prefs?.scopeNetwork(scope),
     ),
   );
 }
@@ -214,7 +217,8 @@ class ReactionSettings extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final prefs = ref.watch(controlProvider(session));
-    final local = scope == localApple;
+    final service = prefs.scopeNetwork(scope);
+    final choices = reactionCatalog(service);
     final values = reactionsFor(ref, session, scope);
     final quick = values.quick;
     final favorite = values.favorite;
@@ -243,26 +247,23 @@ class ReactionSettings extends ConsumerWidget {
       } else if (prefs.local(key, target) != null) {
         return "This chat account";
       }
-      if (local && key == _quick) {
+      if (choices != null && key == _quick) {
         final inherited = prefs.local(key, null);
-        if (inherited is! String ||
-            !tapbacks.values.every(inherited.contains)) {
-          return "iMessage defaults";
+        if (inherited is! String || !choices.values.every(inherited.contains)) {
+          return "${service!.label} defaults";
         }
       }
       return "Inherited from app default";
     }
 
-    Future<String?> pick() => showModalBottomSheet<String>(
+    Future<String?> pick() => showLoomDialog<String>(
       context: c,
-      isScrollControlled: true,
-      useSafeArea: true,
       builder: (context) => SafeArea(
         child: Padding(
           padding: EdgeInsets.only(
             bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
-          child: local
+          child: choices != null
               ? SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Wrap(
@@ -270,7 +271,7 @@ class ReactionSettings extends ConsumerWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final entry in tapbacks.entries)
+                      for (final entry in choices.entries)
                         IconButton.filledTonal(
                           tooltip: entry.key,
                           icon: Text(
@@ -311,7 +312,9 @@ class ReactionSettings extends ConsumerWidget {
     final theme = Theme.of(c);
     final colors = theme.colorScheme;
     final unsupported =
-        local && favorite.isNotEmpty && !tapbacks.containsValue(favorite);
+        choices != null &&
+        favorite.isNotEmpty &&
+        !choices.containsValue(favorite);
     return Scaffold(
       appBar: AppBar(title: const Text("Reactions")),
       body: _settingsList([
@@ -331,7 +334,7 @@ class ReactionSettings extends ConsumerWidget {
             ),
             subtitle: Text(
               unsupported
-                  ? "Unsupported by iMessage. Double-tap opens the picker."
+                  ? "Unsupported by ${service!.label}. Double-tap opens the picker."
                   : source(_favorite),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: unsupported ? colors.error : colors.onSurfaceVariant,

@@ -13,6 +13,7 @@ import "providers.dart";
 import "push.dart";
 import "src/components/photo.dart";
 import "src/features/media/data/media_drafts.dart";
+import "src/features/people/application/address_book.dart";
 import "src/features/session/data/live_session.dart";
 import "src/features/session/data/purge.dart"
     if (dart.library.js_interop) "src/features/session/data/purge_web.dart";
@@ -24,6 +25,7 @@ typedef _Row = Map<String, Object?>;
 bool isAccountCache(String key, String user) =>
     key == "cache.rooms.$user" ||
     key == "cache.people.$user" ||
+    key == "cache.address.v1.$user" ||
     key.startsWith("cache.timeline.$user.!") ||
     isAccountDraft(key, user);
 
@@ -156,7 +158,12 @@ class _Devices extends ConsumerState<AccountDevices> {
       ) ??
       false;
 
-  Future<String?> input(String title, String initial, {bool secret = false}) {
+  Future<String?> input(
+    String title,
+    String initial, {
+    bool secret = false,
+    String? label,
+  }) {
     var value = initial;
     return showDialog<String>(
       context: context,
@@ -170,7 +177,7 @@ class _Devices extends ConsumerState<AccountDevices> {
             enableSuggestions: !secret,
             autocorrect: !secret,
             decoration: InputDecoration(
-              labelText: secret ? "Matrix password" : "Name",
+              labelText: label ?? (secret ? "Matrix password" : "Name"),
             ),
             onChanged: (v) => value = v,
           ),
@@ -321,6 +328,16 @@ class _Devices extends ConsumerState<AccountDevices> {
     final router = GoRouter.maybeOf(context);
     final nav = Navigator.of(context);
     if (!_remoteDone) {
+      final book = ref.read(addressBookProvider(login));
+      if (book.pending) {
+        if (!await confirm(
+          "Wait for contact sync?",
+          "Cancel to stay signed in and finish syncing. Signing out discards unsynced contacts and pins.",
+          "Continue signing out",
+        )) {
+          return;
+        }
+      }
       final text =
           prefs?.getKeys().where((k) => isAccountDraft(k, user)).length ?? 0;
       int? media;
@@ -406,6 +423,7 @@ class _Devices extends ConsumerState<AccountDevices> {
   Widget build(BuildContext context) {
     final sync = ref.watch(syncStatusProvider(_session));
     final real = _session is LiveSession;
+    final contacts = real ? ref.watch(addressBookProvider(_session)) : null;
     return PopScope(
       canPop: !_signingOut && !_remoteDone,
       child: Scaffold(
@@ -430,6 +448,47 @@ class _Devices extends ConsumerState<AccountDevices> {
                   child: Text(message),
                 ),
               if (!_remoteDone) ...[
+                if (contacts != null)
+                  SettingsGroup("Contacts", [
+                    SettingsRow(
+                      "Sync now",
+                      detail: contacts.status,
+                      onTap: _busy
+                          ? null
+                          : () => run(() async {
+                              await contacts.sync();
+                              if (contacts.locked && mounted) {
+                                final key = await input(
+                                  "Unlock encrypted contacts",
+                                  "",
+                                  secret: true,
+                                  label: "Recovery key",
+                                );
+                                if (key != null) {
+                                  await contacts.sync(recoveryKey: key);
+                                }
+                              }
+                            }),
+                    ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      SettingsRow(
+                        "Import phone contacts",
+                        detail: "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
+                        onTap: _busy
+                            ? null
+                            : () => run(() async {
+                                if (await confirm(
+                                  "Import phone contacts?",
+                                  "Loom will keep importing changes and sync contact details with your other devices using end-to-end encryption.",
+                                  "Import",
+                                )) {
+                                  await contacts.importPhone();
+                                  _info = "Phone contacts imported.";
+                                }
+                              }),
+                      ),
+                  ]),
                 SettingsGroup("Matrix account", [
                   SettingsRow(
                     _session.userId(),

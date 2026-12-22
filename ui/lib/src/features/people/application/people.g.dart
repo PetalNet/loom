@@ -210,7 +210,7 @@ final class ManualPeopleProvider
   }
 }
 
-String _$manualPeopleHash() => r'e16cd5ea7889b243ab67f8d6165eafff5a9a401c';
+String _$manualPeopleHash() => r'd326fe3deb93508c5c432b281ad17ad022096b97';
 
 /// Contacts combined or split by hand (#111), cached so the inbox paints
 /// them merged before the account data loads.
@@ -425,7 +425,7 @@ final class ContactsProvider
   }
 }
 
-String _$contactsHash() => r'2d3dc916030cf3b607c89bb3f64ba36644b1757f';
+String _$contactsHash() => r'45d941403937ee55682e1fa12e07ddf0e0ee14fd';
 
 final class ContactsFamily extends $Family
     with $FunctionalFamilyOverride<IList<Contact>, LoomSession> {

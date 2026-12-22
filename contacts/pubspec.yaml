@@ -1,0 +1,9 @@
+name: loom_contacts
+description: Loom contact identity, address book and pin ordering.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dependencies:
+  uuid: ^4.6.0

@@ -68,8 +68,8 @@ class Account extends _$Account {
 bool offlinePreview(Ref ref) => false;
 
 extension RetainSession on Ref {
-  // Navigation must not restart a native stream: FRB cancellation does not
-  // yet stop the Rust listener. Release the Dart cache when this account is
+  // Keep the cache and its native subscription warm across navigation.
+  // Release them when this account is
   // replaced.
   void retainSession(LoomSession session) {
     if (!identical(read(accountProvider).value, session)) return;
@@ -77,5 +77,22 @@ extension RetainSession on Ref {
     final close = keepAlive().close;
     leases.add(close);
     onDispose(() => leases.remove(close));
+  }
+
+  /// Like [retainSession], but also lets go [grace] after the last listener
+  /// leaves: for per-chat streams the core cancels, which would otherwise stay
+  /// subscribed for every chat opened until the account is replaced.
+  void retainSessionFor(LoomSession session, Duration grace) {
+    if (!identical(read(accountProvider).value, session)) return;
+    final leases = read(accountProvider.notifier)._leases;
+    final link = keepAlive();
+    Timer? timer;
+    leases.add(link.close);
+    onCancel(() => timer = Timer(grace, link.close));
+    onResume(() => timer?.cancel());
+    onDispose(() {
+      timer?.cancel();
+      leases.remove(link.close);
+    });
   }
 }

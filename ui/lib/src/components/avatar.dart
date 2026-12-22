@@ -7,9 +7,18 @@ import "../../control.dart";
 import "../../identity.dart";
 import "../../providers.dart";
 import "../app/theme.dart";
+import "../features/people/application/address_book.dart";
 import "../features/session/domain/session.dart";
 import "network_mark.dart";
 import "photo.dart";
+
+typedef AvatarArt = ({
+  Map<String, String> photos,
+  Set<String> element,
+  Map<String, IconData> icons,
+});
+
+final avatarArtProvider = Provider<AvatarArt?>((_) => null);
 
 class Avatar extends ConsumerWidget {
   const new(
@@ -17,6 +26,7 @@ class Avatar extends ConsumerWidget {
     this.size = 48,
     this.badges = true,
     this.active,
+    this.onlyBadge,
     this.photoSource,
     super.key,
   });
@@ -24,56 +34,44 @@ class Avatar extends ConsumerWidget {
   final double size;
   final bool badges;
   final String? active;
+  final String? onlyBadge;
 
   /// A media source to show when the room itself has no avatar, such as a
   /// DM partner's avatar taken from their messages.
   final String? photoSource;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final photo = const {
-      "ines": "chelsea",
-      "milo": "deep-field",
-      "theo": "meadow",
-      "june": "camera",
-      "studio": "rocket",
-      "sage": "coffee",
-      "iris": "rocket",
-      "darkroom": "camera",
-      "weekenders": "meadow",
-      "printroom": "coffee",
-      "gear": "chelsea",
-      "screenings": "deep-field",
-    }[p.id];
+    final art = ref.watch(avatarArtProvider);
+    final photo = art?.photos[p.id];
+    final icon = art?.icons[p.id];
     final session = ref.watch(accountProvider).value;
     final control = session == null
         ? null
-        : ref.watch(controlProvider(session));
-    bool enabled(Endpoint r, NetworkOption key) {
-      final initial = ref
-          .watch(networkOptionsProvider(r.network))
-          .contains(key);
-      return control?.value(key.name, initial, scope: roomScope(r.roomId)) ??
-          initial;
-    }
+        : ref
+              .watch(
+                controlProvider(session)
+                    .select((p) => (p, p.appearanceRevision)),
+              )
+              .$1;
+    bool enabled(Endpoint r, NetworkOption key) =>
+        control?.value(key.name, true, scope: roomScope(r.roomId)) ?? true;
 
+    // Routes follow conversation chip order. An explicit account filter
+    // changes the displayed badge without changing the send destination.
     final routes = [
-      ...p.routes.where((r) => r.roomId != active).toList().reversed,
       ...p.routes.where((r) => r.roomId == active),
-      if (active == localApple && !p.routes.any((r) => r.roomId == localApple))
-        (roomId: localApple, network: Network.imessage, handle: ""),
-    ].where((r) => enabled(r, NetworkOption.icon)).toList();
-    // One badge per network (merged contacts often have several rooms on
-    // the same network), the active one in front. Past three, show two
-    // marks and a +N pill so the fan stays inside the avatar.
-    final nets = <Endpoint>[];
+      ...p.routes.where((r) => r.roomId != active),
+    ];
     final identities = <String>{};
-    for (final r in routes.reversed) {
-      if (identities.add(control?.account(r.roomId) ?? r.network.name)) {
-        nets.add(r);
-      }
-    }
-    final extra = nets.length > 3 ? nets.length - 2 : 0;
-    final shown = (extra > 0 ? nets.take(2) : nets).toList().reversed.toList();
+    final nets = [
+      for (final r in routes)
+        if ((onlyBadge == null || r.roomId == onlyBadge) &&
+            enabled(r, NetworkOption.icon) &&
+            identities.add(control?.account(r.roomId) ?? r.network.name))
+          r,
+    ];
+    final extra = nets.length > 3 ? nets.length - 3 : 0;
+    final shown = nets.take(3).toList().reversed.toList();
     final slots = shown.length + (extra > 0 ? 1 : 0);
     // Mock geometry: a 16 dp badge on 40 dp avatars, 20 dp on 64 dp pins,
     // cut out of the avatar by a 2 dp surface ring. The ring sits inside
@@ -85,36 +83,32 @@ class Avatar extends ConsumerWidget {
     // overhanging the circle, which round 3 ruled out.
     // A live room's own avatar, or its DM partner's.
 
-    final rooms = session == null || photo != null
+    final savedPhoto = session == null || art != null
         ? null
-        : ref.watch(roomListProvider(session)).value;
-    final ids = {for (final r in p.routes) r.roomId};
+        : ref.watch(
+            addressBookProvider(session).select((book) => book.photo(p.id)),
+          );
+    final rooms = session == null || photo != null || savedPhoto != null
+        ? null
+        : ref.watch(roomMapProvider(session));
+    final linked = p.routes.map((r) => rooms?[r.roomId]).nonNulls;
     final source =
-        rooms
-            ?.where((r) => ids.contains(r.id) && r.avatar != null)
-            .firstOrNull
-            ?.avatar ??
+        linked.where((r) => r.avatar != null).firstOrNull?.avatar ??
         photoSource;
     // A group without a photo shows two of its people, the most recently
     // active in front (Eli 12-05; Beeper's stacked faces).
     final faces = source != null || photo != null
         ? const <Typer>[]
-        : rooms
-                  ?.where((r) => ids.contains(r.id) && r.faces.length >= 2)
-                  .firstOrNull
-                  ?.faces ??
+        : linked.where((r) => r.faces.length >= 2).firstOrNull?.faces ??
               const <Typer>[];
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
-    final step = mark * .75;
+    final step = extra == 0 ? mark * .75 : (size - mark - 2 * ring) / 3;
     Widget badge(Endpoint r) {
-      final icon = p.id == "theo"
+      final icon = art?.element.contains(p.id) ?? false
           ? Mark(r.network, size: mark, element: true)
           : customMark(
-              (r.roomId == localApple
-                      ? control?.local("iconData", localApple) as String?
-                      : control?.icon(r.roomId)) ??
-                  "",
+              control?.icon(r.roomId) ?? "",
               r.network,
               mark,
             );
@@ -167,12 +161,20 @@ class Avatar extends ConsumerWidget {
                 // (review 12-03), so the badge sits on something.
                 color: Theme.of(c).colorScheme.surfaceContainerHighest,
                 alignment: Alignment.center,
-                child: photo == null && source != null && session != null
+                child: savedPhoto != null
+                    ? Image.memory(
+                        savedPhoto,
+                        width: size,
+                        height: size,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => _initial(p, size, icon),
+                      )
+                    : photo == null && source != null && session != null
                     ? MatrixPhoto(
                         session: session,
                         source: source,
                         size: size,
-                        fallback: _initial(p, size),
+                        fallback: _initial(p, size, icon),
                       )
                     : photo != null
                     ? Image.asset(
@@ -181,7 +183,7 @@ class Avatar extends ConsumerWidget {
                         height: size,
                         fit: BoxFit.cover,
                       )
-                    : _initial(p, size),
+                    : _initial(p, size, icon),
               ),
             ),
           if (badges && nets.isNotEmpty)
@@ -260,6 +262,7 @@ class Avatar extends ConsumerWidget {
       ..add(DoubleProperty("size", size))
       ..add(DiagnosticsProperty<bool>("badges", badges))
       ..add(StringProperty("photoSource", photoSource))
+      ..add(StringProperty("onlyBadge", onlyBadge))
       ..add(StringProperty("active", active));
   }
 }
@@ -336,7 +339,7 @@ class _FaceStack extends StatelessWidget {
 /// Number-only contacts get a person, not "+" (review
 /// 12-03); small avatars take one letter so it stays
 /// clear of the badge.
-Widget _initial(Contact p, double size) =>
+Widget _initial(Contact p, double size, IconData? icon) =>
     p.kind == Kind.chats && !RegExp(r"^[+\d\s().-]*$").hasMatch(p.name)
     ? Text(
         p.name
@@ -357,14 +360,6 @@ Widget _initial(Contact p, double size) =>
             ? Symbols.person_rounded
             : p.kind == Kind.channels
             ? Symbols.radio_rounded
-            : switch (p.id) {
-                "weather" => Symbols.wb_sunny_rounded,
-                "calendar" => Symbols.calendar_month_rounded,
-                "relay" => Symbols.hub_rounded,
-                "marquee" => Symbols.movie_rounded,
-                "courier" => Symbols.local_shipping_rounded,
-                "dispatch" => Symbols.newspaper_rounded,
-                _ => Symbols.smart_toy_rounded,
-              },
+            : icon ?? Symbols.smart_toy_rounded,
         size: size * (size >= 56 ? .48 : .44),
       );

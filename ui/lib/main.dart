@@ -11,8 +11,6 @@ import "package:shared_preferences/shared_preferences.dart";
 import "console.dart";
 import "licenses.dart";
 import "matrix_delivery.dart";
-import "mock.dart";
-import "preview.dart";
 import "providers.dart";
 import "push.dart";
 import "src/app/app.dart";
@@ -20,6 +18,8 @@ import "src/app/build_info.dart";
 import "src/app/cursors.dart";
 import "src/app/splash.dart";
 import "src/components/knot/knot.dart";
+import "src/features/media/application/source_resolver.dart";
+import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
     if (dart.library.io) "src/features/openbubbles/worker.dart";
 import "src/shared/cache_seal.dart"
@@ -34,6 +34,7 @@ Future<void> _notificationAction(NotificationResponse r) =>
 Future<void> main(List<String> args) async {
   if (nativeDesktop) CursorBinding();
   WidgetsFlutterBinding.ensureInitialized();
+  registerLocalMedia("loom-imessage", OpenBubblesNetwork.mediaBytes);
   if (args.contains("--loom-matrix-delivery") && pushSupported) {
     await runMatrixDelivery(_notificationAction);
     return;
@@ -73,20 +74,15 @@ Future<void> main(List<String> args) async {
     SharedPreferences.getInstance(),
     openCacheSeal(),
   ).wait;
-  void run(MockLoom? session) => runApp(
-    // Starting the offline preview runs the app again in a fresh scope.
+  runApp(
     ProviderScope(
-      key: ObjectKey(session),
       overrides: [
         deviceSettingsProvider.overrideWithValue(settings),
         cacheSealProvider.overrideWithValue(seal),
-        if (session != null) ...previewOverrides(session),
       ],
       child: const LoomApp(),
     ),
   );
-  preview.addListener(() => run(preview.value));
-  run(null);
   Splash.watchPageSplash();
 }
 

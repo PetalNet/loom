@@ -1,0 +1,151 @@
+import "package:flutter/widgets.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "../../../control.dart";
+import "../../../loom.dart";
+import "../../../providers.dart";
+import "../../shared/console.dart";
+import "chat_adapter.dart";
+import "reaction_catalog.dart";
+
+final class MatrixChatAdapter extends ChatAdapter {
+  const new(this.session);
+  final LoomSession session;
+  @override
+  void reportReadError(
+    String name,
+    String? mime,
+    Object error,
+    StackTrace stack,
+  ) {
+    consoleError("Attachment not read: $name ($mime)\n$error\n$stack");
+  }
+
+  @override
+  bool get readOnly => false;
+  @override
+  bool get members => true;
+  @override
+  bool get linkPreviews => true;
+  @override
+  bool get canRetry => true;
+  @override
+  bool nativeVoice(Network service) => service == Network.matrix;
+  @override
+  bool showBadge(Network service) => service != Network.matrix;
+  @override
+  String removalNotice(Network service) => service == Network.matrix
+      ? "Removed for everyone in this chat"
+      : "Also removed on ${service.label} for everyone";
+  @override
+  String get draftOwner => session.userId();
+  @override
+  Widget? visibility(String room) => null;
+  @override
+  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report) {
+    final sub = ref.listenManual(syncStatusProvider(session), (_, sync) {
+      if (sync.hasError ||
+          sync.value == "terminated" ||
+          (sync.value?.startsWith("error") ?? false)) {
+        report(false);
+      } else if (!sync.isLoading) {
+        report(true);
+      }
+    }, fireImmediately: true);
+    return sub.close;
+  }
+
+  @override
+  Future<bool> older(String room) =>
+      session.paginateBack(roomId: room, count: 30);
+  @override
+  ChatDraft load(RoomDrafts cache, String room) => cache.read(room);
+  @override
+  Future<void> save(RoomDrafts cache, String room, ChatDraft draft) async {
+    cache.write(room, draft.text, draft.reply);
+  }
+
+  @override
+  bool canReply(Event event) => true;
+  @override
+  bool canChange(Event event, {required bool unsend}) => true;
+  @override
+  bool canReact(Event event) => true;
+  @override
+  List<String>? reactions(Network service) =>
+      reactionCatalog(service)?.values.toList();
+  @override
+  bool multipleReactions(Network service) => service == Network.matrix;
+  @override
+  Future<void> react(Event event, String emoji) =>
+      session.react(roomId: event.roomId, itemId: event.id, key: emoji);
+  @override
+  Future<void> retry(Event event, {String? reaction}) => reaction == null
+      ? session.retry(roomId: event.roomId, itemId: event.id)
+      : session.retryReaction(
+          roomId: event.roomId,
+          itemId: event.id,
+          key: reaction,
+        );
+  @override
+  Future<void> hide(Control prefs, Event event) =>
+      session.hideForMe(roomId: event.roomId, itemId: event.id);
+  @override
+  Future<void> remove(Event event) =>
+      session.redact(roomId: event.roomId, itemId: event.id);
+  @override
+  Future<bool> edit(
+    WidgetRef ref,
+    Event event,
+    String plain,
+    String markdown,
+  ) => submitEdit(ref, session, event, markdown);
+  @override
+  Future<String?> send(
+    WidgetRef ref,
+    String room,
+    String plain,
+    String markdown,
+    Event? reply,
+  ) async {
+    if (reply != null) {
+      if (reply.roomId != room) return "Choose the original network to reply.";
+      try {
+        await session.reply(
+          roomId: room,
+          itemId: reply.eventId ?? reply.id,
+          body: markdown,
+        );
+        return null;
+      } on Object {
+        return "Reply not sent.";
+      }
+    }
+    return await submitText(ref, session, room, markdown)
+        ? null
+        : "Send not confirmed. Check the conversation before trying again.";
+  }
+
+  @override
+  Future<String?> location(String room, String body, String geo) async {
+    await session.sendLocation(roomId: room, body: body, geoUri: geo);
+    return null;
+  }
+
+  @override
+  String? mediaIssue(String room, Event? reply) => null;
+  @override
+  Future<String?> media(String room, ChatAttachment item) async {
+    await session.sendMedia(
+      roomId: room,
+      bytes: item.bytes,
+      filename: item.name,
+      mimetype: item.mime,
+      caption: item.caption.isEmpty ? null : item.caption,
+      width: item.width,
+      height: item.height,
+      durationMs: item.durationMs,
+    );
+    return null;
+  }
+}

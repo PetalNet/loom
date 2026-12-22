@@ -41,10 +41,18 @@ final ChangeNotifierProviderFamily<Control, LoomSession> controlProvider =
       return control;
     });
 
+const _legacyFlags = {
+  "privacy.sendTyping": "typing",
+  "notify.web": "notify.web",
+};
+
 Future<void> purgeSettings(String userId) async {
   final store = await SharedPreferences.getInstance();
   for (final key in store.getKeys().where(
-    (k) => k.startsWith(_prefix(userId)) || k.startsWith("network.$userId."),
+    (k) =>
+        _legacyFlags.containsKey(k) ||
+        k.startsWith(_prefix(userId)) ||
+        k.startsWith("network.$userId."),
   )) {
     await store.remove(key);
   }
@@ -56,6 +64,7 @@ class Control extends ChangeNotifier {
     _readStore();
     if (session != null) {
       _live[session!] = this;
+      if (store != null && !_invalid) unawaited(_carryForwardFlags(store!));
       _schedule();
       if (kIsWeb && store != null) {
         _events = preferenceChanges(_prefix(user))
@@ -63,6 +72,37 @@ class Control extends ChangeNotifier {
       }
     }
   }
+  static final Set<String> _networkKeys = NetworkOption.values
+      .map((v) => v.name)
+      .toSet();
+
+  // Claim the old device-wide preferences once, for the current login.
+  // Never overwrite an explicit setting or delete the only copy on failure.
+  Future<void> _carryForwardFlags(SharedPreferences prefs) async {
+    final legacy = {
+      for (final key in _legacyFlags.keys)
+        if (prefs.get(key) case final bool value) key: value,
+    };
+    if (legacy.isEmpty) return;
+    final global = _values.putIfAbsent("global", () => {});
+    for (final entry in legacy.entries) {
+      global.putIfAbsent(_legacyFlags[entry.key]!, () => entry.value);
+    }
+    try {
+      if (await prefs.setString(_key("global"), jsonEncode(global))) {
+        for (final key in legacy.keys) {
+          await prefs.remove(key);
+        }
+      }
+    } on Object {
+      // Retry migration at next sign-in.
+    }
+  }
+
+  int appearanceRevision = 0;
+  int inboxRevision = 0;
+  int localRoomsRevision = 0;
+  int localTimelineRevision = 0;
   StreamSubscription<void>? _events;
   Future<void> _refresh() async {
     try {
@@ -75,6 +115,10 @@ class Control extends ChangeNotifier {
       _invalid = true;
     }
     if (_disposed) return;
+    appearanceRevision++;
+    inboxRevision++;
+    localRoomsRevision++;
+    localTimelineRevision++;
     _schedule();
     notifyListeners();
     await updatePresence();
@@ -167,6 +211,10 @@ class Control extends ChangeNotifier {
       _rooms[id]?.isEmpty ?? true ? null : _rooms[id];
   String? assigned(String id) => local("assignment", roomScope(id)) as String?;
   String? account(String id) {
+    if (id.startsWith("local:")) {
+      final end = id.indexOf(":", 6);
+      return end < 0 ? id : id.substring(0, end);
+    }
     final auto = detected(id);
     final manual = assigned(id);
     if (auto != null && manual != null && auto != manual) return null;
@@ -174,6 +222,32 @@ class Control extends ChangeNotifier {
         (manual != null && manual.startsWith("account:${service(id)}:")
             ? manual
             : null);
+  }
+
+  /// Scope resolution is independent of transport. Room preferences inherit
+  /// the service vocabulary even when an account has no custom name yet.
+  Network? scopeNetwork(String? scope) {
+    if (scope == null) return null;
+    if (scope.startsWith("room:")) {
+      final id = scope.substring(5);
+      final serviceName = service(id);
+      if (serviceName != null) return Network.values.asNameMap()[serviceName];
+      return scopeNetwork(account(id));
+    }
+    if (scope.startsWith("account:") || scope.startsWith("local:")) {
+      return Network.values.asNameMap()[scope.split(":")[1]];
+    }
+    return null;
+  }
+
+  Iterable<String> get mutedAppleRooms {
+    final prefix = roomScope("$localApple:");
+    return _values.keys
+        .where(
+          (scope) => scope.startsWith(prefix) && local("muted", scope) == true,
+        )
+        .map((scope) => scope.substring(prefix.length))
+        .where((hash) => RegExp(r"^[a-f0-9]{64}$").hasMatch(hash));
   }
 
   Iterable<String> get savedAccounts => _values.keys.where(
@@ -194,14 +268,12 @@ class Control extends ChangeNotifier {
     }
     final global = local(key, null);
     if (global is T) return global;
-    if (key == "notifications" && scope != null) {
-      final n = scope.startsWith("room:")
-          ? service(scope.substring(5))
-          : scope.startsWith("account:")
-          ? scope.split(":")[1]
-          : null;
-      if (n != null) {
-        final Object? old = store?.getBool("network.$user.$n.notifications");
+    // Before per-account settings, these booleans were stored by service.
+    // Read them only when no global, account or room override exists.
+    if (_networkKeys.contains(key)) {
+      final service = scopeNetwork(scope);
+      if (service != null) {
+        final old = store?.get("network.$user.${service.name}.$key");
         if (old is T) return old;
       }
     }
@@ -219,8 +291,32 @@ class Control extends ChangeNotifier {
     } else {
       items[key] = value;
     }
-    final write = store?.setString(_key(s), jsonEncode(items));
-    if (!_disposed) notifyListeners();
+    if (items.isEmpty) _values.remove(s);
+    if (const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
+      appearanceRevision++;
+    }
+    if (key == "assignment" || key == "inAll") inboxRevision++;
+    if (s.startsWith("room:local:")) {
+      if (key.startsWith("hidden.")) localTimelineRevision++;
+      if (key.startsWith("hidden.") ||
+          const {
+            "readThrough",
+            "markedUnread",
+            "favourite",
+            "archived",
+            "archiveThrough",
+            "muted",
+            "lowPriority",
+          }.contains(key)) {
+        localRoomsRevision++;
+      }
+    }
+    final write = items.isEmpty
+        ? store?.remove(_key(s))
+        : store?.setString(_key(s), jsonEncode(items));
+    // A receipt watermark only guards future automatic sends. Updating it
+    // should not redraw the inbox or restart local timeline subscriptions.
+    if (!_disposed && key != "cleared") notifyListeners();
     if (await write == false) {
       throw StateError("Could not save this device preference");
     }
