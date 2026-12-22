@@ -6,10 +6,12 @@ name: CI
 #   test     the UI's tests, and the F-Droid importer's
 #   rust     clippy and tests for the core and its bridge
 #   web      the release web build; on main it uploads the loom-web artifact
-#            and attests its provenance. The deploy host deploys a main run's build once
-#            web, analyze and test passed and the attestation names that run
-#            (PetalNet/loom-core#292, the infrastructure repository
-#            scripts/loom-web-deploy).
+#            and attests its provenance. A deployment should take a main
+#            run's build only once web, analyze and test passed and the
+#            attestation names that run (#292).
+#   pages    on main, once web, analyze and test passed, publishes the same
+#            loom-web build to GitHub Pages as a public demo, retargeted to
+#            the repository's /<repo>/ path
 #   android  arm64 and x64 APKs: always on main, on PRs only when something
 #            the APK is built from changed
 #   sign     on main, signs the arm64 APK on the self-hosted builder for the
@@ -25,7 +27,7 @@ permissions:
 
 # A new push cancels a pull request's superseded run. Each main push gets its
 # own group, so a main run is never cancelled or queued behind the previous
-# one: every green main run is a web release the deploy host can deploy. Android
+# one: every green main run is a deployable web release. Android
 # queues separately (its own job's concurrency, below).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -321,6 +323,49 @@ jobs:
         with:
           subject-name: loom-web.zip
           subject-digest: sha256:${{ steps.upload.outputs.artifact-digest }}
+
+  # The public demo. It republishes the web job's attested build rather than
+  # building again: only the base href changes, since the site, its service
+  # worker and the app resolve their own files relative to it. Pages has no
+  # rewrites, so 404.html is a copy of index.html and reloading an app route
+  # such as /room/... still opens the app. The .zst files are for a server
+  # that serves precompressed files, which Pages does not.
+  pages:
+    needs: [web, analyze, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # Deploys run in push order and are never cancelled mid-flight.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: loom-web
+          path: site
+
+      - name: Retarget the site to its Pages path
+        run: |
+          base="/${GITHUB_REPOSITORY#*/}/"
+          grep -Fq '<base href="/">' site/index.html
+          sed -i "s|<base href=\"/\">|<base href=\"$base\">|" site/index.html
+          grep -Fq "<base href=\"$base\">" site/index.html
+          cp site/index.html site/404.html
+          find site -name '*.zst' -delete
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - uses: actions/deploy-pages@v5
+        id: deploy
 
   android:
     needs: changes

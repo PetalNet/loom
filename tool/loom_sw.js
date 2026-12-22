@@ -12,8 +12,11 @@
 //   the page and hashed files ignore the query. Matching /_preview/preview by
 //   path alone gave one link's preview to every other link whose fetch
 //   failed (Eli 12-09: a GitHub link showed a Christmas carols card).
-// - loom-web sits behind Authentik. A login redirect or any other non-200
-//   response is passed through and never cached.
+// - A deployment may sit behind a login proxy. A login redirect or any other
+//   non-200 response is passed through and never cached.
+// - Paths are relative to the worker's own directory (BASE), so the site
+//   works at a domain root and under a subpath such as GitHub Pages'
+//   /<repo>/. Link previews stay at the origin's /_preview/, as the app asks.
 // - A new release installs beside the old one and waits. The app's "New
 //   version of Loom · Reload" bar sends "skip-waiting"; activation keeps
 //   the previous release's cache so tabs still on it keep loading.
@@ -21,8 +24,15 @@ const RELEASE = "__LOOM_RELEASE__";
 const PRECACHE = __LOOM_PRECACHE__;
 const CACHE = `loom-${RELEASE}`;
 const RELEASES = "loom-releases";
+// The directory sw.js is served from: "/" at a domain root, "/<repo>/" on
+// GitHub Pages.
+const BASE = new URL("./", self.location).pathname;
+// A same-origin path relative to BASE, or null outside it.
+const local = (p) => (p.startsWith(BASE) ? p.slice(BASE.length) : null);
 
-const hashed = (p) => /^\/(app|pkg)\/[0-9a-f]{64}\//.test(p);
+// Takes a pathname or a URL relative to this worker.
+const hashed = (p) =>
+  /^(app|pkg)\/[0-9a-f]{64}\//.test(local(new URL(p, self.location).pathname) ?? "");
 
 // Only a plain same-origin 200 is worth keeping: not a redirect to login,
 // not an error page, not a partial range.
@@ -48,7 +58,8 @@ async function selectedRenderer() {
 
 function needed(path, renderer) {
   if (path.includes("/canvaskit/")) return path.replace(/\.js$/, ".wasm") === renderer;
-  if (path.startsWith("/app/")) {
+  // PRECACHE paths are relative to this worker (see BASE).
+  if ((local(new URL(path, self.location).pathname) ?? "").startsWith("app/")) {
     const dart2js = renderer.endsWith("/canvaskit.wasm");
     return dart2js ? path.endsWith("/main.dart.js") : !path.endsWith("/main.dart.js");
   }
@@ -81,12 +92,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     // Newest first: this release, then the one it replaces.
     const meta = await caches.open(RELEASES);
-    const seen = await meta.match("/releases");
+    const seen = await meta.match(BASE + "releases");
     const before = seen ? await seen.json() : [];
     const keep = [CACHE, ...before.filter((c) => c !== CACHE)].slice(0, 2);
-    await meta.put("/releases", new Response(JSON.stringify(keep)));
+    await meta.put(BASE + "releases", new Response(JSON.stringify(keep)));
     for (const name of await caches.keys()) {
-      if (name !== RELEASES && !keep.includes(name)) await caches.delete(name);
+      // The origin may host other sites (GitHub Pages): touch only Loom's.
+      if (name.startsWith("loom-") && name !== RELEASES && !keep.includes(name)) await caches.delete(name);
     }
     // Earlier releases stored link previews; none should answer again.
     for (const name of keep) {
@@ -111,7 +123,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
-  if (path === "/version.json" || path === "/sw.js" || path.startsWith("/_preview/") ||
+  if (path === BASE + "version.json" || path === BASE + "sw.js" || path.startsWith("/_preview/") ||
     path.startsWith("/outpost.goauthentik.io/")) return;
   if (req.headers.has("range")) return;
   if (req.mode === "navigate") return event.respondWith(page(req));
@@ -134,10 +146,10 @@ async function store(req, res) {
 async function page(req) {
   try {
     const res = await fetch(req);
-    if (keepable(res)) await (await caches.open(CACHE)).put("/", res.clone());
+    if (keepable(res)) await (await caches.open(CACHE)).put(BASE, res.clone());
     return res;
   } catch (e) {
-    return (await lookup(new Request("/"), true)) ?? (await lookup(new Request("/index.html"), true)) ??
+    return (await lookup(new Request(BASE), true)) ?? (await lookup(new Request(BASE + "index.html"), true)) ??
       Response.error();
   }
 }

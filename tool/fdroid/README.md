@@ -16,7 +16,7 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
    git diff --check
    ```
 
-2. Wait for the first successful push build with the new artifact. On the deploy host, use the **existing public repo owner's account and HOME**, not root, the private app-store account, or a CI-provided script. Confirm `gh` has read access to private Actions artifacts and the *public* repo is locally served from `/srv/fdroid/repo`. The importer assumes a working signed `fdroid update` there, existing Loom metadata, a readable v2 index, and `repo/` on the same filesystem as its parent. Do not run `fdroid init`, change the keystore, or use the private `/store/repo` sync. Coordinate any other writer to this public index with the importer's exclusive `flock` on `/srv/fdroid/.loom-ui-import.lock`.
+2. Wait for the first successful push build with the new artifact. On the deploy host, use the **existing public repo owner's account and HOME**, not root or a CI-provided script. Confirm `gh` has read access to private Actions artifacts and the *public* repo is locally served from `/srv/fdroid/repo`. The importer assumes a working signed `fdroid update` there, existing Loom metadata, a readable v2 index, and `repo/` on the same filesystem as its parent. Do not run `fdroid init`, or change the keystore. Coordinate any other writer to this public index with the importer's exclusive `flock` on `/srv/fdroid/.loom-ui-import.lock`.
 
    ```sh
    cd /srv/fdroid
@@ -57,5 +57,7 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
    # Replace NUMBER with the numeric FIRST_RUN from installation.
    */15 * * * * python3 /srv/fdroid/bin/import_loom.py import-pending --first-run NUMBER
    ```
+
+   The importer defaults to `/srv/fdroid`, `/srv/android-sdk/build-tools/35.0.0` and `/srv/jdk21`. If the store, build tools or JDK 21 live elsewhere on your host, set `LOOM_FDROID_STORE`, `LOOM_FDROID_TOOLS` and `LOOM_FDROID_JDK` on the cron line (and in the shell for the installation checks above).
 
    Do not auto-update the installed importer from the artifact. Keep `.loom-ui-import.json` with store backups. An expired/missing artifact from a release-enabled successful push stops import: rerun **that original push run** to recreate the artifact before GitHub prunes the run. A different push does not repair the gap. Monitor failures and keep the polling interval well inside the artifact retention window. To pause delivery, remove the cron entry; no store or client key changes are needed.
