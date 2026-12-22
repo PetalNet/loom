@@ -30,10 +30,12 @@ import "../../../components/history_progress.dart";
 import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/photo.dart";
+import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
 import "../../conversation/presentation/body_text.dart";
 import "../../conversation/presentation/conversation_page.dart";
+import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
@@ -750,18 +752,50 @@ class Inbox extends HookConsumerWidget {
                                     unread > 0 &&
                                         r?.latest.delivery == Delivery.received)
                                   Flexible(
-                                    child: Text(
-                                      failed.value == id
-                                          ? "Couldn’t save"
-                                          : r!.latest.body,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: type(
-                                        12,
-                                        FontWeight.w400,
-                                        c.muted,
-                                      ),
+                                    child: Builder(
+                                      builder: (c) {
+                                        if (failed.value == id) {
+                                          return Text(
+                                            "Couldn’t save",
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                            style: type(
+                                              12,
+                                              FontWeight.w400,
+                                              c.muted,
+                                            ),
+                                          );
+                                        }
+                                        final parsed = previewPresentation(
+                                          r!.latest.body,
+                                        );
+                                        return Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          spacing: 3,
+                                          children: [
+                                            if (parsed.icon case final icon?)
+                                              Icon(
+                                                icon,
+                                                size: 13,
+                                                color: c.muted,
+                                              ),
+                                            Flexible(
+                                              child: Text(
+                                                parsed.text,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                textAlign: TextAlign.center,
+                                                style: type(
+                                                  12,
+                                                  FontWeight.w400,
+                                                  c.muted,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                   ),
                               ],
@@ -865,6 +899,7 @@ class Inbox extends HookConsumerWidget {
                                 ? server
                                 : "$server · $body",
                           ),
+                          media: r.latest.media,
                           query: query.value,
                           failed: failed.value == r.contact.id,
                           selected:
@@ -1015,6 +1050,7 @@ class _InboxRow extends HookWidget {
     required this.failed,
     required this.onTap,
     required this.onMenu,
+    this.media,
     this.selected = false,
     super.key,
   });
@@ -1025,6 +1061,7 @@ class _InboxRow extends HookWidget {
   final Delivery delivery;
   final int unread;
   final AsyncValue<String> preview;
+  final MediaInfo? media;
   final String query;
   final bool failed;
   final bool selected;
@@ -1056,6 +1093,7 @@ class _InboxRow extends HookWidget {
               contact: contact,
               time: time,
               preview: preview,
+              media: media,
               unread: unread,
               delivery: delivery,
               query: query,
@@ -1112,6 +1150,7 @@ class _InboxRow extends HookWidget {
       ..add(EnumProperty<Delivery>("delivery", delivery))
       ..add(IntProperty("unread", unread))
       ..add(DiagnosticsProperty<AsyncValue<String>>("preview", preview))
+      ..add(DiagnosticsProperty<MediaInfo?>("media", media))
       ..add(StringProperty("query", query))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
@@ -1135,6 +1174,7 @@ class _RowText extends ConsumerWidget {
     required this.time,
     required this.preview,
     required this.unread,
+    this.media,
     this.delivery = Delivery.received,
     this.query = "",
     this.failed = false,
@@ -1149,6 +1189,7 @@ class _RowText extends ConsumerWidget {
   /// Loading while the core still looks for the room's newest message;
   /// then its text, empty in a chat with no messages yet (#330).
   final AsyncValue<String> preview;
+  final MediaInfo? media;
   final int unread;
 
   /// The latest message's state: yours lead with "You:" and a tick, two
@@ -1169,7 +1210,11 @@ class _RowText extends ConsumerWidget {
     final bold = unread > 0;
     final own = delivery != Delivery.received && delivery != Delivery.system;
     final text = preview.value ?? "";
-    final shown = own ? "You: $text" : text;
+    final parsed = media != null
+        ? mediaPreview(media!)
+        : previewPresentation(text);
+    final shown = own ? "You: ${parsed.text}" : parsed.text;
+    final showThumb = media != null && QuoteThumb.shows(media!);
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1244,6 +1289,26 @@ class _RowText extends ConsumerWidget {
                 ),
                 const SizedBox(width: 4),
               ],
+              if (!preview.isLoading && showThumb) ...[
+                QuoteThumb(
+                  session: session,
+                  media: media!,
+                  size: 18,
+                  fallback: Icon(
+                    QuoteThumb.icon(media!),
+                    size: 15,
+                    color: bold ? cs.onSurface : cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ] else if (!preview.isLoading && parsed.icon != null) ...[
+                Icon(
+                  parsed.icon,
+                  size: 15,
+                  color: bold ? cs.onSurface : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+              ],
               Expanded(
                 // A row still filling its preview gets a skeleton line; a
                 // chat with no messages leaves the line empty (Eli, #330).
@@ -1301,6 +1366,7 @@ class _RowText extends ConsumerWidget {
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(DiagnosticsProperty<DateTime>("time", time))
       ..add(DiagnosticsProperty<AsyncValue<String>>("preview", preview))
+      ..add(DiagnosticsProperty<MediaInfo?>("media", media))
       ..add(IntProperty("unread", unread))
       ..add(EnumProperty<Delivery>("delivery", delivery))
       ..add(StringProperty("query", query))

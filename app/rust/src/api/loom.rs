@@ -989,7 +989,7 @@ pub enum PushPreview {
         /// `MediaSource` JSON for `media_bytes`.
         sender_avatar: Option<String>,
         room_avatar: Option<String>,
-        /// A photo's caption, or "📷 Photo" when it has none.
+        /// A photo's caption, or "Photo" when it has none.
         body: Option<String>,
         /// A photo's thumbnail as `MediaSource` JSON for `media_bytes`.
         image: Option<String>,

@@ -21,6 +21,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart" show clock;
 import "../../../components/loom_dialog.dart";
+import "../../../components/preview_label.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/presentation/audio_player.dart";
@@ -294,13 +295,10 @@ class QuoteThumb extends HookConsumerWidget {
 
   /// What the quote says instead of the original's text: its caption, else
   /// what it is, else (a file with a thumbnail) its name.
-  static String label(MediaInfo m) => switch (m.caption?.trim()) {
-    final c? when c.isNotEmpty => c,
-    _ when (m.mimetype ?? "").startsWith("video/") || m.durationMs != null =>
-      "Video",
-    _ when (m.mimetype ?? "").startsWith("image/") => "Photo",
-    _ => m.filename,
-  };
+  static String label(MediaInfo m) => mediaPreview(m).text;
+
+  static IconData icon(MediaInfo m) =>
+      mediaPreview(m).icon ?? Symbols.attach_file_rounded;
 
   static bool shows(MediaInfo m) =>
       (m.mimetype ?? "").startsWith("image/") || m.thumbnail != null;
@@ -376,60 +374,81 @@ class ReplyQuoteView extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext c) => GestureDetector(
-    onTap: onTap,
-    behavior: HitTestBehavior.opaque,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (name case final who?)
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 3),
-            child: Text(
-              who,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type(12.5, FontWeight.w500, hue),
+  Widget build(BuildContext c) {
+    final cs = Theme.of(c).colorScheme;
+    final preview = switch (quote.media) {
+      final m? => mediaPreview(m),
+      null => previewPresentation(previewOf(plain(quote.body ?? "…"))),
+    };
+    final hasThumb =
+        session != null &&
+        quote.media != null &&
+        QuoteThumb.shows(quote.media!);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (name case final who?)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 3),
+              child: Text(
+                who,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(12.5, FontWeight.w500, hue),
+              ),
             ),
-          ),
-        Container(
-          padding: const EdgeInsetsDirectional.fromSTEB(14, 7, 6, 7),
-          decoration: BoxDecoration(
-            border: Border.all(color: Theme.of(c).colorScheme.outline),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              Flexible(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Text(
-                    switch (quote.media) {
-                      final m? when QuoteThumb.shows(m) => QuoteThumb.label(m),
-                      _ => previewOf(plain(quote.body ?? "…")),
-                    },
-                    style: type(
-                      14,
-                      FontWeight.w400,
-                      Theme.of(c).colorScheme.onSurfaceVariant,
+          Container(
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 7, 6, 7),
+            decoration: BoxDecoration(
+              border: Border.all(color: cs.outline),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                if (!hasThumb && preview.icon != null)
+                  Icon(preview.icon, size: 16, color: cs.onSurfaceVariant),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: Text(
+                      preview.text,
+                      style: type(14, FontWeight.w400, cs.onSurfaceVariant),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-              if ((session, quote.media) case (final s?, final m?)
-                  when QuoteThumb.shows(m))
-                QuoteThumb(session: s, media: m),
-            ],
+                if (hasThumb)
+                  QuoteThumb(
+                    session: session!,
+                    media: quote.media!,
+                    fallback: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        QuoteThumb.icon(quote.media!),
+                        size: 20,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// Swipe to reply (swipe.png, selfreply.png): theirs slide right, yours
