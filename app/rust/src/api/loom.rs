@@ -309,7 +309,6 @@ pub async fn beeper_login(
 pub struct LoginServer {
     pub homeserver: String,
     pub password: bool,
-    pub beeper: bool,
 }
 
 pub async fn discover_login(user: String, homeserver: String) -> Result<LoginServer> {
@@ -318,7 +317,6 @@ pub async fn discover_login(user: String, homeserver: String) -> Result<LoginSer
         Ok(LoginServer {
             homeserver: s.homeserver,
             password: s.password,
-            beeper: s.beeper,
         })
     })
     .await

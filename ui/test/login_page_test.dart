@@ -1,0 +1,72 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/auth/presentation/login_page.dart";
+import "package:material_ui/material_ui.dart";
+
+void main() {
+  testWidgets("only Beeper servers and emails offer the emailed code", (
+    t,
+  ) async {
+    // Tall enough to keep the link on screen below the homeserver field.
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    final link = find.text("Use a Beeper email instead");
+    bool offered() => link.evaluate().isNotEmpty;
+    Future<void> enter(int field, String text) async {
+      await t.enterText(find.byType(TextField).at(field), text);
+      await t.pump();
+    }
+
+    check(offered()).isFalse();
+    for (final (user, offers) in [
+      ("@eli:beeper.com", true),
+      ("@eli:example.org", false),
+      ("@eli:notbeeper.com", false),
+      ("@eli:beeper.com.example.org", false),
+      ("eli", false),
+    ]) {
+      await enter(0, user);
+      check(because: user, offered()).equals(offers);
+    }
+    for (final (server, offers) in [
+      ("https://matrix.beeper.com/", true),
+      ("matrix.org", false),
+      ("beeper.com", true),
+    ]) {
+      await enter(1, server);
+      check(because: server, offered()).equals(offers);
+    }
+    // A hidden homeserver field doesn't count.
+    await enter(0, "@eli:example.org");
+    check(offered()).isFalse();
+
+    await enter(0, "eli@example.org");
+    await t.tap(link);
+    await t.pump();
+    check(find.text("Email address").evaluate()).isNotEmpty();
+    check(find.text("eli@example.org").evaluate()).isNotEmpty();
+    check(find.text("Use a Matrix password instead").evaluate()).isNotEmpty();
+  });
+
+  testWidgets("a full Matrix ID needs no homeserver, a bare username does", (
+    t,
+  ) async {
+    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    bool shows(String text) => find.text(text).evaluate().isNotEmpty;
+
+    check(shows("Homeserver")).isFalse();
+    for (final (user, asks) in [
+      ("eli", true),
+      ("@eli", false),
+      ("@eli:beeper.com", false),
+      ("eli", true),
+    ]) {
+      await t.enterText(find.byType(TextField).first, user);
+      // Long enough for a lookup that waits for a pause in typing.
+      await t.pump(const Duration(seconds: 2));
+      check(because: user, shows("Homeserver")).equals(asks);
+      check(because: user, shows("Password")).isTrue();
+    }
+  });
+}

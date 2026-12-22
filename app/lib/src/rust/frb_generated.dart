@@ -2985,12 +2985,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   LoginServer dco_decode_login_server(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return LoginServer(
       homeserver: dco_decode_String(arr[0]),
       password: dco_decode_bool(arr[1]),
-      beeper: dco_decode_bool(arr[2]),
     );
   }
 
@@ -3849,12 +3848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_homeserver = sse_decode_String(deserializer);
     var var_password = sse_decode_bool(deserializer);
-    var var_beeper = sse_decode_bool(deserializer);
-    return LoginServer(
-      homeserver: var_homeserver,
-      password: var_password,
-      beeper: var_beeper,
-    );
+    return LoginServer(homeserver: var_homeserver, password: var_password);
   }
 
   @protected
@@ -4876,7 +4870,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.homeserver, serializer);
     sse_encode_bool(self.password, serializer);
-    sse_encode_bool(self.beeper, serializer);
   }
 
   @protected

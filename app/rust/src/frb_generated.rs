@@ -3751,11 +3751,9 @@ impl SseDecode for crate::api::loom::LoginServer {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_homeserver = <String>::sse_decode(deserializer);
         let mut var_password = <bool>::sse_decode(deserializer);
-        let mut var_beeper = <bool>::sse_decode(deserializer);
         return crate::api::loom::LoginServer {
             homeserver: var_homeserver,
             password: var_password,
-            beeper: var_beeper,
         };
     }
 }
@@ -4652,7 +4650,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::LoginServer {
         [
             self.homeserver.into_into_dart().into_dart(),
             self.password.into_into_dart().into_dart(),
-            self.beeper.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5328,7 +5325,6 @@ impl SseEncode for crate::api::loom::LoginServer {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.homeserver, serializer);
         <bool>::sse_encode(self.password, serializer);
-        <bool>::sse_encode(self.beeper, serializer);
     }
 }
 
