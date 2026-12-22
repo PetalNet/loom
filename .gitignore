@@ -1,3 +1,4 @@
 target/
 .amp/in/
 .dart_tool/
+.amp/portals/*

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb to analyze and test ui/: the Flutter SDK that CI pins,
+# the Rust toolchain app/rust pins, pub packages, and a first native build of
+# the core, which `flutter test` needs and which takes minutes cold.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n== %s (%s)\n' "$1" "$(date +%T)"; }
+
+flutter_version=$(sed -n 's/^  FLUTTER_VERSION: //p' .github/workflows/ci.yml)
+rust_version=$(sed -n 's/^channel = "\(.*\)"/\1/p' app/rust/rust-toolchain.toml)
+flutter_home="$HOME/sdk/flutter"
+
+step "Flutter $flutter_version"
+if ! "$flutter_home/bin/flutter" --version 2>/dev/null | grep -q "^Flutter $flutter_version "; then
+  rm -rf "$flutter_home"
+  mkdir -p "$HOME/sdk"
+  curl -fsSL --compressed \
+    "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${flutter_version}-stable.tar.xz" |
+    tar -xJ -C "$HOME/sdk"
+fi
+if ! grep -Fq 'sdk/flutter/bin' "$HOME/.profile" 2>/dev/null; then
+  echo 'export PATH="$HOME/sdk/flutter/bin:$PATH"' >> "$HOME/.profile"
+fi
+
+step "Rust $rust_version"
+if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+  curl -fsSL --compressed https://sh.rustup.rs |
+    sh -s -- -y --profile minimal --default-toolchain "$rust_version"
+fi
+export PATH="$HOME/.cargo/bin:$flutter_home/bin:$PATH"
+(cd app/rust && rustup show active-toolchain >/dev/null)
+
+step "pub get"
+flutter config --no-analytics >/dev/null
+(cd ui && flutter pub get --enforce-lockfile)
+
+# The build hook skips the native build when its inputs are unchanged, so a
+# warm run takes seconds.
+step "Native core build"
+(cd ui && flutter test test/pin_label_test.dart)
+
+step "Done"
