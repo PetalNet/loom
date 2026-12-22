@@ -431,6 +431,19 @@ void main() {
     offline.status.completeError(StateError("offline"));
     await tester.pump();
     check(find.text("inbox")).findsOne();
+    // Sign-in reads the status while it still says "Signing in…", so the
+    // gate's first frame is the unlock step, not a splash.
+    final signedIn = _Device()..status.complete(status("third", false));
+    await VerifyGate.prepare(signedIn);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          home: VerifyGate(session: signedIn, child: const Text("inbox")),
+        ),
+      ),
+    );
+    check(find.text("Unlock your messages")).findsOne();
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets("a reply to a photo quotes it with a real thumbnail", (

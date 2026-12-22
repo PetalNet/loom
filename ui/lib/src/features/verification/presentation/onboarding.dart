@@ -24,6 +24,21 @@ class VerifyGate extends HookConsumerWidget {
   final LoomSession session;
   final Widget child;
 
+  static final _signedIn = Expando<E2eeStatus>();
+
+  /// Reads whether [session] is verified, for sign-in to await while it
+  /// still shows "Signing in…": the gate then opens on the unlock step or
+  /// the inbox, with no splash between. A failure leaves the gate to ask
+  /// again.
+  static Future<void> prepare(LoomSession session) async {
+    if (session.verification == null) return;
+    try {
+      _signedIn[session] = await session.e2EeStatus();
+    } on Object catch (e) {
+      debugPrint("Could not check verification at sign-in: $e");
+    }
+  }
+
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final s = session;
@@ -33,7 +48,11 @@ class VerifyGate extends HookConsumerWidget {
       () => s.verification != null ? s.e2EeStatus() : null,
       [s],
     );
-    final status = useFuture(checked, preserveState: false);
+    final status = useFuture(
+      checked,
+      initialData: _signedIn[s],
+      preserveState: false,
+    );
     // The saved session record names this device before the core answers,
     // so a device already verified or skipped opens straight to the inbox
     // (#13).

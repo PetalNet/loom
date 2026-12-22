@@ -18,6 +18,7 @@ import "../../preview/data/mock_session.dart"
     show beeperLogin, beeperRequestCode;
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
+import "../../verification/presentation/onboarding.dart";
 import "brand.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.
@@ -134,7 +135,8 @@ class LoginPage extends HookWidget {
       // ignore_keys: discover
     }, [typed, live]);
 
-    void done(LoomSession session) {
+    Future<void> done(LoomSession session) async {
+      await VerifyGate.prepare(session);
       if (!c.mounted) return;
       if (onSession case final onSession?) {
         onSession(session);
@@ -158,7 +160,7 @@ class LoginPage extends HookWidget {
             throw const FormatException("Enter your username and password.");
           }
           if (!await discover()) return;
-          done(
+          await done(
             await LiveSession.password(
               homeserver: server.text.trim(),
               user: user.text.trim(),
@@ -178,7 +180,7 @@ class LoginPage extends HookWidget {
             request.value = id;
           }
         } else {
-          done(
+          await done(
             live
                 ? await LiveSession.login(request.value!, code.text.trim())
                 : await beeperLogin(
