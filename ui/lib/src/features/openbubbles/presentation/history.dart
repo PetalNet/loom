@@ -143,19 +143,37 @@ class BackupHistory extends HookConsumerWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              subtitle: Text(
-                                preview == null
-                                    ? "No messages"
-                                    : [
-                                        if (preview.mine) "You:",
+                              subtitle: preview == null
+                                  ? const Text(
+                                      "No messages",
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : Row(
+                                      spacing: 4,
+                                      children: [
                                         if (preview.hasAttachments)
-                                          "Attachment",
-                                        if (preview.text.isNotEmpty)
-                                          preview.text,
-                                      ].join(" "),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                                          Icon(
+                                            Symbols.attach_file_rounded,
+                                            size: 15,
+                                            color: c.muted,
+                                          ),
+                                        Expanded(
+                                          child: Text(
+                                            [
+                                              if (preview.mine) "You:",
+                                              if (preview.hasAttachments &&
+                                                  preview.text.isEmpty)
+                                                "Attachment",
+                                              if (preview.text.isNotEmpty)
+                                                preview.text,
+                                            ].join(" "),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                               trailing: preview == null
                                   ? null
                                   : Text(

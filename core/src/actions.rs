@@ -47,7 +47,7 @@ pub enum PushResult {
         /// `MediaSource` JSON for `media_bytes`, like `RoomSummary.avatar`.
         sender_avatar: Option<String>,
         room_avatar: Option<String>,
-        /// The caption of a photo or video, or its kind ("📷 Photo") when it
+        /// The caption of a photo or video, or its kind ("Photo") when it
         /// has none.
         body: Option<String>,
         /// A photo's thumbnail (or the photo) as `MediaSource` JSON.
@@ -751,9 +751,11 @@ async fn push_result(
                         .and_then(|i| i.thumbnail_source.as_ref())
                         .unwrap_or(&i.source);
                     image = serde_json::to_string(source).ok();
-                    i.caption().unwrap_or("📷 Photo").to_owned()
+                    i.caption().unwrap_or("Photo").to_owned()
                 }
-                MessageType::Video(v) => v.caption().unwrap_or("🎥 Video").to_owned(),
+                MessageType::Video(v) => v.caption().unwrap_or("Video").to_owned(),
+                MessageType::Audio(a) => a.caption().unwrap_or("Voice message").to_owned(),
+                MessageType::Location(_) => "Location".to_owned(),
                 other
                     if matches!(
                         m.content.relates_to,
@@ -1167,5 +1169,60 @@ mod read_tests {
         assert!(loom.mark_read("!flagged:loom.test", false).await.unwrap());
         assert!(loom.mark_read("!mine:loom.test", true).await.unwrap());
         assert!(loom.mark_read("!peer:loom.test", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn push_result_uses_plain_media_labels_without_emojis() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "s1",
+                    "rooms": {"join": {"!r:loom.test": {}}}
+                }),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let room = client
+            .get_room(matrix_sdk::ruma::room_id!("!r:loom.test"))
+            .unwrap();
+        let cases = [
+            (
+                json!({"msgtype": "m.image", "body": "a.jpg", "url": "mxc://loom.test/1"}),
+                "Photo",
+            ),
+            (
+                json!({"msgtype": "m.video", "body": "a.mp4", "url": "mxc://loom.test/2"}),
+                "Video",
+            ),
+            (
+                json!({"msgtype": "m.audio", "body": "a.m4a", "url": "mxc://loom.test/3"}),
+                "Voice message",
+            ),
+            (
+                json!({"msgtype": "m.location", "body": "geo:38.6,-90.3", "geo_uri": "geo:38.6,-90.3"}),
+                "Location",
+            ),
+        ];
+        for (content, expected) in cases {
+            let parsed: matrix_sdk::ruma::events::AnySyncTimelineEvent =
+                serde_json::from_value(json!({
+                    "type": "m.room.message",
+                    "sender": "@bob:loom.test",
+                    "event_id": "$e",
+                    "origin_server_ts": 100,
+                    "content": content,
+                }))
+                .unwrap();
+            let super::PushResult::Message { body, .. } = super::push_result(&room, &parsed).await
+            else {
+                panic!("expected message push result");
+            };
+            assert_eq!(body.as_deref(), Some(expected));
+        }
     }
 }

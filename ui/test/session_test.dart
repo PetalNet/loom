@@ -433,7 +433,7 @@ void main() {
     check(find.text("inbox")).findsOne();
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets("a reply to a photo quotes it with a thumbnail, not an emoji", (
+  testWidgets("a reply to a photo quotes it with a real thumbnail", (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -445,7 +445,7 @@ void main() {
                 eventId: r"$photo",
                 sender: "@ava:example.org",
                 senderName: "Ava",
-                body: "📷 Photo",
+                body: "Photo",
                 media: MediaInfo(
                   source: "launch",
                   filename: "launch.jpg",
@@ -465,7 +465,6 @@ void main() {
     );
     await tester.pump();
     check(find.text("Photo")).findsOne();
-    check(find.text("📷 Photo")).findsNothing();
     check(
       find.descendant(
         of: find.byType(QuoteThumb),
@@ -494,6 +493,16 @@ void main() {
         const MediaInfo(source: "s", filename: "a.png", mimetype: "image/png"),
       ),
     ).equals("Photo");
+    check(
+      QuoteThumb.label(
+        MediaInfo(
+          source: "s",
+          filename: "voice.m4a",
+          mimetype: "audio/mp4",
+          durationMs: BigInt.from(3000),
+        ),
+      ),
+    ).equals("Voice message");
   });
   testWidgets("posterless video fits its bubble and opens on tap", (
     tester,
