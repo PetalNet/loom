@@ -28,15 +28,11 @@ class DirectoryPage extends HookConsumerWidget {
     required this.onOpen,
     super.key,
     this.settings,
-    this.where,
   });
   final Widget? settings;
   final String title;
   final LoomSession session;
   final ValueChanged<Contact> onOpen;
-
-  /// Narrows the list, as for the Combine picker.
-  final bool Function(Contact)? where;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -50,7 +46,7 @@ class DirectoryPage extends HookConsumerWidget {
     final direct = book.rooms.where((r) => r.isDirect).map((r) => r.id).toSet();
     final groups = <String, List<Contact>>{"Contacts": [], "From chats": []};
     for (final p in all) {
-      if (p.kind != Kind.chats || where?.call(p) == false) continue;
+      if (p.kind != Kind.chats) continue;
       if (!preview && p.routes.any((r) => !direct.contains(r.roomId))) continue;
       if (needle.isNotEmpty &&
           ![
@@ -158,7 +154,7 @@ class DirectoryPage extends HookConsumerWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                    trailing: !saved && where == null
+                    trailing: !saved
                         ? IconButton(
                             tooltip: "Save to Contacts",
                             icon: const Icon(Symbols.person_add_rounded),
@@ -170,8 +166,7 @@ class DirectoryPage extends HookConsumerWidget {
                         : const Icon(Symbols.chevron_right_rounded),
                     onTap: () async {
                       FocusScope.of(c).unfocus();
-                      if (where != null ||
-                          preview ||
+                      if (preview ||
                           title == "New chat" && p.routes.isNotEmpty) {
                         onOpen(p);
                       } else {
@@ -194,7 +189,6 @@ class DirectoryPage extends HookConsumerWidget {
     properties
       ..add(StringProperty("title", title))
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(ObjectFlagProperty<ValueChanged<Contact>>.has("onOpen", onOpen))
-      ..add(ObjectFlagProperty<bool Function(Contact)?>.has("where", where));
+      ..add(ObjectFlagProperty<ValueChanged<Contact>>.has("onOpen", onOpen));
   }
 }

@@ -138,7 +138,11 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     final book = ref.watch(addressBookProvider(widget.session));
     final rooms = ref.watch(roomMapProvider(widget.session));
     final policy = ref.watch(controlProvider(widget.session));
-    final id = book.store.root(widget.contact.id);
+    // The offline preview names people by room, so look the card up by route.
+    final id = book.store.root(
+      book.sources[widget.contact.routes.firstOrNull?.roomId] ??
+          widget.contact.id,
+    );
     final p = book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
     final directRooms = book.rooms
         .where((r) => r.isDirect)
@@ -149,7 +153,6 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       for (final c in book.cards)
         if (c.id != id &&
             c.kind == Kind.chats &&
-            c.routes.isNotEmpty &&
             c.routes.every((r) => directRooms.contains(r.roomId)))
           c,
     ];
@@ -201,9 +204,13 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     final availFiltered = candidates.where(candidateMatches).toList();
     final suggested = <Contact>[];
     final others = <Contact>[];
+    // Saved contacts nobody has messaged yet, such as phone contacts.
+    final contacts = <Contact>[];
     for (final c in availFiltered) {
       if (_isSuggested(p, targetTokens, targetMergeKeys, c, book)) {
         suggested.add(c);
+      } else if (c.routes.isEmpty) {
+        contacts.add(c);
       } else {
         others.add(c);
       }
@@ -393,50 +400,44 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                             ),
                             const SizedBox(height: 16),
                           ],
-                          if (suggested.isNotEmpty) ...[
-                            const _SectionLabel("Suggested"),
-                            const SizedBox(height: 8),
-                            _StackedRows(
-                              children: [
-                                for (final c in suggested)
-                                  _CandidateRow(
-                                    candidate: c,
-                                    rooms: rooms,
-                                    policy: policy,
-                                    checked: _selectedCandidates.contains(c.id),
-                                    onToggle: () => setState(() {
-                                      if (!_selectedCandidates.add(c.id)) {
-                                        _selectedCandidates.remove(c.id);
-                                      }
-                                    }),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 16),
-                          ],
-                          if (others.isNotEmpty) ...[
-                            const _SectionLabel("From chats"),
-                            const SizedBox(height: 8),
-                            _StackedRows(
-                              children: [
-                                for (final c in others)
-                                  _CandidateRow(
-                                    candidate: c,
-                                    rooms: rooms,
-                                    policy: policy,
-                                    checked: _selectedCandidates.contains(c.id),
-                                    onToggle: () => setState(() {
-                                      if (!_selectedCandidates.add(c.id)) {
-                                        _selectedCandidates.remove(c.id);
-                                      }
-                                    }),
-                                  ),
-                              ],
-                            ),
-                          ],
+                          for (final (title, people) in [
+                            ("Suggested", suggested),
+                            ("From chats", others),
+                            ("Contacts", contacts),
+                          ])
+                            if (people.isNotEmpty) ...[
+                              _SectionLabel(title),
+                              const SizedBox(height: 8),
+                              _StackedRows(
+                                children: [
+                                  for (final c in people)
+                                    _CandidateRow(
+                                      candidate: c,
+                                      handle: switch (book
+                                          .handles(c.id)
+                                          .firstOrNull) {
+                                        final h? => _displayHandle(h),
+                                        null => null,
+                                      },
+                                      rooms: rooms,
+                                      policy: policy,
+                                      checked: _selectedCandidates.contains(
+                                        c.id,
+                                      ),
+                                      onToggle: () => setState(() {
+                                        if (!_selectedCandidates.add(c.id)) {
+                                          _selectedCandidates.remove(c.id);
+                                        }
+                                      }),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                            ],
                           if (linkedFiltered.isEmpty &&
                               suggested.isEmpty &&
-                              others.isEmpty)
+                              others.isEmpty &&
+                              contacts.isEmpty)
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 20,
@@ -748,9 +749,13 @@ class _CandidateRow extends StatelessWidget {
     required this.policy,
     required this.checked,
     required this.onToggle,
+    this.handle,
   });
 
   final Contact candidate;
+
+  /// A phone number or email, shown when there is no chat to preview.
+  final String? handle;
   final Map<String, RoomSummary> rooms;
   final Control policy;
   final bool checked;
@@ -759,12 +764,14 @@ class _CandidateRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final primary = candidate.routes.first;
-    final room = rooms[primary.roomId];
-    final netLabel = policy.label(primary.roomId, primary.network.label);
-    final preview = room?.lastMessage != null
-        ? plain(room!.lastMessage!)
-        : primary.handle;
+    final primary = candidate.routes.firstOrNull;
+    final netLabel = primary == null
+        ? null
+        : policy.label(primary.roomId, primary.network.label);
+    final message = rooms[primary?.roomId]?.lastMessage;
+    final preview = message != null
+        ? plain(message)
+        : primary?.handle ?? handle ?? "No chats yet";
 
     return Material(
       color: checked
@@ -794,12 +801,17 @@ class _CandidateRow extends StatelessWidget {
                             style: type(15, FontWeight.w600, cs.onSurface),
                           ),
                         ),
-                        Text(
-                          "· $netLabel",
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type(12, FontWeight.w400, cs.onSurfaceVariant),
-                        ),
+                        if (netLabel != null)
+                          Text(
+                            "· $netLabel",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(
+                              12,
+                              FontWeight.w400,
+                              cs.onSurfaceVariant,
+                            ),
+                          ),
                       ],
                     ),
                     Text(
@@ -824,6 +836,7 @@ class _CandidateRow extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Contact>("candidate", candidate))
+      ..add(StringProperty("handle", handle))
       ..add(DiagnosticsProperty<Map<String, RoomSummary>>("rooms", rooms))
       ..add(DiagnosticsProperty<Control>("policy", policy))
       ..add(FlagProperty("checked", value: checked, ifTrue: "checked"))
