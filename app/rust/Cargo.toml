@@ -41,3 +41,6 @@ ruma-client-api = { path = "../../core/vendor/ruma-client-api" }
 # Bridges mint event IDs whose part after ":" is not a server name; see
 # vendor/ruma-identifiers-validation/src/event_id.rs.
 ruma-identifiers-validation = { path = "../../core/vendor/ruma-identifiers-validation" }
+# Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
+# vendor/matrix-sdk-indexeddb/src.
+matrix-sdk-indexeddb = { path = "../../core/vendor/matrix-sdk-indexeddb" }
