@@ -2,7 +2,11 @@ import "dart:async";
 import "dart:convert";
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        StringProperty,
+        kDebugMode;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -16,6 +20,8 @@ import "../features/auth/presentation/login_page.dart";
 import "../features/networks/registry.dart"
     show roomMapProvider, unifiedRoomsProvider;
 import "../features/people/application/people.dart";
+import "../features/preview/application/preview.dart";
+import "../features/preview/data/mock_session.dart";
 import "../features/push/application/matrix_delivery.dart";
 import "../features/push/application/push.dart";
 import "../features/push/application/web_notifications.dart";
@@ -207,6 +213,9 @@ class _AccountHome extends HookConsumerWidget {
                 ? "Couldn't open your saved session. Sign in to continue."
                 : null,
             onSession: actions.replace,
+            onPreview: kDebugMode
+                ? () => preview.value = MockLoom(typingDemo: true)
+                : null,
           )
         : settings
         ? SettingsPage(session: session)

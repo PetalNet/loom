@@ -2,7 +2,7 @@
 // (Apache-2.0). Loom supplies merged rows, badge fan and unread tint; see third_party/openbubbles/NOTICE.
 import "dart:async";
 
-import "package:flutter/foundation.dart" show kIsWeb, kReleaseMode;
+import "package:flutter/foundation.dart" show kDebugMode, kIsWeb, kReleaseMode;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_web_plugins/url_strategy.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -17,6 +17,8 @@ import "src/features/media/application/source_resolver.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
     if (dart.library.io) "src/features/openbubbles/worker.dart";
+import "src/features/preview/application/preview.dart";
+import "src/features/preview/data/mock_session.dart";
 import "src/features/push/application/matrix_delivery.dart";
 import "src/features/push/application/push.dart";
 import "src/features/settings/presentation/licenses_page.dart";
@@ -72,15 +74,20 @@ Future<void> main(List<String> args) async {
     SharedPreferences.getInstance(),
     openCacheSeal(),
   ).wait;
-  runApp(
+  void run(MockLoom? session) => runApp(
+    // Starting the offline preview runs the app again in a fresh scope.
     ProviderScope(
+      key: ObjectKey(session),
       overrides: [
         deviceSettingsProvider.overrideWithValue(settings),
         cacheSealProvider.overrideWithValue(seal),
+        if (kDebugMode && session != null) ...previewOverrides(session),
       ],
       child: const LoomApp(),
     ),
   );
+  if (kDebugMode) preview.addListener(() => run(preview.value));
+  run(null);
   Splash.watchPageSplash();
 }
 

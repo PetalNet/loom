@@ -1,3 +1,4 @@
+import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/misc.dart" show Override;
 import "package:material_symbols_icons/symbols.dart";
 
@@ -7,7 +8,15 @@ import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../data/mock_session.dart";
 
-/// A test-only offline session.
+/// The offline preview's session once someone starts it from sign-in. The app
+/// starts again in a provider scope with [previewOverrides] for it.
+///
+/// Debug builds only: everything in lib that reaches the fixtures is behind
+/// [kDebugMode], so release builds compile them out. tool/build_web.sh checks.
+final preview = ValueNotifier<MockLoom?>(null);
+
+/// What the offline preview and tests swap in: the fixture session, its
+/// address book and photos, and no device cache.
 List<Override> previewOverrides(MockLoom session) => [
   accountProvider.overrideWithBuild((_, _) => session),
   cacheStorageProvider.overrideWithValue(null),

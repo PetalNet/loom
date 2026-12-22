@@ -5,7 +5,8 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         ObjectFlagProperty,
-        StringProperty;
+        StringProperty,
+        kDebugMode;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -76,14 +77,22 @@ class LoginPage extends HookWidget {
     this.live = false,
     this.initialError,
     this.onSession,
+    this.onPreview,
   });
   final bool live;
   final String? initialError;
   final ValueChanged<LoomSession>? onSession;
 
+  /// Starts the offline preview. Debug builds only.
+  final VoidCallback? onPreview;
+
+  /// Always true outside debug builds, which compiles the preview's sign-in
+  /// and its fixture account out of them.
+  bool get _live => !kDebugMode || live;
+
   @override
   Widget build(BuildContext c) {
-    final beeper = useState(!live);
+    final beeper = useState(!_live);
     final server = useTextEditingController();
     final user = useTextEditingController();
     final password = useTextEditingController();
@@ -119,7 +128,7 @@ class LoginPage extends HookWidget {
     // Typing a full Matrix ID fills in the homeserver after a short pause.
     final typed = useValueListenable(user).text.trim();
     useEffect(() {
-      if (!live || !RegExp(r"^@[^:\s]+:[^\s]+\.[^\s]+$").hasMatch(typed)) {
+      if (!_live || !RegExp(r"^@[^:\s]+:[^\s]+\.[^\s]+$").hasMatch(typed)) {
         return null;
       }
       final t = Timer(const Duration(milliseconds: 600), () async {
@@ -133,7 +142,7 @@ class LoginPage extends HookWidget {
       // discover is a new closure every build; keying it would restart the
       // pause on every rebuild.
       // ignore_keys: discover
-    }, [typed, live]);
+    }, [typed, _live]);
 
     Future<void> done(LoomSession session) async {
       await VerifyGate.prepare(session);
@@ -172,7 +181,7 @@ class LoginPage extends HookWidget {
               .hasMatch(email.text.trim())) {
             throw const FormatException("Enter an email address.");
           }
-          final id = live
+          final id = _live
               ? await LiveSession.requestCode(email.text.trim())
               : await beeperRequestCode(email: email.text.trim());
           if (c.mounted) {
@@ -181,7 +190,7 @@ class LoginPage extends HookWidget {
           }
         } else {
           await done(
-            live
+            _live
                 ? await LiveSession.login(request.value!, code.text.trim())
                 : await beeperLogin(
                     dataDir: "preview",
@@ -261,7 +270,7 @@ class LoginPage extends HookWidget {
                   const SizedBox(height: 8),
                   Text(
                     verify
-                        ? "${live ? "Code sent to" : "Preview code for"} ${email.text.trim()}"
+                        ? "${_live ? "Code sent to" : "Preview code for"} ${email.text.trim()}"
                         : beeper.value
                         ? "Continue with your Beeper email address."
                         : "Use your Matrix account.",
@@ -370,7 +379,7 @@ class LoginPage extends HookWidget {
                       },
                       child: const Text("Change email"),
                     ),
-                  if (live && !verify)
+                  if (_live && !verify)
                     TextButton(
                       onPressed: busy.value
                           ? null
@@ -387,7 +396,12 @@ class LoginPage extends HookWidget {
                     ),
                   const SizedBox(height: 20),
                   if (initialError case final message?) Text(message),
-                  if (!live)
+                  if (kDebugMode && onPreview != null)
+                    TextButton(
+                      onPressed: busy.value ? null : onPreview,
+                      child: const Text("Explore offline preview"),
+                    ),
+                  if (!_live)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -427,6 +441,7 @@ class LoginPage extends HookWidget {
           "onSession",
           onSession,
         ),
-      );
+      )
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onPreview", onPreview));
   }
 }

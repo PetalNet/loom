@@ -1,5 +1,9 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        StringProperty,
+        kDebugMode;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -56,7 +60,7 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    final preview = ref.watch(offlinePreviewProvider);
+    final preview = kDebugMode && ref.watch(offlinePreviewProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     final typing = ref.watch(typingPreferenceProvider);
     final services = {
@@ -307,7 +311,7 @@ class SettingsPage extends HookConsumerWidget {
       ),
     );
     Widget detail() => switch (active) {
-      "account" when preview => section("Account & devices", [
+      "account" when kDebugMode && preview => section("Account & devices", [
         SettingsGroup("Preview", [
           SettingsRow(
             "Preview sign-in",
