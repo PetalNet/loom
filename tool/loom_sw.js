@@ -81,7 +81,11 @@ self.addEventListener("install", (event) => {
       // The first page loads before a worker controls it. Reuse those HTTP
       // responses, but revalidate mutable URLs on a background update.
       const mode = hashed(url) || !self.registration.active ? "force-cache" : "no-cache";
-      const res = await fetch(url, { cache: mode, credentials: "same-origin", redirect: "error" });
+      const options = { credentials: "same-origin", redirect: "error" };
+      let res = await fetch(url, { ...options, cache: mode });
+      // The splash videos play with range requests, so the HTTP cache can
+      // answer with only part of the file. Download the whole one.
+      if (res.status === 206) res = await fetch(url, { ...options, cache: "reload" });
       if (!keepable(res)) throw new Error(`precache ${url}: HTTP ${res.status}`);
       await cache.put(url, res);
     }

@@ -3,7 +3,7 @@ name: CI
 # One workflow for every push and pull request (Eli 2026-12-09): each check
 # runs once, in parallel jobs.
 #   analyze  the Dart analyzer with the riverpod and hooks plugins
-#   test     the UI's tests, and the F-Droid importer's
+#   test     the UI's tests, the F-Droid importer's and the service worker's
 #   rust     clippy and tests for the core and its bridge
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
@@ -120,6 +120,9 @@ jobs:
 
       - name: Test the F-Droid importer
         run: python3 -B -m unittest discover -s tool/fdroid
+
+      - name: Test the service worker
+        run: node --test tool/test_loom_sw.mjs
 
       - uses: actions/cache@v4
         with:
