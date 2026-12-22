@@ -11,6 +11,7 @@ import "package:path_provider/path_provider.dart";
 
 import "../../../../control.dart";
 import "../../../shared/console.dart";
+import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
 import "../domain/session.dart";
 import "saved_identity.dart"
@@ -167,7 +168,7 @@ class LiveSession
   Future<void> _applyPresence(rust.LoomSession handle) async {
     var offline = true;
     try {
-      offline = (await Control.forSession(this)).anyGhost;
+      offline = (await GhostController.forSession(this)).anyActive;
     } on Object {
       // A missing privacy policy must never advertise an active user.
     }
@@ -283,8 +284,10 @@ class LiveSession
   @override
   Future<void> markRead({required String roomId, bool private = false}) async {
     final session = await ready;
+    if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
+      throw StateError("Ghost Mode is active");
+    }
     final policy = await Control.forSession(this);
-    if (policy.protected(roomId)) throw StateError("Ghost Mode is active");
     if (!await session.markRead(
       roomId: roomId,
       private:
@@ -301,7 +304,10 @@ class LiveSession
     required bool typing,
   }) async {
     // A typing notice from before restore would be stale by the time it ran.
-    if (typing && (await Control.forSession(this)).protected(roomId)) return;
+    if (typing &&
+        (await GhostController.forSession(this)).isRoomProtected(roomId)) {
+      return;
+    }
     await resolved?.sendTyping(roomId: roomId, typing: typing);
   }
 

@@ -8,6 +8,7 @@ import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "../../../control.dart";
 import "../../../loom.dart";
 import "../../../providers.dart";
+import "../ghost/ghost_store.dart";
 import "../openbubbles/application/contacts.dart";
 import "../openbubbles/application/network.dart";
 import "../openbubbles/application/unified_rooms.dart";

@@ -27,7 +27,6 @@ import "confirm.dart";
 import "control.dart";
 import "emoji_panel.dart";
 import "expandable_body.dart";
-import "ghost.dart";
 import "identity.dart";
 import "lightbox.dart";
 import "link_card.dart";
@@ -52,6 +51,7 @@ import "src/features/conversation/application/timeline_row.dart";
 import "src/features/conversation/presentation/chat_visuals.dart";
 import "src/features/conversation/presentation/jump_controls.dart";
 import "src/features/conversation/presentation/message_text.dart";
+import "src/features/ghost/ghost_ui.dart";
 import "src/features/media/application/source_resolver.dart";
 import "src/features/media/data/staged_drafts.dart";
 import "src/features/media/data/voice_recorder.dart";
@@ -233,7 +233,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Ghost Mode and the typing setting (device-wide or this room's) allow
   /// sending typing notices here.
   bool _typingAllowed(Control policy) =>
-      !policy.protected(route.roomId) &&
+      !ref.read(ghostProvider(widget.session)).isRoomProtected(route.roomId) &&
       policy.value(
         "typing",
         ref.read(typingPreferenceProvider),
@@ -614,9 +614,13 @@ class _ConversationState extends ConsumerState<Conversation> {
     });
     // Ghost Mode or the typing setting turning off stops a typing notice
     // already sent, without rebuilding the chat for every Control change.
-    ref.listenManual(controlProvider(widget.session), (_, policy) {
-      if (!_typingAllowed(policy)) _typing.stop();
-    });
+    ref
+      ..listenManual(controlProvider(widget.session), (_, policy) {
+        if (!_typingAllowed(policy)) _typing.stop();
+      })
+      ..listenManual(ghostProvider(widget.session), (_, ghost) {
+        if (ghost.isRoomProtected(route.roomId)) _typing.stop();
+      });
     // The combined-chat setting decides whether one room or all show.
     ref.listenManual(
       controlProvider(widget.session).select(combinedChat),
@@ -1886,7 +1890,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         ? null
         : p.routes.where((r) => r.roomId == heard.roomId).firstOrNull?.network;
     // Only the Control values this chat shows (#291's audit): network
-    // names, Ghost Mode on a shown room, and the header's labels.
+    // names and the header's labels. Ghost Mode draws its own pill.
     final policy = ref.watch(
       controlProvider(widget.session).select(
         (policy) => (
@@ -1897,7 +1901,6 @@ class _ConversationState extends ConsumerState<Conversation> {
               senderLabel: (room) => _registry.forRoom(room).senderLabel(room),
             ),
           ),
-          ghost: _visibleRoutes.any((r) => policy.protected(r.roomId)),
           heardLabel: heard == null || heardOn == null
               ? null
               : policy.label(heard.roomId, heardOn.label),
@@ -1906,22 +1909,24 @@ class _ConversationState extends ConsumerState<Conversation> {
       ),
     );
     final names = policy.names.unlockView;
+    final shownRooms = [for (final r in _visibleRoutes) r.roomId];
     return Scaffold(
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !(attaching && _inlineAndroidTray),
       appBar: AppBar(
         toolbarHeight: 64,
-        bottom: policy.ghost
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(46),
-                child: GhostChip(
-                  session: widget.session,
-                  rooms: [for (final r in _visibleRoutes) r.roomId],
-                ),
-              )
-            : null,
+        flexibleSpace: GhostHeaderTint(
+          session: widget.session,
+          target: p.id,
+          rooms: shownRooms,
+        ),
         actions: [
+          GhostHeaderPill(
+            session: widget.session,
+            target: p.id,
+            rooms: shownRooms,
+          ),
           IconButton(
             tooltip: "Chat settings",
             icon: const Icon(Symbols.tune_rounded),
@@ -3527,6 +3532,11 @@ class _ConversationState extends ConsumerState<Conversation> {
   final _retryReads = <String, int>{};
   Timer? _readTimer;
 
+  /// Rooms looked at while Ghost Mode covered them, with the newest incoming
+  /// message then. Turning Ghost Mode off never reads them retroactively;
+  /// a new incoming message, or opening the chat again, does.
+  final _peeked = <String, String?>{};
+
   // The initial snapshot can be a disk cache. Wait for the frame so that
   // background tabs, covered routes and history readers never send a receipt.
   void _scheduleRead() {
@@ -3539,34 +3549,38 @@ class _ConversationState extends ConsumerState<Conversation> {
       if (state != null && state != AppLifecycleState.resumed) return;
       final list = ref.read(_visibleTimeline);
       final policy = ref.read(controlProvider(widget.session));
-      final incoming = <String, Event>{};
+      final ghost = ref.read(ghostProvider(widget.session));
+      final incoming = <String, String>{};
       final newest = <String, String>{};
+      final routes = widget.person.routes;
+      final watch =
+          _peeked.isNotEmpty ||
+          routes.any((r) => ghost.isRoomProtected(r.roomId));
       for (final e in list.unlockView.reversed) {
         newest.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
         if (e.delivery == Delivery.received) {
-          incoming.putIfAbsent(e.roomId, () => e);
+          incoming.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
         }
-        if (newest.length == widget.person.routes.length &&
-            (!policy.hasBoundaries ||
-                incoming.length == widget.person.routes.length)) {
+        if (newest.length == routes.length &&
+            (!watch || incoming.length == routes.length)) {
           break;
         }
       }
-      for (final route in widget.person.routes) {
+      for (final route in routes) {
         final room = route.roomId;
         if (_shownRoom != null && room != _shownRoom) continue;
-        if (!policy.allowAutomatic(
-          room,
-          incoming[room]?.time,
-          eventId: incoming[room]?.eventId ?? incoming[room]?.id,
-        )) {
-          policy.record(
-            room,
-            policy.protected(room)
-                ? "Skipped · Ghost Mode"
-                : "Waiting for a new incoming message",
-          );
+        if (ghost.isRoomProtected(room)) {
+          _peeked[room] = incoming[room];
+          policy.record(room, "Skipped · Ghost Mode");
           continue;
+        }
+        if (_peeked.containsKey(room)) {
+          final fresh = incoming[room];
+          if (fresh == null || fresh == _peeked[room]) {
+            policy.record(room, "Waiting for a new incoming message");
+            continue;
+          }
+          _peeked.remove(room);
         }
         final id = newest[room];
         if (id == null || id == _readUpTo[room] || !_reading.add(room)) {

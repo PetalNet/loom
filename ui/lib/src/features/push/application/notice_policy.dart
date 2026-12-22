@@ -5,6 +5,7 @@ import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 
 import "../../../../control.dart";
+import "../../ghost/ghost_store.dart";
 import "../../session/domain/session.dart";
 
 enum NoticePreview {
@@ -49,8 +50,8 @@ class NoticePolicy {
     String id, {
     RoomSummary? room,
     Control? snapshot,
+    GhostController? ghost,
     ValueChanged<RoomSummary>? onObserved,
-    bool automatic = false,
   }) async {
     try {
       final prefs = snapshot ?? await Control.load(session.userId());
@@ -68,7 +69,8 @@ class NoticePolicy {
           onObserved?.call(match);
         }
       }
-      return await _resolve(prefs, id, automatic: automatic);
+      final guard = ghost ?? await GhostController.forSession(session);
+      return await _resolve(prefs, guard, id);
     } on Object {
       return unknown;
     }
@@ -77,9 +79,9 @@ class NoticePolicy {
 
 Future<NoticePolicy> _resolve(
   Control prefs,
-  String id, {
-  required bool automatic,
-}) async {
+  GhostController ghost,
+  String id,
+) async {
   final scope = roomScope(id);
   if (!prefs.valid) return NoticePolicy.unknown;
   final service = prefs.service(id);
@@ -131,10 +133,7 @@ Future<NoticePolicy> _resolve(
   return NoticePolicy(
     enabled: enabled,
     preview: preview,
-    allowRead:
-        known &&
-        !prefs.protected(id) &&
-        (!automatic || prefs.allowAutomatic(id, null)),
+    allowRead: known && !ghost.isRoomProtected(id),
     privateReceipt: prefs.value("privateReceipts", false, scope: scope),
     label: subtext.isEmpty ? null : subtext,
     artwork: image,
