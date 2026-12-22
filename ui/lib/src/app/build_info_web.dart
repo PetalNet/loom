@@ -5,14 +5,15 @@ import "package:web/web.dart" as web;
 /// How often an open tab asks the site what it has deployed.
 const _every = Duration(minutes: 5);
 
-/// Emits true once `/version.json` (written by tool/build_web.sh, served
-/// no-cache) names a commit other than [running], then stops. Failed or
-/// missing fetches are retried on the next round.
+/// Emits true once `version.json` (written by tool/build_web.sh, served
+/// no-cache, resolved against the page's base href) names a commit other
+/// than [running], then stops. Failed or missing fetches are retried on the
+/// next round.
 Stream<bool> deployedChanged(String running) async* {
   while (true) {
     try {
       final res = await web.window
-          .fetch("/version.json".toJS, web.RequestInit(cache: "no-store"))
+          .fetch("version.json".toJS, web.RequestInit(cache: "no-store"))
           .toDart;
       if (res.ok) {
         final json = (await res.json().toDart).dartify();
