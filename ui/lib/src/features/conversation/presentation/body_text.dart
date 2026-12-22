@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/cursors.dart";
+import "body_blocks.dart";
 import "html_body.dart";
 
 /// A run of the Mathematical Alphanumeric Symbols block: its first code
@@ -225,7 +226,7 @@ String _label(Match m) {
 
 /// Interactive version for a mounted message. Recognizers live as long as
 /// their text, including across theme changes, and never belong to previews.
-TextSpan useLinkedBodySpan(
+List<BodyBlock> useLinkedBody(
   String text,
   TextStyle style, {
   required Color link,
@@ -256,7 +257,7 @@ TextSpan useLinkedBodySpan(
   );
   return (html == null
           ? null
-          : htmlSpan(
+          : htmlBlocks(
               html,
               style,
               link: link,
@@ -264,7 +265,11 @@ TextSpan useLinkedBodySpan(
               revealSpoilers: revealed.value,
               onSpoiler: spoilerTap,
             )) ??
-      bodySpan(text, style, link: link, recognizerFor: recognizerFor);
+      [
+        BodyBlock(
+          bodySpan(text, style, link: link, recognizerFor: recognizerFor),
+        ),
+      ];
 }
 
 /// [text] as spans in [style]. Mathematical letters keep their weight and

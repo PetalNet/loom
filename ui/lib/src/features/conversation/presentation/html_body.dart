@@ -1,27 +1,30 @@
-// A message's HTML `formatted_body` (#29), drawn as spans in Loom's own type.
+// A message's HTML `formatted_body` (#29), drawn as text in Loom's own type.
 // The core hands over HTML the SDK has already sanitized to the Matrix spec's
 // tags; this draws that subset: bold, italic, underline, strikethrough,
 // inline and block code, links, quotes, lists, headings, rules and breaks.
-// Everything stays one span tree, so Show more/less and selection still work.
+// Text stays in one span tree until a quote or list item changes its indent,
+// which starts a new block.
 import "dart:math";
 
+import "package:flutter/foundation.dart" show listEquals;
 import "package:flutter/gestures.dart";
 import "package:html/dom.dart" as dom;
 import "package:html/parser.dart" show parseFragment;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/cursors.dart";
+import "body_blocks.dart";
 import "body_text.dart";
 
 const monoFamily = "IBM Plex Mono";
 
-/// [html] as spans in [style], or null when it has no text to show. Text
+/// [html] as blocks in [style], or null when it has no text to show. Text
 /// outside links goes through [bodySpan], so bare addresses still link and
 /// mathematical letters keep their weight and slant.
 ///
 /// Spoilers are blocked out until [revealSpoilers]; [onSpoiler] is the tap
 /// on a blocked spoiler that should reveal them.
-TextSpan? htmlSpan(
+List<BodyBlock>? htmlBlocks(
   String html,
   TextStyle style, {
   required Color link,
@@ -29,9 +32,148 @@ TextSpan? htmlSpan(
   bool revealSpoilers = false,
   GestureRecognizer? onSpoiler,
 }) {
+  final fragment = parseFragment(html);
+  _resolveMarkdown(fragment);
   final w = _Writer(style, link, recognizerFor, revealSpoilers, onSpoiler)
-    ..children(parseFragment(html), const TextStyle());
-  return w.out.isEmpty ? null : TextSpan(style: style, children: w.out);
+    ..children(fragment, const TextStyle());
+  return w.blocks.isEmpty ? null : w.blocks;
+}
+
+/// The Markdown marks [_resolveMarkdown] reads. A longer row of asterisks is
+/// a divider or a censored word, not bold.
+final _mark = RegExp(r"(?<!\*)\*\*(?!\*)|\[|\]\(|\)");
+final _webAddress = RegExp(r"^https?://\S+$", caseSensitive: false);
+
+/// Whether [char] beside asterisks makes them part of a word or path glob.
+bool _inWord(String char) =>
+    RegExp(r"[\p{L}\p{N}/]", unicode: true).hasMatch(char);
+
+/// Turns `**bold**` and `[label](url)` left as typed into elements. Some
+/// networks format code, lists and quotes but not these, and their bridges
+/// put tags inside them: `[<code>a1b2</code>](<a href="…">…</a>)`.
+void _resolveMarkdown(dom.Node parent) {
+  final line = <dom.Node>[];
+  final out = <dom.Node>[];
+  void endLine() {
+    out.addAll(_bold(_links(line)));
+    line.clear();
+  }
+
+  for (final n in parent.nodes.toList()) {
+    if (n is dom.Text) {
+      n.text.splitMapJoin(
+        _mark,
+        onMatch: (m) {
+          line.add(dom.Text(m[0]));
+          return "";
+        },
+        onNonMatch: (s) {
+          if (s.isNotEmpty) line.add(dom.Text(s));
+          return "";
+        },
+      );
+      continue;
+    }
+    if (n is! dom.Element) continue;
+    if (!const {"code", "pre", "a"}.contains(n.localName)) _resolveMarkdown(n);
+    if (_inline.contains(n.localName)) {
+      line.add(n);
+    } else {
+      endLine();
+      out.add(n);
+    }
+  }
+  endLine();
+  parent.nodes
+    ..clear()
+    ..addAll(_merged(out));
+}
+
+const _inline = {
+  "a", "b", "strong", "i", "em", "u", "ins", "del", "s", "strike", //
+  "code", "span", "font", "sub", "sup", "cite", "img",
+};
+
+bool _isMark(dom.Node n, String mark) => n is dom.Text && n.data == mark;
+
+List<dom.Node> _links(List<dom.Node> line) {
+  final out = <dom.Node>[];
+  for (var i = 0; i < line.length; i++) {
+    if (_isMark(line[i], "](") &&
+        i + 2 < line.length &&
+        _isMark(line[i + 2], ")")) {
+      final target = line[i + 1];
+      final href = switch (target) {
+        dom.Element(localName: "a") => target.attributes["href"],
+        dom.Text(:final data) when _webAddress.hasMatch(data) => data,
+        _ => null,
+      };
+      final open = out.lastIndexWhere((n) => _isMark(n, "["));
+      final label = open < 0 ? const <dom.Node>[] : out.sublist(open + 1);
+      if (href != null &&
+          label.isNotEmpty &&
+          !label.any((n) => n is dom.Element && n.localName == "a")) {
+        out
+          ..length = open
+          ..add(
+            dom.Element.tag("a")
+              ..attributes["href"] = href
+              ..nodes.addAll(label),
+          );
+        i += 2;
+        continue;
+      }
+    }
+    out.add(line[i]);
+  }
+  return out;
+}
+
+List<dom.Node> _bold(List<dom.Node> line) {
+  final out = <dom.Node>[];
+  int? open;
+  for (final (i, n) in line.indexed) {
+    if (_isMark(n, "**")) {
+      final before = i == 0 ? "" : line[i - 1].text ?? "";
+      final after = i + 1 == line.length ? "" : line[i + 1].text ?? "";
+      final last = before.isEmpty ? " " : before.substring(before.length - 1);
+      final next = after.isEmpty ? " " : after.substring(0, 1);
+      if (open != null && last.trim().isNotEmpty && !_inWord(next)) {
+        final words = out.sublist(open + 1);
+        out
+          ..length = open
+          ..add(dom.Element.tag("strong")..nodes.addAll(words));
+        open = null;
+        continue;
+      }
+      if (open == null && next.trim().isNotEmpty && !_inWord(last)) {
+        open = out.length;
+      }
+    }
+    out.add(n);
+  }
+  return out;
+}
+
+/// [nodes] with neighbouring texts joined, so an address or link that the
+/// marks split reaches [bodySpan] whole.
+List<dom.Node> _merged(List<dom.Node> nodes) {
+  final out = <dom.Node>[];
+  for (final n in nodes) {
+    if (n is dom.Element && const {"a", "strong"}.contains(n.localName)) {
+      final inner = _merged(n.nodes.toList());
+      n.nodes
+        ..clear()
+        ..addAll(inner);
+    }
+    final last = out.lastOrNull;
+    if (n is dom.Text && last is dom.Text) {
+      last.data += n.data;
+    } else {
+      out.add(n);
+    }
+  }
+  return out;
 }
 
 class _Writer {
@@ -50,19 +192,27 @@ class _Writer {
 
   /// Inside a spoiler that is still blocked out.
   bool _hidden = false;
-  final out = <InlineSpan>[];
+  final blocks = <BodyBlock>[];
+
+  /// The last block's spans.
+  var _out = <InlineSpan>[];
+
+  /// The quotes and list items around the next text, outermost first.
+  final _frames = <BodyFrame>[];
 
   /// Line breaks owed before the next text, so blocks never leave a
-  /// leading or trailing blank line.
-  int _owed = 0;
+  /// leading or trailing blank line: the ones written, or a block's margin
+  /// when that is more.
+  int _breaks = 0;
+  int _margin = 0;
+  int get _owed => max(_breaks, _margin);
   bool _lineStart = true;
   bool _space = false;
-  int _quote = 0;
   bool _pre = false;
   Uri? _href;
 
   /// null for a bulleted list, else the next number.
-  final _lists = <int?>[];
+  final _lists = <({int? next, int chars})>[];
 
   Color get _ink => base.color ?? link;
 
@@ -73,41 +223,47 @@ class _Writer {
   }
 
   void _block(int lines) {
-    if (out.isNotEmpty) _owed = max(_owed, lines);
+    if (blocks.isEmpty) return;
+    _breaks = max(_breaks, 1);
+    _margin = max(_margin, lines);
   }
 
-  /// Blank line between top-level blocks, a plain break inside lists and
-  /// quotes.
-  int get _gap => _lists.isEmpty && _quote == 0 ? 2 : 1;
+  void _break() {
+    if (blocks.isNotEmpty) _breaks++;
+  }
 
-  /// Pays the owed line breaks, then starts a quoted line with its bars.
+  /// Blank line between blocks, a plain break inside lists.
+  int get _gap => _lists.isEmpty ? 2 : 1;
+
+  /// Pays the owed line breaks, in a new block when the text's quotes or
+  /// list item changed.
   void _open() {
-    if (_owed > 0) {
-      out.add(TextSpan(text: "\n" * _owed));
-      _owed = 0;
-      _lineStart = true;
-    }
-    if (_lineStart && _quote > 0) {
-      out.add(
-        TextSpan(
-          text: "▎ " * _quote,
-          style: TextStyle(color: _ink.withValues(alpha: .45)),
+    if (blocks.isEmpty || !listEquals(blocks.last.frames, _frames)) {
+      _out = [];
+      blocks.add(
+        BodyBlock(
+          TextSpan(style: base, children: _out),
+          frames: [..._frames],
+          gap: max(0, _owed - 1),
         ),
       );
+    } else if (_owed > 0) {
+      _out.add(TextSpan(text: "\n" * _owed));
     }
+    _breaks = _margin = 0;
     _lineStart = false;
   }
 
   void _raw(String s, TextStyle st) {
     _open();
-    out.add(TextSpan(text: s, style: st));
+    _out.add(TextSpan(text: s, style: st));
   }
 
   void _text(String text, TextStyle st) {
     if (_pre) {
       final lines = text.split("\n");
       for (var i = 0; i < lines.length; i++) {
-        if (i > 0 && out.isNotEmpty) _owed++;
+        if (i > 0) _break();
         if (lines[i].isNotEmpty) _raw(lines[i], st);
       }
       return;
@@ -122,7 +278,7 @@ class _Writer {
     if (_hidden) {
       // A solid block in the text's own colour; the words stay in the span
       // for layout but can't be read until the message is tapped.
-      out.add(
+      _out.add(
         TextSpan(
           text: s,
           style: st.merge(
@@ -136,10 +292,10 @@ class _Writer {
         ),
       );
     } else if (href == null) {
-      out.add(bodySpan(s, st, link: link, recognizerFor: recognizerFor));
+      _out.add(bodySpan(s, st, link: link, recognizerFor: recognizerFor));
     } else {
       final tap = href.host.isNotEmpty ? recognizerFor?.call(href) : null;
-      out.add(
+      _out.add(
         TextSpan(
           text: s,
           style: st.merge(
@@ -166,7 +322,7 @@ class _Writer {
         return;
       case "br":
         // Each break counts, so two in a row leave a blank line.
-        if (out.isNotEmpty) _owed++;
+        _break();
         _space = false;
       case "b" || "strong":
         children(n, st.merge(const TextStyle(fontWeight: FontWeight.w700)));
@@ -226,30 +382,39 @@ class _Writer {
         _block(_gap);
       case "blockquote":
         _block(_gap);
-        _quote++;
+        _frames.add(QuoteFrame(_ink.withValues(alpha: .45)));
         children(n, st.merge(TextStyle(color: _ink.withValues(alpha: .8))));
-        _quote--;
+        _frames.removeLast();
         _block(_gap);
       case "ul" || "ol":
         _block(_gap);
-        _lists.add(
-          tag == "ol" ? int.tryParse(n.attributes["start"] ?? "") ?? 1 : null,
-        );
+        final start = tag == "ol"
+            ? int.tryParse(n.attributes["start"] ?? "") ?? 1
+            : null;
+        final items = n.children.where((e) => e.localName == "li").length;
+        _lists.add((
+          next: start,
+          chars: start == null
+              ? 1
+              : max("$start.".length, "${start + items - 1}.".length),
+        ));
         children(n, st);
         _lists.removeLast();
         _block(_gap);
       case "li":
         _block(1);
-        final number = _lists.isEmpty ? null : _lists.last;
-        if (_lists.isNotEmpty && number != null) {
-          _lists[_lists.length - 1] = number + 1;
-        }
-        _raw(
-          "${"    " * max(0, _lists.length - 1)}${number == null ? "•" : "$number."} ",
-          st,
+        final (next: number, :chars) =
+            _lists.lastOrNull ?? (next: null, chars: 1);
+        if (number != null) _lists.last = (next: number + 1, chars: chars);
+        _frames.add(
+          ListItemFrame(
+            number == null ? "•" : "$number.",
+            base.merge(st),
+            chars: chars,
+          ),
         );
-        _space = true;
         children(n, st);
+        _frames.removeLast();
         _block(1);
       case "hr":
         _block(_gap);

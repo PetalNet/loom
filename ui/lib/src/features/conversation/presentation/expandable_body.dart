@@ -1,17 +1,21 @@
+import "dart:math" as math;
+
 import "package:flutter/foundation.dart";
 import "package:material_ui/material_ui.dart";
 
+import "body_blocks.dart";
+
 /// Clamps the rendered lines, including soft wraps, at the bubble's width.
 class ExpandableBody extends StatefulWidget {
-  const new(this.span, {this.actionColor, super.key});
-  final TextSpan span;
+  const new(this.blocks, {this.actionColor, super.key});
+  final List<BodyBlock> blocks;
   final Color? actionColor;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<TextSpan>("span", span))
+      ..add(IterableProperty<BodyBlock>("blocks", blocks))
       ..add(ColorProperty("actionColor", actionColor));
   }
 
@@ -63,21 +67,33 @@ class _ExpandableBodyState extends State<ExpandableBody> {
   @override
   Widget build(BuildContext c) => LayoutBuilder(
     builder: (c, constraints) {
-      final measure = TextPainter(
-        text: TextSpan(
-          style: DefaultTextStyle.of(c).style,
-          children: [widget.span],
-        ),
-        textDirection: Directionality.of(c),
-        textScaler: MediaQuery.textScalerOf(c),
-        locale: Localizations.maybeLocaleOf(c),
-        maxLines: _limit + _allowedExtraLines,
-      )..layout(maxWidth: constraints.maxWidth);
-      final clipped = measure.didExceedMaxLines;
-      measure.dispose();
-      final text = Text.rich(
-        widget.span,
+      final scaler = MediaQuery.textScalerOf(c);
+      final lines = <int>[];
+      var total = 0;
+      for (final block in widget.blocks) {
+        final measure =
+            TextPainter(
+              text: TextSpan(
+                style: DefaultTextStyle.of(c).style,
+                children: [block.span],
+              ),
+              textDirection: Directionality.of(c),
+              textScaler: scaler,
+              locale: Localizations.maybeLocaleOf(c),
+              // One past the most that fits, to tell it was exceeded.
+              maxLines: _limit + _allowedExtraLines + 1,
+            )..layout(
+              maxWidth: math.max(0, constraints.maxWidth - block.inset(scaler)),
+            );
+        lines.add(measure.computeLineMetrics().length);
+        measure.dispose();
+        total += block.gap + lines.last;
+      }
+      final clipped = total > _limit + _allowedExtraLines;
+      final text = BodyBlocks(
+        widget.blocks,
         maxLines: clipped && !_expanded ? _limit : null,
+        lines: lines,
       );
       if (!clipped) return text;
       return Column(
@@ -89,7 +105,8 @@ class _ExpandableBodyState extends State<ExpandableBody> {
             onPressed: toggle,
             style: TextButton.styleFrom(
               foregroundColor: widget.actionColor,
-              textStyle: DefaultTextStyle.of(c).style.merge(widget.span.style),
+              textStyle: DefaultTextStyle.of(c).style
+                  .merge(widget.blocks.first.span.style),
               padding: EdgeInsets.zero,
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,

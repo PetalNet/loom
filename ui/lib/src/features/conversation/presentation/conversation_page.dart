@@ -3540,7 +3540,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           selectable(
             HookBuilder(
               builder: (_) => ExpandableBody(
-                useLinkedBodySpan(
+                useLinkedBody(
                   e.body,
                   bodyStyle,
                   link: own ? ink : scheme.primary,
