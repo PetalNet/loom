@@ -581,7 +581,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
   );
 }
 
-/// Local delivery has its own Android service and no UnifiedPush endpoint.
+/// Local delivery has its own connection and no UnifiedPush endpoint.
 class IMessageDelivery extends ConsumerStatefulWidget {
   const new({required this.session, super.key});
   final LoomSession? session;

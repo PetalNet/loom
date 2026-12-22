@@ -74,18 +74,18 @@ class OpenBubblesBroker(context: Context) {
     // The callback only receives a poll, never a pending command from Dart.
     fun setPersistenceHandler(handler: (String) -> Unit) { persist = handler }
 
-    fun backgroundRunning(): Boolean = LocalMessagingService.running(this)
+    fun backgroundRunning(): Boolean = LocalMessaging.running(this)
 
     fun background(enabled: Boolean): CompletableFuture<Boolean> {
         if (!enabled) {
-            LocalMessagingService.stop(this)
+            LocalMessaging.stop(this)
             return CompletableFuture.completedFuture(false)
         }
         if (backgroundRunning()) return CompletableFuture.completedFuture(true)
         if (!connected || !ready || failed || stopping || peer?.binder?.isBinderAlive != true) {
             return CompletableFuture.completedFuture(false)
         }
-        return LocalMessagingService.start(context, this)
+        return LocalMessaging.start(context, this)
     }
 
     /** What the user must act on, if anything. */
@@ -96,7 +96,7 @@ class OpenBubblesBroker(context: Context) {
         if (!ready || failed || stopping) return
         connected = online
         storageError = unavailable
-        LocalMessagingService.refresh(this)
+        LocalMessaging.refresh(this)
     }
 
     internal fun persistIfIdle() {
@@ -147,7 +147,7 @@ class OpenBubblesBroker(context: Context) {
                 current.whenComplete { _, error -> if (error == null) result.complete(Unit) else result.completeExceptionally(failure("worker_stop_failed")) }
                 return@post
             }
-            LocalMessagingService.stop(this)
+            LocalMessaging.stop(this)
             stopping = true
             coreAllowed = false
             stopResult = result
@@ -337,7 +337,7 @@ class OpenBubblesBroker(context: Context) {
         deathReported = false
         coreAllowed = true
         disconnectHandler?.invoke("worker_died", deathConfirmed)
-        if (recover) LocalMessagingService.refresh(this)
+        if (recover) LocalMessaging.refresh(this)
     }
 
     private fun finishStop() {
@@ -355,7 +355,7 @@ class OpenBubblesBroker(context: Context) {
 
     private fun reportFailure(code: String, deathConfirmed: Boolean = false) {
         if (stopping) return
-        LocalMessagingService.stop(this)
+        LocalMessaging.stop(this)
         failed = true
         coreAllowed = false
         if (failureReported && (!deathConfirmed || deathReported)) return
@@ -365,7 +365,7 @@ class OpenBubblesBroker(context: Context) {
     }
 
     private fun resetTransport(keepService: Boolean = false) {
-        if (!keepService) LocalMessagingService.stop(this)
+        if (!keepService) LocalMessaging.stop(this)
         connected = false
         storageError = false
         ready = false

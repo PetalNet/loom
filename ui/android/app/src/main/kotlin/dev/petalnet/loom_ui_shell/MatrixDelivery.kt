@@ -2,27 +2,14 @@ package dev.petalnet.loom_ui_shell
 
 import android.app.Activity
 import android.app.Application
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.UserManager
-import android.provider.Settings
-import android.util.AtomicFile
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 import java.util.concurrent.CompletableFuture
 
 // A missing scope means no session has enrolled yet. Only an explicit user
@@ -37,64 +24,20 @@ internal data class MatrixDeliveryPreference(val scope: String?, val disabled: B
     fun stop(signOut: Boolean) = MatrixDeliveryPreference(null, disabled || !signOut)
 }
 
-// Only the UI process writes. The OpenBubbles worker and Matrix service read
-// the presence of this marker directly, without process-local preference caches.
-// Never rewrite an existing marker, so even legacy AtomicFile backups cannot
-// briefly expose an enabled state during a repeated disable request.
-internal class BackgroundDeliveryGate(private val directory: File) {
-    private val marker = File(directory, "background-delivery-disabled")
-    fun enabled() = directory.isDirectory && directory.canRead() && !marker.exists()
-
-    fun setEnabled(value: Boolean): Boolean {
-        if (!directory.isDirectory || !directory.canRead()) return false
-        if (enabled() == value) return true
-        val file = AtomicFile(marker)
-        if (value) {
-            file.delete()
-        } else {
-            val stream = file.startWrite()
-            try {
-                stream.write(1)
-                file.finishWrite(stream)
-            } catch (failure: Exception) {
-                file.failWrite(stream)
-                throw failure
-            }
-        }
-        return enabled() == value
-    }
-}
-
-// Android shows every foreground service and lets only the user hide it, by
-// turning its channel off. The service keeps running.
-internal fun hideNotice(context: Context, channel: String): Intent =
-    if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
-    else checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-
-class MatrixDeliveryReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            MatrixDeliveryService.resume(context.applicationContext)
-        }
-    }
-}
-
 /**
  * Main-process Flutter engine for background Matrix delivery. The platform
  * stores an opaque account fingerprint only. Dart must verify this against
  * its current account before requesting sync or publishing a notification.
  */
-class MatrixDeliveryService : Service() {
+internal class MatrixDelivery private constructor(private val app: Context) {
     private class Screen(val activity: Activity, val channel: MethodChannel) : Application.ActivityLifecycleCallbacks {
         var resumed = false
         override fun onActivityResumed(a: Activity) {
             if (a !== activity) return
             resumed = true
-            // Recover a previously enabled service if Android deferred the
+            // Recover a previously enabled connection if Android deferred the
             // boot broadcast. Never request a permission on resume.
-            MatrixDeliveryService.resume(a.applicationContext)
+            resume(a.applicationContext)
         }
         override fun onActivityPaused(a: Activity) { if (a === activity) resumed = false }
         override fun onActivityDestroyed(a: Activity) { if (a === activity) resumed = false }
@@ -104,19 +47,13 @@ class MatrixDeliveryService : Service() {
         override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
     }
 
-    companion object {
+    companion object : DeliveryConnection {
         private const val CHANNEL = "dev.petalnet.loom/matrix_delivery"
-        private const val NOTICES = "loom_matrix_delivery"
-        private const val ID = 0x4c4f4f4e
         private val main = Handler(Looper.getMainLooper())
         private val screens = mutableMapOf<FlutterEngine, Screen>()
         private val validScope = Regex("[0-9a-f]{32,64}")
-        private var active: MatrixDeliveryService? = null
+        private var active: MatrixDelivery? = null
         private var pending: CompletableFuture<Boolean>? = null
-
-        fun globalEnabled(context: Context): Boolean = runCatching {
-            BackgroundDeliveryGate(context.noBackupFilesDir).enabled()
-        }.getOrDefault(false)
 
         private fun foreground() = screens.values.any { it.resumed && !it.activity.isFinishing }
         private fun preferences(context: Context) =
@@ -139,19 +76,19 @@ class MatrixDeliveryService : Service() {
         // Android still requires startForeground and its ongoing notification
         // when message alerts are blocked. Alert permission only controls display.
         private fun allowed(context: Context): Boolean = runCatching {
-            context.getSystemService(UserManager::class.java).isUserUnlocked && globalEnabled(context)
+            context.getSystemService(UserManager::class.java).isUserUnlocked && DeliveryService.globalEnabled(context)
         }.getOrDefault(false)
 
         private fun status(context: Context): Map<String, Any?> {
             val saved = scope(context)
-            val service = active
-            val running = service != null && !service.closing && service.engine != null &&
-                service.account == saved && saved != null
+            val current = active
+            val running = current != null && !current.closing && current.engine != null &&
+                current.account == saved && saved != null
             return mapOf(
                 "enabled" to (saved != null),
                 "running" to running,
-                "ready" to (running && service.state == "connected"),
-                "state" to (service?.state ?: if (pending != null) "starting" else "stopped"),
+                "ready" to (running && current.state == "connected"),
+                "state" to (current?.state ?: if (pending != null) "starting" else "stopped"),
                 "scope" to saved,
                 "foregroundStartAllowed" to (foreground() && allowed(context)),
             )
@@ -167,7 +104,7 @@ class MatrixDeliveryService : Service() {
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "status" -> result.success(status(app))
-                    "globalEnabled" -> result.success(globalEnabled(app))
+                    "globalEnabled" -> result.success(DeliveryService.globalEnabled(app))
                     "setGlobalEnabled" -> {
                         val enabled = call.arguments as? Boolean
                         val saved = enabled != null && runCatching {
@@ -214,8 +151,30 @@ class MatrixDeliveryService : Service() {
             screen.channel.setMethodCallHandler(null)
         }
 
-        internal fun resume(app: Context) {
-            if (allowed(app) && scope(app) != null) start(app)
+        private fun resume(app: Context) {
+            if (enabled(app)) start(app)
+        }
+
+        override val key = "matrix"
+        override val attached get() = active != null
+        override fun enabled(context: Context) = allowed(context) && scope(context) != null
+
+        override fun attach(app: Context, restored: Boolean) {
+            if (active != null) return
+            val delivery = MatrixDelivery(app)
+            active = delivery
+            try {
+                delivery.launch()
+                completeStart(true)
+            } catch (_: Exception) {
+                completeStart(false)
+                delivery.close()
+            }
+        }
+
+        override fun lost() {
+            completeStart(false)
+            active?.dispose()
         }
 
         private fun stopDelivery(): CompletableFuture<Unit> {
@@ -235,8 +194,7 @@ class MatrixDeliveryService : Service() {
             val result = CompletableFuture<Boolean>()
             pending = result
             try {
-                val intent = Intent(app, MatrixDeliveryService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
+                DeliveryService.start(app, this)
                 main.postDelayed({ if (pending === result) completeStart(false) }, 8_000L)
             } catch (_: Exception) {
                 completeStart(false)
@@ -245,13 +203,13 @@ class MatrixDeliveryService : Service() {
         }
     }
 
-    private var account: String? = null
+    private val account = scope(app)
     private var state = "starting"
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
     private var closing = false
     private val closed = CompletableFuture<Unit>()
-    private fun authorized() = !closing && account != null && account == scope(this) && allowed(this)
+    private fun authorized() = !closing && account != null && account == scope(app) && allowed(app)
     private val checkAuthorization = object : Runnable {
         override fun run() {
             if (!authorized()) close()
@@ -259,36 +217,10 @@ class MatrixDeliveryService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                getSystemService(NotificationManager::class.java).createNotificationChannel(
-                    NotificationChannel(NOTICES, "Matrix delivery", NotificationManager.IMPORTANCE_LOW)
-                        .apply { setShowBadge(false) },
-                )
-            }
-            if (engine == null) account = scope(this)
-            check(authorized() && (active == null || active === this))
-            val notice = notification()
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else startForeground(ID, notice)
-            active = this
-            if (engine == null) launch()
-            completeStart(true)
-            return START_STICKY
-        } catch (_: Exception) {
-            completeStart(false)
-            close()
-            return START_NOT_STICKY
-        }
-    }
-
     private fun launch() {
+        check(authorized())
         // Default engine creation registers generated plugins in this process.
-        val worker = FlutterEngine(applicationContext)
+        val worker = FlutterEngine(app)
         engine = worker
         channel = MethodChannel(worker.dartExecutor.binaryMessenger, CHANNEL).also { endpoint ->
             endpoint.setMethodCallHandler { call, result ->
@@ -303,15 +235,13 @@ class MatrixDeliveryService : Service() {
                         if (next !in setOf("connected", "offline", "failed", "signedOut")) {
                             result.success(false)
                         } else {
-                            if (next == "signedOut" && scope(this) == account) {
-                                preferences(this).edit().remove("scope").commit()
+                            if (next == "signedOut" && scope(app) == account) {
+                                preferences(app).edit().remove("scope").commit()
                             }
                             result.success(true)
                             if (next == "signedOut" || next == "failed") {
                                 main.post { close() }
                             } else {
-                                // Posting again would bring back a notification
-                                // the user swiped away.
                                 state = checkNotNull(next)
                             }
                         }
@@ -349,13 +279,12 @@ class MatrixDeliveryService : Service() {
 
     private fun finish() {
         if (closed.isDone) return
-        disposeEngine()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-        closed.complete(Unit)
+        dispose()
+        DeliveryService.release()
     }
 
-    private fun disposeEngine() {
+    private fun dispose() {
+        closing = true
         main.removeCallbacks(checkAuthorization)
         channel?.setMethodCallHandler(null)
         channel = null
@@ -363,29 +292,6 @@ class MatrixDeliveryService : Service() {
         engine = null
         runCatching { worker?.destroy() }
         if (active === this) active = null
-    }
-
-    override fun onDestroy() {
-        closing = true
-        disposeEngine()
         closed.complete(Unit)
-        super.onDestroy()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, ID, hideNotice(this, NOTICES),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, NOTICES)
-            else Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
-        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        return builder.setSmallIcon(R.drawable.loom_icon)
-            .setContentTitle("Loom is syncing")
-            .setContentText(if (Build.VERSION.SDK_INT >= 26) "Tap to hide this notification" else null)
-            // Its own group, or Android bundles it in with the messages.
-            .setGroup("loom.delivery")
-            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-            .setVisibility(Notification.VISIBILITY_SECRET).setCategory(Notification.CATEGORY_SERVICE)
-            .build()
     }
 }
