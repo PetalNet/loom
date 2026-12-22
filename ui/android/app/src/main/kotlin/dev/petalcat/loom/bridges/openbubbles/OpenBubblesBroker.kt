@@ -88,11 +88,9 @@ class OpenBubblesBroker(context: Context) {
         return LocalMessagingService.start(context, this)
     }
 
-    internal fun backgroundStatus(): String = when {
-        storageError -> "Couldn’t save messages. Open Loom to check."
-        !connected -> "Waiting for the connection"
-        else -> "Running on this device. Open Loom to manage."
-    }
+    /** What the user must act on, if anything. */
+    internal fun backgroundProblem(): String? =
+        if (storageError) "Couldn’t save messages. Open Loom to check." else null
 
     fun observed(online: Boolean, unavailable: Boolean) {
         if (!ready || failed || stopping) return

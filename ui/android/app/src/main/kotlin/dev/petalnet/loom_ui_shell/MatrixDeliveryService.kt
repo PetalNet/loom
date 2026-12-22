@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.UserManager
+import android.provider.Settings
 import android.util.AtomicFile
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -63,6 +64,14 @@ internal class BackgroundDeliveryGate(private val directory: File) {
         return enabled() == value
     }
 }
+
+// Android shows every foreground service and lets only the user hide it, by
+// turning its channel off. The service keeps running.
+internal fun hideNotice(context: Context, channel: String): Intent =
+    if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+    else checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
 
 class MatrixDeliveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -300,10 +309,10 @@ class MatrixDeliveryService : Service() {
                             result.success(true)
                             if (next == "signedOut" || next == "failed") {
                                 main.post { close() }
-                            } else if (next != state) {
+                            } else {
+                                // Posting again would bring back a notification
+                                // the user swiped away.
                                 state = checkNotNull(next)
-                                // A blocked status update must not terminate sync.
-                                runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification()) }
                             }
                         }
                     }
@@ -365,15 +374,16 @@ class MatrixDeliveryService : Service() {
 
     @Suppress("DEPRECATION")
     private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, ID,
-            checkNotNull(packageManager.getLaunchIntentForPackage(packageName)),
+        val open = PendingIntent.getActivity(this, ID, hideNotice(this, NOTICES),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, NOTICES)
             else Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.setSmallIcon(R.drawable.loom_icon)
-            .setContentTitle("Loom · Message delivery")
-            .setContentText(if (state == "connected") "Syncing on this device" else "Waiting for a connection")
+            .setContentTitle("Loom is syncing")
+            .setContentText(if (Build.VERSION.SDK_INT >= 26) "Tap to hide this notification" else null)
+            // Its own group, or Android bundles it in with the messages.
+            .setGroup("loom.delivery")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_SECRET).setCategory(Notification.CATEGORY_SERVICE)
             .build()

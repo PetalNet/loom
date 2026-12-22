@@ -25,7 +25,8 @@ A registered local account receives in the background by default. Manage
 it in **Settings → Chat accounts → iMessage**. The device-wide switch under
 **Background delivery** can pause all persistent connections without changing
 the iMessage preference. The service posts an ongoing
-notification. Reboot, an app update and process recovery can restore a
+notification. Android lets only the user hide it: tap it and turn its channel
+off. Syncing continues. Reboot, an app update and process recovery can restore a
 registration after unlock. Android restrictions or a login challenge can
 interrupt recovery. Stopping the connection pauses recovery until you
 reconnect. An explicit delivery opt-out stays off across reconnects.

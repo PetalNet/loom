@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import dev.petalnet.loom_ui_shell.R
+import dev.petalnet.loom_ui_shell.hideNotice
 import dev.petalnet.loom_ui_shell.LocalIMessageChannel
 import dev.petalcat.loom.openbubbles.IMessageAlerts
 import org.json.JSONObject
@@ -100,7 +101,7 @@ class LocalMessagingService : Service() {
         }
     }
 
-    private var lastText: String? = null
+    private var lastProblem: String? = null
     private var restoring = false
     private var attempts = 0
     private var stable = 0
@@ -196,18 +197,22 @@ class LocalMessagingService : Service() {
 
     @Suppress("DEPRECATION")
     private fun notification(broker: OpenBubblesBroker): Notification {
+        val problem = broker.backgroundProblem()
+        lastProblem = problem
         val open = PendingIntent.getActivity(
-            this, ID, checkNotNull(packageManager.getLaunchIntentForPackage(packageName)),
+            this, ID,
+            if (problem == null) hideNotice(this, CHANNEL)
+            else checkNotNull(packageManager.getLaunchIntentForPackage(packageName)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
             else Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        val text = broker.backgroundStatus()
-        lastText = text
         return builder.setSmallIcon(R.drawable.loom_icon)
-            .setContentTitle("Loom · Local messaging")
-            .setContentText(text)
+            .setContentTitle("Loom is syncing iMessage")
+            .setContentText(problem ?: if (Build.VERSION.SDK_INT >= 26) "Tap to hide this notification" else null)
+            // With the Matrix connection's, apart from the messages.
+            .setGroup("loom.delivery")
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -218,7 +223,8 @@ class LocalMessagingService : Service() {
     }
 
     private fun update(broker: OpenBubblesBroker) {
-        if (lastText == broker.backgroundStatus()) return
+        // Posting again would bring back a notification the user swiped away.
+        if (lastProblem == broker.backgroundProblem()) return
         try {
             check(IMessageAlerts.backgroundEnabled(this))
             getSystemService(NotificationManager::class.java).notify(ID, notification(broker))
