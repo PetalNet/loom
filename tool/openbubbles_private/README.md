@@ -24,21 +24,26 @@ an uncertain operation. Submission is separate from delivery and read receipts.
 A registered local account receives in the background by default. Manage
 it in **Settings → Chat accounts → iMessage**. The device-wide switch under
 **Background delivery** can pause all persistent connections without changing
-the iMessage preference. The service posts an ongoing
-notification. Android lets only the user hide it: tap it and turn its channel
-off. Syncing continues. Reboot, an app update and process recovery can restore a
-registration after unlock. Android restrictions or a login challenge can
-interrupt recovery. Stopping the connection pauses recovery until you
-reconnect. An explicit delivery opt-out stays off across reconnects.
-Background recovery never submits queued text or repeats a send.
+the iMessage preference. iMessage and Matrix share one Android foreground
+service and its ongoing “Loom is syncing” notification. Either works without
+the other, and the service stops when neither needs it. Android lets only the
+user hide the notification: tap it and turn the **Background sync** channel
+off. Syncing continues. A separate notification appears when iMessage can’t
+save messages.
+
+Reboot, an app update and process recovery can restore a registration after
+unlock. Android restrictions or a login challenge can interrupt recovery.
+Stopping the connection pauses recovery until you reconnect. An explicit
+delivery opt-out stays off across reconnects. Background recovery never
+submits queued text or repeats a send.
 
 A verified incoming direct message can alert from the private worker without
 waiting for the UI poll. History, outgoing echoes, duplicates and the visible
 chat are suppressed. Alerts follow the iMessage preview setting, which shows
 the sender and message by default. A lock screen that hides sensitive content
 shows only Loom and “New message”.
-When the UI is idle the service periodically saves the worker window to the
-encrypted store. Alerts and storage are independent. Verify both on hardware.
+When the UI is idle the connection periodically saves the worker window to
+the encrypted store. Alerts and storage are independent. Verify both on hardware.
 
 ## Operations and limits
 
