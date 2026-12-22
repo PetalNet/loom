@@ -21,6 +21,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/build_info.dart";
+import "../../../app/shell.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -93,6 +94,12 @@ class Inbox extends HookConsumerWidget {
     final accountFilter = useState<String?>(null);
     final filter = useState(search ? "All" : "Chats");
     final query = useState("");
+    final sidebarSelection = SelectedSidebarChat.maybeOf(c);
+    final selectedPersonId = !c.isWide
+        ? null
+        : sidebarSelection != null
+        ? sidebarSelection.personId
+        : ref.watch(selectedChatProvider.select((s) => s?.personId));
     // The chat whose last menu action failed: its row says so in place of
     // its preview until the next action (no snackbars, Eli).
     final failed = useState<String?>(null);
@@ -672,6 +679,7 @@ class Inbox extends HookConsumerWidget {
                           key: ValueKey(id),
                           id: id,
                           enabled: accountFilter.value == null,
+                          selected: selectedPersonId == id,
                           onMove: move,
                           onDrag: (active) => dragging.value = active,
                           onMenu: menu,
@@ -833,6 +841,8 @@ class Inbox extends HookConsumerWidget {
                     final server = servers.contains(r.latest.roomId)
                         ? rooms[r.latest.roomId]?.server
                         : null;
+                    final fullContact =
+                        (fullByRoom[r.latest.roomId] ?? r).contact;
                     final row = SwipeRow(
                       key: ValueKey(r.contact.id),
                       left: leftSwipe,
@@ -840,7 +850,7 @@ class Inbox extends HookConsumerWidget {
                       run: (action) => unawaited(swipe(r, action)),
                       child: GhostRowEffect(
                         session: session,
-                        contact: (fullByRoom[r.latest.roomId] ?? r).contact,
+                        contact: fullContact,
                         child: _InboxRow(
                           session: session,
                           contact: r.contact,
@@ -857,6 +867,10 @@ class Inbox extends HookConsumerWidget {
                           ),
                           query: query.value,
                           failed: failed.value == r.contact.id,
+                          selected:
+                              selectedPersonId != null &&
+                              (r.contact.id == selectedPersonId ||
+                                  fullContact.id == selectedPersonId),
                           onTap: () => pick(r),
                           onMenu: (row, lifted) =>
                               unawaited(rowMenu(row, r, lifted)),
@@ -1001,6 +1015,7 @@ class _InboxRow extends HookWidget {
     required this.failed,
     required this.onTap,
     required this.onMenu,
+    this.selected = false,
     super.key,
   });
   final LoomSession session;
@@ -1012,6 +1027,7 @@ class _InboxRow extends HookWidget {
   final AsyncValue<String> preview;
   final String query;
   final bool failed;
+  final bool selected;
   final VoidCallback onTap;
 
   /// Opens the row menu from [BuildContext] with the lifted row.
@@ -1060,17 +1076,25 @@ class _InboxRow extends HookWidget {
         // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
         // insets; unread is a bold name, a primary time and a primary count
         // badge.
-        child: Builder(
-          builder: (row) => InkWell(
+        child: Semantics(
+          selected: selected,
+          child: Material(
+            color: selected ? Theme.of(c).hoverColor : Colors.transparent,
             borderRadius: BorderRadius.circular(16),
-            onTap: onTap,
-            onLongPress: onMenu == null
-                ? null
-                : () => onMenu!(row, content(hero: false)),
-            onSecondaryTap: onMenu == null
-                ? null
-                : () => onMenu!(row, content(hero: false)),
-            child: SizedBox(height: 72, child: content(hero: true)),
+            clipBehavior: Clip.antiAlias,
+            child: Builder(
+              builder: (row) => InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: onTap,
+                onLongPress: onMenu == null
+                    ? null
+                    : () => onMenu!(row, content(hero: false)),
+                onSecondaryTap: onMenu == null
+                    ? null
+                    : () => onMenu!(row, content(hero: false)),
+                child: SizedBox(height: 72, child: content(hero: true)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1090,6 +1114,7 @@ class _InboxRow extends HookWidget {
       ..add(DiagnosticsProperty<AsyncValue<String>>("preview", preview))
       ..add(StringProperty("query", query))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
         ObjectFlagProperty<void Function(BuildContext, Widget)>.has(
