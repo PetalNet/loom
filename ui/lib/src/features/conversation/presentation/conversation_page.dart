@@ -31,6 +31,7 @@ import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
+import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
@@ -40,6 +41,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/photo.dart";
+import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
 import "../../../shared/browser_menu.dart";
@@ -67,6 +69,7 @@ import "../../media/presentation/shared_media.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
@@ -82,6 +85,7 @@ import "../application/members.dart";
 import "../application/outgoing_typing.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
+import "../domain/sender_label.dart";
 import "body_text.dart";
 import "bubble_style.dart";
 import "chat_visuals.dart";
@@ -565,7 +569,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   final GlobalKey _timelineArea = GlobalKey();
 
   /// The eased edge above the controls, which the newest message clears.
-  static const _edge = 24.0;
+  static const _edge = 8.0;
 
   void _measureUnder() {
     final body = _body.currentContext?.findRenderObject() as RenderBox?;
@@ -867,9 +871,8 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   /// The open time, the jump flash and what was hidden here (#291).
-  TimelineView get _view => ref.read(
-    timelineViewProvider(widget.session, widget.person.id).notifier,
-  );
+  TimelineView get _view =>
+      ref.read(timelineViewProvider(widget.session, widget.person.id).notifier);
 
   String? error;
   final recorder = VoiceRecorder();
@@ -1902,9 +1905,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final group = rooms.group;
     final direct = rooms.direct;
     final reads = ref.watch(
-      roomReadsProvider(
-        widget.session,
-      ).select(
+      roomReadsProvider(widget.session).select(
         (read) => ISet({...chips.map((r) => r.roomId).where(read.contains)}),
       ),
     );
@@ -1952,93 +1953,194 @@ class _ConversationState extends ConsumerState<Conversation> {
             target: p.id,
             rooms: shownRooms,
           ),
-          IconButton(
-            tooltip: "Chat settings",
-            icon: const Icon(Symbols.tune_rounded),
-            onPressed: () => c.openPage<void>(
-              RouteSettingsPage(
-                session: widget.session,
-                person: p,
-                selected: route.roomId,
-              ),
-            ),
-          ),
-          // Beeper's (i) (Parker 12-08): the chat's details, which so far
-          // are its shared media.
-          IconButton(
-            tooltip: "Chat info",
-            icon: const Icon(Symbols.info_rounded, size: 24),
-            onPressed: () =>
-                c.openPage<void>(SharedMediaPage(p, widget.session)),
+          if (direct) _HeaderCallButton(session: widget.session, person: p),
+          PopupMenuButton<_HeaderMenuAction>(
+            tooltip: "More options",
+            icon: const Icon(Symbols.more_vert_rounded),
+            onSelected: (action) {
+              switch (action) {
+                case _HeaderMenuAction.info:
+                  unawaited(openContactProfile(c, widget.session, p));
+                case _HeaderMenuAction.media:
+                  unawaited(
+                    c.openPage<void>(SharedMediaPage(p, widget.session)),
+                  );
+                case _HeaderMenuAction.ghost:
+                  widget.tick();
+                  final ghost = ref.read(ghostProvider(widget.session));
+                  final chatOn = contactGhosted(ghost, p);
+                  unawaited(
+                    ghost
+                        .setChat(
+                          p.id,
+                          chatOn ? null : ghostForever,
+                          rooms: [for (final r in p.routes) r.roomId],
+                        )
+                        .catchError((Object _) {}),
+                  );
+                case _HeaderMenuAction.settings:
+                  unawaited(
+                    c.openPage<void>(
+                      RouteSettingsPage(
+                        session: widget.session,
+                        person: p,
+                        selected: route.roomId,
+                      ),
+                    ),
+                  );
+              }
+            },
+            itemBuilder: (menuCtx) {
+              final cs = Theme.of(menuCtx).colorScheme;
+              final ghost = ref.read(ghostProvider(widget.session));
+              final chatOn = contactGhosted(ghost, p);
+              final globalOn = ghost.isGlobalActive;
+              final active = chatOn || globalOn;
+              return [
+                PopupMenuItem(
+                  value: _HeaderMenuAction.info,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(
+                        direct ? Symbols.person_rounded : Symbols.group_rounded,
+                        size: 20,
+                      ),
+                      Text(direct ? "Contact info" : "Group info"),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: _HeaderMenuAction.media,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(Symbols.photo_library_rounded, size: 20),
+                      Text("Shared media"),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _HeaderMenuAction.ghost,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(
+                        Symbols.visibility_off_rounded,
+                        size: 20,
+                        fill: active ? 1 : 0,
+                        color: active ? cs.primary : null,
+                      ),
+                      const Expanded(child: Text("Ghost Mode")),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? cs.secondaryContainer
+                              : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          chatOn
+                              ? "On"
+                              : globalOn
+                              ? "Global"
+                              : "Off",
+                          style: type(
+                            11.5,
+                            FontWeight.w600,
+                            active
+                                ? cs.onSecondaryContainer
+                                : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: _HeaderMenuAction.settings,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(Symbols.tune_rounded, size: 20),
+                      Text("Chat settings"),
+                    ],
+                  ),
+                ),
+              ];
+            },
           ),
           const SizedBox(width: 4),
         ],
         titleSpacing: 0,
-        title: Row(
-          children: [
-            Hero(
-              tag: p.id,
-              // A Matrix-native DM wears no badge (Parker, 12-03).
-              child: Avatar(
-                p,
-                size: 44,
-                active: route.roomId,
-                // Rooms often lack an avatar while the partner has one.
-                photoSource: direct ? heard?.senderAvatar : null,
-                badges:
-                    !(direct &&
+        title: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => unawaited(openContactProfile(c, widget.session, p)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              children: [
+                Hero(
+                  tag: p.id,
+                  // Drop overlapping badges on the header avatar when the
+                  // multi-network switcher chip bar is shown below.
+                  child: Avatar(
+                    p,
+                    size: 44,
+                    active: route.roomId,
+                    // Rooms often lack an avatar while the partner has one.
+                    photoSource: direct ? heard?.senderAvatar : null,
+                    badges:
                         p.routes.length == 1 &&
-                        !_chat(route.roomId).showBadge(route.network)),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: direct
-                        ? () => openContactProfile(
-                            c,
-                            widget.session,
-                            widget.person,
-                          )
-                        : null,
-                    child: Text(
-                      !_chat(route.roomId).members
-                          ? p.name
-                          : ref.watch(
-                                  roomNameProvider(
-                                    widget.session,
-                                    route.roomId,
-                                  ),
-                                ) ??
-                                p.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(20),
-                    ),
+                        !(direct &&
+                            !_chat(route.roomId).showBadge(route.network)),
                   ),
-                  _HeaderStatus(
-                    session: widget.session,
-                    person: p,
-                    chips: chips,
-                    shownRoom: _shownRoom,
-                    names: names,
-                    offline: offline,
-                    direct: direct,
-                    inGroup: rooms.inGroup,
-                    membersRoom: _chat(route.roomId).members
-                        ? route.roomId
-                        : null,
-                    heard: heard,
-                    heardLabel: policy.heardLabel,
-                    routeLabel: policy.routeLabel,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !_chat(route.roomId).members
+                            ? p.name
+                            : ref.watch(
+                                    roomNameProvider(
+                                      widget.session,
+                                      route.roomId,
+                                    ),
+                                  ) ??
+                                  p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(20),
+                      ),
+                      _HeaderStatus(
+                        session: widget.session,
+                        person: p,
+                        chips: chips,
+                        shownRoom: _shownRoom,
+                        names: names,
+                        offline: offline,
+                        direct: direct,
+                        inGroup: rooms.inGroup,
+                        membersRoom: _chat(route.roomId).members
+                            ? route.roomId
+                            : null,
+                        heard: heard,
+                        heardLabel: policy.heardLabel,
+                        routeLabel: policy.routeLabel,
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
       body: SafeArea(
@@ -2152,14 +2254,36 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 return Center(
                                   child: Padding(
                                     padding: const EdgeInsets.all(8),
-                                    child: Text(
-                                      e.body,
-                                      style: type(
-                                        13,
-                                        FontWeight.w400,
-                                        c.muted,
-                                      ),
-                                    ),
+                                    child: e.kind == "utd"
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            spacing: 6,
+                                            children: [
+                                              Icon(
+                                                Symbols.lock_rounded,
+                                                size: 15,
+                                                color: c.muted,
+                                              ),
+                                              Flexible(
+                                                child: Text(
+                                                  e.body,
+                                                  style: type(
+                                                    13,
+                                                    FontWeight.w400,
+                                                    c.muted,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Text(
+                                            e.body,
+                                            style: type(
+                                              13,
+                                              FontWeight.w400,
+                                              c.muted,
+                                            ),
+                                          ),
                                   ),
                                 );
                               }
@@ -2172,9 +2296,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                               )] ??= ProviderScope(
                                 key: ValueKey(key),
                                 overrides: [
-                                  currentRowKeyProvider.overrideWithValue(
-                                    key,
-                                  ),
+                                  currentRowKeyProvider.overrideWithValue(key),
                                 ],
                                 child: _TimelineRow(room: _shownRoom),
                               );
@@ -2266,9 +2388,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                   ? row(c, split - k)
                                                   : local != null && !paging
                                                   ? _StartDivider(
-                                                      onAnotherDevice(
-                                                        local,
-                                                      ),
+                                                      onAnotherDevice(local),
                                                     )
                                                   : atStart && !paging
                                                   ? const _StartDivider()
@@ -2680,78 +2800,120 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     onReview: uploading ? null : _review,
                                   ),
                                 if (editing ?? replyTo case final r?)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      8,
-                                      4,
-                                      0,
-                                    ),
-                                    child: Row(
-                                      spacing: 6,
-                                      children: [
-                                        Icon(
-                                          editing != null
-                                              ? Symbols.edit_rounded
-                                              : Symbols.reply_rounded,
-                                          size: 16,
-                                          color: c.muted,
+                                  Builder(
+                                    builder: (c) {
+                                      final preview = eventPreview(
+                                        r,
+                                        previewOf,
+                                      );
+                                      final thumb =
+                                          r.media != null &&
+                                          QuoteThumb.shows(r.media!);
+                                      return Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          16,
+                                          8,
+                                          4,
+                                          0,
                                         ),
-                                        // A1: who wrote the message, in their
-                                        // hue, never the chat's name; without
-                                        // a sender, only the preview (Eli 12-05).
-                                        if (editing != null
-                                                ? "Editing"
-                                                : r.delivery !=
-                                                      Delivery.received
-                                                ? "You"
-                                                : r.senderName
-                                            case final who?)
-                                          Text(
-                                            who,
-                                            style: type(
-                                              13,
-                                              FontWeight.w600,
-                                              editing == null &&
-                                                      r.delivery ==
-                                                          Delivery.received
-                                                  ? nameHue(r.sender ?? who)
-                                                  : Theme.of(c)
-                                                        .colorScheme
-                                                        .primary,
+                                        child: Row(
+                                          spacing: 6,
+                                          children: [
+                                            Icon(
+                                              editing != null
+                                                  ? Symbols.edit_rounded
+                                                  : Symbols.reply_rounded,
+                                              size: 16,
+                                              color: c.muted,
                                             ),
-                                          ),
-                                        Expanded(
-                                          child: Text(
-                                            r.media != null
-                                                ? "Photo"
-                                                : previewOf(r.body),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: type(
-                                              13,
-                                              FontWeight.w400,
-                                              c.muted,
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: editing != null
-                                              ? "Cancel edit"
-                                              : "Cancel reply",
-                                          visualDensity: VisualDensity.compact,
-                                          iconSize: 18,
-                                          onPressed: editing != null
-                                              ? cancelEdit
-                                              : () => setState(
-                                                  () => replyTo = null,
+                                            // A1: who wrote the message, in their
+                                            // hue, never the chat's name; without
+                                            // a sender, only the preview (Eli 12-05).
+                                            if (editing != null
+                                                    ? "Editing"
+                                                    : replyBarSenderName(
+                                                        r,
+                                                        groupRoom: group,
+                                                        peerName: p.name,
+                                                      )
+                                                case final who?)
+                                              Text(
+                                                who,
+                                                style: type(
+                                                  13,
+                                                  FontWeight.w600,
+                                                  editing == null &&
+                                                          r.delivery ==
+                                                              Delivery.received
+                                                      ? nameHue(r.sender ?? who)
+                                                      : Theme.of(c)
+                                                            .colorScheme
+                                                            .primary,
                                                 ),
-                                          icon: const Icon(
-                                            Symbols.close_rounded,
-                                          ),
+                                              ),
+                                            if (thumb)
+                                              QuoteThumb(
+                                                session: widget.session,
+                                                media: r.media!,
+                                                size: 28,
+                                                fallback: Container(
+                                                  width: 28,
+                                                  height: 28,
+                                                  decoration: BoxDecoration(
+                                                    color: Theme.of(c)
+                                                        .colorScheme
+                                                        .surfaceContainerHighest,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                  child: Icon(
+                                                    QuoteThumb.icon(r.media!),
+                                                    size: 16,
+                                                    color: c.muted,
+                                                  ),
+                                                ),
+                                              )
+                                            else if (preview.icon
+                                                case final icon?)
+                                              Icon(
+                                                icon,
+                                                size: 16,
+                                                color: c.muted,
+                                              ),
+                                            Expanded(
+                                              child: Text(
+                                                preview.text,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type(
+                                                  13,
+                                                  FontWeight.w400,
+                                                  c.muted,
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: editing != null
+                                                  ? "Cancel edit"
+                                                  : "Cancel reply",
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              iconSize: 18,
+                                              onPressed: editing != null
+                                                  ? cancelEdit
+                                                  : () => setState(
+                                                      () => replyTo = null,
+                                                    ),
+                                              icon: const Icon(
+                                                Symbols.close_rounded,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
+                                      );
+                                    },
                                   ),
                                 Focus(
                                   canRequestFocus: false,
@@ -2782,9 +2944,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                               -emojiPopoverSize.height - 8,
                                             ),
                                             reservedPadding:
-                                                const EdgeInsets.all(
-                                                  12,
-                                                ),
+                                                const EdgeInsets.all(12),
                                             clipBehavior: Clip.antiAlias,
                                             style: const MenuStyle(
                                               alignment:
@@ -2989,13 +3149,13 @@ class _ConversationState extends ConsumerState<Conversation> {
           above.expanded ||
           above.delivery ||
           above.retry != null ||
-          taps.isNotEmpty,
+          (prev != null && prev.reactions.isNotEmpty),
       last:
           !joinsNext ||
           below.expanded ||
           below.delivery ||
           below.retry != null ||
-          next!.reactions.isNotEmpty,
+          taps.isNotEmpty,
     );
     final status = read != null
         ? "Read"
@@ -3051,20 +3211,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                 : CrossAxisAlignment.start,
             children: [
               if (r.merged && (prev == null || prev.roomId != e.roomId))
-                _Bookend(
-                  id: e.roomId,
-                  network: r.network,
-                ),
+                _Bookend(id: e.roomId, network: r.network),
               // Quiet day dividers (stock2, 3), only where
               // the calendar day changes.
-              if (prev == null ||
-                  !DateUtils.isSameDay(
-                    prev.time,
-                    e.time,
-                  ))
-                DayDivider(
-                  dayLabel(e.time, DateTime.now()),
-                ),
+              if (prev == null || !DateUtils.isSameDay(prev.time, e.time))
+                DayDivider(dayLabel(e.time, DateTime.now())),
               // A preview repeats the target only when it isn't right above.
               if (e.reply case final q? when !r.originalAbove)
                 _quotePill(
@@ -3074,9 +3225,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   face: r.groupRoom ? _pillFaces[key] ??= GlobalKey() : null,
                 ),
               // A 1:1 header already says who it is.
-              // With tapbacks the name shares their
-              // row instead (Eli 12-09, Beeper).
-              if (face && firstInRun && taps.isEmpty) _SenderName(e),
+              if (face && firstInRun) _SenderName(e),
               _withFace(
                 session: widget.session,
                 face: face,
@@ -3108,66 +3257,24 @@ class _ConversationState extends ConsumerState<Conversation> {
                           // Loom's menu, not the browser's too.
                           onSecondaryTapDown: (_) => skipBrowserMenu(),
                           onSecondaryTap: () => react(e, bubble),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              // Room above the corner for
-                              // the tapbacks (#5): the tail's
-                              // small dot meets the bubble.
-                              Padding(
-                                padding: taps.isEmpty
-                                    ? EdgeInsets.zero
-                                    : EdgeInsets.only(
-                                        top: face && firstInRun ? 0 : 29,
-                                        left: own ? 10 : 0,
-                                        right: own ? 0 : 10,
-                                      ),
-                                child: _nameBeside(
-                                  face && firstInRun && taps.isNotEmpty
-                                      ? e
-                                      : null,
-                                  taps.length,
-                                  _linked(
-                                    e,
-                                    own,
-                                    messageBubble(
-                                      c,
-                                      key: bubbleKey,
-                                      corners: corners,
-                                      maxWidth: _bubbleMax(c),
-                                      own: own,
-                                      tile: _isTile(e),
-                                      failed: e.delivery == Delivery.failed,
-                                      child: _content(
-                                        c,
-                                        e,
-                                        own,
-                                        onMenu: () => react(e, bubble),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                          child: _linked(
+                            e,
+                            own,
+                            messageBubble(
+                              c,
+                              key: bubbleKey,
+                              corners: corners,
+                              maxWidth: _bubbleMax(c),
+                              own: own,
+                              tile: _isTile(e),
+                              failed: e.delivery == Delivery.failed,
+                              child: _content(
+                                c,
+                                e,
+                                own,
+                                onMenu: () => react(e, bubble),
                               ),
-                              if (taps.isNotEmpty)
-                                Positioned(
-                                  top: 0,
-                                  left: own ? 0 : null,
-                                  right: own ? null : 0,
-                                  child: Tapbacks(
-                                    entries: taps,
-                                    own: own,
-                                    label: (k) => tapbacks[k] ?? k,
-                                    onInspect: (k) =>
-                                        unawaited(_whoReacted(c, e, k)),
-                                    onToggle: (k) => unawaited(
-                                      toggleTapback(
-                                        e,
-                                        k,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -3175,6 +3282,25 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               ),
+              if (taps.isNotEmpty)
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    own ? 15 : (face ? 51 : 15),
+                    4,
+                    own ? 4 : 15,
+                    0,
+                  ),
+                  child: _ReactionPills(
+                    session: widget.session,
+                    roomId: e.roomId,
+                    personId: widget.person.id,
+                    loadMembers: _chat(e.roomId).members,
+                    entries: taps,
+                    own: own,
+                    onInspect: (k) => unawaited(_whoReacted(c, e, k)),
+                    onToggle: (k) => unawaited(toggleTapback(e, k)),
+                  ),
+                ),
               if (below.retry case final bad?)
                 TapbackRetry(
                   bad: bad,
@@ -3194,15 +3320,23 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               if (below.delivery)
-                DeliveryLine(
-                  event: e,
-                  readers: [for (final x in r.readers) x.receipt],
-                  names: (id) => names[id]?.name ?? id,
-                  face: (id, size) => _SenderFace(
-                    session: widget.session,
-                    name: names[id]?.name ?? id,
-                    avatar: names[id]?.avatar,
-                    size: size,
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    own ? 15 : (face ? 47 : 11),
+                    0,
+                    own ? 0 : 15,
+                    0,
+                  ),
+                  child: DeliveryLine(
+                    event: e,
+                    readers: [for (final x in r.readers) x.receipt],
+                    names: (id) => names[id]?.name ?? id,
+                    face: (id, size) => _SenderFace(
+                      session: widget.session,
+                      name: names[id]?.name ?? id,
+                      avatar: names[id]?.avatar,
+                      size: size,
+                    ),
                   ),
                 ),
               if (tapped)
@@ -3260,19 +3394,23 @@ class _ConversationState extends ConsumerState<Conversation> {
     GlobalKey? face,
   }) {
     final original = r.original;
-    final mine = q.sender == widget.session.userId();
-    final name =
-        q.senderName ?? (q.sender ?? "").split(":").first.replaceFirst("@", "");
+    final me = widget.session.userId();
+    final mine = q.sender == me || (q.sender == null && original?.sender == me);
+    final name = replyQuoteSenderName(
+      q,
+      me: me,
+      groupRoom: r.groupRoom,
+      original: original,
+      peerName: widget.person.name,
+    );
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: _bubbleMax(c),
-        ),
+        constraints: BoxConstraints(maxWidth: _bubbleMax(c)),
         child: ReplyQuoteView(
           quote: q,
           name: mine ? null : name,
-          hue: nameHue(q.sender ?? q.senderName ?? ""),
+          hue: nameHue(q.sender ?? original?.sender ?? name ?? ""),
           session: widget.session,
           onTap: original == null
               ? null
@@ -3300,7 +3438,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               child: _SenderFace(
                 key: face,
                 session: widget.session,
-                name: name,
+                name: name ?? "",
                 avatar: original?.senderAvatar,
                 size: 18,
               ),
@@ -3465,7 +3603,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   Future<void> _whoReacted(BuildContext c, Event e, String key) {
     final senders = e.reactions[key] ?? const <String>[];
-    final ids = senders.toSet();
+    final ids = {for (final v in e.reactions.values) ...v};
     final list = ref.read(
       timelineListProvider(widget.session, widget.person.id),
     );
@@ -3477,6 +3615,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       source: !_chat(e.roomId).members
           ? null
           : (session: widget.session, room: e.roomId),
+      allReactions: e.reactions,
+      initialKey: key,
+      myKeys: {...e.myReactions.keys, ...e.tapbacks.keys},
+      labelOf: (k) => tapbacks[k] ?? k,
+      onToggle: _reacts(e) ? (k) => toggleTapback(e, k) : null,
       names: {
         for (final row in list)
           if (row.roomId == e.roomId &&
@@ -3762,9 +3905,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Endpoint>("route", route))
-      ..add(
-        DiagnosticsProperty<EventAnnotations?>("annotations", annotations),
-      )
+      ..add(DiagnosticsProperty<EventAnnotations?>("annotations", annotations))
       ..add(DiagnosticsProperty<TextEditingController>("draft", draft))
       ..add(DiagnosticsProperty<MenuController>("emojiMenu", emojiMenu))
       ..add(DiagnosticsProperty<MenuController>("attachMenu", attachMenu))
@@ -4279,7 +4420,7 @@ class _SendLabel extends HookWidget {
                 if (chosen != null) select(stack[chosen]);
               },
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 40),
+                constraints: const BoxConstraints(minHeight: 28),
                 child: label,
               ),
             ),
@@ -4687,34 +4828,93 @@ Widget _withFace({
       )
     : child;
 
-/// [bubble] under its sender's name on the tapbacks' 29 dp row: the name
-/// on the left, the tapbacks on the right, so neither adds a line (Eli
-/// 12-09, Beeper). Without [e] the bubble alone.
-Widget _nameBeside(Event? e, int taps, Widget bubble) => e == null
-    ? bubble
-    : Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: 29,
-            child: Padding(
-              // Clear of the tapback stack, which overhangs 10 dp.
-              padding: EdgeInsets.only(
-                left: 13,
-                right: Tapbacks.box + Tapbacks.step * (taps - 1) - 6,
-                bottom: 3,
-              ),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                widthFactor: 1,
-                child: _SenderName.text(e),
-              ),
-            ),
-          ),
-          bubble,
-        ],
-      );
+/// Resolves reactor avatars lazily only for rows that actually have reactions.
+class _ReactionPills extends ConsumerWidget {
+  const new({
+    required this.session,
+    required this.roomId,
+    required this.personId,
+    required this.loadMembers,
+    required this.entries,
+    required this.own,
+    required this.onInspect,
+    required this.onToggle,
+  });
+
+  final LoomSession session;
+  final String roomId;
+  final String personId;
+  final bool loadMembers;
+  final List<TapbackEntry> entries;
+  final bool own;
+  final ValueChanged<String> onInspect;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final members = loadMembers
+        ? ref.watch(roomMembersProvider(session, roomId)).value
+        : null;
+    final byId = <String, ({String name, String? avatar})>{
+      if (members != null)
+        for (final m in members)
+          m.userId: (name: m.name.trim(), avatar: m.avatar),
+    };
+    final events = ref.read(timelineListProvider(session, personId));
+    for (final row in events) {
+      final sender = row.sender;
+      if (row.roomId != roomId || sender == null) continue;
+      final existing = byId[sender];
+      if (existing == null ||
+          existing.name.isEmpty ||
+          (existing.avatar == null && row.senderAvatar != null)) {
+        byId[sender] = (
+          name: (existing != null && existing.name.isNotEmpty)
+              ? existing.name
+              : (row.senderName ?? formatSenderId(sender)),
+          avatar: existing?.avatar ?? row.senderAvatar,
+        );
+      }
+    }
+    return Tapbacks(
+      entries: entries,
+      own: own,
+      label: (k) => tapbacks[k] ?? k,
+      onInspect: onInspect,
+      onToggle: onToggle,
+      avatar: (id, size) {
+        final info = byId[id];
+        final display = id == session.userId()
+            ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
+            : (info?.name.isNotEmpty ?? false
+                  ? info!.name
+                  : formatSenderId(id));
+        return _SenderFace(
+          session: session,
+          name: display,
+          avatar: info?.avatar,
+          size: size,
+        );
+      },
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(StringProperty("roomId", roomId))
+      ..add(StringProperty("personId", personId))
+      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
+      ..add(IterableProperty<TapbackEntry>("entries", entries))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
+      )
+      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onToggle", onToggle));
+  }
+}
 
 Widget _faceRow(Widget? face, Widget child) => face == null
     ? child
@@ -4728,8 +4928,7 @@ Widget _faceRow(Widget? face, Widget child) => face == null
         ],
       );
 
-String _senderLabel(Event e) =>
-    e.senderName ?? (e.sender ?? "?").split(":").first.replaceFirst("@", "");
+String _senderLabel(Event e) => eventSenderLabel(e);
 
 /// Sender names take one of a few stable hues, as in the mocks (Eli blue,
 /// Ava orange), picked from the user ID so a person keeps theirs.
@@ -4819,10 +5018,7 @@ class _StartDivider extends StatelessWidget {
       spacing: 12,
       children: [
         const Expanded(child: Divider()),
-        Text(
-          label,
-          style: type(12, FontWeight.w500, c.muted),
-        ),
+        Text(label, style: type(12, FontWeight.w500, c.muted)),
         const Expanded(child: Divider()),
       ],
     ),
@@ -4873,14 +5069,11 @@ class _HoverActions extends HookWidget {
           children: [
             if (onReact case final react?)
               Builder(
-                builder: (b) => action(
-                  Symbols.add_reaction_rounded,
-                  "React",
-                  () {
-                    final box = b.findRenderObject()! as RenderBox;
-                    react(box.localToGlobal(Offset.zero) & box.size);
-                  },
-                ),
+                builder: (b) =>
+                    action(Symbols.add_reaction_rounded, "React", () {
+                      final box = b.findRenderObject()! as RenderBox;
+                      react(box.localToGlobal(Offset.zero) & box.size);
+                    }),
               ),
             action(Symbols.reply_rounded, "Reply", onReply),
             action(Symbols.more_vert_rounded, "More", onMore),
@@ -5104,11 +5297,49 @@ class _TimelineRow extends ConsumerWidget {
     // watched, so renaming a network rebuilds just those rows.
     final label = row.below.expanded
         ? ref.watch(
-            controlProvider(screen.widget.session).select(
-              (p) => p.label(row.event.roomId, row.network.label),
-            ),
+            controlProvider(screen.widget.session)
+                .select((p) => p.label(row.event.roomId, row.network.label)),
           )
         : null;
     return screen._row(c, row, networkLabel: label);
+  }
+}
+
+enum _HeaderMenuAction { info, media, ghost, settings }
+
+class _HeaderCallButton extends ConsumerWidget {
+  const new({required this.session, required this.person});
+  final LoomSession session;
+  final Contact person;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phone = ref.watch(
+      addressBookProvider(session).select((book) {
+        final id = book.store.root(person.id);
+        return book
+                .handles(id)
+                .where((h) => h.startsWith("tel:"))
+                .firstOrNull ??
+            person.routes
+                .map((r) => r.handle)
+                .where((h) => h.startsWith("tel:"))
+                .firstOrNull;
+      }),
+    );
+    if (phone == null) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: "Call",
+      icon: const Icon(Symbols.call_rounded),
+      onPressed: () => unawaited(launchUrl(Uri.parse(phone))),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<Contact>("person", person));
   }
 }

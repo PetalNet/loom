@@ -50,9 +50,11 @@ Future<void> setBackgroundDelivery(
 String matrixDeliveryScope(String user, String device) =>
     sha256.convert(utf8.encode(jsonEncode([user, device]))).toString();
 
+String? _supportDirPath;
+
 Future<({String scope, String user})?> _identity() async {
-  final directory = await getApplicationSupportDirectory();
-  final login = await readSavedIdentity("${directory.path}/loom");
+  final dir = _supportDirPath ??= (await getApplicationSupportDirectory()).path;
+  final login = await readSavedIdentity("$dir/loom");
   if (login == null) return null;
   return (
     scope: matrixDeliveryScope(login.user, login.device),

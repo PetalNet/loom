@@ -1,0 +1,145 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/shell.dart" show Shell;
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+void main() {
+  testWidgets(
+    "2-panel sidebar applies hover highlight to the selected chat row and pin",
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1220, 850);
+      addTearDown(() {
+        t.view.resetPhysicalSize();
+        t.view.resetDevicePixelRatio();
+      });
+      final session = MockLoom();
+      final pinned = session.book.contacts.firstWhere(
+        (p) => session.book.pins.contains(p.id),
+      );
+      final recent = session.book.contacts.firstWhere(
+        (p) =>
+            !session.book.pins.contains(p.id) &&
+            !session.book.folders.containsKey(p.id) &&
+            p.kind == Kind.chats,
+      );
+
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(session),
+          child: MaterialApp(home: Shell(session: session)),
+        ),
+      );
+      await t.pumpAndSettle();
+
+      final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+
+      Color? rowColor(String id) {
+        final row = find.byKey(ValueKey(id));
+        final material = find.descendant(
+          of: row,
+          matching: find.byType(Material),
+        );
+        return t.widget<Material>(material.first).color;
+      }
+
+      // Nothing selected yet.
+      check(rowColor(recent.id)).equals(Colors.transparent);
+      check(t.widget<PinDrag>(find.byKey(ValueKey(pinned.id))).selected)
+          .isFalse();
+
+      // Tap a recent chat in the sidebar -> gets hover fill.
+      await t.tap(find.byKey(ValueKey(recent.id)));
+      await t.pumpAndSettle();
+      check(rowColor(recent.id)).equals(hover);
+      check(t.widget<PinDrag>(find.byKey(ValueKey(pinned.id))).selected)
+          .isFalse();
+
+      // Tap a pinned chat -> pin gets hover fill and recent row clears.
+      await t.tap(find.byKey(ValueKey(pinned.id)));
+      await t.pumpAndSettle();
+      check(rowColor(recent.id)).equals(Colors.transparent);
+      final pinWidget = t.widget<PinDrag>(find.byKey(ValueKey(pinned.id)));
+      check(pinWidget.selected).isTrue();
+      final pinMaterial = find.descendant(
+        of: find.byKey(ValueKey(pinned.id)),
+        matching: find.byType(Material),
+      );
+      check(t.widget<Material>(pinMaterial.first).color).equals(hover);
+    },
+  );
+
+  testWidgets("2-panel sidebar reflects GoRouter room prop on Shell", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1220, 850);
+    addTearDown(() {
+      t.view.resetPhysicalSize();
+      t.view.resetDevicePixelRatio();
+    });
+    final session = MockLoom();
+    final recent = session.book.contacts.firstWhere(
+      (p) =>
+          !session.book.pins.contains(p.id) &&
+          !session.book.folders.containsKey(p.id) &&
+          p.kind == Kind.chats,
+    );
+
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          home: Shell(session: session, room: recent.routes.first.roomId),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+    final rowMaterial = find.descendant(
+      of: find.byKey(ValueKey(recent.id)),
+      matching: find.byType(Material),
+    );
+    check(t.widget<Material>(rowMaterial.first).color).equals(hover);
+  });
+
+  testWidgets("narrow 1-panel inbox does not highlight rows as selected", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(412, 892);
+    addTearDown(() {
+      t.view.resetPhysicalSize();
+      t.view.resetDevicePixelRatio();
+    });
+    final session = MockLoom();
+
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(home: Shell(session: session)),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    for (final row in t.widgetList<SwipeRow>(find.byType(SwipeRow))) {
+      final mat = find.descendant(
+        of: find.byKey(row.key!),
+        matching: find.byType(Material),
+      );
+      check(t.widget<Material>(mat.first).color).equals(Colors.transparent);
+    }
+  });
+}

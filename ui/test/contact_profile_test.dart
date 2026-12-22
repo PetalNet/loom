@@ -1,0 +1,390 @@
+import "dart:convert";
+import "dart:typed_data";
+
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
+import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_edit_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_media_viewer.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
+import "package:material_ui/material_ui.dart";
+
+// Minimal valid 1x1 PNG for banner & avatar persistence tests.
+final Uint8List _tinyPng = base64Decode(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+);
+
+RoomSummary _room(
+  String id,
+  String name, {
+  String network = "imessage",
+  List<String> handles = const [],
+  bool isDirect = true,
+  List<Typer> faces = const [],
+  int? lastTs,
+  String? lastMessage,
+}) => RoomSummary(
+  faces: faces,
+  reactions: true,
+  id: id,
+  name: name,
+  unread: BigInt.zero,
+  previewSettled: true,
+  lastRead: false,
+  encrypted: true,
+  network: network,
+  dmIdentifiers: handles,
+  isDirect: isDirect,
+  markedUnread: false,
+  invite: false,
+  isSpace: false,
+  isChannel: false,
+  isBridgeBot: false,
+  favourite: false,
+  lowPriority: false,
+  muted: false,
+  archived: false,
+  lastTs: lastTs == null ? null : BigInt.from(lastTs),
+  lastMessage: lastMessage,
+);
+
+class _FixtureSession extends MockLoom {
+  new(this._rooms);
+  final List<RoomSummary> _rooms;
+
+  @override
+  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
+}
+
+void main() {
+  test(
+    "banner and avatar overrides round-trip through ContactStore merge",
+    () async {
+      final session = MockLoom();
+      final a = AddressBook(session, null, noLinks, preview: true);
+      final b = AddressBook(session, null, noLinks, preview: true);
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+
+      await a.setBanner("c1", _tinyPng);
+      await a.setAvatarBytes("c1", _tinyPng);
+      check(a.banner("c1")).isNotNull();
+      check(a.photo("c1")).isNotNull();
+      check(a.hasAvatarOverride("c1")).isTrue();
+
+      b.store.merge(a.store.encode());
+      check(b.banner("c1")).isNotNull();
+      check(b.photo("c1")).isNotNull();
+
+      await a.setAvatarSource("c1", "mxc://example.org/avatar");
+      check(a.customAvatar("c1")).isNull();
+      check(a.avatarSource("c1")).equals("mxc://example.org/avatar");
+
+      await a.resetAvatar("c1");
+      await a.setBanner("c1", null);
+      check(a.hasAvatarOverride("c1")).isFalse();
+      check(a.banner("c1")).isNull();
+    },
+  );
+
+  testWidgets(
+    "contact page deduplicates phone channels, toggles Ghost without snackbar, and confirms unlink",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final session = _FixtureSession([
+        _room(
+          "!imsg",
+          "Maya Linden",
+          handles: const ["tel:+15552348910"],
+          lastTs: now - 3600 * 1000,
+          lastMessage: "See you soon",
+        ),
+        _room(
+          "!gmsg",
+          "Maya Linden",
+          network: "gmessages",
+          handles: const ["tel:+15552348910"],
+          lastTs: now - 7200 * 1000,
+          lastMessage: "On my way",
+        ),
+        _room(
+          "!group",
+          "Weekend Plans",
+          network: "whatsapp",
+          isDirect: false,
+          faces: const [
+            Typer(userId: "@maya:example.org", name: "Maya Linden"),
+            Typer(userId: "@alex:example.org", name: "Alex"),
+          ],
+        ),
+      ]);
+
+      late AddressBook book;
+      late Contact maya;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                book = ref.watch(addressBookProvider(session));
+                final card = book.cards
+                    .where((c) => c.name == "Maya Linden")
+                    .firstOrNull;
+                if (card == null) return const SizedBox.shrink();
+                maya = card;
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () =>
+                          openContactProfile(context, session, maya),
+                      child: const Text("Open profile"),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("Open profile"));
+      await t.pumpAndSettle();
+
+      // Hero & Action dock (Chat also appears in the bento tile).
+      check(find.text("Maya Linden")).findsOne();
+      check(find.text("Call")).findsOne();
+      check(find.text("Chat")).findsExactly(2);
+      check(find.text("Channels")).findsOne();
+
+      // Phone number is deduplicated once with both network chips underneath.
+      check(find.text("+15552348910")).findsOne();
+      check(find.text("iMessage")).findsOne();
+      check(find.text("Google Messages")).findsOne();
+
+      // Tapping handle copies inline with "Copied" subtitle (no snackbar).
+      await t.tap(find.text("+15552348910"));
+      await t.pump();
+      check(find.text("Copied")).findsOne();
+      check(find.byType(SnackBar)).findsNothing();
+
+      // Real group in common is shown.
+      check(find.text("Groups in common")).findsOne();
+      check(find.text("Weekend Plans")).findsOne();
+
+      // Ghost bento tile toggles in-place with zero snackbar.
+      check(find.text("Ghost")).findsOne();
+      check(find.text("Off")).findsOne();
+      await t.tap(find.text("Ghost"));
+      await t.pumpAndSettle();
+      check(find.text("On")).findsOne();
+      check(find.byType(SnackBar)).findsNothing();
+
+      // Long-pressing a network chip opens anchored menu -> Unlink confirmation AlertDialog.
+      await t.longPress(find.text("Google Messages"));
+      await t.pumpAndSettle();
+      check(find.text("Unlink Google Messages")).findsOne();
+      await t.tap(find.text("Unlink Google Messages"));
+      await t.pumpAndSettle();
+      check(find.byType(AlertDialog)).findsOne();
+      check(find.text("Unlink Google Messages?")).findsOne();
+      await t.tap(find.text("Unlink"));
+      await t.pumpAndSettle();
+      check(find.text("Google Messages")).findsNothing();
+      check(find.text("iMessage")).findsOne();
+    },
+  );
+
+  testWidgets(
+    "top-right menu opens Apple-calm Edit Details, Avatar/Banner viewer, and full-screen Linking page",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+
+      final session = _FixtureSession([
+        _room("!imsg", "Maya Linden", handles: const ["tel:+15552348910"]),
+        _room(
+          "!ig",
+          "Maya H",
+          network: "instagram",
+          handles: const ["@maya"],
+          lastMessage: "Check out this photo",
+        ),
+      ]);
+
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                final book = ref.watch(addressBookProvider(session));
+                final maya = book.cards
+                    .where((c) => c.name == "Maya Linden")
+                    .firstOrNull;
+                if (maya == null) return const SizedBox.shrink();
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () =>
+                          openContactProfile(context, session, maya),
+                      child: const Text("Open profile"),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("Open profile"));
+      await t.pumpAndSettle();
+
+      // Tap Avatar -> fullscreen Avatar Viewer -> Edit photo scales down & shows actions.
+      await t.tap(find.byType(Avatar).first);
+      await t.pumpAndSettle();
+      check(find.byType(ContactMediaViewer)).findsOne();
+      check(find.text("Edit photo")).findsOne();
+      await t.tap(find.text("Edit photo"));
+      await t.pumpAndSettle();
+      check(find.text("Choose from library")).findsOne();
+      check(find.text("Done")).findsOne();
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Close"));
+      await t.pumpAndSettle();
+
+      // Top-right ⋮ menu -> Edit details -> Apple-calm full-page editor.
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      check(find.text("Edit details")).findsOne();
+      check(find.text("Add banner")).findsOne();
+      check(find.text("Manage channels")).findsOne();
+      check(find.text("Share contact")).findsOne();
+      await t.tap(find.text("Edit details"));
+      await t.pumpAndSettle();
+      check(find.byType(ContactEditPage)).findsOne();
+      check(find.text("Cancel")).findsOne();
+      check(find.text("Done")).findsOne();
+      check(find.text("mobile")).findsOne();
+      await t.tap(find.text("mobile"));
+      await t.pump();
+      check(find.text("home")).findsOne();
+      await t.tap(find.text("add email"));
+      await t.pump();
+      await t.enterText(
+        find.widgetWithText(TextField, "Email address"),
+        "maya@example.com",
+      );
+      await t.tap(find.text("Done"));
+      await t.pumpAndSettle();
+      check(find.text("maya@example.com")).findsOne();
+
+      // + Link opens full-screen Channels / Linking page with Suggested + floating dock.
+      await t.tap(find.text("Link"));
+      await t.pumpAndSettle();
+      check(find.byType(ContactLinkPage)).findsOne();
+      check(find.text("Linked")).findsOne();
+      check(find.text("Suggested")).findsOne();
+      await t.tap(find.text("Maya H"));
+      await t.pumpAndSettle();
+      check(find.text("Link (1)")).findsOne();
+      await t.tap(find.text("Link (1)"));
+      await t.pumpAndSettle();
+      check(find.text("@maya")).findsOne();
+      check(find.text("Instagram")).findsAtLeast(1);
+    },
+  );
+
+  testWidgets(
+    "chat header opens contact profile on full-header tap, drops multi-route avatar badges, and uses Call + overflow menu",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 780));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+
+      final session = MockLoom();
+      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      // Inés has 2 routes (Google Chat + Discord) -> multi-route chip bar is shown.
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Conversation(
+              session: session,
+              person: person,
+              initialRoom: person.routes.first.roomId,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+
+      // Header avatar hides overlapping badges when multi-route chip bar is shown.
+      final headerAvatar = t.widget<Avatar>(
+        find.descendant(of: find.byType(AppBar), matching: find.byType(Avatar)),
+      );
+      check(headerAvatar.badges).isFalse();
+
+      // Old tune & (i) buttons are gone; single ⋮ menu contains all actions.
+      check(find.byTooltip("Chat settings")).findsNothing();
+      check(find.byTooltip("Chat info")).findsNothing();
+      check(find.byTooltip("More options")).findsOne();
+
+      // Overflow menu toggles Ghost Mode in-place with zero snackbar.
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      check(find.text("Contact info")).findsOne();
+      check(find.text("Shared media")).findsOne();
+      check(find.text("Ghost Mode")).findsOne();
+      check(find.text("Chat settings")).findsOne();
+      await t.tap(find.text("Ghost Mode"));
+      await t.pumpAndSettle();
+      check(find.byType(SnackBar)).findsNothing();
+      check(find.byType(GhostHeaderPill)).findsOne();
+
+      // Overflow menu opens Shared Media & Chat Settings cleanly.
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Shared media"));
+      await t.pumpAndSettle();
+      check(find.byType(SharedMediaPage)).findsOne();
+      await t.pageBack();
+      await t.pumpAndSettle();
+
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Chat settings"));
+      await t.pumpAndSettle();
+      check(find.byType(RouteSettingsPage)).findsOne();
+      await t.pageBack();
+      await t.pumpAndSettle();
+
+      // Full-header tap on the avatar inside AppBar opens Contact Profile.
+      await t.tap(
+        find.descendant(of: find.byType(AppBar), matching: find.byType(Avatar)),
+      );
+      await t.pumpAndSettle();
+      check(find.text("Channels")).findsOne();
+    },
+  );
+}

@@ -37,15 +37,48 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
           prefs.updateRooms(rows);
           book.update(rows.toList());
         }, fireImmediately: true)
-        ..listen(syncStatusProvider(session), (_, next) {
-          if (next.value == "synced" && !book.ready) {
-            book.ready = true;
-            unawaited(book.loadLegacy());
+        ..listen(syncStatusProvider(session), (prev, next) {
+          if (next.value == "synced") {
+            if (!book.ready) {
+              book.ready = true;
+              unawaited(book.loadLegacy());
+            } else if (prev?.value != "synced" &&
+                !book.locked &&
+                book.status != "Verify device to sync") {
+              unawaited(book.sync());
+            }
           }
         }, fireImmediately: true);
       book.start();
       return book;
     });
+
+abstract interface class ContactSyncPort {
+  Future<void> unlockContacts({required String key});
+  Future<String?> readContacts();
+  Future<void> writeContacts({required String data});
+  Stream<Object?> updates();
+}
+
+class _LiveContactSyncPort implements ContactSyncPort {
+  const new(this._session);
+  final LiveSession _session;
+
+  @override
+  Future<void> unlockContacts({required String key}) async =>
+      await (await _session.ready).unlockContacts(key: key);
+
+  @override
+  Future<String?> readContacts() async =>
+      await (await _session.ready).readContacts();
+
+  @override
+  Future<void> writeContacts({required String data}) async =>
+      await (await _session.ready).writeContacts(data: data);
+
+  @override
+  Stream<Object?> updates() => _session.contactsUpdates();
+}
 
 class AddressBook extends ChangeNotifier {
   new(
@@ -53,7 +86,10 @@ class AddressBook extends ChangeNotifier {
     this.cache,
     this.deviceLinks, {
     required this.preview,
-  }) {
+    ContactSyncPort? remote,
+  }) : _remote =
+           remote ??
+           (session is LiveSession ? _LiveContactSyncPort(session) : null) {
     final raw = cache?.read(_cacheKey)?.data;
     if (raw != null) {
       final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -63,6 +99,7 @@ class AddressBook extends ChangeNotifier {
     }
   }
   final LoomSession session;
+  final ContactSyncPort? _remote;
   final PrefsStorage? cache;
   final bool preview;
   final PeopleLinks deviceLinks;
@@ -77,28 +114,128 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
   final _photos = <String, (String, Uint8List)>{};
+  final _banners = <String, (String, Uint8List)>{};
+
+  Uint8List? _decode(
+    Map<String, (String, Uint8List)> cache,
+    String key,
+    Object? value,
+  ) {
+    if (value is! String || value.isEmpty) {
+      cache.remove(key);
+      return null;
+    }
+    if (cache[key]?.$1 == value) return cache[key]!.$2;
+    try {
+      final data = base64Decode(value);
+      cache[key] = (value, data);
+      return data;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// User-uploaded custom avatar bytes for [id], if explicitly set.
+  Uint8List? customAvatar(String id) =>
+      _decode(_photos, "avatar/$id", store.get("avatar/$id"));
+
+  /// Explicitly chosen linked-account avatar source (e.g. an `mxc://` URL) for
+  /// [id], if any.
+  String? avatarSource(String id) {
+    if (customAvatar(id) != null) return null;
+    final value = store.get("avatarSource/$id");
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  /// Decoded bytes for a single member's phone-imported photo, if stored.
+  Uint8List? memberPhoto(String key) =>
+      _decode(_photos, key, store.get("photo/$key"));
+
   Uint8List? photo(String id) {
+    final custom = customAvatar(id);
+    if (custom != null) return custom;
+    if (avatarSource(id) != null) return null;
     for (final key in members[id] ?? [id]) {
-      final value = store.get("photo/$key");
-      if (value is! String || value.isEmpty) continue;
-      if (_photos[key]?.$1 == value) return _photos[key]!.$2;
-      try {
-        final data = base64Decode(value);
-        _photos[key] = (value, data);
-        return data;
-      } on FormatException {
-        continue;
-      }
+      final data = memberPhoto(key);
+      if (data != null) return data;
     }
     return null;
+  }
+
+  /// Whether the user set any explicit avatar override (uploaded image or
+  /// picked linked-account source) for [id].
+  bool hasAvatarOverride(String id) =>
+      customAvatar(id) != null || avatarSource(id) != null;
+
+  /// Custom full-bleed banner bytes for [id], if set.
+  Uint8List? banner(String id) =>
+      _decode(_banners, id, store.get("banner/$id"));
+
+  /// Optional per-handle labels (`mobile`, `work`, `personal`, …) saved by the
+  /// Loom contact editor, keyed by normalized `mergeKey` or raw handle.
+  Map<String, String> handleLabels(String id) {
+    final raw = store.get("labels/$id");
+    if (raw is! String || raw.isEmpty) return const {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, v.toString()),
+      );
+    } on Object {
+      return const {};
+    }
+  }
+
+  Future<void> setBanner(String id, Uint8List? bytes) async {
+    if (bytes == null || bytes.isEmpty) {
+      store.put("banner/$id", null);
+      _banners.remove(id);
+    } else {
+      final encoded = base64Encode(bytes);
+      _banners[id] = (encoded, bytes);
+      store
+        ..save(id)
+        ..put("banner/$id", encoded);
+    }
+    await commit();
+  }
+
+  Future<void> setAvatarBytes(String id, Uint8List bytes) async {
+    final encoded = base64Encode(bytes);
+    _photos["avatar/$id"] = (encoded, bytes);
+    store
+      ..save(id)
+      ..put("avatar/$id", encoded)
+      ..put("avatarSource/$id", null);
+    await commit();
+  }
+
+  Future<void> setAvatarSource(String id, String source) async {
+    _photos.remove("avatar/$id");
+    store
+      ..save(id)
+      ..put("avatar/$id", null)
+      ..put("avatarSource/$id", source);
+    await commit();
+  }
+
+  Future<void> resetAvatar(String id) async {
+    _photos.remove("avatar/$id");
+    store
+      ..put("avatar/$id", null)
+      ..put("avatarSource/$id", null);
+    await commit();
   }
 
   bool pending = false;
   bool ready = false;
   bool _busy = false;
+  bool _resync = false;
+  String? _pendingRecoveryKey;
+  Completer<void>? _syncDone;
   bool _closed = false;
   Timer? _timer;
   Timer? _flush;
+  StreamSubscription<Object?>? _updates;
   String status = "Pending";
   bool locked = false;
   Future<void> loadLegacy() async {
@@ -117,6 +254,13 @@ class AddressBook extends ChangeNotifier {
 
   void start() {
     if (preview) return;
+    if (_remote case final remote?) {
+      unawaited(_updates?.cancel());
+      _updates = remote.updates().listen(
+        (_) => unawaited(sync()),
+        onError: (Object _) {},
+      );
+    }
     scheduleMicrotask(() => unawaited(sync()));
     unawaited(importPhone(automatic: true).catchError((Object _) {}));
     _timer = Timer.periodic(
@@ -128,6 +272,7 @@ class AddressBook extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    unawaited(_updates?.cancel());
     _timer?.cancel();
     _flush?.cancel();
     super.dispose();
@@ -148,24 +293,56 @@ class AddressBook extends ChangeNotifier {
     unawaited(_persist());
     if (!preview) {
       _flush?.cancel();
-      _flush = Timer(const Duration(seconds: 3), () => unawaited(sync()));
+      _flush = Timer(
+        const Duration(milliseconds: 500),
+        () => unawaited(sync()),
+      );
     }
   }
 
-  Future<void> sync({String? recoveryKey}) async {
-    final s = session;
-    if (_closed || _busy || s is! LiveSession) return;
-    final previous = (store.revision, status, pending, locked);
+  Future<void> sync({String? recoveryKey}) {
+    if (_closed || _remote == null) return Future.value();
+    if (_busy) {
+      _resync = true;
+      if (recoveryKey != null) _pendingRecoveryKey = recoveryKey;
+      return _syncDone!.future;
+    }
+    _syncDone = Completer<void>();
+    return _runSync(recoveryKey);
+  }
+
+  Future<void> _runSync(String? initialKey) async {
     _busy = true;
+    var nextKey = initialKey;
     try {
-      final h = await s.ready;
-      if (_closed) return;
-      if (recoveryKey != null) await h.unlockContacts(key: recoveryKey);
-      final remote = await h.readContacts();
-      if (ready && legacy == null) legacy = parseLinks(await s.peopleLinks());
+      while (!_closed) {
+        _resync = false;
+        await _syncOnce(recoveryKey: nextKey);
+        nextKey = _pendingRecoveryKey;
+        _pendingRecoveryKey = null;
+        if (!_resync && nextKey == null) break;
+      }
+    } finally {
+      _busy = false;
+      final done = _syncDone;
+      _syncDone = null;
+      done?.complete();
+    }
+  }
+
+  Future<void> _syncOnce({String? recoveryKey}) async {
+    final remote = _remote;
+    if (_closed || remote == null) return;
+    final previous = (store.revision, status, pending, locked);
+    try {
+      if (recoveryKey != null) await remote.unlockContacts(key: recoveryKey);
+      final remoteData = await remote.readContacts();
+      if (ready && legacy == null) {
+        legacy = parseLinks(await session.peopleLinks());
+      }
       if (_closed) return;
       locked = false;
-      if (remote != null) store.merge(remote);
+      if (remoteData != null) store.merge(remoteData);
       // Only initialize after the server answered AND a real room snapshot
       // arrived. A cleared list still has the import marker.
       update(rooms, notify: false);
@@ -174,21 +351,31 @@ class AddressBook extends ChangeNotifier {
           legacy != null &&
           rooms.isNotEmpty) {
         _import();
+        update(rooms, notify: false);
       }
       pinIds = store.pins;
       final data = store.encode();
       final version = store.revision;
-      if (remote != data && store.has("imported")) {
-        await h.writeContacts(data: data);
+      if (remoteData != data && store.has("imported")) {
+        await remote.writeContacts(data: data);
       }
       pending = store.revision != version || !store.has("imported");
+      if (!pending) _flush?.cancel();
       status = pending ? "Pending" : "Synced";
     } on Object catch (e) {
+      final message = e.toString();
+      final unverified = message.contains("Device verification required");
       locked =
-          e.toString().contains("Unlock contact sync") || recoveryKey != null;
-      status = locked ? "Unlock with recovery key" : "Pending";
+          !unverified &&
+          (message.contains("Unlock contact sync") ||
+              message.contains("Contact store key changed") ||
+              recoveryKey != null);
+      status = unverified
+          ? "Verify device to sync"
+          : locked
+          ? "Unlock with recovery key"
+          : "Pending";
     } finally {
-      _busy = false;
       if (!_closed && previous != (store.revision, status, pending, locked)) {
         if (previous.$1 != store.revision || previous.$3 != pending) {
           await _persist();
@@ -349,7 +536,15 @@ class AddressBook extends ChangeNotifier {
     }
     if (preview && !store.has("imported") && rooms.isNotEmpty) _import();
     pinIds = store.pins;
-    if (store.revision != before) _changed();
+    if (store.revision != before) {
+      _changed();
+    } else if (!preview &&
+        ready &&
+        !store.has("imported") &&
+        next.isNotEmpty &&
+        !_busy) {
+      unawaited(sync());
+    }
     if (notify) notifyListeners();
   }
 

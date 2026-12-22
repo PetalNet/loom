@@ -1,0 +1,102 @@
+import "../../session/domain/session.dart";
+
+final _handleScheme = RegExp("^(?:tel:|mailto:)", caseSensitive: false);
+
+/// Strips `tel:` / `mailto:` URI schemes from a display string if present,
+/// leaving real display names (including `@handles`) untouched.
+String _stripHandleScheme(String? raw) {
+  final trimmed = raw?.trim() ?? "";
+  if (trimmed.isEmpty) return "";
+  return trimmed.replaceFirst(_handleScheme, "").trim();
+}
+
+/// Readable fallback for a raw sender identifier: strips `tel:` / `mailto:`
+/// schemes, or extracts the localpart of a Matrix user ID (`@user:server`).
+/// Never collapses `tel:+1...` or `mailto:...` down to `"tel"` or `"mailto"`.
+String formatSenderId(String? id) {
+  final trimmed = id?.trim() ?? "";
+  if (trimmed.isEmpty) return "";
+  if (_handleScheme.hasMatch(trimmed)) {
+    return trimmed.replaceFirst(_handleScheme, "").trim();
+  }
+  if (trimmed.startsWith("@")) {
+    return trimmed.substring(1).split(":").first;
+  }
+  return trimmed;
+}
+
+/// Display label for an [Event]'s sender in group chats, lightboxes, etc.
+String eventSenderLabel(Event e) {
+  final named = _stripHandleScheme(e.senderName);
+  if (named.isNotEmpty) return named;
+  final fromId = formatSenderId(e.sender);
+  return fromId.isNotEmpty ? fromId : "?";
+}
+
+/// Resolves the sender header for a [ReplyQuote] pill above a reply bubble.
+///
+/// Returns `null` when the quoted message is from the current user ([me]) or
+/// when no sender can be determined.
+/// - In a 1:1 DM ([groupRoom] is `false`), prefers [peerName] (the contact's
+///   resolved display name from the address book / merged chat), falling back
+///   to the quote's or original event's sender name or cleaned handle.
+/// - In a group ([groupRoom] is `true`), uses the quote's or original event's
+///   sender name, falling back to [formatSenderId] (never [peerName], which is
+///   the group's title, and never `"tel"` / `"mailto"`).
+String? replyQuoteSenderName(
+  ReplyQuote quote, {
+  required String me,
+  required bool groupRoom,
+  Event? original,
+  String? peerName,
+}) {
+  final sender = quote.sender ?? original?.sender;
+  final mine =
+      (quote.sender != null && quote.sender == me) ||
+      (quote.sender == null && original?.sender == me);
+  if (mine) return null;
+
+  final hasKnownSender =
+      quote.sender != null ||
+      _stripHandleScheme(quote.senderName).isNotEmpty ||
+      (original != null && original.delivery == Delivery.received);
+  if (!hasKnownSender) return null;
+
+  if (!groupRoom) {
+    final contact = _stripHandleScheme(peerName);
+    if (contact.isNotEmpty) return contact;
+  }
+
+  for (final candidate in [
+    _stripHandleScheme(quote.senderName),
+    _stripHandleScheme(original?.senderName),
+    formatSenderId(sender),
+  ]) {
+    if (candidate.isNotEmpty) return candidate;
+  }
+  return null;
+}
+
+/// Resolves the sender label in the composer's reply bar above the text field.
+///
+/// Own messages show `"You"`. Incoming messages show their sender name (using
+/// [peerName] in a 1:1 DM when the message only carries a raw `tel:`/`mailto:`
+/// handle), or `null` when the event carries no sender name at all so the bar
+/// shows only the message preview.
+String? replyBarSenderName(
+  Event target, {
+  required bool groupRoom,
+  String? peerName,
+}) {
+  if (target.delivery != Delivery.received) return "You";
+  final named = _stripHandleScheme(target.senderName);
+  if (named.isEmpty) return null;
+  if (!groupRoom &&
+      target.sender != null &&
+      _handleScheme.hasMatch(target.sender!.trim()) &&
+      named == formatSenderId(target.sender)) {
+    final contact = _stripHandleScheme(peerName);
+    if (contact.isNotEmpty) return contact;
+  }
+  return named;
+}

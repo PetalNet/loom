@@ -115,9 +115,9 @@ const _endpointKey = "push.endpoint";
 // an old action nor a worker still fetching media may target a later login.
 const _generationKey = "alerts.generation";
 
-Future<int> _generation() async {
+Future<int> _generation({bool reload = true}) async {
   final prefs = await SharedPreferences.getInstance();
-  await prefs.reload();
+  if (reload) await prefs.reload();
   return prefs.getInt(_generationKey) ?? 0;
 }
 
@@ -367,6 +367,10 @@ Future<bool> retryPush({
   return false;
 }
 
+// In-process FIFO queue prevents concurrent messages in the same isolate from
+// spin-polling the cross-process lock file every 50ms.
+Future<void> _inProcessGate = Future<void>.value();
+
 // SharedPreferences.reload is not an atomic claim. Android can run the UI
 // and UnifiedPush callback in different engines. Serialize only posting and
 // the seen-list update, leaving SDK catch-up and retry delays concurrent.
@@ -376,28 +380,38 @@ Future<void> postPushOnce(
   int generation,
   Future<void> Function() post, {
   Directory? cache,
-}) async {
-  final directory = cache ?? await getTemporaryDirectory();
-  final lock = File("${directory.path}/push-$generation.lock");
-  for (var i = 0; ; i++) {
+}) {
+  final done = Completer<void>();
+  final previous = _inProcessGate;
+  _inProcessGate = done.future.catchError((Object _) {});
+  return () async {
     try {
-      await lock.create(exclusive: true);
-      break;
-    } on PathExistsException {
-      if (i >= 100) throw StateError("Notification gate busy");
-      if (i == 0 &&
-          DateTime.now().difference(lock.lastModifiedSync()) >
-              const Duration(minutes: 1)) {
+      await previous;
+      final directory = cache ?? await getTemporaryDirectory();
+      final lock = File("${directory.path}/push-$generation.lock");
+      for (var i = 0; ; i++) {
+        try {
+          await lock.create(exclusive: true);
+          break;
+        } on PathExistsException {
+          if (i >= 100) throw StateError("Notification gate busy");
+          if (i == 0 &&
+              DateTime.now().difference(lock.lastModifiedSync()) >
+                  const Duration(minutes: 1)) {
+            await lock.delete();
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      try {
+        await commitPush(event, generation, post);
+      } finally {
         await lock.delete();
       }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    } finally {
+      done.complete();
     }
-  }
-  try {
-    await commitPush(event, generation, post);
-  } finally {
-    await lock.delete();
-  }
+  }();
 }
 
 @visibleForTesting
@@ -407,7 +421,8 @@ Future<void> commitPush(
   Future<void> Function() post,
 ) async {
   final prefs = await SharedPreferences.getInstance();
-  if (await _generation() != generation) return;
+  await prefs.reload();
+  if ((prefs.getInt(_generationKey) ?? 0) != generation) return;
   final seen = notified(prefs.getStringList(_seenKey) ?? [], event);
   if (seen == null) return;
   await post();
@@ -459,6 +474,7 @@ AndroidNotificationDetails _details({
   List<AndroidNotificationAction>? actions,
   String? shortcutId,
   String? label,
+  bool onlyAlertOnce = false,
 }) => AndroidNotificationDetails(
   "messages",
   "Messages",
@@ -470,7 +486,12 @@ AndroidNotificationDetails _details({
   actions: actions,
   shortcutId: shortcutId,
   subText: label,
+  onlyAlertOnce: onlyAlertOnce,
 );
+
+final _publishedShortcuts = <String, String>{};
+final _lastRoomAlertMs = <String, int>{};
+const _burstQuietMs = 1500;
 
 /// One message as the room's notification shows it.
 typedef Stacked = ({
@@ -550,14 +571,19 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
 
 /// Media for the shade goes in the app cache's `notify/` folder, which the
 /// FileProvider in AndroidManifest.xml serves to the system UI.
-Future<String?> _cache(LiveSession session, String? source, {int? size}) async {
-  if (source == null) return null;
+Future<({String? path, bool fetched})> _cache(
+  LiveSession session,
+  String? source, {
+  int? size,
+}) async {
+  if (source == null) return (path: null, fetched: false);
   try {
     final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
-    await dir.create(recursive: true);
+    if (!dir.existsSync()) await dir.create(recursive: true);
     final name =
         "${sha256.convert(utf8.encode(source))}${size == null ? "" : "_$size"}";
     final file = File("${dir.path}/$name");
+    var fetched = false;
     if (!file.existsSync()) {
       final bytes = await session
           .resolveMediaBytes(
@@ -566,12 +592,13 @@ Future<String?> _cache(LiveSession session, String? source, {int? size}) async {
             height: size,
           )
           .timeout(const Duration(seconds: 2));
-      await file.writeAsBytes(bytes, flush: true);
+      await file.writeAsBytes(bytes);
+      fetched = true;
     }
-    return file.path;
+    return (path: file.path, fetched: fetched);
   } on Object catch (e) {
     trace("notification media: $e");
-    return null;
+    return (path: null, fetched: false);
   }
 }
 
@@ -592,11 +619,11 @@ Future<void> _showMessage(
   // Refresh preferences and the login generation together. Reuse only
   // discovered room metadata across media fetches, never the privacy policy.
   RoomSummary? observed;
-  Future<NoticePolicy?> currentPolicy() async {
-    final snapshot = await Control.load(session.userId());
-    if ((snapshot.store?.getInt(_generationKey) ?? 0) != generation) {
-      return null;
-    }
+  Future<NoticePolicy?> currentPolicy({bool reload = true}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (reload) await prefs.reload();
+    if ((prefs.getInt(_generationKey) ?? 0) != generation) return null;
+    final snapshot = Control(session.userId(), prefs);
     final unknown = !snapshot.knows(roomId) && observed == null;
     final policy = await NoticePolicy.load(
       session,
@@ -610,7 +637,8 @@ Future<void> _showMessage(
     return policy;
   }
 
-  final policy = await currentPolicy();
+  // commitPush already reloaded SharedPreferences right before calling us.
+  final policy = await currentPolicy(reload: false);
   if (policy == null) return;
   if (!policy.enabled) {
     await dismissRoom(roomId);
@@ -626,11 +654,18 @@ Future<void> _showMessage(
   final showing = (await _notes.getActiveNotifications()).any(
     (n) => n.id == notificationId(roomId),
   );
-  final (avatar, image, roomAvatar) = await (
+  final (avatarRes, imageRes, roomAvatarRes) = await (
     _cache(session, m.senderAvatar, size: 96),
-    _cache(session, m.image),
+    // Downscale notification image previews so SystemUI never decodes raw
+    // multi-megabyte originals on the main thread.
+    _cache(session, m.image, size: 512),
     _cache(session, m.isDirect ? null : m.roomAvatar, size: 96),
   ).wait;
+  final avatar = avatarRes.path;
+  final image = imageRes.path;
+  final roomAvatar = roomAvatarRes.path;
+  final fetchedMedia =
+      avatarRes.fetched || imageRes.fetched || roomAvatarRes.fetched;
   final messages = stack(showing ? await _recallStack(roomId) : [], (
     sender: m.sender,
     senderId: m.senderId,
@@ -640,38 +675,56 @@ Future<void> _showMessage(
     image: image,
   ));
 
-  // Media downloads can outlive a change to the privacy or Ghost settings.
-  final latest = await currentPolicy();
+  // Media downloads over the network can outlive a change to privacy/Ghost.
+  // Skip re-reading SharedPreferences when every asset was already cached.
+  final latest = fetchedMedia ? await currentPolicy() : policy;
   if (latest == null) return;
-  if (!latest.enabled) {
-    await dismissRoom(roomId);
-    return;
-  }
-  if (!(await active?.call() ?? true)) throw StateError("Listener closed");
-  if (latest.preview != NoticePreview.full) {
-    await _showRestricted(roomId, m, latest, generation);
-    return;
+  if (fetchedMedia) {
+    if (!latest.enabled) {
+      await dismissRoom(roomId);
+      return;
+    }
+    if (!(await active?.call() ?? true)) throw StateError("Listener closed");
+    if (latest.preview != NoticePreview.full) {
+      await _showRestricted(roomId, m, latest, generation);
+      return;
+    }
   }
   await _saveStack(roomId, messages);
   // A conversation shortcut puts the room in the Conversations section and
-  // lets it bubble; the notification still shows without one.
+  // lets it bubble; skip redundant ShortcutManager IPC when unchanged.
   var conversation = true;
-  try {
-    await publishConversation(
-      roomId,
-      name: noticeText(m).$1,
-      icon: m.isDirect ? messages.last.avatar : roomAvatar,
-      group: !m.isDirect,
-    );
-  } on Object catch (e) {
-    trace("conversation shortcut: $e");
-    conversation = false;
+  final title = noticeText(m).$1;
+  final shortcutIcon = m.isDirect ? messages.last.avatar : roomAvatar;
+  final shortcutStamp = "$title|${shortcutIcon ?? ""}|${!m.isDirect}";
+  if (_publishedShortcuts[roomId] != shortcutStamp) {
+    try {
+      await publishConversation(
+        roomId,
+        name: title,
+        icon: shortcutIcon,
+        group: !m.isDirect,
+      );
+      if (_publishedShortcuts.length >= 128) _publishedShortcuts.clear();
+      _publishedShortcuts[roomId] = shortcutStamp;
+    } on Object catch (e) {
+      trace("conversation shortcut: $e");
+      conversation = false;
+    }
   }
-  if (await _generation() != generation) return;
-  if (!(await active?.call() ?? true)) throw StateError("Listener closed");
+  if (fetchedMedia && await _generation() != generation) return;
+  if (fetchedMedia && !(await active?.call() ?? true)) {
+    throw StateError("Listener closed");
+  }
+  final nowMs = DateTime.now().millisecondsSinceEpoch;
+  final rapidBurst =
+      showing &&
+      _lastRoomAlertMs[roomId] != null &&
+      nowMs - _lastRoomAlertMs[roomId]! < _burstQuietMs;
+  _lastRoomAlertMs[roomId] = nowMs;
   await _notes.show(
     id: notificationId(roomId),
-    title: noticeText(m).$1,
+    title: title,
     body: noticeText(m).$2,
     notificationDetails: NotificationDetails(
       android: _details(
@@ -704,6 +757,7 @@ Future<void> _showMessage(
             : FilePathAndroidBitmap(roomAvatar),
         actions: noticeActions(latest),
         shortcutId: conversation ? roomId : null,
+        onlyAlertOnce: rapidBurst,
       ),
     ),
     payload: "$generation:$roomId",
@@ -943,6 +997,8 @@ Future<void> clearAccountPush() async {
     await prefs.remove(key);
   }
   tappedRoom.value = null;
+  _publishedShortcuts.clear();
+  _lastRoomAlertMs.clear();
   if (pushSupported) {
     final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
     if (dir.existsSync()) await dir.delete(recursive: true);

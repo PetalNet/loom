@@ -804,6 +804,20 @@ impl LoomSession {
         on_rt(async move { c.write_contacts(&data).await }).await
     }
 
+    pub async fn contacts_updates(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<u64>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_contacts_until(stop, move |v| sink.add(v).is_ok())
+                .await
+        })
+        .await
+    }
+
     /// Replaces the account's manual contact links.
     pub async fn set_people_links(&self, json: String) -> Result<()> {
         let c = self.inner.clone();
@@ -989,7 +1003,7 @@ pub enum PushPreview {
         /// `MediaSource` JSON for `media_bytes`.
         sender_avatar: Option<String>,
         room_avatar: Option<String>,
-        /// A photo's caption, or "📷 Photo" when it has none.
+        /// A photo's caption, or "Photo" when it has none.
         body: Option<String>,
         /// A photo's thumbnail as `MediaSource` JSON for `media_bytes`.
         image: Option<String>,

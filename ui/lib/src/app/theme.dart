@@ -66,18 +66,30 @@ extension LoomContext on BuildContext {
   );
 }
 
-/// A person's colour for their name, quotes and reactions.
+/// A person's colour for their name, quotes and fallback avatars.
 const _nameHues = [
-  Color(0xff8ab4f8),
-  Color(0xfff6ad7b),
-  Color(0xff81c995),
-  Color(0xffc58af9),
-  Color(0xfffdd663),
-  Color(0xff78d9ec),
+  Color(0xff8ab4f8), // sky
+  Color(0xfff48fb1), // rose
+  Color(0xff81c995), // mint
+  Color(0xfff6ad7b), // peach
+  Color(0xffc58af9), // lavender
+  Color(0xfffdd663), // amber
+  Color(0xff78d9ec), // cyan
+  Color(0xffff8a80), // coral
+  Color(0xffaed581), // lime
+  Color(0xffe1a6f7), // orchid
 ];
-Color nameHue(String id) =>
-    _nameHues[id.codeUnits.fold(0, (h, u) => (h * 31 + u) & 0xffff) %
-        _nameHues.length];
+
+Color nameHue(String id) {
+  // FNV-1a 32-bit spreads bridge IDs with shared suffixes (e.g. :beeper.local)
+  // evenly across the palette.
+  var hash = 0x811c9dc5;
+  for (final u in id.codeUnits) {
+    hash ^= u;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return _nameHues[hash % _nameHues.length];
+}
 
 /// The Material theme of the locked mocks (Parker 12-02 20:06 and 00:56: M3
 /// roles, not hand-picked colours). Dark is the mocks' tonal scheme from the

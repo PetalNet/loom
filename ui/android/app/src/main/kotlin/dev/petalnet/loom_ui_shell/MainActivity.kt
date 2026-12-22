@@ -74,6 +74,7 @@ class MainActivity : FlutterActivity() {
                                     else shortcuts.removeDynamicShortcuts(rooms)
                                 }
                             }
+                            dev.petalnet.loom_conversations.LoomConversationsPlugin.clearShortcutCache()
                         }.isSuccess)
                     }
                     "notifications", "battery" -> {

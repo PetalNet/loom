@@ -99,37 +99,77 @@ class ContactStore {
     put("apart/$id", true);
   }
 
+  int _ts(String field) => (_fields[field]?[0] as int?) ?? -1;
+
   bool pinned(String id) => get("pin/$id") == true;
   double position(String id) => (get("order/$id") as num?)?.toDouble() ?? 0;
-  List<String> get pins =>
-      ids("pin").where(pinned).where((id) => root(id) == id).toList()
-        ..sort((a, b) {
-          final byPosition = position(a).compareTo(position(b));
-          return byPosition == 0 ? a.compareTo(b) : byPosition;
-        });
-  void pin(String id, bool on) {
-    if (on && !pinned(id)) {
-      final last = pins.lastOrNull;
-      put("order/$id", last == null ? 0.0 : position(last) + 1);
-      save(id);
+
+  Map<String, double> _effectivePins() {
+    final ranks = <String, double>{};
+    for (final id in ids("pin")) {
+      if (!pinned(id)) continue;
+      final owner = root(id);
+      if (owner != id &&
+          has("pin/$owner") &&
+          !pinned(owner) &&
+          _ts("pin/$owner") >= _ts("pin/$id")) {
+        continue;
+      }
+      final rank = position(id);
+      final current = ranks[owner];
+      if (current == null || rank < current) ranks[owner] = rank;
     }
-    put("pin/$id", on);
+    return ranks;
+  }
+
+  List<String> get pins {
+    final ranks = _effectivePins();
+    return ranks.keys.toList()..sort((a, b) {
+      final byPosition = ranks[a]!.compareTo(ranks[b]!);
+      return byPosition == 0 ? a.compareTo(b) : byPosition;
+    });
+  }
+
+  void pin(String id, bool on) {
+    final main = root(id);
+    if (on) {
+      final current = _effectivePins();
+      if (!current.containsKey(main)) {
+        final last = pins.lastOrNull;
+        put("order/$main", last == null ? 0.0 : current[last]! + 1);
+        save(main);
+      } else if (!pinned(main)) {
+        put("order/$main", current[main]);
+        save(main);
+      }
+      put("pin/$main", true);
+    } else {
+      put("pin/$main", false);
+      for (final member in ids("pin").toList()) {
+        if (member != main && root(member) == main && pinned(member)) {
+          put("pin/$member", false);
+        }
+      }
+    }
   }
 
   void move(String id, int index) {
+    final main = root(id);
+    final ranks = _effectivePins();
     final others = pins;
-    if (!others.remove(id) || others.isEmpty) return;
+    if (!others.remove(main) || others.isEmpty) return;
+    if (!pinned(main)) put("pin/$main", true);
     final i = index.clamp(0, others.length);
-    final left = i == 0 ? position(others.first) - 2 : position(others[i - 1]);
-    final right = i == others.length ? left + 2 : position(others[i]);
+    final left = i == 0 ? ranks[others.first]! - 2 : ranks[others[i - 1]]!;
+    final right = i == others.length ? left + 2 : ranks[others[i]]!;
     final middle = (left + right) / 2;
     if (middle <= left || middle >= right) {
-      others.insert(i, id);
+      others.insert(i, main);
       for (final (j, key) in others.indexed) {
         put("order/$key", j.toDouble());
       }
     } else {
-      put("order/$id", middle);
+      put("order/$main", middle);
     }
   }
 
