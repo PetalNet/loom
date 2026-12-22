@@ -273,7 +273,7 @@ class Control extends ChangeNotifier {
     (k) => k.startsWith("account:") && _values[k]!.isNotEmpty,
   );
   Object? local(String key, String? scope) => _values[scope ?? "global"]?[key];
-  T value<T>(String key, T fallback, {String? scope}) {
+  T value<T extends Object>(String key, T fallback, {String? scope}) {
     // Carry forward an older service-wide preference only as the default.
     // Each account or chat can then override it independently.
     final v = local(key, scope);
