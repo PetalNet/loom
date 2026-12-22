@@ -72,9 +72,9 @@ class Avatar extends ConsumerWidget {
             identities.add(control?.account(r.roomId) ?? r.network.name))
           r,
     ];
-    final extra = nets.length > 3 ? nets.length - 3 : 0;
-    final shown = nets.take(3).toList().reversed.toList();
-    final slots = shown.length + (extra > 0 ? 1 : 0);
+    // Past three networks, two marks and a +N chip keep the photo visible.
+    final extra = nets.length > 3 ? nets.length - 2 : 0;
+    final shown = nets.take(extra > 0 ? 2 : 3).toList().reversed.toList();
     // Mock geometry: a 16 dp badge on 40 dp avatars, 20 dp on 64 dp pins,
     // cut out of the avatar by a 2 dp surface ring. The ring sits inside
     // the avatar's square bounds so nothing pokes past its lower-right
@@ -112,7 +112,9 @@ class Avatar extends ConsumerWidget {
               const <Typer>[];
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
-    final step = extra == 0 ? mark * .75 : (size - mark - 2 * ring) / 3;
+    // How much of the +N chip shows from behind the last mark.
+    final chip = extra == 0 ? 0.0 : mark * .6 + ring;
+    final step = mark * (extra == 0 ? .75 : .55);
     Widget badge(Endpoint r) {
       final icon = art?.element.contains(p.id) ?? false
           ? Mark(r.network, size: mark, element: true)
@@ -196,27 +198,12 @@ class Avatar extends ConsumerWidget {
               bottom: 0,
               right: 0,
               child: SizedBox(
-                width: mark + 2 * ring + (slots - 1) * step,
+                width: mark + 2 * ring + (shown.length - 1) * step + chip,
                 height: mark + 2 * ring,
                 child: Stack(
                   children: [
-                    for (final (i, n) in shown.indexed)
-                      Positioned(
-                        right: (shown.length - 1 - i) * step,
-                        top: 0,
-                        child: Container(
-                          padding: EdgeInsets.all(ring),
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(
-                              mark * .35 + ring,
-                            ),
-                          ),
-                          child: badge(n),
-                        ),
-                      ),
-                    // The +N pill draws last, on top of the fan, so a mark
-                    // never covers its count (review 12-03).
+                    // The +N chip tucks behind the last mark, with its
+                    // count centred in the part left showing.
                     if (extra > 0)
                       Positioned(
                         left: 0,
@@ -232,22 +219,43 @@ class Avatar extends ConsumerWidget {
                           child: Container(
                             width: mark,
                             height: mark,
-                            alignment: Alignment.center,
+                            alignment: Alignment.centerLeft,
                             decoration: BoxDecoration(
                               color: Theme.of(c)
                                   .colorScheme
                                   .surfaceContainerHighest,
                               borderRadius: BorderRadius.circular(mark * .35),
                             ),
-                            child: Text(
-                              "+$extra",
-                              style: type(
-                                mark * .55,
-                                FontWeight.w700,
-                                Theme.of(c).colorScheme.onSurface,
-                              ).copyWith(height: 1),
+                            child: SizedBox(
+                              width: chip - ring,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  "+$extra",
+                                  style: type(
+                                    mark * .55,
+                                    FontWeight.w700,
+                                    Theme.of(c).colorScheme.onSurface,
+                                  ).copyWith(height: 1),
+                                ),
+                              ),
                             ),
                           ),
+                        ),
+                      ),
+                    for (final (i, n) in shown.indexed)
+                      Positioned(
+                        right: (shown.length - 1 - i) * step,
+                        top: 0,
+                        child: Container(
+                          padding: EdgeInsets.all(ring),
+                          decoration: BoxDecoration(
+                            color: bg,
+                            borderRadius: BorderRadius.circular(
+                              mark * .35 + ring,
+                            ),
+                          ),
+                          child: badge(n),
                         ),
                       ),
                   ],
