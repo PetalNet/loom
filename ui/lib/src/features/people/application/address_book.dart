@@ -48,12 +48,7 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
     });
 
 class AddressBook extends ChangeNotifier {
-  new(
-    this.session,
-    this.cache,
-    this.deviceLinks, {
-    required this.preview,
-  }) {
+  new(this.session, this.cache, this.deviceLinks, {required this.preview}) {
     final raw = cache?.read(_cacheKey)?.data;
     if (raw != null) {
       final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -77,20 +72,116 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
   final _photos = <String, (String, Uint8List)>{};
+  final _banners = <String, (String, Uint8List)>{};
+
+  Uint8List? _decode(
+    Map<String, (String, Uint8List)> cache,
+    String key,
+    Object? value,
+  ) {
+    if (value is! String || value.isEmpty) {
+      cache.remove(key);
+      return null;
+    }
+    if (cache[key]?.$1 == value) return cache[key]!.$2;
+    try {
+      final data = base64Decode(value);
+      cache[key] = (value, data);
+      return data;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// User-uploaded custom avatar bytes for [id], if explicitly set.
+  Uint8List? customAvatar(String id) =>
+      _decode(_photos, "avatar/$id", store.get("avatar/$id"));
+
+  /// Explicitly chosen linked-account avatar source (e.g. an `mxc://` URL) for
+  /// [id], if any.
+  String? avatarSource(String id) {
+    if (customAvatar(id) != null) return null;
+    final value = store.get("avatarSource/$id");
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  /// Decoded bytes for a single member's phone-imported photo, if stored.
+  Uint8List? memberPhoto(String key) =>
+      _decode(_photos, key, store.get("photo/$key"));
+
   Uint8List? photo(String id) {
+    final custom = customAvatar(id);
+    if (custom != null) return custom;
+    if (avatarSource(id) != null) return null;
     for (final key in members[id] ?? [id]) {
-      final value = store.get("photo/$key");
-      if (value is! String || value.isEmpty) continue;
-      if (_photos[key]?.$1 == value) return _photos[key]!.$2;
-      try {
-        final data = base64Decode(value);
-        _photos[key] = (value, data);
-        return data;
-      } on FormatException {
-        continue;
-      }
+      final data = memberPhoto(key);
+      if (data != null) return data;
     }
     return null;
+  }
+
+  /// Whether the user set any explicit avatar override (uploaded image or
+  /// picked linked-account source) for [id].
+  bool hasAvatarOverride(String id) =>
+      customAvatar(id) != null || avatarSource(id) != null;
+
+  /// Custom full-bleed banner bytes for [id], if set.
+  Uint8List? banner(String id) =>
+      _decode(_banners, id, store.get("banner/$id"));
+
+  /// Optional per-handle labels (`mobile`, `work`, `personal`, …) saved by the
+  /// Loom contact editor, keyed by normalized `mergeKey` or raw handle.
+  Map<String, String> handleLabels(String id) {
+    final raw = store.get("labels/$id");
+    if (raw is! String || raw.isEmpty) return const {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, v.toString()),
+      );
+    } on Object {
+      return const {};
+    }
+  }
+
+  Future<void> setBanner(String id, Uint8List? bytes) async {
+    if (bytes == null || bytes.isEmpty) {
+      store.put("banner/$id", null);
+      _banners.remove(id);
+    } else {
+      final encoded = base64Encode(bytes);
+      _banners[id] = (encoded, bytes);
+      store
+        ..save(id)
+        ..put("banner/$id", encoded);
+    }
+    await commit();
+  }
+
+  Future<void> setAvatarBytes(String id, Uint8List bytes) async {
+    final encoded = base64Encode(bytes);
+    _photos["avatar/$id"] = (encoded, bytes);
+    store
+      ..save(id)
+      ..put("avatar/$id", encoded)
+      ..put("avatarSource/$id", null);
+    await commit();
+  }
+
+  Future<void> setAvatarSource(String id, String source) async {
+    _photos.remove("avatar/$id");
+    store
+      ..save(id)
+      ..put("avatar/$id", null)
+      ..put("avatarSource/$id", source);
+    await commit();
+  }
+
+  Future<void> resetAvatar(String id) async {
+    _photos.remove("avatar/$id");
+    store
+      ..put("avatar/$id", null)
+      ..put("avatarSource/$id", null);
+    await commit();
   }
 
   bool pending = false;
