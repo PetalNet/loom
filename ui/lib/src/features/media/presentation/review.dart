@@ -1,7 +1,13 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, IntProperty;
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../attach_panel.dart" show isVideoPick, pickThumb;
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/loom_dialog.dart";
+import "../../composer/presentation/attach_panel.dart"
+    show isVideoPick, pickThumb;
 
 typedef ReviewPick = ({XFile file, String caption});
 

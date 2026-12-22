@@ -4,15 +4,14 @@ import "dart:async";
 
 import "package:flutter/foundation.dart";
 import "package:http/http.dart" as http;
-
 import "package:loom_spike/loom_bridge.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 
-import "../../../../control.dart";
 import "../../../shared/console.dart";
 import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
+import "../../settings/application/control.dart";
 import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";

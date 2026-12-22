@@ -2,13 +2,13 @@ import "package:flutter/widgets.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
-import "../../../control.dart";
-import "../../../loom.dart";
-import "../../../providers.dart";
+import "../composer/application/room_drafts.dart";
 import "../openbubbles/application/alerts.dart";
 import "../openbubbles/application/contacts.dart";
 import "../openbubbles/application/drafts.dart";
 import "../openbubbles/application/network.dart" as apple;
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
 import "chat_adapter.dart";
 
 final class OpenBubblesChatAdapter extends ChatAdapter {

@@ -1,9 +1,16 @@
 import "dart:async";
 import "dart:typed_data";
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        IntProperty,
+        ObjectFlagProperty,
+        StringProperty;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 import "package:video_player/video_player.dart";
 
-import "../../../../style.dart";
 import "../data/video_source.dart";
 
 /// Only fetch the decrypted audio when the user requests playback.

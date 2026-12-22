@@ -1,17 +1,19 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/settings_routes.dart";
 import "package:loom_ui_shell/src/app/shell.dart" show Shell;
+import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/conversation/application/derived.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {

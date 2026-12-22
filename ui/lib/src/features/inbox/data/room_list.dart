@@ -5,7 +5,6 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../style.dart";
 import "../../../shared/provider_utils.dart";
 import "../../../shared/storage.dart";
 import "../../session/application/account.dart";

@@ -69,7 +69,7 @@
             </intent-filter>
         </activity>
         <!-- Serves cached avatars and photo previews to the notification
-             shade (#123); see ui/lib/push.dart. -->
+             shade (#123); see ui/lib/src/features/push/application/push.dart. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.notify"

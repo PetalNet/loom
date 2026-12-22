@@ -2,8 +2,9 @@ import "dart:async";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/verification/presentation/verify_sheet.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:material_ui/material_ui.dart";
 
 class _DelayedVerification implements DeviceVerification {
   final flow = Completer<String>();

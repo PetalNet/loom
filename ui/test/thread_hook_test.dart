@@ -2,7 +2,7 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:legacy_checks/legacy_checks.dart";
-import "package:loom_ui_shell/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {

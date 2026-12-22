@@ -3,7 +3,7 @@ import "dart:async";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/live.dart";
+import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 
 void main() {
   // #322: a failed attachment showed only "Attachment not sent."; the

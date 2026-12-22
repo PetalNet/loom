@@ -1,7 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/loom.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
   Event e(String id, Delivery delivery) => (

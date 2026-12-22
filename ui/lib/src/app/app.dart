@@ -1,24 +1,36 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 // The FRB types live under the bridge package src, as in push.dart.
 // ignore: implementation_imports
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../account.dart";
-import "../../debug.dart";
-import "../../live.dart";
-import "../../matrix_delivery.dart";
-import "../../onboarding.dart";
-import "../../providers.dart";
-import "../../push.dart";
-import "../../style.dart";
-import "../../web_notify.dart";
+import "../features/auth/presentation/login_page.dart";
+import "../features/networks/registry.dart"
+    show roomMapProvider, unifiedRoomsProvider;
+import "../features/people/application/people.dart";
+import "../features/push/application/matrix_delivery.dart";
+import "../features/push/application/push.dart";
+import "../features/push/application/web_notifications.dart";
+import "../features/push/data/web_notify.dart";
+import "../features/session/application/account.dart";
+import "../features/session/application/sync.dart";
+import "../features/session/data/live_session.dart";
+import "../features/session/domain/session.dart";
+import "../features/settings/application/preferences.dart";
+import "../features/settings/presentation/settings_page.dart";
+import "../features/verification/presentation/onboarding.dart";
+import "../shared/debug.dart";
 import "shell.dart";
 import "splash.dart";
+import "theme.dart";
 
 class LoomApp extends HookConsumerWidget {
   const new({super.key});

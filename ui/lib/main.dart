@@ -2,17 +2,13 @@
 // (Apache-2.0). Loom supplies merged rows, badge fan and unread tint; see third_party/openbubbles/NOTICE.
 import "dart:async";
 
-import "package:flutter/foundation.dart" show kReleaseMode;
+import "package:flutter/foundation.dart" show kIsWeb, kReleaseMode;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_web_plugins/url_strategy.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
-import "console.dart";
-import "licenses.dart";
-import "matrix_delivery.dart";
-import "providers.dart";
-import "push.dart";
 import "src/app/app.dart";
 import "src/app/build_info.dart";
 import "src/app/cursors.dart";
@@ -21,9 +17,13 @@ import "src/features/media/application/source_resolver.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
     if (dart.library.io) "src/features/openbubbles/worker.dart";
+import "src/features/push/application/matrix_delivery.dart";
+import "src/features/push/application/push.dart";
+import "src/features/settings/presentation/licenses_page.dart";
 import "src/shared/cache_seal.dart"
     if (dart.library.js_interop) "src/shared/cache_seal_web.dart";
-import "style.dart";
+import "src/shared/console.dart";
+import "src/shared/storage.dart";
 
 /// Android runs notification actions in a background isolate from here.
 @pragma("vm:entry-point")

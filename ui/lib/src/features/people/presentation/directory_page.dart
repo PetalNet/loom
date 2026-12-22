@@ -1,12 +1,24 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../control.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/avatar.dart";
+import "../../../components/section.dart";
+import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "../../settings/presentation/open_settings.dart";
 import "../application/address_book.dart";
+import "../application/people.dart";
 import "contact_profile.dart";
 
 class DirectoryPage extends HookConsumerWidget {

@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/inbox.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 
 void main() {
   // Beeper's pins row (Parker, 12-06): people by first name, rooms whole.

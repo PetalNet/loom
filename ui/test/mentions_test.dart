@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/mentions.dart";
+import "package:loom_ui_shell/src/features/composer/presentation/mentions.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {

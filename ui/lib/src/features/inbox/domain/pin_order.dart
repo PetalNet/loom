@@ -1,7 +1,6 @@
 import "dart:collection";
 import "dart:math" as math;
 
-import "../../../../style.dart";
 import "../../session/domain/session.dart";
 
 /// Pinned rows in the order Beeper stores: each row's lowest `m.favourite`

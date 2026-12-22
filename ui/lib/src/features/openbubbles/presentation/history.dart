@@ -1,12 +1,20 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, IntProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../conversation.dart";
-import "../../../../providers.dart";
-
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/empty_state.dart";
+import "../../../components/network_mark.dart";
+import "../../conversation/presentation/conversation_page.dart";
+import "../../people/application/people.dart";
+import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/preferences.dart";
 import "../application/unified_rooms.dart";
 import "../data/backup.dart";
 

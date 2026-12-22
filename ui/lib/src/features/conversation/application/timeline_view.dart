@@ -1,7 +1,7 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../loom.dart";
+import "../../session/domain/session.dart";
 
 part "timeline_view.g.dart";
 
