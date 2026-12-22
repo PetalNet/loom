@@ -68,7 +68,7 @@ abstract interface class LoomSession {
 
   /// Chats decrypted so far while history recovers, as `[done, total]`, or
   /// null when nothing is recovering.
-  List<int>? historyProgress();
+  Future<List<int>?> historyProgress();
 
   /// A restored session holds its sync back until the first frame is
   /// painted (#287); this lets it go. Does nothing once it runs.

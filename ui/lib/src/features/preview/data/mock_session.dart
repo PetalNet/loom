@@ -942,7 +942,7 @@ class MockLoom implements LoomSession, EventAnnotations {
   @override
   DeviceVerification? get verification => null;
   @override
-  List<int>? historyProgress() => null;
+  Future<List<int>?> historyProgress() async => null;
   @override
   void resumeAfterPaint() {}
   @override

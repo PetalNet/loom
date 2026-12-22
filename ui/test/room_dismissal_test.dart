@@ -11,7 +11,7 @@ class _Room extends Fake implements rust.LoomSession {
   new(this.accepted);
   final bool accepted;
   @override
-  String userId() => "@me:example";
+  Future<String> userId() async => "@me:example";
 
   @override
   Future<bool> markRead({
@@ -38,7 +38,7 @@ void main() {
         roomId: room,
         action: "read",
         input: null,
-        restore: () async => LiveSession(_Room(accepted)),
+        restore: () async => LiveSession(_Room(accepted), "@me:example"),
         dismiss: () async => results.add(accepted),
       );
     }

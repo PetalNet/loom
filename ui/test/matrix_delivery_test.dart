@@ -9,7 +9,7 @@ import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 
 class _Session extends Fake implements rust.LoomSession {
   @override
-  String userId() => "@one:example.org";
+  Future<String> userId() async => "@one:example.org";
 }
 
 void main() {
@@ -63,7 +63,7 @@ void main() {
         await File("${dir.path}/loom/session.json").writeAsString(
           '{"user_id":"@one:example.org","device_id":"A","homeserver":"https://example.org","access_token":"fixture"}',
         );
-        final session = LiveSession(_Session());
+        final session = LiveSession(_Session(), "@one:example.org");
         await resumeMatrixDelivery(session);
         await resumeMatrixDelivery(session, current: () => false);
         await enableMatrixDelivery(session);

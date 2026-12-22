@@ -8,8 +8,10 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 # The web build is single-threaded wasm (see ui/README.md), so FRB's worker pool
-# can't start there. Keep every #[frb] function async or sync; a "normal"
-# function would run on that pool and panic in the browser.
+# can't start there; a "normal" #[frb] function would run on that pool and
+# panic in the browser. The core also runs in its own Web Worker there
+# (ui/web/core_worker.js), and a call from the page can't wait for a worker's
+# reply, so #[frb(sync)] can't reach it either. Keep every #[frb] function async.
 flutter_rust_bridge = "=2.13.0"
 loom-core = { path = "../../core" }
 anyhow = "1"
@@ -21,7 +23,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 paranoid-android = "0.2"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "console"] }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["UrlSearchParams", "console"] }
 
 [profile.release]
 lto = "thin"

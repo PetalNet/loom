@@ -136,12 +136,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
-  LoomSession
-  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    dynamic raw,
-  );
-
-  @protected
   BridgeStatus dco_decode_box_autoadd_bridge_status(dynamic raw);
 
   @protected
@@ -230,12 +224,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
-  LoomSession?
-  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    dynamic raw,
-  );
-
-  @protected
   BridgeStatus? dco_decode_opt_box_autoadd_bridge_status(dynamic raw);
 
   @protected
@@ -261,6 +249,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReadReceipt dco_decode_read_receipt(dynamic raw);
+
+  @protected
+  (LoomSession, String)
+  dco_decode_record_auto_owned_rust_opaque_flutter_rust_bridgefor_generated_rust_auto_opaque_inner_loom_session_string(
+    dynamic raw,
+  );
 
   @protected
   (String, BridgeStatus) dco_decode_record_string_bridge_status(dynamic raw);
@@ -429,12 +423,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  LoomSession
-  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   BridgeStatus sse_decode_box_autoadd_bridge_status(
     SseDeserializer deserializer,
   );
@@ -533,12 +521,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
-  LoomSession?
-  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   BridgeStatus? sse_decode_opt_box_autoadd_bridge_status(
     SseDeserializer deserializer,
   );
@@ -572,6 +554,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReadReceipt sse_decode_read_receipt(SseDeserializer deserializer);
+
+  @protected
+  (LoomSession, String)
+  sse_decode_record_auto_owned_rust_opaque_flutter_rust_bridgefor_generated_rust_auto_opaque_inner_loom_session_string(
+    SseDeserializer deserializer,
+  );
 
   @protected
   (String, BridgeStatus) sse_decode_record_string_bridge_status(
@@ -775,13 +763,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void
-  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    LoomSession self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_bridge_status(
     BridgeStatus self,
     SseSerializer serializer,
@@ -908,13 +889,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
-  void
-  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
-    LoomSession? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_bridge_status(
     BridgeStatus? self,
     SseSerializer serializer,
@@ -952,6 +926,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_read_receipt(ReadReceipt self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_record_auto_owned_rust_opaque_flutter_rust_bridgefor_generated_rust_auto_opaque_inner_loom_session_string(
+    (LoomSession, String) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_record_string_bridge_status(

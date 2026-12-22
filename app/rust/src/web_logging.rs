@@ -7,8 +7,11 @@ use web_sys::{UrlSearchParams, console};
 pub(crate) fn init() {
     // FRB's default user utils would install a global TRACE console logger.
     flutter_rust_bridge::setup_backtrace();
-    let query = web_sys::window()
-        .and_then(|w| w.location().search().ok())
+    // The core runs in a Web Worker, whose `location` is the worker script's
+    // URL; ui/web/core_worker.js copies the page's query here first.
+    let query = js_sys::Reflect::get(&js_sys::global(), &"loomPageSearch".into())
+        .ok()
+        .and_then(|s| s.as_string())
         .and_then(|s| UrlSearchParams::new_with_str(&s).ok());
     let on = |key| query.as_ref().and_then(|q| q.get(key)).as_deref() == Some("1");
     let filter = if on("debugRust") {

@@ -18,10 +18,9 @@ class HistoryProgress extends HookWidget {
     final s = session;
     final history = useStream(
       useMemoized(
-        () => Stream.periodic(
+        () => Stream<void>.periodic(
           const Duration(seconds: 1),
-          (_) => s.historyProgress(),
-        ),
+        ).asyncMap((_) => s.historyProgress()),
         [s],
       ),
     ).data;

@@ -1846,7 +1846,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "web-sys",
  "web-time",
  "webpki-root-certs",
  "wiremock",
