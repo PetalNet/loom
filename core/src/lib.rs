@@ -786,7 +786,6 @@ impl LoomClient {
             use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
             let started = Instant::now();
             let mut first = true;
-            let mut listening = std::collections::HashSet::new();
             // Summarizing a room reads its state, tags, m.direct and members
             // from the store: dozens of IndexedDB round trips on the web,
             // each through the page's only thread. Redoing every room on
@@ -795,7 +794,8 @@ impl LoomClient {
             // rooms a change touched are summarized again; a full pass runs
             // first, on global account data, and every few minutes so
             // time-based rules (archiving quiet rooms) catch up.
-            let mut rows: HashMap<OwnedRoomId, RoomSummary> = HashMap::new();
+            // Cache successful latest-event registrations with their rows.
+            let mut rows: HashMap<OwnedRoomId, (RoomSummary, bool)> = HashMap::new();
             let mut full_at = started;
             loop {
                 changes.mark_unchanged();
@@ -818,33 +818,43 @@ impl LoomClient {
                     .flatten()
                     .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
                     .unwrap_or_default();
-                let mut out = Vec::new();
-                for room in client
+                let rooms = client
                     .joined_rooms()
                     .into_iter()
-                    .chain(client.invited_rooms())
-                {
-                    if let Some(latest) = latest
-                        && !listening.contains(room.room_id())
-                        && matches!(latest.listen_to_room(room.room_id()).await, Ok(true))
-                    {
-                        listening.insert(room.room_id().to_owned());
+                    .chain(client.invited_rooms());
+                // Overlap store round trips without queuing the whole inbox
+                // on IndexedDB. The final sort is independent of read order.
+                let mut previous = std::mem::take(&mut rows);
+                let reads = futures_util::stream::iter(rooms).map(|room| {
+                    let id = room.room_id().to_owned();
+                    let cached = previous.remove(&id);
+                    let listening = cached.as_ref().is_some_and(|(_, active)| *active);
+                    let cached = cached.filter(|_| !all && !touched.contains(&id));
+                    let accounts = &accounts;
+                    async move {
+                        let listening = listening
+                            || match latest {
+                                Some(latest) => {
+                                    matches!(latest.listen_to_room(&id).await, Ok(true))
+                                }
+                                None => false,
+                            };
+                        let row = match cached {
+                            Some((row, _)) => row,
+                            None => summarize(&room, accounts).await,
+                        };
+                        (id, row, listening)
                     }
-                    let id = room.room_id();
-                    let mut row = match rows.get(id) {
-                        Some(row) if !all && !touched.contains(id) => row.clone(),
-                        _ => {
-                            let row = summarize(&room, &accounts).await;
-                            rows.insert(id.to_owned(), row.clone());
-                            row
-                        }
-                    };
+                });
+                let mut out = Vec::new();
+                let mut reads = reads.buffer_unordered(8);
+                while let Some((id, mut row, listening)) = reads.next().await {
+                    rows.insert(id.clone(), (row.clone(), listening));
                     // A fill that failed or timed out touches no room, so
                     // this is read on every pass, not cached with the row.
-                    row.preview_settled |= fill.lock().unwrap().tried(id);
+                    row.preview_settled |= fill.lock().unwrap().tried(&id);
                     out.push(row);
                 }
-                rows.retain(|id, _| out.iter().any(|r| r.id == id.as_str()));
                 let favourites = client
                     .account()
                     .account_data_raw(FAVOURITES_ORDER.into())
