@@ -101,7 +101,7 @@ import json, pathlib, sys
 revision, app, pkg, engine, template = sys.argv[1:]
 files = [p for d in (app, pkg, engine) for p in sorted(pathlib.Path(d).rglob("*")) if p.suffix in (".js", ".mjs", ".wasm")]
 files += sorted(p for p in pathlib.Path("splash").iterdir() if p.is_file())
-files += [pathlib.Path("assets", n) for n in ("FontManifest.json", "AssetManifest.bin", "AssetManifest.bin.json", "assets/loom-logo.svg")]
+files += [pathlib.Path("assets", n) for n in ("FontManifest.json", "AssetManifest.bin", "AssetManifest.bin.json")]
 fonts = json.loads(pathlib.Path("assets/FontManifest.json").read_text())
 files += [pathlib.Path("assets", a["asset"]) for f in fonts for a in f["fonts"]]
 missing = [str(p) for p in files if not p.is_file()]
