@@ -82,6 +82,7 @@ import "../application/members.dart";
 import "../application/outgoing_typing.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
+import "../domain/sender_label.dart";
 import "body_text.dart";
 import "bubble_style.dart";
 import "chat_visuals.dart";
@@ -2702,10 +2703,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                                         // a sender, only the preview (Eli 12-05).
                                         if (editing != null
                                                 ? "Editing"
-                                                : r.delivery !=
-                                                      Delivery.received
-                                                ? "You"
-                                                : r.senderName
+                                                : replyBarSenderName(
+                                                    r,
+                                                    groupRoom: group,
+                                                    peerName: p.name,
+                                                  )
                                             case final who?)
                                           Text(
                                             who,
@@ -3260,9 +3262,15 @@ class _ConversationState extends ConsumerState<Conversation> {
     GlobalKey? face,
   }) {
     final original = r.original;
-    final mine = q.sender == widget.session.userId();
-    final name =
-        q.senderName ?? (q.sender ?? "").split(":").first.replaceFirst("@", "");
+    final me = widget.session.userId();
+    final mine = q.sender == me || (q.sender == null && original?.sender == me);
+    final name = replyQuoteSenderName(
+      q,
+      me: me,
+      groupRoom: r.groupRoom,
+      original: original,
+      peerName: widget.person.name,
+    );
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
@@ -3272,7 +3280,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         child: ReplyQuoteView(
           quote: q,
           name: mine ? null : name,
-          hue: nameHue(q.sender ?? q.senderName ?? ""),
+          hue: nameHue(q.sender ?? original?.sender ?? name ?? ""),
           session: widget.session,
           onTap: original == null
               ? null
@@ -3300,7 +3308,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               child: _SenderFace(
                 key: face,
                 session: widget.session,
-                name: name,
+                name: name ?? "",
                 avatar: original?.senderAvatar,
                 size: 18,
               ),
@@ -4728,8 +4736,7 @@ Widget _faceRow(Widget? face, Widget child) => face == null
         ],
       );
 
-String _senderLabel(Event e) =>
-    e.senderName ?? (e.sender ?? "?").split(":").first.replaceFirst("@", "");
+String _senderLabel(Event e) => eventSenderLabel(e);
 
 /// Sender names take one of a few stable hues, as in the mocks (Eli blue,
 /// Ava orange), picked from the user ID so a person keeps theirs.

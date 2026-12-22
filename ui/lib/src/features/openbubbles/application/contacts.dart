@@ -170,6 +170,9 @@ List<Event> localEvents(
                   : parent["mine"] == true
                   ? me
                   : d.peer,
+              senderName: parent == null || parent["mine"] == true
+                  ? null
+                  : appleHandleLabel(d.peer),
               body: parent == null ? null : localBody(parent),
               media: _media(parent),
             ),

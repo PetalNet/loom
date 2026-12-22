@@ -7,6 +7,7 @@ import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
 import "../domain/room_events.dart";
+import "../domain/sender_label.dart";
 import "../presentation/message_parts.dart"
     show ReplyLine, ReplyLoop, nearbyReplyLines;
 import "members.dart";
@@ -118,9 +119,7 @@ TimelineReaders timelineReaders(
               .where((e) => e.sender == r.userId && e.senderName != null)
               .firstOrNull
               ?.senderName ??
-          (direct && person != null
-              ? person.name
-              : r.userId.split(":").first.replaceFirst("@", "")),
+          (direct && person != null ? person.name : formatSenderId(r.userId)),
       avatar: member?.avatar,
     );
   }
