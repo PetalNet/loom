@@ -12,8 +12,8 @@ name: CI
 #   pages    on main, once web, analyze and test passed, publishes the same
 #            loom-web build to GitHub Pages as a public demo, retargeted to
 #            the repository's /<repo>/ path
-#   android  arm64 and x64 APKs: always on main, on PRs only when something
-#            the APK is built from changed
+#   android  the arm64 APK: always on main, on PRs only when something the
+#            APK is built from changed
 #   sign     on main, signs the arm64 APK on the self-hosted builder for the
 #            F-Droid importer (tool/fdroid)
 on:
@@ -381,18 +381,8 @@ jobs:
     # skipped commits get no APK, and the F-Droid importer passes over them
     # (version codes are first-parent counts, so a gap is fine).
     concurrency:
-      group: android-${{ github.ref }}-${{ matrix.abi }}
+      group: android-${{ github.ref }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: arm64
-            platform: android-arm64
-            apk: app-arm64-v8a-release.apk
-          - abi: x64
-            platform: android-x64
-            apk: app-x86_64-release.apk
     defaults:
       run:
         working-directory: ui
@@ -405,7 +395,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # The public version is the first-parent count at this SHA.
 
-      # The NDK, two Rust targets and Gradle outgrow the runner's free space.
+      # The NDK, the Rust targets and Gradle outgrow the runner's free space.
       - name: Free disk space
         working-directory: .
         run: |
@@ -438,18 +428,18 @@ jobs:
           (cd ../app/rust && rustup show active-toolchain)
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/loom-rust-target" >> "$GITHUB_ENV"
 
-      - name: Build the ${{ matrix.abi }} APK
+      - name: Build the arm64 APK
         run: |
           flutter config --no-analytics
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")
           flutter pub get --enforce-lockfile
-          bash tool/build_apk.sh ${{ matrix.platform }} --split-per-abi --build-name "0.1.$n" --build-number "$n"
+          bash tool/build_apk.sh android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
           mkdir -p "$RUNNER_TEMP/unsigned"
-          cp "build/app/outputs/flutter-apk/${{ matrix.apk }}" "$RUNNER_TEMP/unsigned/"
+          cp "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk" "$RUNNER_TEMP/unsigned/"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: unsigned-apk-${{ matrix.abi }}
+          name: unsigned-apk-arm64
           path: ${{ runner.temp }}/unsigned/*.apk
           if-no-files-found: error
           retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 7 }}
