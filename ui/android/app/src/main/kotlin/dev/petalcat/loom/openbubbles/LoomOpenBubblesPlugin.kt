@@ -41,7 +41,7 @@ class LoomOpenBubblesPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
             return
         }
-        if (call.method.startsWith("history")) {
+        if (call.method.startsWith("history") || call.method.startsWith("media")) {
             NativeSession.worker.execute {
                 try {
                     check(dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker.isWorkerProcess(context))
@@ -112,7 +112,9 @@ private object NativeSession {
 
     fun history(call: MethodCall): Any? {
         check(!failed)
-        return HistoryJournalStore(File(checkNotNull(statePath)), call).run()
+        val directory = File(checkNotNull(statePath))
+        return if (call.method.startsWith("media")) LiveMediaStore(directory, call).run()
+        else HistoryJournalStore(directory, call).run()
     }
 
     // Only the single worker accesses this state. A partial upstream singleton

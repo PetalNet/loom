@@ -10,7 +10,10 @@ import "package:flutter/foundation.dart"
         DoubleProperty,
         IterableProperty,
         ObjectFlagProperty,
-        StringProperty;
+        StringProperty,
+        TargetPlatform,
+        defaultTargetPlatform,
+        kIsWeb;
 import "package:flutter/gestures.dart";
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -25,6 +28,7 @@ import "../../../components/preview_label.dart";
 import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
+import "../../media/data/caf.dart";
 import "../../media/presentation/audio_player.dart";
 import "../../session/domain/session.dart";
 import "body_text.dart";
@@ -131,9 +135,15 @@ class MediaView extends HookConsumerWidget {
     if (audio || (media.mimetype ?? "").startsWith("audio/")) {
       return AudioPlayerTile(
         key: ValueKey((session, media.source)),
-        load: () async => Uint8List.fromList(
-          await session.resolveMediaBytes(source: media.source),
-        ),
+        load: () async {
+          final bytes = Uint8List.fromList(
+            await session.resolveMediaBytes(source: media.source),
+          );
+          // Apple's own players open these files as they are.
+          return !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+              ? oggFromCaf(bytes)
+              : bytes;
+        },
         mime: media.mimetype ?? "audio/mp4",
         durationMs: media.durationMs?.toInt(),
         onDownload: onOpen,

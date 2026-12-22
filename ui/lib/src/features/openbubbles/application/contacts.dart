@@ -72,10 +72,14 @@ MediaInfo? _media(Wire? row) {
       !(info["source"]! as String).startsWith("loom-imessage:")) {
     return null;
   }
+  final mime = info["mimetype"] as String?;
   return MediaInfo(
     source: info["source"]! as String,
     filename: info["filename"] as String? ?? "Attachment",
-    mimetype: info["mimetype"] as String?,
+    // The sender's voice flag outranks a missing or generic type.
+    mimetype: info["voice"] == true && mime?.startsWith("audio/") != true
+        ? "audio/mp4"
+        : mime,
     caption: info["caption"] as String?,
     size: info["size"] is int ? BigInt.from(info["size"]! as int) : null,
   );
@@ -84,10 +88,14 @@ MediaInfo? _media(Wire? row) {
 String localBody(Wire row) {
   if (row["unsent"] == true) return "Message unsent";
   final text = row["text"] as String? ?? "";
-  if (text.isNotEmpty) return text;
   final media = _media(row);
-  if (media != null) return mediaPreview(media).text;
-  return "Attachment";
+  // The worker writes this where a message held an attachment. Older saved
+  // rows kept only the placeholder, so there is nothing left to open.
+  if (text == "[Attachment]" && media == null) return "Attachment unavailable";
+  if (media != null && (text.isEmpty || text.contains("[Attachment]"))) {
+    return mediaPreview(media).text;
+  }
+  return text.isEmpty ? "Attachment" : text;
 }
 
 List<Event> localEvents(
