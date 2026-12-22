@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/account.dart";
+import "package:loom_ui_shell/src/features/auth/presentation/login_page.dart";
 
 // Error texts shaped as the core reports them (FRB AnyhowException).
 void main() {

@@ -1,26 +1,36 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 // The FRB types live under the bridge package src, as in push.dart.
 // ignore: implementation_imports
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../account.dart";
-import "../../debug.dart";
-import "../../live.dart";
-import "../../matrix_delivery.dart";
-import "../../mock.dart";
-import "../../onboarding.dart";
-import "../../preview.dart";
-import "../../providers.dart";
-import "../../push.dart";
-import "../../style.dart";
-import "../../web_notify.dart";
+import "../features/auth/presentation/login_page.dart";
+import "../features/networks/registry.dart"
+    show roomMapProvider, unifiedRoomsProvider;
+import "../features/people/application/people.dart";
+import "../features/push/application/matrix_delivery.dart";
+import "../features/push/application/push.dart";
+import "../features/push/application/web_notifications.dart";
+import "../features/push/data/web_notify.dart";
+import "../features/session/application/account.dart";
+import "../features/session/application/sync.dart";
+import "../features/session/data/live_session.dart";
+import "../features/session/domain/session.dart";
+import "../features/settings/application/preferences.dart";
+import "../features/settings/presentation/settings_page.dart";
+import "../features/verification/presentation/onboarding.dart";
+import "../shared/debug.dart";
 import "shell.dart";
 import "splash.dart";
+import "theme.dart";
 
 class LoomApp extends HookConsumerWidget {
   const new({super.key});
@@ -118,11 +128,7 @@ class LoomApp extends HookConsumerWidget {
         if (m == null) return log("not a message");
         if (!notify) return log("off in Settings");
         if (!tabInBackground) return log("Loom is in front");
-        final room = ref
-            .read(roomListProvider(s))
-            .value
-            ?.where((r) => r.id == n.roomId)
-            .firstOrNull;
+        final room = ref.read(roomMapProvider(s))[n.roomId];
         if (room != null && room.muted) return log("muted");
         final policy = await NoticePolicy.load(s, n.roomId, room: room);
         if (!c.mounted ||
@@ -201,7 +207,6 @@ class _AccountHome extends HookConsumerWidget {
                 ? "Couldn't open your saved session. Sign in to continue."
                 : null,
             onSession: actions.replace,
-            onPreview: () => preview.value = MockLoom(typingDemo: true),
           )
         : settings
         ? SettingsPage(session: session)
@@ -225,10 +230,11 @@ class _Started extends HookConsumerWidget {
   final String? room;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final rooms = ref.watch(roomListProvider(session));
+    final rooms = ref.watch(unifiedRoomsProvider(session));
     final status = ref.watch(syncStatusProvider(session));
     final missing =
         room != null &&
+        !room!.startsWith("local:") &&
         status.value == "synced" &&
         rooms.hasValue &&
         !rooms.isLoading &&

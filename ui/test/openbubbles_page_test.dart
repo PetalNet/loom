@@ -7,13 +7,37 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   const picker = MethodChannel("dev.petalnet.loom/engine_file");
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final connect = find.text("Set up or reconnect iMessage");
   final pick = find.text("Import OpenBubbles engine");
+
+  testWidgets(
+    "signed-out users cannot access local settings or start the engine",
+    (t) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => null),
+            openBubblesProvider.overrideWith(
+              (_) => throw StateError("engine accessed"),
+            ),
+          ],
+          child: const MaterialApp(home: LocalIMessagePage()),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.text("Import chat backup")).findsNothing();
+      check(connect).findsNothing();
+      check(t.takeException()).isNull();
+    },
+  );
 
   Future<void> open(
     WidgetTester t,
@@ -27,7 +51,10 @@ void main() {
     });
     messenger.setMockMethodCallHandler(picker, engine);
     await t.pumpWidget(
-      const ProviderScope(child: MaterialApp(home: LocalIMessagePage())),
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: const MaterialApp(home: LocalIMessagePage()),
+      ),
     );
     await t.pumpAndSettle();
     check(find.text("Import chat backup")).findsOne();

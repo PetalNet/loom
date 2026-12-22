@@ -6,7 +6,7 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/backup_section.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

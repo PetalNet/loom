@@ -1,15 +1,28 @@
 import "dart:convert";
 
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/chat_visuals.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
 
 const Direct route = (
   sender: "mailto:me@example.org",
@@ -37,7 +50,11 @@ class _Chat {
       },
   ];
 
-  Future<void> open(WidgetTester t) async {
+  Future<void> open(
+    WidgetTester t, {
+    bool unified = false,
+    bool archive = false,
+  }) async {
     const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
     final messenger = t.binding.defaultBinaryMessenger
       ..setMockMethodCallHandler(
@@ -56,7 +73,12 @@ class _Chat {
     });
     messenger.setMockMethodCallHandler(channel, (call) async {
       final request = jsonDecode(call.arguments! as String) as Wire;
-      if (request["type"] != "poll" && request["type"] != "restore") {
+      if (!const {
+        "poll",
+        "restore",
+        "typing",
+        "read",
+      }.contains(request["type"])) {
         calls.add(request);
       }
       if (request["type"] == "clearHistory" && code == null) rows.clear();
@@ -71,19 +93,130 @@ class _Chat {
       });
     });
     await network.request("restore");
-    await t.pumpWidget(
-      ProviderScope(
-        overrides: [openBubblesProvider.overrideWithValue(network)],
-        child: MaterialApp(
-          home: DirectPage(sender: route.sender, peer: route.peer),
+    {
+      const record = MethodChannel("com.llfbandit.record/messages");
+      messenger.setMockMethodCallHandler(record, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+      // Preview chats sit at fixed times of today; yesterday keeps them older
+      // than this test's messages whatever hour or time zone it runs in.
+      final session = MockLoom(
+        now: DateTime.now().subtract(const Duration(days: 1)),
+      );
+      var room = localRoomId(route, scope);
+      if (archive) {
+        network.backup = Backup(
+          skipped: 0,
+          chats: [
+            BackupChat(
+              id: "archive-1",
+              title: "History",
+              messages: [
+                BackupMessage(
+                  id: "a1",
+                  sender: route.peer,
+                  text: "Archived message",
+                  mine: false,
+                  time: DateTime.now(),
+                  hasAttachments: false,
+                ),
+              ],
+            ),
+          ],
+        );
+        final container = ProviderContainer.test(
+          overrides: previewOverrides(session),
+        );
+        room = archiveSummaries(
+          network,
+          session.userId(),
+          container.read(controlProvider(session)),
+        ).single.id;
+      }
+      final original = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact person = (
+        id: original.id,
+        name: original.name,
+        kind: original.kind,
+        routes: [
+          if (unified) ...original.routes,
+          (roomId: room, network: Network.imessage, handle: route.peer),
+        ],
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...previewOverrides(session),
+            networkRegistryProvider(session).overrideWith((ref) {
+              final prefs = ref.read(controlProvider(session));
+              return NetworkRegistry([
+                MatrixAdapter(session, prefs),
+                OpenBubblesAdapter(session, prefs, network, readOnly: archive),
+              ]);
+            }),
+            openBubblesProvider.overrideWithValue(network),
+            contactsProvider(session).overrideWithValue([person].lock),
+          ],
+          child: MaterialApp(
+            home: Conversation(
+              session: session,
+              person: person,
+              initialRoom: room,
+              tick: () {},
+            ),
+          ),
         ),
-      ),
-    );
-    await t.pumpAndSettle();
+      );
+      await t.pumpAndSettle();
+    }
   }
 }
 
 void main() {
+  testWidgets(
+    "choosing a new recipient opens Loom before any message is sent",
+    (t) async {
+      // Preview chats sit at fixed times of today; yesterday keeps them older
+      // than this test's messages whatever hour or time zone it runs in.
+      final session = MockLoom(
+        now: DateTime.now().subtract(const Duration(days: 1)),
+      );
+      final network = OpenBubblesNetwork()
+        ..state = {
+          "connected": true,
+          "handles": [route.sender],
+        };
+      addTearDown(network.dispose);
+      const record = MethodChannel("com.llfbandit.record/messages");
+      final messenger = t.binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(record, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => session),
+            cacheStorageProvider.overrideWithValue(null),
+            openBubblesProvider.overrideWithValue(network),
+          ],
+          child: Consumer(
+            builder: (context, ref, child) {
+              ref.watch(accountProvider);
+              return MaterialApp(home: DirectPage(sender: route.sender));
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), route.peer);
+      await t.tap(find.text("Continue"));
+      await t.pumpAndSettle();
+      check(find.byType(Conversation)).findsOne();
+      check(network.chats[route]!).isEmpty();
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump();
+      check(network.chats).isEmpty();
+    },
+  );
+
   Future<void> menu(WidgetTester t, String text) async {
     await t.longPress(find.text(text));
     await t.pumpAndSettle();
@@ -93,6 +226,55 @@ void main() {
     await t.tap(find.text(text));
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+    "A backup uses the shared history without exposing a composer or live actions",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(t, archive: true);
+      check(find.text("Read-only history")).findsOne();
+      check(find.byType(EditableText)).findsNothing();
+      await menu(t, "Archived message");
+      check(find.text("Copy")).findsOne();
+      check(find.text("Reply")).findsNothing();
+      check(find.text("Delete for me")).findsNothing();
+      check(chat.calls).isEmpty();
+    },
+  );
+
+  testWidgets(
+    "Combined chat sends, replies and reacts through the local bridge",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(t, unified: true);
+      check(find.text("Theirs")).findsOne();
+      await menu(t, "Theirs");
+      check(find.text("More reactions")).findsNothing();
+      await tap(t, "👍");
+      check(chat.calls.last["type"]).equals("reaction");
+      check(chat.calls.last["reaction"]).equals("like");
+      check(chat.calls.last["targetId"]).equals("two");
+      await menu(t, "Theirs");
+      await tap(t, "Reply");
+      await t.enterText(find.byType(EditableText), "Reply here");
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(chat.calls.last["type"]).equals("send");
+      check(chat.calls.last["recipient"]).equals(route.peer);
+      check(chat.calls.last["replyTo"]).equals("two");
+      check(chat.calls.last["text"]).equals("Reply here");
+      await menu(t, "Mine");
+      await tap(t, "Edit");
+      await t.enterText(find.byType(EditableText), "Edited here");
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(chat.calls.last["type"]).equals("edit");
+      check(chat.calls.last["targetId"]).equals("one");
+      check(chat.calls.last["text"]).equals("Edited here");
+    },
+  );
 
   testWidgets("restored history is never presented as an uncertain send", (
     t,
@@ -106,7 +288,7 @@ void main() {
     await chat.open(t);
     check(find.textContaining("Unconfirmed")).findsNothing();
     await tap(t, "Mine");
-    check(find.textContaining("History")).findsOne();
+    check(find.textContaining("unconfirmed")).findsNothing();
     await menu(t, "Mine");
     check(find.text("Edit")).findsNothing();
     check(chat.calls).isEmpty();
@@ -125,7 +307,7 @@ void main() {
       check(find.textContaining("Submitted")).findsNothing();
       await tap(t, "Mine");
       await t.pump(const Duration(milliseconds: 400));
-      check(find.textContaining("Submitted")).findsOne();
+      check(find.textContaining("Sent")).findsOne();
       check(chat.calls).isEmpty();
     },
   );
@@ -139,10 +321,10 @@ void main() {
       check(find.text("Edit")).findsNothing();
       check(find.text("Undo send")).findsNothing();
       await tap(t, "Reply");
-      check(find.text("Replying to")).findsOne();
-      await t.enterText(find.byType(TextField), "Reply body");
+      check(find.byTooltip("Cancel reply")).findsOne();
+      await t.enterText(find.byType(EditableText), "Reply body");
       await t.pump();
-      await t.tap(find.byTooltip("Send iMessage"));
+      await t.tap(find.byTooltip("Send message"));
       await t.pumpAndSettle();
       final call = chat.calls.single;
       check(call["type"]).equals("send");
@@ -150,7 +332,7 @@ void main() {
       check(call["recipient"]).equals(route.peer);
       check(call["replyTo"]).equals("two");
       check(call["text"]).equals("Reply body");
-      check(find.text("Replying to")).findsNothing();
+      check(find.byTooltip("Cancel reply")).findsNothing();
     },
   );
 
@@ -210,7 +392,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 80));
       await t.tap(find.text("Theirs"));
       await t.pumpAndSettle();
-      check(find.byTooltip("Remove like")).findsOne();
+      check(find.byType(Dialog)).findsOne();
       check(chat.calls).isEmpty();
     },
   );
@@ -223,14 +405,14 @@ void main() {
       await chat.open(t);
       await menu(t, "Theirs");
       chat.code = "send_uncertain";
-      await t.tap(find.byTooltip("Remove heart"));
+      await t.tap(find.text("❤️").last);
       await t.pumpAndSettle();
       final call = chat.calls.single;
       check(call["type"]).equals("reaction");
       check(call["targetId"]).equals("two");
       check(call["reaction"]).equals("heart");
       check(call["enable"]).equals(false);
-      check(find.textContaining("unconfirmed")).findsOne();
+      check(find.textContaining("Reaction not confirmed")).findsOne();
       await t.pump(const Duration(seconds: 10));
       check(chat.calls).length.equals(1);
     },
@@ -241,28 +423,23 @@ void main() {
   ) async {
     final chat = _Chat();
     await chat.open(t);
-    await t.enterText(find.byType(TextField), "Unrelated draft");
+    await t.enterText(find.byType(EditableText), "Unrelated draft");
     await menu(t, "Mine");
     await tap(t, "Edit");
-    await t.enterText(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextField),
-      ),
-      "Revised",
-    );
+    await t.enterText(find.byType(EditableText), "Revised");
     await t.pump();
-    await tap(t, "Save edit");
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
     check(chat.calls.single["text"]).equals("Revised");
     check(chat.calls.single["targetId"]).equals("one");
     check(find.text("Unrelated draft")).findsOne();
     await menu(t, "Mine");
-    await tap(t, "Undo send");
+    await tap(t, "Delete");
     await tap(t, "Cancel");
     check(chat.calls).length.equals(1);
     await menu(t, "Mine");
-    await tap(t, "Undo send");
-    await tap(t, "Unsend");
+    await tap(t, "Delete");
+    await tap(t, "Delete");
     check(chat.calls.last["type"]).equals("unsend");
     check(chat.calls.last["id"]).not((it) => it.equals(chat.calls.first["id"]));
     check(chat.calls.last["targetId"]).equals("one");
@@ -282,7 +459,7 @@ void main() {
       await chat.network.request("clearHistory");
       await t.pump();
       check(chat.network.chats[route]!).length.equals(2);
-      check(find.textContaining("Live history unavailable")).findsOne();
+      check(chat.network.state["historyUnavailable"]).equals(true);
       chat
         ..code = null
         ..unavailable = false;
@@ -290,8 +467,8 @@ void main() {
       check(chat.network.chats).isEmpty();
       chat.scope = "account-b";
       await chat.network.request("poll");
-      await t.pump();
-      check(find.textContaining("connection changed")).findsOne();
+      await t.pumpAndSettle();
+      check(find.text("Theirs")).findsNothing();
     },
   );
 }

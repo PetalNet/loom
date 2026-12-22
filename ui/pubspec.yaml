@@ -10,6 +10,7 @@ resolution: workspace
 
 dependencies:
   android_file_picker: ^2.1.3
+  clock: ^1.1.2
   collection: ^1.19.0
   crypto: ^3.0.8
   emoji_picker_flutter: ^4.5.4
@@ -29,6 +30,8 @@ dependencies:
   http: ^1.6.0
   image_picker: ^1.2.4
   intl: ^0.20.3
+  loom_contacts:
+    path: ../contacts
   loom_conversations:
     path: packages/loom_conversations
   loom_openbubbles_private:
@@ -91,7 +94,6 @@ flutter:
     - third_party/openbubbles/assets/
     - assets/badges/
     - assets/element.svg
-    - assets/loom-logo.svg
     - assets/matrix.svg
     - assets/discord.svg
     - assets/googlechat.svg

@@ -4,9 +4,11 @@ import "dart:io";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/data/saved_identity.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
@@ -17,6 +19,7 @@ void main() {
       final dir = await Directory.systemTemp.createTemp("loom-identity-");
       addTearDown(() => dir.delete(recursive: true));
       final file = File("${dir.path}/session.json");
+      check(await hasSavedSession(dir.path)).isFalse();
       check(await readSavedIdentity(dir.path)).isNull();
       for (final raw in [
         "{",
@@ -24,6 +27,7 @@ void main() {
         jsonEncode({"user_id": user, "device_id": "phone"}),
       ]) {
         await file.writeAsString(raw);
+        check(await hasSavedSession(dir.path)).isTrue();
         check(await readSavedIdentity(dir.path)).isNull();
       }
       await file.writeAsString(
@@ -81,6 +85,60 @@ void main() {
       check(inbox.read().requireValue.single.contact.name).equals("Weekend");
       check(stale.read().hasValue).isFalse();
       check(calls).equals(0);
+    },
+  );
+
+  test(
+    "an account filter isolates cached previews, counts and actions",
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await PrefsStorage(prefs).write(
+        "rooms.$user",
+        jsonEncode([
+          for (final work in [false, true])
+            {
+              "id": work ? "!work" : "!personal",
+              "name": work ? "Colleague" : "Friend",
+              "net": work ? "discord" : "signal",
+              "account": work ? "work" : "personal",
+              "ids": ["tel:+14155550100"],
+              "unread": work ? 1 : 8,
+              "e2ee": true,
+              "body": work ? "Meeting" : "Dinner",
+              "ts": work ? 1000 : 2000,
+              "dm": true,
+              "fav": !work,
+              "mute": work,
+            },
+        ]),
+        offlineCache,
+      );
+      final session = LiveSession.restoring(user, "phone", () async => null);
+      final container = ProviderContainer.test(
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(prefs),
+          accountProvider.overrideWithBuild((_, _) async => session),
+        ],
+      );
+      final all = container.listen(inboxRowsProvider(session), (_, _) {});
+      final work = container.listen(
+        inboxRowsProvider(session, account: "account:discord:work"),
+        (_, _) {},
+      );
+      await container.pump();
+      check(all.read().requireValue.single.unread).equals(9);
+      final row = work.read().requireValue.single;
+      check(row.latest.body).equals("Meeting");
+      // Filtering narrows the route without replacing the person's identity.
+      final person = all.read().requireValue.single.contact;
+      check(row.contact.id).equals(person.id);
+      check(row.contact.name).equals(person.name);
+      check(person.name).equals("Friend");
+      check(row.contact.routes.single.roomId).equals("!work");
+      check(row.unread).equals(1);
+      check(row.pinned).isFalse();
+      check(row.muted).isTrue();
     },
   );
 

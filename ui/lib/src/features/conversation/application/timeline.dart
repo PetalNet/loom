@@ -1,0 +1,85 @@
+import "dart:async";
+import "dart:collection";
+import "dart:convert";
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/experimental/persist.dart";
+import "package:riverpod_annotation/riverpod_annotation.dart";
+
+import "../../../shared/provider_utils.dart";
+import "../../../shared/storage.dart";
+import "../../networks/registry.dart";
+import "../../people/application/people.dart";
+import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
+import "../data/event_cache.dart";
+import "../domain/room_events.dart";
+
+part "timeline.g.dart";
+
+/// Closing a chat keeps its streams this long, so reopening it is instant,
+/// then cancels them: the core now stops its listener on cancel, and keeping
+/// every opened chat alive until logout left a live subscription per room.
+const _chatGrace = Duration(seconds: 30);
+
+/// Who is typing in one room (never this account). Disposing it when the
+/// chat closes cancels the core's stream, which drops the SDK handler.
+@Riverpod(retry: noRetry)
+Stream<List<Typer>> typing(Ref ref, LoomSession session, String roomId) {
+  ref.retainSessionFor(session, _chatGrace);
+  return ref
+      .watch(networkRegistryProvider(session))
+      .forRoom(roomId)
+      .typing(ref, roomId);
+}
+
+/// One room's timeline; the newest 60 events are cached for offline opening.
+@Riverpod(retry: noRetry)
+class Timeline extends _$Timeline {
+  @override
+  Stream<IList<Event>> build(LoomSession session, String roomId) {
+    ref.retainSessionFor(session, _chatGrace);
+    final me = session.userId();
+    final adapter = ref.watch(networkRegistryProvider(session)).forRoom(roomId);
+    if (ref.watch(cacheStorageProvider) case final storage?
+        when !adapter.deviceOnly) {
+      persist(
+        storage,
+        key: "timeline.$me.$roomId",
+        options: offlineCache,
+        encode: (events) => jsonEncode([
+          for (final e in events.reversed.take(60).toList().reversed)
+            eventToJson(e),
+        ]),
+        decode: (raw) => [
+          for (final m in jsonDecode(raw) as List)
+            eventFromJson(m as Map<String, Object?>),
+        ].lock,
+      );
+    }
+    return adapter.timeline(ref, roomId);
+  }
+}
+
+@riverpod
+AsyncValue<IList<Event>> mergedConversation(
+  Ref ref,
+  LoomSession session,
+  String personId,
+) {
+  final person = ref
+      .watch(contactsProvider(session))
+      .where((p) => p.id == personId)
+      .firstOrNull;
+  if (person == null) return const AsyncData(IListConst([]));
+  final parts = [
+    for (final r in person.routes)
+      ref.watch(timelineProvider(session, r.roomId)),
+  ];
+  final loaded = parts.where((p) => p.hasValue);
+  if (loaded.isEmpty && parts.isNotEmpty) return parts.first;
+  return AsyncData(
+    // byTime returns a fresh list or an already unmodifiable view.
+    byTime([for (final p in loaded) p.requireValue.unlockView]).lockUnsafe,
+  );
+}

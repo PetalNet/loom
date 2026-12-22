@@ -1,40 +1,44 @@
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/message_parts.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   // Rows marked "own" are yours, on the far side from the gutter.
   List<ReplyLine> lines(List<int?> targets, {Set<int> own = const {}}) =>
-      nearbyReplyLines([
-        for (final (i, target) in targets.indexed)
-          (
-            roomId: "room",
-            id: "$i",
-            eventId: "$i",
-            body: "",
-            time: DateTime(2026),
-            delivery: own.contains(i) ? Delivery.sent : Delivery.received,
-            uploadPercent: null,
-            readAt: null,
-            reactions: {},
-            media: null,
-            reply: target == null ? null : ReplyQuote(eventId: "$target"),
-            readers: [],
-            rejected: null,
-            myReactions: {},
-            tapbacks: {},
-            geo: null,
-            html: null,
-            sender: null,
-            senderName: null,
-            senderAvatar: null,
-            kind: "text",
-            edited: false,
-          ),
-      ], gutter: (e) => e.delivery == Delivery.received,
-          ringed: (e) => e.delivery == Delivery.sent);
+      nearbyReplyLines(
+        [
+          for (final (i, target) in targets.indexed)
+            (
+              roomId: "room",
+              id: "$i",
+              eventId: "$i",
+              body: "",
+              time: DateTime(2026),
+              delivery: own.contains(i) ? Delivery.sent : Delivery.received,
+              uploadPercent: null,
+              readAt: null,
+              reactions: {},
+              media: null,
+              reply: target == null ? null : ReplyQuote(eventId: "$target"),
+              readers: [],
+              rejected: null,
+              myReactions: {},
+              tapbacks: {},
+              geo: null,
+              html: null,
+              sender: null,
+              senderName: null,
+              senderAvatar: null,
+              kind: "text",
+              edited: false,
+            ),
+        ],
+        gutter: (e) => e.delivery == Delivery.received,
+        ringed: (e) => e.delivery == Delivery.sent,
+      );
 
   const start = (into: false, onward: true, hook: true, joined: false);
   const branch = (into: true, onward: true, hook: true, joined: true);
@@ -58,7 +62,12 @@ void main() {
     // theirs carries on from it; the later one would cross your middle
     // message's run, so it keeps its quote.
     check(lines([null, null, 0, 2, null, 1], own: {0, 1, 2})).deepEquals([
-      start, pass, branch, end, none, none,
+      start,
+      pass,
+      branch,
+      end,
+      none,
+      none,
     ]);
     // Back and forth: your newest reply ends the line.
     check(lines([null, 0], own: {1})).deepEquals([start, end]);

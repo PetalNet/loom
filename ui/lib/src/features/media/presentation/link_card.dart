@@ -11,14 +11,25 @@
 import "dart:async";
 import "dart:ui" as ui;
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        IterableProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 import "package:url_launcher/link.dart";
 import "package:url_launcher/url_launcher.dart";
 
-import "../../../../providers.dart";
-import "../../../../style.dart";
 import "../../../app/cursors.dart";
+import "../../../app/theme.dart";
+import "../../session/domain/session.dart";
+import "../application/media.dart";
 
 /// [bubble] with the card for [uri] under it once the preview loads. A
 /// message that is only the link becomes just the card; without a preview
@@ -201,7 +212,11 @@ class LinkCard extends HookConsumerWidget {
                                         ),
                                         TextSpan(
                                           text: path,
-                                          style: type(14, FontWeight.w400, muted),
+                                          style: type(
+                                            14,
+                                            FontWeight.w400,
+                                            muted,
+                                          ),
                                         ),
                                       ],
                                     ),

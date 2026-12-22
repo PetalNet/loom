@@ -3,6 +3,14 @@ import "dart:js_interop";
 
 import "package:web/web.dart" as web;
 
+Future<bool> hasSavedSession(String dir) async {
+  try {
+    return web.window.localStorage.getItem("$dir/session.json") != null;
+  } on Object {
+    return true; // Let the core handle unavailable storage.
+  }
+}
+
 Map<String, Object?>? _saved() {
   try {
     final raw = web.window.localStorage.getItem("loom/session.json");

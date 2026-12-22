@@ -7,7 +7,9 @@ import "package:loom_ui_shell/src/features/media/presentation/audio_player.dart"
 import "package:material_ui/material_ui.dart";
 
 void main() {
-  testWidgets("an older audio download cannot take over a newer tap", (t) async {
+  testWidgets("an older audio download cannot take over a newer tap", (
+    t,
+  ) async {
     final first = Completer<Uint8List>();
     final second = Completer<Uint8List>();
     await t.pumpWidget(

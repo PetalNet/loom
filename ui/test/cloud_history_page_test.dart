@@ -7,7 +7,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/cloud_page.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   for (final trusted in [false, true]) {

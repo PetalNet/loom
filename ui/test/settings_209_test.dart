@@ -2,12 +2,15 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/chat_preferences.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/chat_preferences.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:material_ui/material_ui.dart";
 
 class _Logins extends MockLoom {
   @override

@@ -1,55 +1,50 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, FlagProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../ago.dart";
-import "../../../../chat_preferences.dart";
-import "../../../../control.dart";
-import "../../../../ghost.dart";
-import "../../../../identity.dart";
-import "../../../../notification_settings.dart";
-import "../../../../providers.dart" show accountProvider;
-import "../../../../reaction_people.dart";
-import "../../../../style.dart";
-import "../../conversation/presentation/chat_visuals.dart";
-import "../../conversation/presentation/jump_controls.dart";
+import "../../../app/theme.dart";
+import "../../../components/identity.dart";
+import "../../../components/settings_rows.dart";
+import "../../conversation/presentation/conversation_page.dart"
+    show Conversation;
+import "../../people/application/people.dart" show contactsProvider;
+import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart" show accountProvider;
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart" show preferencesProvider;
 import "../application/alerts.dart";
 import "../application/contacts.dart";
 import "../application/network.dart";
 import "../data/mac_code.dart";
 import "backup_section.dart";
-import "chat_row.dart";
 import "cloud_page.dart";
-import "message_actions.dart";
 
-LoomSession? _current(WidgetRef ref) =>
-    ref.watch(accountProvider.exists) ? ref.watch(accountProvider).value : null;
-
-Widget _badge(LoomSession? session) => session == null
-    ? const Mark(Network.imessage, size: 34)
-    : AccountMark(
-        session: session,
-        network: Network.imessage,
-        scope: localApple,
-        size: 34,
-      );
+Widget _badge(LoomSession session) => AccountMark(
+  session: session,
+  network: Network.imessage,
+  scope: localApple,
+  size: 34,
+);
 
 class LocalIMessagePage extends HookConsumerWidget {
   const new({super.key});
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(accountProvider).value;
+    if (session == null) return const SizedBox.shrink();
     final network = useListenable(ref.watch(openBubblesProvider));
-    final session = _current(ref);
     return Scaffold(
       appBar: AppBar(
         title: const Text("iMessage"),
         centerTitle: true,
-        actions: [
-          if (session != null) GhostChip(session: session, scope: localApple),
-        ],
       ),
       body: SafeArea(
         child: ListView(
@@ -383,7 +378,7 @@ class _Connection extends HookConsumerWidget {
                 ? null
                 : () async {
                     final scope = n.historyScope;
-                    if (await confirmDeletion(c, history: true) &&
+                    if (await _confirmClearHistory(c) &&
                         c.mounted &&
                         n.connected &&
                         n.historyScope == scope) {
@@ -426,10 +421,12 @@ class LocalChatRow extends ConsumerWidget {
   final Direct route;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(accountProvider).value;
+    if (session == null) return const SizedBox.shrink();
     return SettingsRow(
       appleHandleLabel(route.peer),
       detail: "iMessage · ${appleHandleLabel(route.sender)}",
-      leading: _badge(_current(ref)),
+      leading: _badge(session),
       onTap: () =>
           c.openPage<void>(DirectPage(sender: route.sender, peer: route.peer)),
     );
@@ -449,464 +446,81 @@ class DirectPage extends HookConsumerWidget {
     required this.sender,
     super.key,
     this.peer,
-    this.contact,
-    this.otherHistory,
   });
-  final Contact? contact;
-  final VoidCallback? otherHistory;
   final String sender;
   final String? peer;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(accountProvider).value;
+    if (session == null) return const SizedBox.shrink();
     final n = useListenable(ref.watch(openBubblesProvider));
     final target = useState(peer);
-    final scroll = useScrollController();
-    final focus = useFocusNode();
-    final draftReady = useState(false);
-    final jump = useState(false);
-    useEffect(() {
-      void measure() {
-        final up = scroll.hasClients && scroll.offset > 160;
-        jump.value = up;
-      }
-
-      scroll.addListener(measure);
-      return () => scroll.removeListener(measure);
-    }, const []);
-    final session = _current(ref);
-    final pendingFavorites = useMemoized(() => <(String, String)>{});
     final to = useTextEditingController();
-    final draft = useTextEditingController();
     final invalid = useState(false);
-    final sending = useState(false);
-    final reply = useState<String?>(null);
-    final problem = useState<String?>(null);
     final scope = useMemoized(() => n.historyScope, [n]);
     final recipient = target.value;
     final route = (sender: sender, peer: recipient ?? "");
-    useVisibleIMessage(c, sender, scope == n.historyScope ? recipient : null);
-    if (scope != n.historyScope) {
+    final id = localRoomId(route, scope);
+    final person = recipient == null
+        ? null
+        : ref
+              .watch(contactsProvider(session))
+              .where((p) => p.routes.any((r) => r.roomId == id))
+              .firstOrNull;
+    useEffect(() {
+      if (peer != null || recipient == null) return null;
+      return () => scheduleMicrotask(() => n.releaseDirect(route, scope));
+    }, [n, peer, recipient, route, scope]);
+    if (recipient == null && scope == n.historyScope) {
+      void choose() {
+        final dest = address(to.text);
+        if (dest == null || !n.beginDirect((sender: sender, peer: dest))) {
+          invalid.value = true;
+          return;
+        }
+        target.value = dest;
+      }
+
+      return Scaffold(
+        appBar: AppBar(title: const Text("New iMessage")),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              TextField(
+                controller: to,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: "Phone number or email",
+                  helperText: "From ${appleHandleLabel(sender)}",
+                  errorText: invalid.value
+                      ? "Check the address and connection."
+                      : null,
+                ),
+                onChanged: (_) => invalid.value = false,
+                onSubmitted: (_) => choose(),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: choose, child: const Text("Continue")),
+            ],
+          ),
+        ),
+      );
+    }
+    if (person == null || scope != n.historyScope) {
       return Scaffold(
         appBar: AppBar(title: const Text("iMessage")),
         body: const Center(
-          child: Text("The connection changed. Reopen this chat."),
+          child: Text("Conversation unavailable. Reopen this chat."),
         ),
       );
     }
-    final messages = n.chats[route];
-    final rows = messages?.values.toList().reversed.toList() ?? const <Wire>[];
-    final colors = Theme.of(c).colorScheme;
-    final name =
-        contact?.name ??
-        (recipient == null ? "New iMessage" : appleHandleLabel(recipient));
-    DateTime date(Wire row) =>
-        DateTime.fromMillisecondsSinceEpoch(row["time"]! as int);
-    final networkName = session == null
-        ? "iMessage"
-        : ref.watch(controlProvider(session)).local("name", localApple)
-                  as String? ??
-              "iMessage";
-    final latest = rows.where((row) => row["mine"] != true).firstOrNull;
-    final online =
-        n.connected && n.handles.contains(sender) && n.historyScope == scope;
-
-    Future<void> act(
-      Wire row, {
-      String? explicit,
-      bool favorite = false,
-    }) async {
-      if (sending.value || !online || !canRespond(row)) return;
-      final id = row["id"]! as String;
-      final settings = reactionsFor(ref, session, localApple);
-      var choice = explicit;
-      if (favorite) {
-        if (settings.favorite.isEmpty) return;
-        final key = tapbacks.entries
-            .where((e) => e.value == settings.favorite)
-            .firstOrNull
-            ?.key;
-        final mine =
-            (n.chats[route]?[id]?["reactions"] as Wire?)?[route.sender];
-        if (key != null && mine == key) return;
-        if (mine == null && key != null) {
-          if (!pendingFavorites.add((id, key))) return;
-          choice = key;
-        }
-      }
-      final action =
-          choice ??
-          await messageMenu(c, row, sender, shortcuts: settings.quick);
-      if (!c.mounted || action == null || n.historyScope != scope) return;
-      problem.value = null;
-      if (action == "reply") {
-        reply.value = id;
-        focus.requestFocus();
-        return;
-      }
-      String? edited;
-      if (action == "unsend") {
-        if (!await confirmDeletion(c, history: false)) return;
-      } else if (action == "edit") {
-        edited = await editMessage(c, row["text"]! as String);
-        if (edited == null) return;
-      }
-      if (!c.mounted || n.historyScope != scope || sending.value) return;
-      sending.value = true;
-      final reaction = tapbacks.containsKey(action);
-      if (reaction && (!favorite || choice == null)) {
-        pendingFavorites.removeWhere((item) => item.$1 == id);
-      }
-      final success = await n.changeMessage(
-        route,
-        id,
-        reaction ? "reaction" : action,
-        reaction: reaction ? action : null,
-        text: edited,
-      );
-      if (!c.mounted) return;
-      sending.value = false;
-      if (!success && n.error == null) {
-        problem.value = "Message changed or unavailable. Check the chat before trying again.";
-      }
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 64,
-        titleSpacing: 0,
-        actions: [
-          if (otherHistory case final open?)
-            IconButton(
-              tooltip: "Other chats",
-              icon: const Icon(Symbols.swap_horiz_rounded),
-              onPressed: () {
-                Navigator.of(c).pop();
-                open();
-              },
-            ),
-          IconButton(
-            tooltip: "Chat settings",
-            icon: const Icon(Symbols.tune_rounded),
-            onPressed: () => c.openPage<void>(const LocalIMessagePage()),
-          ),
-          IconButton(
-            tooltip: "Chat info",
-            icon: const Icon(Symbols.info_rounded),
-            onPressed: () => showDialog<void>(
-              context: c,
-              builder: (context) => AlertDialog(
-                title: Text(name),
-                content: Text(
-                  [
-                    if (recipient != null) appleHandleLabel(recipient),
-                    "From ${appleHandleLabel(sender)}",
-                    "iMessage · On this device",
-                  ].join("\n"),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("Done"),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-        title: Row(
-          children: [
-            if (session != null)
-              Avatar(
-                contact ?? localContact(name),
-                size: 44,
-                active: localApple,
-              )
-            else
-              const Mark(Network.imessage, size: 40),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(20),
-                  ),
-                  if (latest != null && online)
-                    Ago(
-                      date(latest),
-                      prefix: "Active on $networkName · ",
-                      style: type(12, FontWeight.w400, c.muted),
-                    )
-                  else
-                    Text(
-                      online ? "From ${appleHandleLabel(sender)}" : "Offline",
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(12, FontWeight.w400, c.muted),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (session != null) GhostChip(session: session, scope: localApple),
-            if (recipient == null)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: TextField(
-                  controller: to,
-                  decoration: InputDecoration(
-                    labelText: "To",
-                    hintText: "Email or +country code and number",
-                    errorText: invalid.value
-                        ? "Enter another person’s email or international number."
-                        : null,
-                  ),
-                ),
-              ),
-            Expanded(
-              child: Stack(
-                children: [
-                  ListView.builder(
-                    controller: scroll,
-                    physics: const BouncingScrollPhysics(),
-                    reverse: true,
-                    itemCount: rows.length,
-                    padding: const EdgeInsets.all(16),
-                    itemBuilder: (c, i) {
-                      final row = rows[i];
-                      final mine = row["mine"] == true;
-                      final unsent = row["unsent"] == true;
-                      final responses = <String, List<String>>{};
-                      if (row["reactions"] case final Wire reactions
-                          when !unsent) {
-                        for (final entry in reactions.entries) {
-                          if (tapbacks[entry.value] case final emoji?) {
-                            (responses[emoji] ??= []).add(entry.key);
-                          }
-                        }
-                      }
-                      final time = date(row);
-                      final prev = i + 1 < rows.length ? rows[i + 1] : null;
-                      final next = i > 0 ? rows[i - 1] : null;
-                      bool joins(Wire? other) =>
-                          other != null &&
-                          other["sender"] == row["sender"] &&
-                          sameRunTime(date(other), time);
-                      final historical =
-                          row["restored"] == true ||
-                          row["status"] == "historical";
-                      final active = !historical && online && canRespond(row);
-                      return localMessage(
-                        c,
-                        id: row["id"]! as String,
-                        mine: mine,
-                        time: time,
-                        previous: prev == null ? null : date(prev),
-                        joinsPrevious: joins(prev),
-                        joinsNext: joins(next) && next?["reactions"] == null,
-                        body: quoteText(row),
-                        quote: !unsent && row["replyTo"] is String
-                            ? quoteText(messages?[row["replyTo"]])
-                            : null,
-                        status: historical
-                            ? "History"
-                            : !mine
-                            ? "Received"
-                            : unsent
-                            ? "Unsent"
-                            : switch (row["status"]) {
-                                "submitted" => "Submitted",
-                                "sending" => "Sending…",
-                                _ => "Unconfirmed",
-                              },
-                        edited: !unsent && row["edited"] == true,
-                        notice: row["actionError"] != null
-                            ? "Change unconfirmed. Check before retrying."
-                            : row["pendingAction"] != null
-                            ? "Change pending"
-                            : !mine ||
-                                  historical ||
-                                  unsent ||
-                                  row["status"] == "submitted"
-                            ? null
-                            : row["status"] == "sending"
-                            ? "Sending…"
-                            : "Unconfirmed",
-                        onReply: active
-                            ? () => act(row, explicit: "reply")
-                            : null,
-                        onDoubleTap: active
-                            ? () => act(row, favorite: true)
-                            : null,
-                        onMenu: active ? () => act(row) : null,
-                        reactions: [
-                          for (final entry in responses.entries)
-                            (
-                              key: entry.key,
-                              count: entry.value.length,
-                              first: entry.value.first,
-                              mine: entry.value.contains(sender),
-                              step: null,
-                            ),
-                        ],
-                        onInspect: (emoji) => unawaited(
-                          showReactionPeople(
-                            c,
-                            emoji: emoji,
-                            senders: responses[emoji]!,
-                            self: sender,
-                          ),
-                        ),
-                        onToggle: (emoji) {
-                          if (!active) return;
-                          unawaited(
-                            act(
-                              row,
-                              explicit: tapbacks.entries
-                                  .firstWhere((e) => e.value == emoji)
-                                  .key,
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                  const ScrollEdgeFade(extent: 16),
-                  const ScrollEdgeFade(extent: 16, bottom: true),
-                  if (jump.value)
-                    Positioned(
-                      right: 16,
-                      bottom: 36,
-                      child: JumpDown(
-                        count: 0,
-                        onTap: () => scroll.animateTo(
-                          0,
-                          duration: const Duration(milliseconds: 250),
-                          curve: Curves.easeOut,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (n.state["historyUnavailable"] == true)
-              const Text(
-                "Live history unavailable. Messages may not be saved.",
-              ),
-            if (problem.value ?? n.error case final error?)
-              Semantics(
-                liveRegion: true,
-                child: Text(error, style: TextStyle(color: colors.error)),
-              ),
-            if (!online) const Text("Reconnect iMessage to send."),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-              child: composerSurface(
-                c,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (reply.value case final id?)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
-                        child: Row(
-                          spacing: 6,
-                          children: [
-                            Icon(
-                              Symbols.reply_rounded,
-                              size: 16,
-                              color: c.muted,
-                            ),
-                            Text(
-                              "Replying to",
-                              style: type(13, FontWeight.w500, c.muted),
-                            ),
-                            Expanded(
-                              child: Text(
-                                quoteText(messages?[id]),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type(13, FontWeight.w400, c.muted),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: "Cancel reply",
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              onPressed: sending.value
-                                  ? null
-                                  : () => reply.value = null,
-                              icon: const Icon(Symbols.close_rounded),
-                            ),
-                          ],
-                        ),
-                      ),
-                    composerField(
-                      c,
-                      controller: draft,
-                      focusNode: focus,
-                      readOnly: !online || sending.value,
-                      onChanged: (value) =>
-                          draftReady.value = value.trim().isNotEmpty,
-                      actions: composerButton(
-                        c,
-                        tip: "Send iMessage",
-                        icon: Symbols.arrow_upward_rounded,
-                        action: !online || sending.value || !draftReady.value
-                            ? null
-                            : () async {
-                                final dest = recipient ?? address(to.text);
-                                if (dest == null ||
-                                    n.handles.any(
-                                      (h) =>
-                                          h.toLowerCase() == dest.toLowerCase(),
-                                    )) {
-                                  invalid.value = true;
-                                  return;
-                                }
-                                if (draft.text.trim().isEmpty) return;
-                                if (n.historyScope != scope || sending.value) {
-                                  return;
-                                }
-                                problem.value = null;
-                                target.value = dest;
-                                sending.value = true;
-                                final sent = await n.send(
-                                  (
-                                    sender: sender,
-                                    peer: dest,
-                                  ),
-                                  draft.text,
-                                  replyTo: reply.value,
-                                );
-                                if (!c.mounted) return;
-                                sending.value = false;
-                                if (sent) {
-                                  draft.clear();
-                                  draftReady.value = false;
-                                  reply.value = null;
-                                } else if (n.error == null) {
-                                  problem.value = "Couldn’t send. Check the message and connection.";
-                                }
-                              },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return Conversation(
+      key: ValueKey(id),
+      session: session,
+      person: person,
+      initialRoom: id,
+      tick: ref.read(preferencesProvider.notifier).tick,
     );
   }
 
@@ -915,14 +529,36 @@ class DirectPage extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(
-        ObjectFlagProperty<VoidCallback?>.has("otherHistory", otherHistory),
-      )
-      ..add(
-        FlagProperty("hasContact", value: contact != null, ifTrue: "yes"),
-      )
-      ..add(
         FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"),
       )
       ..add(FlagProperty("newChat", value: peer == null, ifTrue: "yes"));
   }
 }
+
+Future<bool> _confirmClearHistory(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text(
+          "Clear connection history?",
+        ),
+        content: const Text(
+          "Remove live messages and imported iCloud messages for this connection from this phone. File backups, iCloud previews and other devices are unaffected.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text("Cancel"),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(c).colorScheme.error,
+              foregroundColor: Theme.of(c).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text("Clear history"),
+          ),
+        ],
+      ),
+    ) ??
+    false;

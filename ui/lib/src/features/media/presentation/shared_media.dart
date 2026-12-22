@@ -1,8 +1,14 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../message_parts.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/section.dart";
+import "../../conversation/application/timeline.dart";
+import "../../conversation/presentation/message_parts.dart";
+import "../../people/application/people.dart";
+import "../../session/domain/session.dart";
 
 class SharedMediaPage extends ConsumerWidget {
   const new(this.person, this.session, {super.key});

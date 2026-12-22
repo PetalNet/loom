@@ -1,0 +1,206 @@
+import "package:flutter/widgets.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "../composer/application/room_drafts.dart";
+import "../openbubbles/application/alerts.dart";
+import "../openbubbles/application/contacts.dart";
+import "../openbubbles/application/drafts.dart";
+import "../openbubbles/application/network.dart" as apple;
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
+import "chat_adapter.dart";
+
+final class OpenBubblesChatAdapter extends ChatAdapter {
+  const new(this.network, this.session, {this.readOnly = false});
+  final apple.OpenBubblesNetwork network;
+  final LoomSession session;
+  @override
+  final bool readOnly;
+  @override
+  bool get members => false;
+  @override
+  bool get linkPreviews => false;
+  @override
+  bool get canRetry => false;
+  @override
+  bool nativeVoice(Network service) => true;
+  @override
+  bool showBadge(Network service) => true;
+  @override
+  String removalNotice(Network service) =>
+      "Also removed on ${service.label} for everyone";
+  @override
+  String get draftOwner => localApple;
+  apple.Direct? _direct(String room) =>
+      readOnly ? null : localDirect(room, network);
+  apple.Wire? _row(Event event) =>
+      network.chats[_direct(event.roomId)]?[event.id];
+  @override
+  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report) {
+    if (readOnly) return () {};
+    bool? previous;
+    void changed() {
+      if (previous == network.connected) return;
+      previous = network.connected;
+      report(network.connected);
+    }
+
+    network.addListener(changed);
+    changed();
+    return () => network.removeListener(changed);
+  }
+
+  @override
+  Widget? visibility(String room) {
+    final direct = _direct(room);
+    if (direct == null) return null;
+    return HookBuilder(
+      key: ValueKey(room),
+      builder: (context) {
+        useVisibleIMessage(context, direct.sender, direct.peer);
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
+  @override
+  Future<bool> older(String room) async => true;
+  @override
+  Future<ChatDraft> load(RoomDrafts cache, String room) async {
+    final saved = await loadAppleDraft(room);
+    final direct = _direct(room);
+    final reply = saved.reply;
+    if (direct == null || reply == null) return (text: saved.text, reply: null);
+    final target = localEvents(
+      session.userId(),
+      room,
+      direct,
+      network.chats[direct]!,
+    ).where((e) => e.id == reply).firstOrNull;
+    return (text: saved.text, reply: target);
+  }
+
+  @override
+  Future<void> save(RoomDrafts cache, String room, ChatDraft draft) async {
+    if (!readOnly) await saveAppleDraft(room, draft.text, draft.reply?.id);
+  }
+
+  @override
+  bool canReply(Event event) =>
+      network.connected && apple.canRespond(_row(event));
+  @override
+  bool canChange(Event event, {required bool unsend}) {
+    final row = _row(event);
+    return network.connected &&
+        row != null &&
+        apple.canChange(row, unsend: unsend);
+  }
+
+  @override
+  bool canReact(Event event) => canReply(event);
+  @override
+  List<String> reactions(Network service) => apple.tapbacks.values.toList();
+  @override
+  bool multipleReactions(Network service) => false;
+  Future<bool> _change(
+    Event event,
+    String action, {
+    String? text,
+    String? reaction,
+  }) async {
+    final direct = _direct(event.roomId);
+    return direct != null &&
+        await network.changeMessage(
+          direct,
+          event.id,
+          action,
+          text: text,
+          reaction: reaction,
+        );
+  }
+
+  @override
+  Future<void> react(Event event, String emoji) async {
+    final key = apple.tapbacks.entries
+        .where((e) => e.value == emoji)
+        .firstOrNull
+        ?.key;
+    if (key == null || !await _change(event, "reaction", reaction: key)) {
+      throw StateError("Reaction not confirmed");
+    }
+  }
+
+  @override
+  Future<void> retry(Event event, {String? reaction}) async =>
+      throw UnsupportedError("No automatic retries");
+  @override
+  Future<void> hide(Control prefs, Event event) async {
+    if (readOnly) throw UnsupportedError("Read only");
+    await prefs.set("hidden.${event.id}", true, scope: roomScope(event.roomId));
+  }
+
+  @override
+  Future<void> remove(Event event) async {
+    if (!await _change(event, "unsend")) {
+      throw StateError("Delete not confirmed");
+    }
+  }
+
+  @override
+  Future<bool> edit(
+    WidgetRef ref,
+    Event event,
+    String plain,
+    String markdown,
+  ) => _change(event, "edit", text: plain);
+  Future<String?> _send(String room, String text, Event? reply) async {
+    final direct = _direct(room);
+    if (direct == null || (reply != null && reply.roomId != room)) {
+      return "Check your iMessage account.";
+    }
+    if (await network.send(direct, text, replyTo: reply?.id)) return null;
+    return network.error ??
+        "iMessage send not confirmed. Check the conversation before trying again.";
+  }
+
+  @override
+  Future<String?> send(
+    WidgetRef ref,
+    String room,
+    String plain,
+    String markdown,
+    Event? reply,
+  ) => _send(room, plain, reply);
+  @override
+  Future<String?> location(String room, String body, String geo) =>
+      _send(room, "$body\n$geo", null);
+  @override
+  String? mediaIssue(String room, Event? reply) {
+    if (reply != null) {
+      return "Send the reply separately before attaching media.";
+    }
+    if (!network.connected || _direct(room) == null) {
+      return "Reconnect iMessage to send attachments.";
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> media(String room, ChatAttachment item) async {
+    final direct = _direct(room);
+    if (direct == null) return "Reconnect iMessage to send attachments.";
+    if (await network.sendMedia(
+      direct,
+      item.bytes,
+      name: item.name,
+      mime: item.mime,
+      caption: item.caption,
+      voice: item.voice,
+    )) {
+      return null;
+    }
+    return network.error ??
+        "iMessage attachment not confirmed. Check the chat before trying again.";
+  }
+}

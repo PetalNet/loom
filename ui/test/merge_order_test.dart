@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/loom.dart";
+import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
   Event e(String room, String id, int minute) => (

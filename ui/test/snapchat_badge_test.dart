@@ -2,14 +2,22 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/network_mark.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   testWidgets(
     "Snapchat badges default to colour and follow both icon settings",
     (t) async {
-      final container = ProviderContainer.test();
+      final session = MockLoom();
+      final container = ProviderContainer.test(
+        overrides: previewOverrides(session),
+      );
       final net = networkOf("go.mau.fi/mautrix-snapchat");
       check(net).equals(Network.snapchat);
       await t.pumpWidget(
@@ -39,18 +47,19 @@ void main() {
       );
       check(badge).findsOne();
       check(grey).findsNothing();
-      final options = container.read(networkOptionsProvider(net).notifier);
-      await options.change(NetworkOption.colour, enabled: false);
+      final options = container.read(controlProvider(session));
+      const scope = "room:!snap:example.test";
+      await options.set("colour", false, scope: scope);
       await t.pump();
       check(grey).findsOne();
-      await options.change(NetworkOption.icon, enabled: false);
+      await options.set("icon", false, scope: scope);
       await t.pump();
       check(badge).findsNothing();
       check(find.byType(Avatar)).findsOne();
-      await options.change(NetworkOption.icon, enabled: true);
+      await options.set("icon", true, scope: scope);
       await t.pump();
       check(grey).findsOne();
-      await options.change(NetworkOption.colour, enabled: true);
+      await options.set("colour", true, scope: scope);
       await t.pump();
       check(grey).findsNothing();
       check(badge).findsOne();

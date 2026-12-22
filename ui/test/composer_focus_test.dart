@@ -6,9 +6,9 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
 
 /// Holds each send open until the test releases it.
@@ -181,43 +181,45 @@ void main() {
     check(session.bodies).deepEquals(["on my way", "ETA 5m"]);
   });
 
-  testWidgets("trackers are stripped as a link is typed, and Undo restores it",
-      (t) async {
-    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"),
-      (_) async => null,
-    );
-    final session = _SlowSend();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    await t.pumpWidget(
-      ProviderScope(
-        overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: person.routes.first.roomId,
-            tick: () {},
+  testWidgets(
+    "trackers are stripped as a link is typed, and Undo restores it",
+    (t) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      final session = _SlowSend();
+      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Conversation(
+              session: session,
+              person: person,
+              initialRoom: person.routes.first.roomId,
+              tick: () {},
+            ),
           ),
         ),
-      ),
-    );
-    await t.pumpAndSettle();
-    final field = find.byType(TextField);
-    const tracked = "https://news.example/a?utm_source=x&id=2&fbclid=y";
-    await t.enterText(field, "look $tracked");
-    await t.pump();
-    String text() => t.widget<TextField>(field).controller!.text;
-    check(text()).equals("look https://news.example/a?id=2");
-    check(find.text("2 trackers removed")).findsOne();
+      );
+      await t.pumpAndSettle();
+      final field = find.byType(TextField);
+      const tracked = "https://news.example/a?utm_source=x&id=2&fbclid=y";
+      await t.enterText(field, "look $tracked");
+      await t.pump();
+      String text() => t.widget<TextField>(field).controller!.text;
+      check(text()).equals("look https://news.example/a?id=2");
+      check(find.text("2 trackers removed")).findsOne();
 
-    await t.tap(find.text("Undo"));
-    await t.pump();
-    check(text()).equals("look $tracked");
-    check(find.text("2 trackers removed")).findsNothing();
-    // Typing on does not strip the restored link again.
-    await t.enterText(field, "look $tracked ok");
-    await t.pump();
-    check(text()).equals("look $tracked ok");
-  });
+      await t.tap(find.text("Undo"));
+      await t.pump();
+      check(text()).equals("look $tracked");
+      check(find.text("2 trackers removed")).findsNothing();
+      // Typing on does not strip the restored link again.
+      await t.enterText(field, "look $tracked ok");
+      await t.pump();
+      check(text()).equals("look $tracked ok");
+    },
+  );
 }

@@ -3,10 +3,11 @@ import "dart:async";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show NotifierProviderFamily;
 
-import "../../../../control.dart";
-import "../../../../push.dart";
+import "../../ghost/ghost_store.dart";
+import "../../networks/registry.dart";
+import "../../push/application/push.dart";
 import "../../session/domain/session.dart";
-import "../data/room_list.dart";
+import "../../settings/application/control.dart";
 
 final NotifierProviderFamily<RoomReads, Set<String>, LoomSession>
 roomReadsProvider = NotifierProvider.autoDispose
@@ -34,7 +35,7 @@ class RoomReads extends Notifier<Set<String>> {
         timer.cancel();
       }
     });
-    ref.listen(roomListProvider(_session), (_, next) {
+    ref.listen(unifiedRoomsProvider(_session), (_, next) {
       if (_pending.isEmpty || next.value == null) return;
       final rooms = {for (final room in next.requireValue) room.id: room};
       final count = _pending.length;
@@ -63,14 +64,15 @@ class RoomReads extends Notifier<Set<String>> {
 
   Future<void> mark(String id) async {
     final prefs = ref.read(controlProvider(_session));
-    if (prefs.protected(id)) {
+    if (ref.read(ghostProvider(_session)).isRoomProtected(id)) {
       prefs.record(id, "Skipped · Ghost Mode");
       return;
     }
     prefs.record(id, "Pending");
+    final adapter = ref.read(networkRegistryProvider(_session)).forRoom(id);
     final started = DateTime.now().millisecondsSinceEpoch;
     final room = ref
-        .read(roomListProvider(_session))
+        .read(unifiedRoomsProvider(_session))
         .value
         ?.where((r) => r.id == id)
         .firstOrNull;
@@ -85,18 +87,11 @@ class RoomReads extends Notifier<Set<String>> {
       state = _pending.keys.toSet();
     }
     try {
-      await _session.markRead(
-        roomId: id,
-        private: prefs.value("privateReceipts", false, scope: roomScope(id)),
+      await adapter.markRead(id, room);
+      prefs.record(
+        id,
+        adapter.deviceOnly ? "Read on this device" : "Accepted · awaiting sync",
       );
-      prefs.record(id, "Accepted · awaiting sync");
-      if (prefs.hasBoundary(id) && !prefs.protected(id)) {
-        await prefs.set(
-          "cleared",
-          DateTime.now().millisecondsSinceEpoch,
-          scope: roomScope(id),
-        );
-      }
     } on Object {
       prefs.record(id, "Failed");
       if (ref.mounted && deadline != null && _deadlines[id] == deadline) {
@@ -105,6 +100,7 @@ class RoomReads extends Notifier<Set<String>> {
       rethrow;
     }
     // A notification cleanup failure must never cause a second receipt.
+    if (adapter.deviceOnly) return;
     unawaited(dismissRoom(id, startedAtMs: started).catchError((Object _) {}));
   }
 }

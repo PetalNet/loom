@@ -1,48 +1,71 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/loom.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
-  test("local iMessage requires a unique direct contact and sender", () {
-    const key = "tel:+14155550123";
-    const local = (sender: "mailto:me@example.test", peer: key);
-    const second = (sender: "mailto:second@example.test", peer: key);
-    RoomSummary room(String id, {bool direct = true}) => RoomSummary(
-      id: id,
-      name: "Sam",
-      faces: const [],
-      reactions: true,
-      lastRead: false,
-      unread: BigInt.zero,
-      previewSettled: true,
-      encrypted: true,
-      network: "signal",
-      isDirect: direct,
-      dmIdentifiers: const ["tel:+1 (415) 555-0123"],
-      markedUnread: false,
-      invite: false,
-      isSpace: false,
-      isChannel: false,
-      isBridgeBot: false,
-      favourite: false,
-      lowPriority: false,
-      muted: false,
-      archived: false,
-    );
-    Contact person(String id) => (
-      id: id,
-      name: "Sam",
-      kind: Kind.chats,
-      routes: [(roomId: id, network: Network.signal, handle: key)],
-    );
-    final a = person("a");
-    final rooms = {"a": room("a"), "b": room("b")};
-    check(localMatches([local], [a], rooms)[local]).equals(a);
-    check(localMatches([local], [a, person("b")], rooms)).isEmpty();
-    check(localMatches([local, second], [a], rooms)).isEmpty();
-    check(localMatches([local], [a], {"a": room("a", direct: false)}))
-        .isEmpty();
-    check(localMatches([local], [a], {})).isEmpty();
-  });
+  test(
+    "direct index drops deleted chats and resolves changed destinations",
+    () {
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      const first = (sender: "tel:+14155550111", peer: "tel:+14155550123");
+      const second = (sender: "tel:+14155550222", peer: "tel:+14155550123");
+      network.chats[first] = {};
+      final id = localRoomId(first, null);
+      check(localDirect(id, network)).equals(first);
+      network.chats
+        ..clear()
+        ..[second] = {};
+      check(localDirect(id, network)).isNull();
+      check(localDirect(localRoomId(second, null), network)).equals(second);
+      check(localDirect(localRoomId(second, "different"), network)).isNull();
+    },
+  );
+
+  test(
+    "exact direct matches keep distinct sending identities and exclude groups",
+    () {
+      const key = "tel:+14155550123";
+      const local = (sender: "mailto:me@example.test", peer: key);
+      const second = (sender: "mailto:second@example.test", peer: key);
+      RoomSummary room(String id, {bool direct = true}) => RoomSummary(
+        id: id,
+        name: "Sam",
+        faces: const [],
+        reactions: true,
+        lastRead: false,
+        unread: BigInt.zero,
+        previewSettled: true,
+        encrypted: true,
+        network: "signal",
+        isDirect: direct,
+        dmIdentifiers: const ["tel:+1 (415) 555-0123"],
+        markedUnread: false,
+        invite: false,
+        isSpace: false,
+        isChannel: false,
+        isBridgeBot: false,
+        favourite: false,
+        lowPriority: false,
+        muted: false,
+        archived: false,
+      );
+      final first = localRoomId(local, "account");
+      final other = localRoomId(second, "account");
+      final book = PeopleBook([], {}, {}, fromRooms: true);
+      final people = book.directory([
+        room("a"),
+        room(first),
+        room(other),
+        room("group", direct: false),
+      ]);
+      check(people).length.equals(2);
+      check(people.first.routes.map((e) => e.roomId))
+          .deepEquals(["a", first, other]);
+      check(people.last.routes.single.roomId).equals("group");
+    },
+  );
 }

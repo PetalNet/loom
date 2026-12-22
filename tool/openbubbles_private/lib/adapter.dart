@@ -1,6 +1,9 @@
 import "dart:convert";
 import "dart:io";
 import "dart:math";
+import "dart:typed_data";
+
+import "package:crypto/crypto.dart";
 
 import "package:loom_openbubbles_engine/loom_openbubbles_bridge.dart";
 import "package:loom_openbubbles_engine/loom_openbubbles_engine.dart";
@@ -11,9 +14,11 @@ import "call_operations.dart";
 import "capabilities.dart";
 import "game_invite.dart";
 import "history_reader.dart";
+import "media_message.dart";
 import "history_journal.dart";
 
 part "direct_controls.dart";
+part "live_media.dart";
 part "history_operations.dart";
 
 typedef Json = Map<String, Object?>;
@@ -146,6 +151,7 @@ class _Row {
     if (actor != data["sender"]) return false;
     if (kind == "unsend") return elapsed < 120000;
     return kind == "edit" &&
+        data["media"] == null &&
         elapsed < 900000 &&
         (data["editCount"] as int? ?? 0) < 5;
   }
@@ -183,6 +189,7 @@ class _Row {
         data["actionable"] = false;
         data["text"] = "Message unsent";
         data.remove("game");
+        data.remove("media");
         data.remove("faceTimeInvitation");
         data.remove("reactions");
         data.remove("replyTo");
@@ -199,6 +206,7 @@ class DirectMessages {
   final void Function(Json)? onIncoming;
   final int Function() _now;
   final _messages = <String, _Row>{};
+  final _attachments = <String, native.Attachment>{};
   final _submitted = <String>{};
   final _seen = <String>{};
   final _pending = <String, _Change>{};
@@ -219,12 +227,14 @@ class DirectMessages {
   void _put(String id, Json row) {
     _messages[id] = _Row(row);
     while (_messages.length > 100) {
+      _attachments.remove(_messages.keys.first);
       _messages.remove(_messages.keys.first);
     }
   }
 
   void clearHistory() {
     _messages.clear();
+    _attachments.clear();
     _pending.clear();
     _typing.clear();
     _threads.clear();
@@ -281,6 +291,12 @@ class DirectMessages {
     if (event.message case native.Message_Message(:final field0)) {
       if (field0.service is! native.MessageType_IMessage) return;
       final game = gameInvite(field0.app);
+      final files = field0.parts.field0
+          .map((e) => e.part_)
+          .whereType<native.MessagePart_Attachment>();
+      final file = game == null && files.length == 1
+          ? files.single.field0
+          : null;
       final buffer = StringBuffer();
       if (game != null) {
         buffer.write("GamePigeon invitation");
@@ -306,7 +322,16 @@ class DirectMessages {
           target.matches(sender, peer) &&
           target.data["actionable"] == true &&
           (field0.replyPart == null || field0.replyPart == "0");
+      final media = file == null
+          ? null
+          : _attach(
+              id,
+              file,
+              buffer.toString().replaceFirst("[Attachment]", "").trim(),
+              field0.voice,
+            );
       _put(id, {
+        "media": ?media,
         "id": id,
         "sender": sender,
         "recipient": peer,
@@ -316,9 +341,12 @@ class DirectMessages {
         "status": mine ? "submitted" : "received",
         "actionable":
             field0.app == null &&
-            !field0.voice &&
             field0.scheduled == null &&
-            _singleText(field0.parts) != null,
+            ((!field0.voice && _singleText(field0.parts) != null) ||
+                (media != null &&
+                    file?.part_ == 0 &&
+                    field0.parts.field0.first.part_
+                        is native.MessagePart_Attachment)),
         if (linked) "replyTo": reply,
         "game": ?game,
         if (game == null && faceTimeLink(buffer.toString()) != null)
@@ -328,7 +356,10 @@ class DirectMessages {
       // Never derive alerts from poll snapshots, sent echoes or history.
       if (!mine) {
         onIncoming?.call({
-          "id": id, "chat": sender, "sender": sender, "local": peer,
+          "id": id,
+          "chat": sender,
+          "sender": sender,
+          "local": peer,
           "text": buffer.toString(),
         });
       }
@@ -557,7 +588,21 @@ class OpenBubblesAdapter {
     HistoryScope? scope,
     this.backgroundAllowed,
     void Function(Json)? onIncoming,
-  }) : _scope = scope, _messages = DirectMessages(onIncoming: onIncoming) {
+  }) : _scope = scope {
+    _messages = DirectMessages(
+      onIncoming: (event) {
+        // Match localRoomId, including the active registration at event time.
+        final route = jsonEncode([
+          _historyScope,
+          event["local"],
+          event["chat"],
+        ]);
+        onIncoming?.call({
+          ...event,
+          "room": sha256.convert(utf8.encode(route)).toString(),
+        });
+      },
+    );
     _open = open ?? _native;
   }
   final Future<bool> Function()? backgroundAllowed;
@@ -565,7 +610,8 @@ class OpenBubblesAdapter {
   String? _historyScope;
   bool _newLogin = false;
   late final Future<OpenBubblesSession> Function() _open;
-  final DirectMessages _messages;
+  late final DirectMessages _messages;
+  _Transfer? _transfer;
   OpenBubblesSession? _session;
   OpenBubblesRuntime? _runtime;
   CallOperations? _calls;
@@ -610,7 +656,11 @@ class OpenBubblesAdapter {
       if (json.length > 65536) throw const FormatException();
       final action = jsonDecode(json) as Json;
       final type = action["type"];
-      if (type == "stop") {
+      if (type == "blob") {
+        return jsonEncode(await _blob(action));
+      } else if (type == "sendMedia") {
+        await _sendMedia(action);
+      } else if (type == "stop") {
         await _stop();
       } else if (type == "restore_background") {
         if (await backgroundAllowed?.call() != true) {
@@ -728,7 +778,9 @@ class OpenBubblesAdapter {
     }
     if (_session == null) {
       if (type == "poll") return;
-      if (type != "restore" && type != "restore_background" && type != "configure")
+      if (type != "restore" &&
+          type != "restore_background" &&
+          type != "configure")
         throw const FormatException();
       final session = _session = await _open();
       try {
@@ -763,7 +815,8 @@ class OpenBubblesAdapter {
           bytes.fillRange(0, bytes.length, 0);
         }
       case "restore_background":
-        if (pending || snapshot.stage != "ready_to_restore" ||
+        if (pending ||
+            snapshot.stage != "ready_to_restore" ||
             await _scope?.registered(newLogin: false) == null ||
             await backgroundAllowed?.call() != true) {
           throw const OpenBubblesSessionException("background_not_registered");
@@ -858,6 +911,7 @@ class OpenBubblesAdapter {
       _calls = null;
       _runtime = null;
       _messages.clear();
+      _transfer = null;
       await session?.dispose();
     }
   }

@@ -12,11 +12,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Loom">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <!-- favicon.svg (the app icon, loom-logo.svg) for current browsers, a 32 px
-       PNG where SVG icons aren't supported, and the .ico for old browsers:
-       a simplified 16 px mark (favicon-16.svg) and the full knot from 32 px
-       up. A login proxy in front of the site should allow all three
-       without a session. -->
+  <!-- favicon.svg for current browsers, a 32 px PNG where SVG icons aren't
+       supported, and the .ico (16, 32 and 48 px) for old browsers, all
+       rendered by tool/render_icons.dart. A login proxy in front of the site
+       should allow all three without a session. -->
   <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" href="favicon.png" type="image/png" sizes="32x32">
   <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
@@ -77,12 +76,29 @@
   </div>
   <script>
     {
-      // Fetch and compile the core while Dart and skwasm start, instead of
-      // after the first frame (#13). Without the meta tag's path, or when
-      // the early compile fails, loomLoadCore loads the core itself.
+      // Restore needs the core immediately. For a fresh login, give Dart
+      // and skwasm the bandwidth first, then warm the core while typing.
       const early = document.querySelector('meta[name="loom-core"]').content;
-      const earlyModule = early ? WebAssembly.compileStreaming(fetch(early + '_bg.wasm')) : null;
-      earlyModule?.catch(() => {});
+      let earlyModule;
+      function warmCore() {
+        if (!early) return;
+        return earlyModule ??= WebAssembly.compileStreaming(fetch(early + '_bg.wasm')).catch(() => null);
+      }
+      try {
+        if (localStorage.getItem('loom/session.json') !== null) warmCore();
+      } catch { /* Storage can be disabled. */ }
+      window.addEventListener('loom-app-ready', async () => {
+        // Let Flutter choose the renderer. The worker needs the same pair
+        // of JS and WASM files on offline reloads and background updates.
+        const renderer = performance.getEntriesByType('resource').find(entry =>
+          entry.name.startsWith(new URL('app/', document.baseURI).href) &&
+          entry.name.includes('/canvaskit/') && entry.name.endsWith('.wasm'));
+        const worker = new URL('sw.js', document.baseURI);
+        if (renderer) worker.searchParams.set('renderer', renderer.name.split('/canvaskit/')[1]);
+        // Finish the download before the installer looks in the HTTP cache.
+        await warmCore();
+        navigator.serviceWorker?.register(worker, {updateViaCache: 'none'}).catch(() => {});
+      }, {once: true});
       // The versioned glue is a classic script with a top-level lexical binding.
       // Load it once, but retry a failed wasm fetch without redeclaring that binding.
       window.loomLoadCore = async (root) => {
@@ -96,7 +112,7 @@
           });
           window.wasm_bindgen = wasm_bindgen;
         }
-        const module = root === early ? await earlyModule.catch(() => null) : null;
+        const module = root === early ? await warmCore() : null;
         await window.wasm_bindgen({module_or_path: module ?? root + '_bg.wasm'});
       };
     }
@@ -325,10 +341,6 @@
   </script>
   <script src="flutter_bootstrap.js" async></script>
   <script>
-    // Loom's service worker (tool/loom_sw.js, written by build_web.sh): an
-    // offline shell. `flutter run` has no sw.js, so registering fails
-    // quietly there.
-    navigator.serviceWorker?.register("sw.js", {updateViaCache: "none"}).catch(() => {});
     // Reload on the "New version of Loom" bar: let the new release's worker
     // take over first, so this tab and the cache move to it together. With
     // no new worker ready, a plain reload still loads the new release.

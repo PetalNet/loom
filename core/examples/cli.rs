@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Headless driver for the core, used to verify the stack before Flutter.
 //!
 //!   cli login-start <email>                         → prints request id

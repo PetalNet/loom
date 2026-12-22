@@ -3,8 +3,8 @@ import "package:flutter/services.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/live.dart";
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Room extends Fake implements rust.LoomSession {
@@ -14,8 +14,10 @@ class _Room extends Fake implements rust.LoomSession {
   String userId() => "@me:example";
 
   @override
-  Future<bool> markRead({required String roomId, required bool private}) async =>
-      accepted;
+  Future<bool> markRead({
+    required String roomId,
+    required bool private,
+  }) async => accepted;
 }
 
 void main() {
@@ -58,7 +60,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await dismissRoom(room, startedAtMs: 100);
     final prefs = await SharedPreferences.getInstance();
-    check(cancelled).deepEquals([room.hashCode & 0x7fffffff]);
+    check(cancelled).deepEquals([notificationId(room)]);
     check(prefs.containsKey(stackKey)).isFalse();
     check(prefs.getString("push.stack.other")).equals("other");
   });

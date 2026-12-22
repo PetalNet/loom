@@ -2,7 +2,7 @@ import "dart:io";
 
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {

@@ -4,8 +4,9 @@ import "dart:ui" as ui;
 import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 
-import "../../../../control.dart";
+import "../../ghost/ghost_store.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 
 enum NoticePreview {
   full("Full", "Show sender, message and available media"),
@@ -48,20 +49,28 @@ class NoticePolicy {
     LoomSession session,
     String id, {
     RoomSummary? room,
-    bool automatic = false,
+    Control? snapshot,
+    GhostController? ghost,
+    ValueChanged<RoomSummary>? onObserved,
   }) async {
     try {
-      final prefs = await Control.load(session.userId());
+      final prefs = snapshot ?? await Control.load(session.userId());
       if (room != null) {
         prefs.observe(room);
       } else if (!prefs.knows(id)) {
-        final rooms = await session.rooms().first.timeout(
-          const Duration(seconds: 3),
-        );
+        // Timing out the stream cancels the subscription too.
+        final rooms = await session
+            .rooms()
+            .timeout(const Duration(seconds: 3))
+            .first;
         final match = rooms.where((r) => r.id == id).firstOrNull;
-        if (match != null) prefs.observe(match);
+        if (match != null) {
+          prefs.observe(match);
+          onObserved?.call(match);
+        }
       }
-      return await _resolve(prefs, id, automatic: automatic);
+      final guard = ghost ?? await GhostController.forSession(session);
+      return await _resolve(prefs, guard, id);
     } on Object {
       return unknown;
     }
@@ -70,9 +79,9 @@ class NoticePolicy {
 
 Future<NoticePolicy> _resolve(
   Control prefs,
-  String id, {
-  required bool automatic,
-}) async {
+  GhostController ghost,
+  String id,
+) async {
   final scope = roomScope(id);
   if (!prefs.valid) return NoticePolicy.unknown;
   final service = prefs.service(id);
@@ -92,7 +101,11 @@ Future<NoticePolicy> _resolve(
   final known = prefs.knows(id);
   final preview = known && enabled && !uncertain
       ? NoticePreview.parse(
-          prefs.value("notificationPreview", "full", scope: scope),
+          prefs.value(
+            "notificationPreview",
+            prefs.account(id) == localApple ? "private" : "full",
+            scope: scope,
+          ),
         )
       : NoticePreview.private;
   final canIdentify = preview != NoticePreview.private;
@@ -120,10 +133,7 @@ Future<NoticePolicy> _resolve(
   return NoticePolicy(
     enabled: enabled,
     preview: preview,
-    allowRead:
-        known &&
-        !prefs.protected(id) &&
-        (!automatic || prefs.allowAutomatic(id, null)),
+    allowRead: known && !ghost.isRoomProtected(id),
     privateReceipt: prefs.value("privateReceipts", false, scope: scope),
     label: subtext.isEmpty ? null : subtext,
     artwork: image,

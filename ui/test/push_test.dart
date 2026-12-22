@@ -2,13 +2,19 @@ import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/loom.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
+  test("tray IDs are deterministic across processes and releases", () {
+    check(notificationId("!dm:beeper.local")).equals(88550622);
+  });
+
   Stacked m(int ts, {String sender = "@eli:x"}) => (
     sender: sender,
     senderId: sender,

@@ -3,13 +3,18 @@
 // verify_sheet.dart), else the recovery key, else skip for now.
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../providers.dart";
-import "../../../../style.dart";
 import "../../../app/splash.dart";
+import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
+import "../../../components/settings_rows.dart";
+import "../../../shared/storage.dart";
+import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
 /// Shows [child] once this device is verified or the user skipped; until
@@ -48,6 +53,7 @@ class VerifyGate extends HookConsumerWidget {
         debugPrint("Could not remember verification onboarding: $e");
       }
     }
+
     useEffect(() {
       if (status.data?.deviceVerified == true || dismissed.value == s) {
         unawaited(remember());
@@ -63,13 +69,20 @@ class VerifyGate extends HookConsumerWidget {
       if (c.mounted) dismissed.value = s;
     }
 
-    final skip = dismissed.value == s || status.hasError ||
-        status.data?.deviceVerified == true || (key != null && store?.getBool(key) == true);
+    final skip =
+        dismissed.value == s ||
+        status.hasError ||
+        status.data?.deviceVerified == true ||
+        (key != null && store?.getBool(key) == true);
     return IncomingVerification(
       key: ObjectKey(s),
       session: s,
       onVerified: finish,
-      child: skip ? child : !status.hasData ? const Splash() : _VerifyStep(session: s, verification: verification, onDone: finish),
+      child: skip
+          ? child
+          : !status.hasData
+          ? const Splash()
+          : _VerifyStep(session: s, verification: verification, onDone: finish),
     );
   }
 
@@ -81,7 +94,11 @@ class VerifyGate extends HookConsumerWidget {
 }
 
 class _VerifyStep extends HookWidget {
-  const new({required this.session, required this.verification, required this.onDone});
+  const new({
+    required this.session,
+    required this.verification,
+    required this.onDone,
+  });
   final LoomSession session;
   final DeviceVerification verification;
   final Future<void> Function() onDone;
@@ -101,7 +118,9 @@ class _VerifyStep extends HookWidget {
       try {
         await session.recover(recoveryKey: keyField.text.trim());
       } on Object {
-        if (c.mounted) error.value = "That key didn't work. Check it and try again.";
+        if (c.mounted) {
+          error.value = "That key didn't work. Check it and try again.";
+        }
         return;
       } finally {
         if (c.mounted) busy.value = false;
@@ -153,7 +172,8 @@ class _VerifyStep extends HookWidget {
                       onPressed: busy.value
                           ? null
                           : () async {
-                              if (await c.showVerification(verification) && c.mounted) {
+                              if (await c.showVerification(verification) &&
+                                  c.mounted) {
                                 await onDone();
                               }
                             },
@@ -225,7 +245,9 @@ class _VerifyStep extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<DeviceVerification>("verification", verification))
+      ..add(
+        DiagnosticsProperty<DeviceVerification>("verification", verification),
+      )
       ..add(ObjectFlagProperty<Future<void> Function()>.has("onDone", onDone));
   }
 }

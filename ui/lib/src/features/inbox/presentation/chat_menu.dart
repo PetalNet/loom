@@ -2,10 +2,16 @@ import "dart:async";
 import "dart:math" as math;
 import "dart:ui" show ImageFilter;
 
-import "../../../../message_menu.dart" show MenuRow;
-import "../../../../style.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-enum ChatAction { pin, mute, read, archive, low, combine, split }
+import "../../../app/theme.dart";
+import "../../conversation/presentation/message_menu.dart" show MenuRow;
+import "../../session/domain/session.dart";
+
+enum ChatAction { pin, mute, read, archive, ghost, low, combine, split }
 
 extension ChatMenu on BuildContext {
   /// Chat-row long-press (stock1, 4): the row lifts like a message, over the
@@ -19,12 +25,13 @@ extension ChatMenu on BuildContext {
     required bool canArchive,
     bool canCombine = false,
     bool canRead = true,
+    bool ghosted = false,
   }) => showGeneralDialog<ChatAction>(
     context: this,
     barrierDismissible: true,
     barrierLabel: "Close chat menu",
     barrierColor: Colors.transparent,
-    transitionDuration: this.motion,
+    transitionDuration: motion,
     pageBuilder: (c, _, _) => _ChatMenu(
       row: row,
       lifted: lifted,
@@ -32,6 +39,7 @@ extension ChatMenu on BuildContext {
       canArchive: canArchive,
       canCombine: canCombine,
       canRead: canRead,
+      ghosted: ghosted,
     ),
     transitionBuilder: (c, a, _, child) =>
         FadeTransition(opacity: a, child: child),
@@ -46,6 +54,7 @@ class _ChatMenu extends StatefulWidget {
     required this.canArchive,
     required this.canCombine,
     required this.canRead,
+    required this.ghosted,
   });
   final ThreadRow row;
   final Widget lifted;
@@ -53,6 +62,9 @@ class _ChatMenu extends StatefulWidget {
   final bool canArchive;
   final bool canCombine;
   final bool canRead;
+
+  /// Whether this chat's own Ghost Mode flag is on.
+  final bool ghosted;
 
   @override
   State<_ChatMenu> createState() => _ChatMenuState();
@@ -62,6 +74,7 @@ class _ChatMenu extends StatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(FlagProperty("canRead", value: canRead, ifTrue: "yes"))
+      ..add(FlagProperty("ghosted", value: ghosted, ifTrue: "ghosted"))
       ..add(DiagnosticsProperty<ThreadRow>("row", row))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(DiagnosticsProperty<bool>("canArchive", canArchive))
@@ -102,6 +115,13 @@ class _ChatMenuState extends State<_ChatMenu> {
         Symbols.archive_rounded,
         r.folder == Folder.archive ? "Unarchive" : "Archive",
         widget.canArchive ? () => pick(ChatAction.archive) : null,
+      ),
+      MenuRow(
+        widget.ghosted
+            ? Symbols.visibility_rounded
+            : Symbols.visibility_off_rounded,
+        widget.ghosted ? "Turn off Ghost Mode" : "Ghost Mode",
+        () => pick(ChatAction.ghost),
       ),
       MenuRow(
         Symbols.more_horiz_rounded,

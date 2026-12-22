@@ -1,10 +1,14 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart" show defaultTargetPlatform, kIsWeb;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/settings_rows.dart";
 import "../application/network.dart";
 import "../data/backup.dart";
 import "history.dart";

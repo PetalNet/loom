@@ -1,0 +1,75 @@
+import "dart:async";
+import "dart:typed_data";
+
+import "package:flutter/widgets.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+
+import "../composer/application/room_drafts.dart";
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
+
+typedef ChatDraft = ({String text, Event? reply});
+typedef ChatAttachment = ({
+  Uint8List bytes,
+  String name,
+  String mime,
+  String caption,
+  int? width,
+  int? height,
+  int? durationMs,
+  bool voice,
+});
+
+/// Replies can switch pages before an encrypted draft has been restored.
+final Provider<Map<String, Event>> pendingRepliesProvider = Provider(
+  (ref) => {},
+);
+
+/// All actions resolve against the event's room or the selected composer
+/// destination. Unsupported operations must never fall through to a second
+/// transport.
+abstract class ChatAdapter {
+  const new();
+  bool get readOnly;
+  bool get members;
+  bool get linkPreviews;
+  bool get canRetry;
+  bool nativeVoice(Network service);
+  bool showBadge(Network service);
+  String removalNotice(Network service);
+  String get draftOwner;
+  Widget? visibility(String room);
+  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report);
+  Future<bool> older(String room);
+  FutureOr<ChatDraft> load(RoomDrafts cache, String room);
+  Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
+  bool canReply(Event event);
+  bool canChange(Event event, {required bool unsend});
+  bool canReact(Event event);
+  List<String>? reactions(Network service);
+  bool multipleReactions(Network service);
+  Future<void> react(Event event, String emoji);
+  Future<void> retry(Event event, {String? reaction});
+  Future<void> hide(Control prefs, Event event);
+  Future<void> remove(Event event);
+  Future<bool> edit(WidgetRef ref, Event event, String plain, String markdown);
+
+  /// Returns a user-facing failure, or null on acceptance.
+  Future<String?> send(
+    WidgetRef ref,
+    String room,
+    String plain,
+    String markdown,
+    Event? reply,
+  );
+  Future<String?> location(String room, String body, String geo);
+  String? mediaIssue(String room, Event? reply);
+  Future<String?> media(String room, ChatAttachment item);
+  // Leave local-only filenames and paths off the console by default.
+  void reportReadError(
+    String name,
+    String? mime,
+    Object error,
+    StackTrace stack,
+  ) {}
+}
