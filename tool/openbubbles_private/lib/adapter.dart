@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 import "dart:io";
 import "dart:math";
@@ -16,6 +17,7 @@ import "game_invite.dart";
 import "history_reader.dart";
 import "media_message.dart";
 import "history_journal.dart";
+import "live_media_store.dart";
 
 part "direct_controls.dart";
 part "live_media.dart";
@@ -201,9 +203,19 @@ class _Row {
 /// Transient private worker projection. Never replays sends, acknowledges
 /// delivery, or treats a successful native send job as recipient delivery.
 class DirectMessages {
-  DirectMessages({int Function()? now, this.onIncoming})
-    : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
+  DirectMessages({
+    int Function()? now,
+    this.onIncoming,
+    this.onAttachment,
+    this.onForget,
+  }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
   final void Function(Json)? onIncoming;
+
+  /// Called with the opaque source of each attachment a row shows, and with
+  /// the source again once that message is unsent.
+  final void Function(String source, native.Attachment attachment)?
+  onAttachment;
+  final void Function(String source)? onForget;
   final int Function() _now;
   final _messages = <String, _Row>{};
   final _attachments = <String, native.Attachment>{};
@@ -229,6 +241,15 @@ class DirectMessages {
     while (_messages.length > 100) {
       _attachments.remove(_messages.keys.first);
       _messages.remove(_messages.keys.first);
+    }
+  }
+
+  void _apply(_Row row, _Change change) {
+    final source = (row.data["media"] as Json?)?["source"] as String?;
+    row.apply(change);
+    if (source != null && row.data["media"] == null) {
+      _attachments.remove(row.data["id"]);
+      onForget?.call(source);
     }
   }
 
@@ -330,13 +351,21 @@ class DirectMessages {
               buffer.toString().replaceFirst("[Attachment]", "").trim(),
               field0.voice,
             );
+      // A voice note is one audio part with no words. Name it for alerts,
+      // previews and any later view that cannot play it.
+      final text =
+          media != null &&
+              (field0.voice ||
+                  (media["mimetype"]! as String).startsWith("audio/"))
+          ? media["caption"] as String? ?? "Voice message"
+          : buffer.toString();
       _put(id, {
         "media": ?media,
         "id": id,
         "sender": sender,
         "recipient": peer,
         "time": time,
-        "text": buffer.toString(),
+        "text": text,
         "mine": mine,
         "status": mine ? "submitted" : "received",
         "actionable":
@@ -360,7 +389,7 @@ class DirectMessages {
           "chat": sender,
           "sender": sender,
           "local": peer,
-          "text": buffer.toString(),
+          "text": text,
         });
       }
     } else {
@@ -368,7 +397,7 @@ class DirectMessages {
       if (change == null) return;
       final row = _messages[change.target];
       if (row == null || !row.matches(sender, peer)) return;
-      row.apply(change);
+      _apply(row, change);
     }
     _seen.add(id);
     if (_seen.length > 10000) _seen.remove(_seen.first);
@@ -517,7 +546,7 @@ class DirectMessages {
       if (row == null) return;
       row.data.remove("pendingAction");
       if (success) {
-        row.apply(change);
+        _apply(row, change);
       } else if (row.data["unsent"] != true) {
         row.data["actionError"] = "send_uncertain";
         row.data["actionable"] = false;
@@ -602,6 +631,9 @@ class OpenBubblesAdapter {
           "room": sha256.convert(utf8.encode(route)).toString(),
         });
       },
+      onAttachment: (source, attachment) =>
+          unawaited(_media.save(source, attachment)),
+      onForget: (source) => unawaited(_media.forget(source)),
     );
     _open = open ?? _native;
   }
@@ -611,6 +643,7 @@ class OpenBubblesAdapter {
   bool _newLogin = false;
   late final Future<OpenBubblesSession> Function() _open;
   late final DirectMessages _messages;
+  late final _media = LiveMediaStore(scope: () => _historyScope);
   _Transfer? _transfer;
   OpenBubblesSession? _session;
   OpenBubblesRuntime? _runtime;
@@ -633,10 +666,13 @@ class OpenBubblesAdapter {
       engine.statePath,
       // The native store independently checks this worker's on-disk login
       // scope before deleting its encrypted staging and associated key.
-      clearStaging: (scope) => EncryptedHistoryJournal(
-        scope: scope,
-        isCurrent: (id) => !_stopped && id == scope,
-      ).clear(),
+      clearStaging: (scope) async {
+        await EncryptedHistoryJournal(
+          scope: scope,
+          isCurrent: (id) => !_stopped && id == scope,
+        ).clear();
+        await LiveMediaStore.clearScope(scope);
+      },
     );
     return OpenBubblesSession.fromEngine(engine);
   }
@@ -748,6 +784,7 @@ class OpenBubblesAdapter {
       return;
     }
     if (type == "clearHistory") {
+      await _media.clear();
       _messages.clearHistory();
       return;
     }
