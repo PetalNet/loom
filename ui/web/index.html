@@ -101,21 +101,39 @@
         await warmCore();
         navigator.serviceWorker?.register(worker, {updateViaCache: 'none'}).catch(() => {});
       }, {once: true});
-      // The versioned glue is a classic script with a top-level lexical binding.
-      // Load it once, but retry a failed wasm fetch without redeclaring that binding.
+      // The core runs in a Web Worker (core_worker.js), so Flutter's frames
+      // and its IndexedDB work don't wait on each other. The page compiles the
+      // module and hands it over; Dart gets a wasm_bindgen whose functions
+      // post each call to the worker. A failed start can be retried.
       window.loomLoadCore = async (root) => {
-        if (!window.wasm_bindgen) {
-          await new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.onload = resolve;
-            script.onerror = () => reject(new Error('Could not load the Loom core script'));
-            script.src = root + '.js';
-            document.head.append(script);
-          });
-          window.wasm_bindgen = wasm_bindgen;
-        }
-        const module = root === early ? await warmCore() : null;
-        await window.wasm_bindgen({module_or_path: module ?? root + '_bg.wasm'});
+        const module = (root === early ? await warmCore() : null) ??
+          await WebAssembly.compileStreaming(fetch(root + '_bg.wasm'));
+        // build_web.sh moves the worker next to the versioned core.
+        const worker = new Worker(early ? early.replace(/[^/]*$/, 'core_worker.js') : 'core_worker.js');
+        const {names, hash} = await new Promise((resolve, reject) => {
+          worker.onerror = (e) => reject(new Error('Could not start the Loom core: ' + e.message));
+          worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data);
+          worker.postMessage({glue: new URL(root + '.js', document.baseURI).href, module,
+            search: location.search});
+        }).catch((e) => { worker.terminate(); throw e; });
+        // An async call's reply comes back here and on to the port Dart waits on.
+        const ports = new Map();
+        let lastPort = 0;
+        worker.onmessage = ({data: [id, value]}) => {
+          ports.get(id)?.postMessage(value);
+          ports.delete(id);
+        };
+        const core = {};
+        for (const name of names) core[name] = (...args) => worker.postMessage([name, args]);
+        core.frb_get_rust_content_hash = () => hash;
+        core.frb_pde_ffi_dispatcher_primary = (funcId, port, ...rest) => {
+          ports.set(++lastPort, port);
+          worker.postMessage(['frb_pde_ffi_dispatcher_primary', [funcId, lastPort, ...rest]]);
+        };
+        core.frb_pde_ffi_dispatcher_sync = () => {
+          throw new Error('#[frb(sync)] functions cannot reach the core worker');
+        };
+        window.wasm_bindgen = core;
       };
     }
     // When another tab signs out, release its SDK handles and stale views.

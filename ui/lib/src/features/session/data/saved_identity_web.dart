@@ -11,6 +11,15 @@ Future<bool> hasSavedSession(String dir) async {
   }
 }
 
+/// The record the core returned from a login, which [writeSessionRecord]
+/// saved; null when there is none.
+Future<String?> readSessionRecord(String dir) async =>
+    web.window.localStorage.getItem("$dir/session.json");
+
+/// index.html reads this key before Dart starts, and other tabs watch it.
+Future<void> writeSessionRecord(String dir, String record) async =>
+    web.window.localStorage.setItem("$dir/session.json", record);
+
 Map<String, Object?>? _saved() {
   try {
     final raw = web.window.localStorage.getItem("loom/session.json");

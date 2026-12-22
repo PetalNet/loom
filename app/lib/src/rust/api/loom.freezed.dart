@@ -197,7 +197,7 @@ class PushPreview_Message extends PushPreview {
 /// `MediaSource` JSON for `media_bytes`.
  final  String? senderAvatar;
  final  String? roomAvatar;
-/// A photo's caption, or "📷 Photo" when it has none.
+/// A photo's caption, or "Photo" when it has none.
  final  String? body;
 /// A photo's thumbnail as `MediaSource` JSON for `media_bytes`.
  final  String? image;

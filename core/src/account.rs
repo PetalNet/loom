@@ -142,22 +142,6 @@ impl LoomClient {
     pub async fn logout_here(&self) -> Result<()> {
         self.client.logout().await.sdk()?;
         self.stop().await;
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let file = self.data_dir.join("session.json");
-            if file.try_exists()? {
-                let saved: crate::StoredSession = serde_json::from_slice(&std::fs::read(&file)?)?;
-                ensure!(
-                    saved.user_id == self.user_id()
-                        && self
-                            .client
-                            .device_id()
-                            .is_some_and(|d| d.as_str() == saved.device_id),
-                    "Login changed during sign-out"
-                );
-                std::fs::remove_file(file)?;
-            }
-        }
         Ok(())
     }
 }

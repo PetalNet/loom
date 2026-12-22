@@ -23,6 +23,17 @@ fn main() -> Result<()> {
     runtime().block_on(run())
 }
 
+/// The CLI keeps its session record in DIR/session.json, as the app does.
+fn save(dir: &str, record: &str) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    Ok(std::fs::write(format!("{dir}/session.json"), record)?)
+}
+
+fn load(dir: &str) -> Result<String> {
+    std::fs::read_to_string(format!("{dir}/session.json"))
+        .map_err(|e| anyhow::anyhow!("no session: {e}"))
+}
+
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {
@@ -35,13 +46,14 @@ async fn run() -> Result<()> {
         Some("login-start") => println!("{}", beeper::request_email_code(&args[1]).await?),
         Some("login-finish") => {
             let jwt = beeper::submit_code(&args[2], &args[3]).await?;
-            let c =
+            let (c, record) =
                 LoomClient::login_jwt(&args[1], beeper::HOMESERVER, &jwt, "Loom spike CLI").await?;
+            save(&args[1], &record)?;
             println!("logged in {} as {:?}", c.user_id(), c.client().device_id());
         }
         Some("login-password") => {
             let pw = std::env::var("LOOM_PASSWORD")?;
-            let c = LoomClient::login_password(
+            let (c, record) = LoomClient::login_password(
                 &args[1],
                 &args[2],
                 &args[3],
@@ -49,19 +61,16 @@ async fn run() -> Result<()> {
                 "Loom plumbing CLI (temp)",
             )
             .await?;
+            save(&args[1], &record)?;
             println!("logged in {} as {:?}", c.user_id(), c.client().device_id());
         }
         Some("logout") => {
-            let c = LoomClient::restore(&args[1])
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("no session"))?;
+            let c = LoomClient::restore(&args[1], &load(&args[1])?).await?;
             c.client().matrix_auth().logout().await?;
             println!("logged out");
         }
         Some("run") => {
-            let c = LoomClient::restore(&args[1])
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("no session"))?;
+            let c = LoomClient::restore(&args[1], &load(&args[1])?).await?;
             let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
             c.start_sync(|s| println!("[sync] {s}")).await?;
             c.subscribe_rooms(|rooms| {

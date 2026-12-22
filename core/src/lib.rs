@@ -435,45 +435,11 @@ pub struct LoomClient {
     fill: Arc<Mutex<FillState>>,
 }
 
-/// Session record and SDK store. Native keeps both under the app's private
-/// directory; the browser keeps the record in localStorage and the SDK store
-/// in IndexedDB.
+/// The SDK store. Native keeps it under the app's private directory; the
+/// browser keeps it in IndexedDB. The session record that names it belongs
+/// to the app: `login` returns it and `restore` takes it back.
 mod disk {
     use std::path::Path;
-
-    #[cfg(not(target_family = "wasm"))]
-    pub fn read(dir: &Path) -> Option<String> {
-        std::fs::read_to_string(dir.join("session.json")).ok()
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub fn write(dir: &Path, raw: &str) -> anyhow::Result<()> {
-        std::fs::create_dir_all(dir)?;
-        Ok(std::fs::write(dir.join("session.json"), raw)?)
-    }
-
-    #[cfg(target_family = "wasm")]
-    fn storage() -> anyhow::Result<web_sys::Storage> {
-        web_sys::window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .ok_or_else(|| anyhow::anyhow!("localStorage unavailable"))
-    }
-
-    #[cfg(target_family = "wasm")]
-    pub fn read(dir: &Path) -> Option<String> {
-        storage()
-            .ok()?
-            .get_item(&format!("{}/session.json", dir.display()))
-            .ok()
-            .flatten()
-    }
-
-    #[cfg(target_family = "wasm")]
-    pub fn write(dir: &Path, raw: &str) -> anyhow::Result<()> {
-        storage()?
-            .set_item(&format!("{}/session.json", dir.display()), raw)
-            .map_err(|e| anyhow::anyhow!("localStorage: {e:?}"))
-    }
 
     /// A new device must not reuse another device's crypto store. Native
     /// deletes it; the browser gives each login its own IndexedDB name.
@@ -703,13 +669,10 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Restores the session this app saved earlier, if any.
-    pub async fn restore(data_dir: impl AsRef<Path>) -> Result<Option<Self>> {
+    /// Restores the session from the record `login` returned.
+    pub async fn restore(data_dir: impl AsRef<Path>, record: &str) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
-        let Some(raw) = disk::read(&data_dir) else {
-            return Ok(None);
-        };
-        let s: StoredSession = serde_json::from_str(&raw)?;
+        let s: StoredSession = serde_json::from_str(record)?;
         let start = Instant::now();
         let (client, crypto_store) = build_client(&data_dir, &s.store, &s.homeserver).await?;
         let opened = Instant::now();
@@ -731,20 +694,21 @@ impl LoomClient {
             restore_crypto_ms = opened.elapsed().as_millis() as u64,
             "restored session"
         );
-        Ok(Some(Self::with_crypto_store(
+        Ok(Self::with_crypto_store(
             client,
             data_dir,
             Some(crypto_store),
-        )))
+        ))
     }
 
     /// Logs in with a JWT (Beeper's `org.matrix.login.jwt`) as a new device.
+    /// Returns the session record for the app to keep and pass to `restore`.
     pub async fn login_jwt(
         data_dir: impl AsRef<Path>,
         homeserver: &str,
         jwt: &str,
         device_name: &str,
-    ) -> Result<Self> {
+    ) -> Result<(Self, String)> {
         let mut data = serde_json::Map::new();
         data.insert("token".into(), jwt.into());
         Self::login(data_dir.as_ref(), homeserver, |c| async move {
@@ -760,13 +724,14 @@ impl LoomClient {
     }
 
     /// Logs in with a Matrix ID or localpart and password as a new device.
+    /// Returns the session record, as `login_jwt` does.
     pub async fn login_password(
         data_dir: impl AsRef<Path>,
         homeserver: &str,
         user: &str,
         password: &str,
         device_name: &str,
-    ) -> Result<Self> {
+    ) -> Result<(Self, String)> {
         Self::login(data_dir.as_ref(), homeserver, |c| async move {
             Ok(c.matrix_auth()
                 .login_username(user, password)
@@ -779,7 +744,7 @@ impl LoomClient {
         .await
     }
 
-    async fn login<F, Fut>(data_dir: &Path, homeserver: &str, send: F) -> Result<Self>
+    async fn login<F, Fut>(data_dir: &Path, homeserver: &str, send: F) -> Result<(Self, String)>
     where
         F: FnOnce(Client) -> Fut,
         Fut: Future<Output = Result<matrix_sdk::ruma::api::client::session::login::v3::Response>>,
@@ -794,14 +759,10 @@ impl LoomClient {
             access_token: resp.access_token.clone(),
             store,
         };
-        // Spike only: plaintext token in the app's private storage. Phase 1
-        // should wrap it with Android Keystore (and WebCrypto on the web).
-        disk::write(data_dir, &serde_json::to_string(&stored)?)?;
         info!(user = %stored.user_id, device = %stored.device_id, "logged in");
-        Ok(Self::with_crypto_store(
-            client,
-            data_dir.to_path_buf(),
-            Some(crypto_store),
+        Ok((
+            Self::with_crypto_store(client, data_dir.to_path_buf(), Some(crypto_store)),
+            serde_json::to_string(&stored)?,
         ))
     }
 

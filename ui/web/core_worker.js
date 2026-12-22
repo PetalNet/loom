@@ -1,0 +1,30 @@
+// The Rust core (matrix-rust-sdk through flutter_rust_bridge) on its own
+// thread. Flutter's frames and the SDK's IndexedDB callbacks would otherwise
+// share the page's one thread and delay each other: an animating splash held
+// each storage request back ~80 ms and stretched a 200-room first sync from
+// 9 s to 97 s. index.html's loomLoadCore starts this worker with the module it
+// compiled and gives Dart a wasm_bindgen that posts every call here, in order.
+//
+// From the page: {glue, module, search} once, then [name, args] calls.
+// To the page: {names, hash} when the core is up (or {error}), then
+// [port, value] for each async call's result.
+self.onmessage = async ({data: {glue, module, search}}) => {
+  try {
+    // web_logging.rs reads ?debug=1 and ?debugRust=1 from the page's URL.
+    self.loomPageSearch = search;
+    importScripts(glue);
+    await wasm_bindgen({module_or_path: module});
+    self.onmessage = ({data: [name, args]}) => {
+      // An async call's reply port stays on the page (see loomLoadCore).
+      if (name === 'frb_pde_ffi_dispatcher_primary') {
+        const id = args[1];
+        args[1] = {postMessage: (value) => postMessage([id, value]), close() {}};
+      }
+      wasm_bindgen[name](...args);
+    };
+    const names = Object.keys(wasm_bindgen).filter((name) => typeof wasm_bindgen[name] === 'function');
+    postMessage({names, hash: wasm_bindgen.frb_get_rust_content_hash()});
+  } catch (e) {
+    postMessage({error: String(e?.stack ?? e)});
+  }
+};

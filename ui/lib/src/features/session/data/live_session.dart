@@ -23,10 +23,9 @@ class LiveSession
         DeviceVerification,
         RestoringDevice,
         PresenceControl {
-  new(rust.LoomSession session)
+  new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
-      _user = session.userId(),
       restoringDeviceId = null;
   new restoring(
     this._user,
@@ -34,10 +33,10 @@ class LiveSession
     Future<rust.LoomSession?> Function() restoreHandle,
   ) {
     _paint = Completer<void>();
-    // Load the core alongside Flutter's first frame; only the restore,
-    // which reads the store on the main thread, waits for the paint (#13).
-    ready = _paint!.future.then((_) => restoreHandle()).then((session) {
-      if (session == null || session.userId() != _user) {
+    // Load the core alongside Flutter's first frame; only the restore
+    // waits for the paint (#13).
+    ready = _paint!.future.then((_) => restoreHandle()).then((session) async {
+      if (session == null || await session.userId() != _user) {
         throw StateError("Saved account changed during restore");
       }
       return resolved = session;
@@ -75,8 +74,11 @@ class LiveSession
       });
 
   static Future<rust.LoomSession?> _restoreHandle() async {
+    final dir = await _dir;
+    final record = await readSessionRecord(dir);
+    if (record == null) return null;
     await _init;
-    return await rust.restoreSession(dataDir: await _dir);
+    return await rust.restoreSession(dataDir: dir, record: record);
   }
 
   /// Only the interactive app has a first frame. UnifiedPush must be able to
@@ -97,7 +99,18 @@ class LiveSession
 
   static Future<LiveSession?> restore() async {
     final session = await _restoreHandle();
-    return session == null ? null : LiveSession(session);
+    return session == null ? null : await _open(session);
+  }
+
+  static Future<LiveSession> _open(rust.LoomSession session) async =>
+      LiveSession(session, await session.userId());
+
+  /// Keeps the record a login returned, then opens the session.
+  static Future<LiveSession> _signedIn(
+    (rust.LoomSession, String) login,
+  ) async {
+    await writeSessionRecord(await _dir, login.$2);
+    return await _open(login.$1);
   }
 
   static Future<String> requestCode(String email) async {
@@ -107,7 +120,7 @@ class LiveSession
 
   static Future<LiveSession> login(String request, String code) async {
     await _init;
-    return LiveSession(
+    return await _signedIn(
       await rust.beeperLogin(
         dataDir: await _dir,
         request: request,
@@ -137,7 +150,7 @@ class LiveSession
     required String password,
   }) async {
     await _init;
-    return LiveSession(
+    return await _signedIn(
       await rust.passwordLogin(
         dataDir: await _dir,
         homeserver: homeserver,
@@ -177,32 +190,32 @@ class LiveSession
   @override
   Stream<List<RoomSummary>> rooms() async* {
     final session = await ready;
-    final stop = rust.SubscriptionCancellation.create();
+    final stop = await rust.SubscriptionCancellation.create();
     try {
       yield* session.rooms(cancellation: stop);
     } finally {
-      stop.cancel();
+      unawaited(stop.cancel());
     }
   }
 
   Stream<BigInt> contactsUpdates() async* {
     final session = await ready;
-    final stop = rust.SubscriptionCancellation.create();
+    final stop = await rust.SubscriptionCancellation.create();
     try {
       yield* session.contactsUpdates(cancellation: stop);
     } finally {
-      stop.cancel();
+      unawaited(stop.cancel());
     }
   }
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
     final session = await ready;
-    final stop = rust.SubscriptionCancellation.create();
+    final stop = await rust.SubscriptionCancellation.create();
     try {
       yield* session.timeline(roomId: roomId, cancellation: stop);
     } finally {
-      stop.cancel();
+      unawaited(stop.cancel());
     }
   }
 
@@ -258,7 +271,8 @@ class LiveSession
   DeviceVerification get verification => this;
 
   @override
-  List<int>? historyProgress() => resolved?.historyProgress();
+  Future<List<int>?> historyProgress() async =>
+      await resolved?.historyProgress();
 
   @override
   Future<String?> incomingVerification() =>
@@ -427,7 +441,7 @@ class LiveSession
     if (cancellation?.isCompleted ?? false) {
       throw StateError("media load cancelled");
     }
-    final signal = rust.MediaCancellation.create();
+    final signal = await rust.MediaCancellation.create();
     unawaited(cancellation?.future.then((_) => signal.cancel()));
     return await session.mediaBytes(
       source: source,

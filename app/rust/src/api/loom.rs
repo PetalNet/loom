@@ -196,7 +196,7 @@ async fn on_rt<T: Send + 'static>(
     loom_core::runtime().spawn(fut).await?
 }
 
-/// The browser has one thread: FRB already polls this on its event loop.
+/// The core worker has one thread: FRB already polls this on its event loop.
 #[cfg(target_family = "wasm")]
 async fn on_rt<T>(fut: impl Future<Output = Result<T>>) -> Result<T> {
     fut.await
@@ -207,13 +207,11 @@ async fn on_rt<T>(fut: impl Future<Output = Result<T>>) -> Result<T> {
 pub struct MediaCancellation(Arc<Notify>);
 
 impl MediaCancellation {
-    #[frb(sync)]
-    pub fn create() -> Self {
+    pub async fn create() -> Self {
         Self(Arc::new(Notify::new()))
     }
 
-    #[frb(sync)]
-    pub fn cancel(&self) {
+    pub async fn cancel(&self) {
         self.0.notify_one();
     }
 }
@@ -224,13 +222,11 @@ impl MediaCancellation {
 pub struct SubscriptionCancellation(loom_core::SubscriptionStop);
 
 impl SubscriptionCancellation {
-    #[frb(sync)]
-    pub fn create() -> Self {
+    pub async fn create() -> Self {
         Self(Default::default())
     }
 
-    #[frb(sync)]
-    pub fn cancel(&self) {
+    pub async fn cancel(&self) {
         self.0.cancel();
     }
 }
@@ -247,9 +243,9 @@ type Shared = LoomClient;
 compile_error!("The Loom session bridge requires single-threaded wasm without atomics");
 
 /// On the web, matrix-sdk's client is not `Send`/`Sync`, but FRB opaques must
-/// be. Every call into it is an `async fn` (polled by FRB with `spawn_local`
-/// on the page's event loop) or a `#[frb(sync)]` call from that same thread,
-/// and Dart releases the handle there too, so it never crosses a thread.
+/// be. Every call into it is an `async fn`, polled by FRB with `spawn_local`
+/// on the core worker's event loop, and Dart's releases of the handle arrive
+/// on that worker too, so it never crosses a thread.
 #[cfg(target_family = "wasm")]
 struct Shared(LoomClient);
 
@@ -299,11 +295,12 @@ pub async fn beeper_login(
     request: String,
     code: String,
     device_name: String,
-) -> Result<LoomSession> {
+) -> Result<(LoomSession, String)> {
     on_rt(async move {
         let jwt = beeper::submit_code(&request, &code).await?;
-        let c = LoomClient::login_jwt(&data_dir, beeper::HOMESERVER, &jwt, &device_name).await?;
-        Ok(session(&data_dir, c))
+        let (c, record) =
+            LoomClient::login_jwt(&data_dir, beeper::HOMESERVER, &jwt, &device_name).await?;
+        Ok((session(&data_dir, c), record))
     })
     .await
 }
@@ -328,24 +325,28 @@ pub async fn discover_login(user: String, homeserver: String) -> Result<LoginSer
 }
 
 /// Matrix password login (m.login.password) against any homeserver URL.
+/// Like `beeper_login`, returns the session record for the app to keep and
+/// pass back to `restore_session`.
 pub async fn password_login(
     data_dir: String,
     homeserver: String,
     user: String,
     password: String,
     device_name: String,
-) -> Result<LoomSession> {
+) -> Result<(LoomSession, String)> {
     on_rt(async move {
-        let c = LoomClient::login_password(&data_dir, &homeserver, &user, &password, &device_name)
-            .await?;
-        Ok(session(&data_dir, c))
+        let (c, record) =
+            LoomClient::login_password(&data_dir, &homeserver, &user, &password, &device_name)
+                .await?;
+        Ok((session(&data_dir, c), record))
     })
     .await
 }
 
-pub async fn restore_session(data_dir: String) -> Result<Option<LoomSession>> {
+/// Restores the session from the record a login returned.
+pub async fn restore_session(data_dir: String, record: String) -> Result<LoomSession> {
     if let Some(s) = current(&data_dir) {
-        return Ok(Some(s));
+        return Ok(s);
     }
     // One restore at a time: a burst of pushes must not open the crypto
     // store twice.
@@ -353,11 +354,12 @@ pub async fn restore_session(data_dir: String) -> Result<Option<LoomSession>> {
     on_rt(async move {
         let _g = RESTORE.lock().await;
         if let Some(s) = current(&data_dir) {
-            return Ok(Some(s));
+            return Ok(s);
         }
-        Ok(LoomClient::restore(&data_dir)
-            .await?
-            .map(|c| session(&data_dir, c)))
+        Ok(session(
+            &data_dir,
+            LoomClient::restore(&data_dir, &record).await?,
+        ))
     })
     .await
 }
@@ -420,8 +422,7 @@ impl LoomSession {
         .await
     }
 
-    #[frb(sync)]
-    pub fn user_id(&self) -> String {
+    pub async fn user_id(&self) -> String {
         self.inner.user_id()
     }
 
@@ -865,8 +866,7 @@ impl LoomSession {
     }
 
     /// Chats done and total while recovery decrypts history; empty when idle.
-    #[frb(sync)]
-    pub fn history_progress(&self) -> Vec<u32> {
+    pub async fn history_progress(&self) -> Vec<u32> {
         self.inner
             .history_progress()
             .map(|(d, t)| vec![d, t])
@@ -1035,9 +1035,8 @@ pub struct VerificationSnapshot {
     pub emoji_names: Vec<String>,
 }
 
-/// Sync: it only installs logging, and the web build has no FRB worker pool.
-#[frb(init, sync)]
-pub fn init_app() {
+#[frb(init)]
+pub async fn init_app() {
     #[cfg(target_family = "wasm")]
     crate::web_logging::init();
     #[cfg(not(target_family = "wasm"))]

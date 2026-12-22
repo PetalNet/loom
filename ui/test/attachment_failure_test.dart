@@ -14,7 +14,7 @@ void main() {
     await runZoned(
       () async {
         try {
-          await LiveSession(_Refusing()).sendMedia(
+          await LiveSession(_Refusing(), "@me:example").sendMedia(
             roomId: "!room:example",
             bytes: [1, 2, 3],
             filename: "cat.png",
@@ -38,7 +38,7 @@ void main() {
 
 class _Refusing implements rust.LoomSession {
   @override
-  String userId() => "@me:example";
+  Future<String> userId() async => "@me:example";
 
   @override
   Future<void> sendMedia({

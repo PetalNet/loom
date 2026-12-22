@@ -4,6 +4,18 @@ import "dart:io";
 Future<bool> hasSavedSession(String dir) async =>
     File("$dir/session.json").existsSync();
 
+/// The record the core returned from a login, which [writeSessionRecord]
+/// saved; null when there is none.
+Future<String?> readSessionRecord(String dir) async {
+  final file = File("$dir/session.json");
+  return file.existsSync() ? await file.readAsString() : null;
+}
+
+Future<void> writeSessionRecord(String dir, String record) async {
+  await Directory(dir).create(recursive: true);
+  await File("$dir/session.json").writeAsString(record, flush: true);
+}
+
 /// Select a cache from the same app-private record Rust is about to restore.
 /// Never infer an account from whichever preferences were written most recently.
 Future<({String user, String device})?> readSavedIdentity(String dir) async {

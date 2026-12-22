@@ -14,7 +14,7 @@ part 'loom.freezed.dart';
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
 
-Future<LoomSession> beeperLogin({
+Future<(LoomSession, String)> beeperLogin({
   required String dataDir,
   required String request,
   required String code,
@@ -35,7 +35,9 @@ Future<LoginServer> discoverLogin({
 );
 
 /// Matrix password login (m.login.password) against any homeserver URL.
-Future<LoomSession> passwordLogin({
+/// Like `beeper_login`, returns the session record for the app to keep and
+/// pass back to `restore_session`.
+Future<(LoomSession, String)> passwordLogin({
   required String dataDir,
   required String homeserver,
   required String user,
@@ -49,8 +51,14 @@ Future<LoomSession> passwordLogin({
   deviceName: deviceName,
 );
 
-Future<LoomSession?> restoreSession({required String dataDir}) =>
-    RustLib.instance.api.crateApiLoomRestoreSession(dataDir: dataDir);
+/// Restores the session from the record a login returned.
+Future<LoomSession> restoreSession({
+  required String dataDir,
+  required String record,
+}) => RustLib.instance.api.crateApiLoomRestoreSession(
+  dataDir: dataDir,
+  record: record,
+);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>>
 abstract class LoomSession implements RustOpaqueInterface {
@@ -72,7 +80,7 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<void> hideForMe({required String roomId, required String itemId});
 
   /// Chats done and total while recovery decrypts history; empty when idle.
-  Uint32List historyProgress();
+  Future<Uint32List> historyProgress();
 
   /// A pending request from another of this account's devices.
   Future<String?> incomingVerification();
@@ -207,7 +215,7 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<void> updateDisplayName({required String name});
 
-  String userId();
+  Future<String> userId();
 
   /// ConfirmMatch must come from a person comparing all three numbers, never a timer.
   Future<void> verificationAction({
@@ -222,17 +230,17 @@ abstract class LoomSession implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MediaCancellation>>
 abstract class MediaCancellation implements RustOpaqueInterface {
-  void cancel();
+  Future<void> cancel();
 
-  static MediaCancellation create() =>
+  static Future<MediaCancellation> create() =>
       RustLib.instance.api.crateApiLoomMediaCancellationCreate();
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SubscriptionCancellation>>
 abstract class SubscriptionCancellation implements RustOpaqueInterface {
-  void cancel();
+  Future<void> cancel();
 
-  static SubscriptionCancellation create() =>
+  static Future<SubscriptionCancellation> create() =>
       RustLib.instance.api.crateApiLoomSubscriptionCancellationCreate();
 }
 
@@ -414,7 +422,7 @@ sealed class PushPreview with _$PushPreview {
     String? senderAvatar,
     String? roomAvatar,
 
-    /// A photo's caption, or "📷 Photo" when it has none.
+    /// A photo's caption, or "Photo" when it has none.
     String? body,
 
     /// A photo's thumbnail as `MediaSource` JSON for `media_bytes`.

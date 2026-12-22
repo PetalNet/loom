@@ -32,7 +32,9 @@ else
   mkdir -p "$pkg"
   for file in "${files[@]}"; do cp "$stage/pkg/$file" "$pkg/"; done
 fi
-revision=$(cd "$pkg" && sha256sum "${files[@]}" | sha256sum | cut -d' ' -f1)
+# The worker that runs the core (web/core_worker.js) ships beside it, so its
+# bytes are part of the hash too.
+revision=$({ (cd "$pkg" && sha256sum "${files[@]}"); sha256sum web/core_worker.js; } | sha256sum | cut -d' ' -f1)
 # Bake in which build this is (#10): Settings › About shows it and the app
 # compares the commit with the deployed /version.json. The version counts
 # first parents, as the Android release does. Source maps ride along under
@@ -49,6 +51,7 @@ mkdir -p "build/web/pkg/$revision"
 for file in "${files[@]}"; do
   cp "$pkg/$file" "build/web/pkg/$revision/$file"
 done
+mv build/web/core_worker.js "build/web/pkg/$revision/"
 
 # Both renderers must resolve their entrypoint from the same Flutter build.
 cd build/web
