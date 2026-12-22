@@ -23,6 +23,7 @@ import "package:video_player/video_player.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/loom_dialog.dart";
+import "../../../shared/native_image.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
@@ -749,13 +750,16 @@ class _Photo extends HookConsumerWidget {
                 final zoom = transform.getMaxScaleOnAxis();
                 final magnified =
                     zoom > 1 && openingScale * zoom * dpr / px > 1;
-                return Image.memory(
-                  data,
-                  scale: px,
-                  gaplessPlayback: true,
-                  filterQuality: magnified
-                      ? FilterQuality.none
-                      : FilterQuality.high,
+                return NativeImage(
+                  bytes: data,
+                  child: Image.memory(
+                    data,
+                    scale: px,
+                    gaplessPlayback: true,
+                    filterQuality: magnified
+                        ? FilterQuality.none
+                        : FilterQuality.high,
+                  ),
                 );
               },
             ),
