@@ -4371,16 +4371,15 @@ class _SendLabel extends HookWidget {
             cursor: routes.length < 2
                 ? MouseCursor.defer
                 : SystemMouseCursors.click,
+            // A finger slides or holds to switch; a mouse clicks for the
+            // list, so a stray drag never changes where a message goes.
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: routes.length < 2
-                  ? null
-                  : () {
-                      frozen.value = stack;
-                      sticky.value = true;
-                      hover.value = null;
-                      portal.show();
-                    },
+              supportedDevices: const {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.stylus,
+                PointerDeviceKind.invertedStylus,
+              },
               onHorizontalDragStart: (_) => drag.value = 0,
               onHorizontalDragUpdate: (d) => drag.value += d.delta.dx,
               onHorizontalDragEnd: (_) {
@@ -4419,9 +4418,20 @@ class _SendLabel extends HookWidget {
                 close();
                 if (chosen != null) select(stack[chosen]);
               },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 28),
-                child: label,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: routes.length < 2
+                    ? null
+                    : () {
+                        frozen.value = stack;
+                        sticky.value = true;
+                        hover.value = null;
+                        portal.show();
+                      },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: label,
+                ),
               ),
             ),
           ),

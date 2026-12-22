@@ -1,4 +1,6 @@
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter/rendering.dart" show RenderParagraph;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -94,6 +96,61 @@ void main() {
     await t.pumpAndSettle();
     check(pinned("Theo")).findsNothing();
     check(pinned("Darkroom")).findsOne();
+  });
+
+  testWidgets("a mouse gets a row's actions and menu on hover", (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1280, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(MockLoom())],
+        child: const LoomApp(),
+      ),
+    );
+    await t.pumpAndSettle();
+    final row = t.getCenter(find.text("Remy Diaz"));
+    check(find.byTooltip("More")).findsNothing();
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(row);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("More"));
+    await t.pumpAndSettle();
+    check(find.text("Mute")).findsOne();
+  });
+
+  testWidgets("the selected window shows its whole label or none", (t) async {
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final shown = <double>[];
+    for (final width in [360.0, 420.0, 1280.0]) {
+      t.view.physicalSize = Size(width, 800);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(MockLoom())],
+          child: const LoomApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Channels"));
+      await t.pumpAndSettle();
+      final label = find.descendant(
+        of: find.byTooltip("Channels"),
+        matching: find.text("Channels"),
+      );
+      if (label.evaluate().isEmpty) continue;
+      final text = t.renderObject<RenderParagraph>(label);
+      check(text.didExceedMaxLines, because: "at $width").isFalse();
+      check(text.size.width, because: "at $width").isGreaterOrEqual(
+        text.getMaxIntrinsicWidth(double.infinity),
+      );
+      shown.add(width);
+      await t.pumpWidget(const SizedBox());
+    }
+    check(shown).contains(420);
   });
 
   testWidgets("channels sit under their server, else their network", (t) async {

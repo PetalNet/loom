@@ -1,6 +1,7 @@
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, EnumProperty, ObjectFlagProperty;
-import "package:flutter/gestures.dart" show DragStartBehavior;
+import "package:flutter/gestures.dart"
+    show DragStartBehavior, PointerDeviceKind;
 import "package:flutter/semantics.dart" show CustomSemanticsAction;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -11,6 +12,8 @@ import "../../settings/presentation/chat_preferences.dart";
 
 /// Physical directions are independent of the language's writing direction.
 /// A horizontal recognizer yields to the vertical inbox scroll gesture.
+/// Only touch swipes; Alt+arrow keys and accessibility actions run the same
+/// choices.
 class SwipeRow extends HookWidget {
   const new({
     required this.child,
@@ -68,6 +71,13 @@ class SwipeRow extends HookWidget {
                 trigger(right),
         },
         child: GestureDetector(
+          // A finger's swipe. A mouse or trackpad uses the row's hover
+          // actions and menu instead.
+          supportedDevices: const {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.stylus,
+            PointerDeviceKind.invertedStylus,
+          },
           dragStartBehavior: DragStartBehavior.down,
           onHorizontalDragStart: enabled ? (_) => dragging.value = true : null,
           onHorizontalDragCancel: enabled
