@@ -105,7 +105,8 @@ class LoginPage extends HookWidget {
     final email = useTextEditingController();
     final code = useTextEditingController();
     final request = useState<String?>(null);
-    final error = useState<String?>(null);
+    // Shown on the field it is about.
+    final error = useState<({TextEditingController field, String text})?>(null);
     final busy = useState(false);
     final verify = beeper.value && request.value != null;
 
@@ -163,14 +164,25 @@ class LoginPage extends HookWidget {
           : request.value == null
           ? SignInStep.requestCode
           : SignInStep.code;
+      var field = switch (step) {
+        SignInStep.password => user,
+        SignInStep.requestCode => email,
+        SignInStep.code => code,
+      };
       try {
         if (!beeper.value) {
           final account = user.text.trim();
-          if (account.isEmpty || password.text.isEmpty) {
-            throw const FormatException("Enter your username and password.");
+          if (account.isEmpty) {
+            throw const FormatException("Enter your Matrix ID");
           }
+          if (password.text.isEmpty) {
+            field = password;
+            throw const FormatException("Enter your password");
+          }
+          if (typedServer.isNotEmpty) field = server;
           final homeserver = await discover(account);
           if (!c.mounted) return;
+          field = password;
           await done(
             await LiveSession.password(
               homeserver: homeserver,
@@ -180,7 +192,7 @@ class LoginPage extends HookWidget {
           );
         } else if (request.value == null) {
           if (!_email.hasMatch(email.text.trim())) {
-            throw const FormatException("Enter an email address.");
+            throw const FormatException("Enter an email address");
           }
           final id = _live
               ? await LiveSession.requestCode(email.text.trim())
@@ -201,10 +213,12 @@ class LoginPage extends HookWidget {
           );
         }
       } on FormatException catch (e) {
-        if (c.mounted) error.value = e.message;
+        if (c.mounted) error.value = (field: field, text: e.message);
       } on Object catch (e) {
         trace("sign-in failed: $e");
-        if (c.mounted) error.value = signInError(e, step);
+        if (c.mounted) {
+          error.value = (field: field, text: signInError(e, step));
+        }
       } finally {
         if (c.mounted) busy.value = false;
       }
@@ -219,29 +233,42 @@ class LoginPage extends HookWidget {
       TextInputType? keyboard,
       List<TextInputFormatter>? formatters,
       Iterable<String>? autofill,
-    }) => Padding(
-      // Keeps focus in place when the homeserver field comes or goes.
-      key: ValueKey(label),
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(label, style: type(14, FontWeight.w600)),
-          const SizedBox(height: 8),
-          TextField(
-            controller: controller,
-            obscureText: secret,
-            autocorrect: false,
-            keyboardType: keyboard,
-            inputFormatters: formatters,
-            autofillHints: autofill,
-            textInputAction: last ? TextInputAction.done : TextInputAction.next,
-            onSubmitted: last ? (_) => proceed() : null,
-            decoration: InputDecoration(hintText: hint),
-          ),
-        ],
-      ),
-    );
+    }) {
+      final failed = error.value?.field == controller;
+      return Padding(
+        // Keeps focus in place when the homeserver field comes or goes.
+        key: ValueKey(label),
+        // M3's least space between text fields.
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: type(14, FontWeight.w600)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: controller,
+              obscureText: secret,
+              autocorrect: false,
+              keyboardType: keyboard,
+              inputFormatters: formatters,
+              autofillHints: autofill,
+              textInputAction: last
+                  ? TextInputAction.done
+                  : TextInputAction.next,
+              onSubmitted: last ? (_) => proceed() : null,
+              decoration: InputDecoration(
+                hintText: hint,
+                errorText: failed ? error.value?.text : null,
+                errorMaxLines: 3,
+                suffixIcon: failed
+                    ? const Icon(Symbols.error_rounded, fill: 1)
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Brand()),
@@ -324,30 +351,6 @@ class LoginPage extends HookWidget {
                       keyboard: TextInputType.emailAddress,
                       autofill: const [AutofillHints.email],
                     ),
-                  if (error.value case final message?)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        spacing: 6,
-                        children: [
-                          Icon(
-                            Symbols.error_rounded,
-                            size: 16,
-                            color: Theme.of(c).colorScheme.error,
-                          ),
-                          Flexible(
-                            child: Text(
-                              message,
-                              style: type(
-                                13,
-                                FontWeight.w500,
-                                Theme.of(c).colorScheme.error,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   FilledButton(
                     onPressed: busy.value ? null : proceed,
                     style: FilledButton.styleFrom(
@@ -376,21 +379,30 @@ class LoginPage extends HookWidget {
                       child: const Text("Change email"),
                     ),
                   if (_live && !verify && (beeper.value || offerBeeper))
-                    TextButton(
-                      onPressed: busy.value
-                          ? null
-                          : () {
-                              if (!beeper.value && _email.hasMatch(typed)) {
-                                email.text = typed;
-                              }
-                              beeper.value = !beeper.value;
-                              error.value = null;
-                            },
-                      child: Text(
-                        beeper.value
-                            ? "Use a Matrix password instead"
-                            : "Use a Beeper email instead",
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: TextButton(
+                            onPressed: busy.value
+                                ? null
+                                : () {
+                                    if (!beeper.value &&
+                                        _email.hasMatch(typed)) {
+                                      email.text = typed;
+                                    }
+                                    beeper.value = !beeper.value;
+                                    error.value = null;
+                                  },
+                            child: Text(
+                              beeper.value
+                                  ? "Use a Matrix password instead"
+                                  : "Use a Beeper email instead",
+                            ),
+                          ),
+                        ),
+                        if (!beeper.value) const _EmailCodeInfo(),
+                      ],
                     ),
                   const SizedBox(height: 20),
                   if (initialError case final message?) Text(message),
@@ -441,5 +453,58 @@ class LoginPage extends HookWidget {
         ),
       )
       ..add(ObjectFlagProperty<VoidCallback?>.has("onPreview", onPreview));
+  }
+}
+
+/// How safe Beeper's emailed code is, in an M3 rich tooltip: on hover, on
+/// keyboard focus, or on a tap until the next one.
+class _EmailCodeInfo extends HookWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c) {
+    final tooltip = useMemoized(GlobalKey<TooltipState>.new);
+    final ThemeData(:colorScheme, :textTheme) = Theme.of(c);
+    return Tooltip(
+      key: tooltip,
+      richMessage: TextSpan(
+        children: [
+          TextSpan(
+            text: "Email code security\n",
+            style: textTheme.titleSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const TextSpan(
+            text:
+                "Your email and code go straight to Beeper, never through a "
+                "Loom server. Anyone with the code can sign in as you, so "
+                "don't share it.",
+          ),
+        ],
+      ),
+      textStyle: textTheme.bodyMedium?.copyWith(
+        color: colorScheme.onSurfaceVariant,
+      ),
+      constraints: const BoxConstraints(maxWidth: 320),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: kElevationToShadow[3],
+      ),
+      exitDuration: const Duration(milliseconds: 1500),
+      triggerMode: TooltipTriggerMode.manual,
+      showOnFocus: true,
+      child: IconButton(
+        onPressed: () => tooltip.currentState?.ensureTooltipVisible(),
+        iconSize: 20,
+        color: colorScheme.onSurfaceVariant,
+        icon: const Icon(
+          Symbols.info_rounded,
+          semanticLabel: "About email code security",
+        ),
+      ),
+    );
   }
 }
