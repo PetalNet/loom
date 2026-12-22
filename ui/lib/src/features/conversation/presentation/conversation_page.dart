@@ -11,7 +11,6 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         DoubleProperty,
-        EnumProperty,
         FlagProperty,
         IntProperty,
         IterableProperty,
@@ -98,6 +97,7 @@ import "message_text.dart";
 import "reaction_people.dart";
 import "select_text.dart";
 import "tapback.dart";
+import "timeline_divider.dart";
 
 // Bubbles use M3 roles, per the mocks: yours primaryContainer, theirs
 // surfaceContainerHigh.
@@ -2251,45 +2251,16 @@ class _ConversationState extends ConsumerState<Conversation> {
                               // the typing bubble sit below it, where growing
                               // never moves what is on screen.
                               final split = _splitAt(list);
+                              final start = local != null
+                                  ? (text: onAnotherDevice(local), short: null)
+                                  : atStart
+                                  ? conversationStart
+                                  : null;
+                              // The oldest row's divider says where history
+                              // starts; only an empty chat says it alone.
+                              final alone = list.isEmpty ? start : null;
                               Widget row(BuildContext c, int i) {
                                 final e = list[i];
-                                if (e.delivery == Delivery.system) {
-                                  return Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: e.kind == "utd"
-                                          ? Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              spacing: 6,
-                                              children: [
-                                                Icon(
-                                                  Symbols.lock_rounded,
-                                                  size: 15,
-                                                  color: c.muted,
-                                                ),
-                                                Flexible(
-                                                  child: Text(
-                                                    e.body,
-                                                    style: type(
-                                                      13,
-                                                      FontWeight.w400,
-                                                      c.muted,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            )
-                                          : Text(
-                                              e.body,
-                                              style: type(
-                                                13,
-                                                FontWeight.w400,
-                                                c.muted,
-                                              ),
-                                            ),
-                                    ),
-                                  );
-                                }
                                 final key = (e.roomId, e.id);
                                 // The same widget as last build, so a chat
                                 // rebuild skips the row (see [_rowWidgets]).
@@ -2320,6 +2291,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       return _Screen(
                                         state: this,
                                         pane: box.maxWidth,
+                                        start: start,
                                         child: CustomScrollView(
                                           controller: scroll,
                                           scrollBehavior: UnfadedScrollbar.none(
@@ -2382,26 +2354,22 @@ class _ConversationState extends ConsumerState<Conversation> {
                                             SliverPadding(
                                               key: _center,
                                               padding: edge,
-                                              // The oldest slot (top) says where history
-                                              // stands: loading more, or the very start.
+                                              // The oldest slot (top) shows history
+                                              // loading.
                                               sliver: SliverList.builder(
                                                 itemCount:
                                                     split +
                                                     1 +
-                                                    (paging ||
-                                                            atStart ||
-                                                            local != null
+                                                    (paging || alone != null
                                                         ? 1
                                                         : 0),
                                                 itemBuilder: (c, k) =>
                                                     k <= split
                                                     ? row(c, split - k)
-                                                    : local != null && !paging
-                                                    ? _StartDivider(
-                                                        onAnotherDevice(local),
+                                                    : alone != null && !paging
+                                                    ? TimelineDivider(
+                                                        start: alone,
                                                       )
-                                                    : atStart && !paging
-                                                    ? const _StartDivider()
                                                     : const Padding(
                                                         padding: EdgeInsets.all(
                                                           12,
@@ -3132,12 +3100,62 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
   }
 
+  /// The divider above [r], if it gets one (see [gapAbove]).
+  Widget? _divider(BuildContext c, TimelineRow r, HistoryStart? start) {
+    final e = r.event;
+    final gap = gapAbove(r.prev, e, merged: r.merged, start: start);
+    if (gap == null) return null;
+    final controls = currentControls(c);
+    return TimelineDivider(
+      start: gap.start,
+      network: gap.network
+          ? (
+              mark: customMark(controls?.mark(e.roomId) ?? "", r.network, 16),
+              label:
+                  controls?.label(e.roomId, r.network.label) ?? r.network.label,
+            )
+          : null,
+      day: gap.day ? dayLabel(e.time, DateTime.now()) : null,
+    );
+  }
+
+  /// A quiet line of text for what isn't a message: someone joined, or a
+  /// message that can't be read here.
+  Widget _notice(BuildContext c, Event e, Widget? divider) {
+    final text = Text(e.body, style: type(13, FontWeight.w400, c.muted));
+    return Column(
+      children: [
+        ?divider,
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: e.kind == "utd"
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    Icon(Symbols.lock_rounded, size: 15, color: c.muted),
+                    Flexible(child: text),
+                  ],
+                )
+              : text,
+        ),
+      ],
+    );
+  }
+
   /// One message row (#291), drawn from its [TimelineRow]: the row
   /// rebuilds only when that changes, not with the rest of the chat.
   /// [networkLabel] names the network under an open time.
-  Widget _row(BuildContext c, TimelineRow r, {String? networkLabel}) {
+  Widget _row(
+    BuildContext c,
+    TimelineRow r, {
+    HistoryStart? start,
+    String? networkLabel,
+  }) {
     final e = r.event;
     final prev = r.prev;
+    final divider = _divider(c, r, start);
+    if (e.delivery == Delivery.system) return _notice(c, e, divider);
     final next = r.next;
     final own = e.delivery != Delivery.received;
     final key = (e.roomId, e.id);
@@ -3185,7 +3203,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       padding: EdgeInsets.only(
         top: prev == null
             ? 0
-            : firstInRun
+            : firstInRun || divider != null
             ? 8
             : 2,
       ),
@@ -3206,7 +3224,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         reach: 16,
         gap: prev == null
             ? 0
-            : firstInRun
+            : firstInRun || divider != null
             ? 8
             : 2,
         buildRow: (bubbleKey) => AnimatedContainer(
@@ -3222,12 +3240,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ? CrossAxisAlignment.end
                 : CrossAxisAlignment.start,
             children: [
-              if (r.merged && (prev == null || prev.roomId != e.roomId))
-                _Bookend(id: e.roomId, network: r.network),
-              // Quiet day dividers (stock2, 3), only where
-              // the calendar day changes.
-              if (prev == null || !DateUtils.isSameDay(prev.time, e.time))
-                DayDivider(dayLabel(e.time, DateTime.now())),
+              ?divider,
               // A preview repeats the target only when it isn't right above.
               if (e.reply case final q? when !r.originalAbove)
                 _quotePill(
@@ -4010,45 +4023,6 @@ class _JumpPill extends StatelessWidget {
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(FlagProperty("down", value: down, ifTrue: "down"));
-  }
-}
-
-class _Bookend extends StatelessWidget {
-  const new({required this.network, required this.id});
-  final String id;
-  final Network network;
-  @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
-    child: Row(
-      children: [
-        customMark(currentControls(c)?.mark(id) ?? "", network, 16),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            currentControls(c)?.label(id, network.label) ?? network.label,
-            overflow: TextOverflow.ellipsis,
-            style: type(12, FontWeight.w600, c.muted),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Divider(
-            height: 1,
-            thickness: .5,
-            color: c.muted.withValues(alpha: .4),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(StringProperty("id", id))
-      ..add(EnumProperty<Network>("network", network));
   }
 }
 
@@ -5022,31 +4996,6 @@ bool _viewable(MediaInfo? m) =>
     (m?.mimetype ?? "").startsWith("image/") ||
     (m?.mimetype ?? "").startsWith("video/");
 
-/// The top of a chat's history, once back-pagination reaches it.
-class _StartDivider extends StatelessWidget {
-  const new([this.label = "Start of conversation"]);
-  final String label;
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(StringProperty("label", label));
-  }
-
-  @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Row(
-      spacing: 12,
-      children: [
-        const Expanded(child: Divider()),
-        Text(label, style: type(12, FontWeight.w500, c.muted)),
-        const Expanded(child: Divider()),
-      ],
-    ),
-  );
-}
-
 /// Desktop: hovering a bubble shows React, Reply and More beside it, since
 /// a mouse has no long-press. Touch never hovers, so phones are unchanged.
 class _HoverActions extends HookWidget {
@@ -5267,9 +5216,17 @@ class _MentionMenu extends StatelessWidget {
 /// The chat a timeline row belongs to, and the pane width its bubbles size
 /// to: a row rebuilds with its data or a new width, not with the screen.
 class _Screen extends InheritedWidget {
-  const new({required this.state, required this.pane, required super.child});
+  const new({
+    required this.state,
+    required this.pane,
+    required this.start,
+    required super.child,
+  });
   final _ConversationState state;
   final double pane;
+
+  /// Where history stops, for the oldest row's divider, once that's known.
+  final HistoryStart? start;
 
   static _ConversationState of(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()!.state;
@@ -5278,15 +5235,20 @@ class _Screen extends InheritedWidget {
   static double paneOf(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()?.pane ?? 0;
 
+  static HistoryStart? startOf(BuildContext c) =>
+      c.dependOnInheritedWidgetOfExactType<_Screen>()?.start;
+
   @override
-  bool updateShouldNotify(_Screen old) => pane != old.pane;
+  bool updateShouldNotify(_Screen old) =>
+      pane != old.pane || start != old.start;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<_ConversationState>("state", state))
-      ..add(DoubleProperty("pane", pane));
+      ..add(DoubleProperty("pane", pane))
+      ..add(StringProperty("start", start?.text));
   }
 }
 
@@ -5306,6 +5268,7 @@ class _TimelineRow extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final screen = _Screen.of(c);
+    final start = _Screen.startOf(c);
     final key = ref.watch(currentRowKeyProvider);
     final row = ref.watch(
       timelineRowsProvider(
@@ -5323,7 +5286,7 @@ class _TimelineRow extends ConsumerWidget {
                 .select((p) => p.label(row.event.roomId, row.network.label)),
           )
         : null;
-    return screen._row(c, row, networkLabel: label);
+    return screen._row(c, row, start: start, networkLabel: label);
   }
 }
 

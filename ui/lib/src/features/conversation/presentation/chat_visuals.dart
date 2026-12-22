@@ -1,42 +1,11 @@
 import "dart:math" as math;
 
-import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "bubble_style.dart";
 
 const _messageWidth = 480.0;
-
-class DayDivider extends StatelessWidget {
-  const new(this.label, {super.key});
-  final String label;
-
-  @override
-  Widget build(BuildContext c) {
-    final line = Expanded(
-      child: Divider(height: 1, color: Theme.of(c).colorScheme.outlineVariant),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
-      child: Row(
-        spacing: 12,
-        children: [
-          line,
-          Text(label, style: type(12, FontWeight.w500, c.muted)),
-          line,
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(StringProperty("label", label));
-  }
-}
 
 /// Radius 20 with tucked corners on the sender's side inside a run.
 BorderRadius bubbleCorners({
