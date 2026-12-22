@@ -7,9 +7,6 @@ license = "UPL-1.0"
 repository = "https://github.com/petalnet/loom-core"
 publish = false
 
-# Not part of the app's Cargo workspace: a small server of its own.
-[workspace]
-
 [dependencies]
 idna = "1"
 psl = "2"
@@ -21,8 +18,3 @@ tiny_http = "0.12"
 unicode-security = "0.1"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 url = "2"
-
-[profile.release]
-opt-level = "s"
-lto = true
-strip = true

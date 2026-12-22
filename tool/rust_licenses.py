@@ -2,13 +2,13 @@
 """Writes the Rust crates Loom ships, with their licences, for the app's
 licences screen (#113): ui/assets/licenses/rust.json.
 
-The list comes from app/rust's lockfile through `cargo metadata`, which also
-fetches each crate's sources, so the licence texts are the ones the crates
-publish (LICENSE*, LICENCE*, COPYING*, NOTICE*). Identical texts are stored
+The list is what `cargo tree` says app/rust is built from on any platform.
+`cargo metadata` fetches those crates' sources, so the licence texts are the
+ones the crates publish (LICENSE*, LICENCE*, COPYING*, NOTICE*). Identical texts are stored
 once. A crate that ships no licence file gets the standard text of each
 licence it declares, where one is known (Apache-2.0, and MIT without anyone's
 copyright line). Path crates are left out, except the third-party ones Loom
-patches under core/vendor.
+patches under vendor/.
 
     python3 tool/rust_licenses.py          # rewrite the file
     python3 tool/rust_licenses.py --check  # fail when it is out of date
@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VENDOR = ROOT / "core" / "vendor"
+VENDOR = ROOT / "vendor"
 MANIFEST = ROOT / "app" / "rust" / "Cargo.toml"
 OUT = ROOT / "ui" / "assets" / "licenses" / "rust.json"
 PREFIXES = ("license", "licence", "copying", "notice")
@@ -36,7 +36,16 @@ def build() -> str:
             check=True, capture_output=True, text=True,
         ).stdout
     )
-    packages = {p["id"]: p for p in meta["packages"]}
+    # The metadata covers the whole workspace, with the features its tests turn
+    # on, so ask cargo which crates the app's own build resolves to.
+    shipped = {
+        tuple(line.split()[:2])
+        for line in subprocess.run(
+            ["cargo", "tree", "--locked", "--manifest-path", str(MANIFEST),
+             "--edges", "normal,build", "--target", "all", "--prefix", "none"],
+            check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+    }
     texts: list[str] = []
     index: dict[str, int] = {}
     crates = []
@@ -49,8 +58,9 @@ def build() -> str:
             index[text] = len(texts)
             texts.append(text)
         return index[text]
-    for node in meta["resolve"]["nodes"]:
-        p = packages[node["id"]]
+    for p in sorted(meta["packages"], key=lambda p: p["id"]):
+        if (p["name"], "v" + p["version"]) not in shipped:
+            continue
         folder = pathlib.Path(p["manifest_path"]).parent
         if p["source"] is None and VENDOR not in folder.parents:
             continue

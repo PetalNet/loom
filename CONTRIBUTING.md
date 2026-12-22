@@ -32,7 +32,9 @@ before you submit.
 ### Setup and checks
 
 The repository is a single pub workspace, so one `flutter pub get` covers
-`app/`, `ui/` and `ui/packages/loom_conversations`.
+`app/`, `ui/` and `ui/packages/loom_conversations`. The Rust crates `core/`,
+`app/rust/` and `preview/` are a single Cargo workspace; the lockfile, patches
+and release profiles are at the root.
 
 ```bash
 flutter pub get

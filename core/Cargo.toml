@@ -49,14 +49,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # MatrixMockServer for the preview fill test.
 matrix-sdk = { version = "0.20.1", features = ["testing"] }
 wiremock = { version = "0.6", default-features = false }
-
-# Beeper sends `"timeline": {}` (no `events`) for left rooms; stock ruma then
-# rejects every /sync response. See vendor/ruma-client-api/src/sync/sync_events/v3.rs.
-[patch.crates-io]
-ruma-client-api = { path = "vendor/ruma-client-api" }
-# Bridges mint event IDs whose part after ":" is not a server name; see
-# vendor/ruma-identifiers-validation/src/event_id.rs.
-ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
-# Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
-# vendor/matrix-sdk-indexeddb/src.
-matrix-sdk-indexeddb = { path = "vendor/matrix-sdk-indexeddb" }
