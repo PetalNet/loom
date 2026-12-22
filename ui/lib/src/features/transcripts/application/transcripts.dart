@@ -1,0 +1,477 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:crypto/crypto.dart";
+import "package:flutter/foundation.dart";
+import "package:flutter/widgets.dart" show AppLifecycleListener;
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+import "../../../shared/storage.dart";
+import "../data/speech_platform.dart";
+import "../domain/speech.dart";
+import "../domain/transcript.dart";
+
+/// Null where the device can't do it: nothing about transcripts is shown.
+final Provider<Transcripts?> transcriptsProvider = Provider<Transcripts?>((
+  ref,
+) {
+  final platform = speechPlatform();
+  if (platform == null) return null;
+  final transcripts = Transcripts(platform, ref.watch(deviceSettingsProvider));
+  ref.onDispose(transcripts.dispose);
+  return transcripts;
+});
+
+enum NotePhase {
+  /// Looking for a saved transcript.
+  loading,
+
+  /// Nobody asked yet; a button starts it.
+  idle,
+  queued,
+  running,
+  done,
+  failed,
+}
+
+/// One voice note's text, for as long as something shows it.
+class NoteTranscript extends ChangeNotifier {
+  new _(this.key, this._load, this.durationMs);
+
+  /// A hash, so neither an address nor a decryption key is ever stored.
+  final String key;
+  final int? durationMs;
+  Future<Uint8List> Function() _load;
+  final List<Word> _words = [];
+  NotePhase _phase = NotePhase.loading;
+  int _viewers = 0;
+  bool _asked = false;
+
+  /// Only ever grows, so shown text never changes.
+  List<Word> get words => _words;
+  NotePhase get phase => _phase;
+
+  void _set(NotePhase phase) {
+    _phase = phase;
+    notifyListeners();
+  }
+
+  void _tell() => notifyListeners();
+}
+
+/// Turns the voice notes on screen into text, one at a time. Until someone
+/// turns it on it reads one setting and does nothing else.
+class Transcripts extends ChangeNotifier {
+  new(this._platform, this._prefs)
+    : _on = _prefs?.getBool(_onKey) ?? false,
+      _auto = _prefs?.getBool(_autoKey) ?? true,
+      _hint = !(_prefs?.getBool(_hintKey) ?? false) {
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        _hidden = true;
+        _stop();
+      },
+      onShow: () {
+        _hidden = false;
+        _next();
+      },
+    );
+    if (_on) unawaited(_checkModel());
+  }
+
+  static const _onKey = "transcripts.on";
+  static const _autoKey = "transcripts.auto";
+  static const _hintKey = "transcripts.hintDismissed";
+  static const _riskKey = "transcripts.unfinished";
+
+  /// Longer notes wait to be asked for.
+  static const int _autoLimitMs = 15 * 60 * 1000;
+
+  final SpeechPlatform _platform;
+  final SharedPreferences? _prefs;
+  late final AppLifecycleListener _lifecycle;
+  final _notes = <String, NoteTranscript>{};
+  bool _on;
+  bool _auto;
+  bool _hint;
+  bool _hidden = false;
+  bool _disposed = false;
+  ModelState _model = ModelState.absent;
+  int _received = 0;
+  SpeechTiming? _timing;
+  StreamSubscription<int>? _download;
+
+  NoteTranscript? _current;
+  Completer<bool>? _cancel;
+  Timer? _later;
+  Timer? _unload;
+
+  bool get on => _on;
+  bool get auto => _auto;
+  ModelState get model => _model;
+  int get modelBytes => _platform.model.totalBytes;
+  int get receivedBytes => _received;
+
+  /// The last finished run, to compare phones by.
+  SpeechTiming? get timing => _timing;
+
+  /// Whether voice notes may still mention that this exists.
+  bool get hint => !_on && _hint;
+
+  void dismissHint() {
+    _hint = false;
+    unawaited(_prefs?.setBool(_hintKey, true));
+    notifyListeners();
+  }
+
+  /// Turning it on fetches the model if it isn't here yet. Turning it off
+  /// stops all work and frees the memory, but keeps the files.
+  Future<void> turn({required bool on}) async {
+    _on = on;
+    notifyListeners();
+    await _prefs?.setBool(_onKey, on);
+    if (on) {
+      await _checkModel();
+      if (_on && _model == ModelState.absent) startDownload();
+    } else {
+      cancelDownload();
+      _stop();
+      _later?.cancel();
+      await _platform.engine.unload();
+    }
+  }
+
+  void setAuto({required bool auto}) {
+    _auto = auto;
+    unawaited(_prefs?.setBool(_autoKey, auto));
+    if (!auto && _current?._asked == false) _stop();
+    for (final note in _notes.values) {
+      if (note._phase == NotePhase.idle || note._phase == NotePhase.queued) {
+        note._set(_waiting(note));
+      }
+    }
+    notifyListeners();
+    _next();
+  }
+
+  Future<void> _checkModel() async {
+    final ready = await _platform.model.present();
+    if (_disposed || _model == ModelState.downloading) return;
+    _model = ready ? ModelState.ready : ModelState.absent;
+    notifyListeners();
+    if (ready) _begin();
+  }
+
+  void startDownload() {
+    if (_model == ModelState.downloading || _model == ModelState.ready) return;
+    _model = ModelState.downloading;
+    _received = 0;
+    notifyListeners();
+    _download = _platform.model.download().listen(
+      (bytes) {
+        _received = bytes;
+        notifyListeners();
+      },
+      onError: (Object _) => _downloaded(ModelState.failed),
+      onDone: () => _downloaded(ModelState.ready),
+      cancelOnError: true,
+    );
+  }
+
+  void _downloaded(ModelState state) {
+    _download = null;
+    if (_disposed) return;
+    _model = state;
+    notifyListeners();
+    if (state == ModelState.ready) _begin();
+  }
+
+  /// What has arrived stays, so the next try carries on from there.
+  void cancelDownload() {
+    if (_model != ModelState.downloading) return;
+    unawaited(_download?.cancel());
+    _download = null;
+    _model = ModelState.absent;
+    notifyListeners();
+  }
+
+  /// Deletes the model and every saved transcript, and turns this off.
+  Future<void> remove() async {
+    await turn(on: false);
+    _model = ModelState.absent;
+    await _platform.model.remove();
+    await clear();
+    notifyListeners();
+  }
+
+  /// Forgets every transcript, as on sign-out.
+  Future<void> clear() async {
+    _stop();
+    await _idle;
+    for (final note in _notes.values) {
+      note
+        .._words.clear()
+        .._asked = false
+        .._set(NotePhase.idle);
+    }
+    await _prefs?.remove(_riskKey);
+    await _platform.store.clear();
+  }
+
+  /// Call [leave] when the note goes off screen.
+  NoteTranscript view(
+    String id, {
+    required Future<Uint8List> Function() load,
+    int? durationMs,
+  }) {
+    final key = "${sha256.convert(utf8.encode(id))}";
+    final note = (_notes[key] ??= NoteTranscript._(key, load, durationMs))
+      .._load = load;
+    if (note._viewers++ == 0 && _ready) unawaited(_restore(note));
+    return note;
+  }
+
+  void leave(NoteTranscript note) {
+    if (--note._viewers > 0) return;
+    // Work already started finishes unless another note wants the engine.
+    if (note != _current) _notes.remove(note.key);
+    note._asked = false;
+  }
+
+  /// Someone wants this one now: it goes ahead of the others.
+  void ask(NoteTranscript note) {
+    if (note._phase == NotePhase.done || note == _current) return;
+    note._asked = true;
+    if (_risk == (note.key, 2)) unawaited(_prefs?.remove(_riskKey));
+    if (note._phase != NotePhase.loading) note._set(NotePhase.queued);
+    if (_current != null && !_current!._asked) _stop();
+    _next();
+  }
+
+  bool get _ready => _on && _model == ModelState.ready;
+
+  void _begin() {
+    for (final note in _notes.values) {
+      if (note._phase != NotePhase.done) unawaited(_restore(note));
+    }
+  }
+
+  Future<void> _restore(NoteTranscript note) async {
+    if (note._phase == NotePhase.running) return;
+    SavedTranscript? saved;
+    try {
+      final json = await _platform.store.load(note.key);
+      if (json != null) saved = decodeTranscript(json);
+    } on Object {
+      // Worked out again instead.
+    }
+    if (_disposed || note._phase == NotePhase.running) return;
+    if (saved != null) {
+      note._words
+        ..clear()
+        ..addAll(saved.words);
+    }
+    note._set(
+      saved != null && saved.complete ? NotePhase.done : _waiting(note),
+    );
+    _next();
+  }
+
+  NotePhase _waiting(NoteTranscript note) =>
+      note._asked ||
+          _auto &&
+              (note.durationMs ?? 0) <= _autoLimitMs &&
+              _risk != (note.key, 2)
+      ? NotePhase.queued
+      : NotePhase.idle;
+
+  /// The note being worked on and how many times that was cut short without
+  /// a word, so audio that crashes the decoder is not tried forever.
+  (String, int)? get _risk {
+    final parts = _prefs?.getString(_riskKey)?.split(" ");
+    return parts == null ? null : (parts.first, int.parse(parts.last));
+  }
+
+  NoteTranscript? _pick() {
+    NoteTranscript? first;
+    for (final note in _notes.values) {
+      if (note._phase != NotePhase.queued || note._viewers == 0) continue;
+      if (note._asked) return note;
+      first ??= note;
+    }
+    return first;
+  }
+
+  Future<void> _idle = Future.value();
+  bool _choosing = false;
+
+  void _next() {
+    if (_disposed || !_ready || _hidden || _choosing) return;
+    if (_current case final current?) {
+      if (current._viewers == 0 && _pick() != null) _stop();
+      return;
+    }
+    if (_pick() == null) {
+      // A few seconds of peace gives the model's memory back.
+      _unload ??= Timer(const Duration(seconds: 20), () {
+        _unload = null;
+        if (_current == null) unawaited(_platform.engine.unload());
+      });
+      return;
+    }
+    _choosing = true;
+    unawaited(_start());
+  }
+
+  Future<bool> _allowed(NoteTranscript note) async {
+    try {
+      final device = await _platform.device();
+      return note._asked ? device.cool : device.spare;
+    } on Object {
+      return note._asked;
+    }
+  }
+
+  Future<void> _start() async {
+    final note = _pick()!;
+    final allowed = await _allowed(note);
+    _choosing = false;
+    if (_disposed || !_ready || _hidden) return;
+    // It may have scrolled away, or another may have been asked for.
+    if (_pick() != note) return _next();
+    if (!allowed) {
+      // Offer the button meanwhile, and look again soon.
+      for (final other in _notes.values) {
+        if (other._phase == NotePhase.queued && !other._asked) {
+          other._set(NotePhase.idle);
+        }
+      }
+      _later?.cancel();
+      _later = Timer(const Duration(minutes: 1), () {
+        for (final other in _notes.values) {
+          if (other._phase == NotePhase.idle) other._set(_waiting(other));
+        }
+        _next();
+      });
+      return;
+    }
+    _unload?.cancel();
+    _unload = null;
+    _current = note;
+    final done = Completer<void>();
+    _idle = done.future;
+    try {
+      await _run(note);
+    } finally {
+      _current = null;
+      _cancel = null;
+      if (note._viewers == 0) _notes.remove(note.key);
+      done.complete();
+      _next();
+    }
+  }
+
+  void _stop() {
+    if (_cancel case final cancel? when !cancel.isCompleted) {
+      cancel.complete(false);
+    }
+  }
+
+  Future<void> _run(NoteTranscript note) async {
+    // Completes true at the end of the note, false when told to stop.
+    final over = _cancel = Completer<bool>();
+    note._set(NotePhase.running);
+    final before = _risk;
+    final tries = before != null && before.$1 == note.key ? before.$2 + 1 : 1;
+    await _prefs?.setString(_riskKey, "${note.key} $tries");
+    StreamSubscription<SpeechPart>? parts;
+    Timer? tell;
+    final checks = Timer.periodic(const Duration(seconds: 10), (_) async {
+      if (!await _allowed(note)) _stop();
+    });
+    var saved = note._words.length;
+    final saves = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (note._words.length == saved) return;
+      saved = note._words.length;
+      unawaited(_save(note, complete: false));
+      unawaited(_prefs?.setString(_riskKey, "${note.key} 0"));
+    });
+    var failed = false;
+    var finished = false;
+    try {
+      final audio = await Future.any([note._load(), over.future]);
+      if (audio is Uint8List && !over.isCompleted) {
+        parts = _platform.engine
+            .run(audio, fromMs: note._words.lastOrNull?.end ?? 0)
+            .listen(
+              (part) {
+                if (part.timing case final timing?) {
+                  _timing = timing;
+                  notifyListeners();
+                }
+                if (part.words.isEmpty) return;
+                note._words.addAll(part.words);
+                // Several times a second is as fast as anyone reads.
+                tell ??= Timer(const Duration(milliseconds: 150), () {
+                  tell = null;
+                  note._tell();
+                });
+              },
+              onError: (Object e, StackTrace s) {
+                if (!over.isCompleted) over.completeError(e, s);
+              },
+              onDone: () {
+                if (!over.isCompleted) over.complete(true);
+              },
+            );
+        finished = await over.future;
+      }
+    } on Object {
+      // Not logged: the message could name the file.
+      failed = true;
+    } finally {
+      checks.cancel();
+      saves.cancel();
+      tell?.cancel();
+      // The engine itself finishes one run before it starts the next.
+      unawaited(parts?.cancel());
+    }
+    await _prefs?.remove(_riskKey);
+    if (_disposed) return;
+    await _save(note, complete: finished);
+    note
+      .._asked = note._asked && !finished && !failed
+      .._set(
+        failed
+            ? NotePhase.failed
+            : finished
+            ? NotePhase.done
+            : _waiting(note),
+      );
+  }
+
+  Future<void> _save(NoteTranscript note, {required bool complete}) async {
+    if (note._words.isEmpty && !complete) return;
+    try {
+      await _platform.store.save(
+        note.key,
+        encodeTranscript(note._words, complete: complete),
+      );
+    } on Object {
+      // Still on screen; worked out again next time.
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _lifecycle.dispose();
+    _later?.cancel();
+    _unload?.cancel();
+    unawaited(_download?.cancel());
+    _stop();
+    unawaited(_platform.engine.unload());
+    super.dispose();
+  }
+}

@@ -22,6 +22,8 @@ import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
+import "../../transcripts/application/transcripts.dart";
+import "../../transcripts/presentation/voice_note_settings.dart";
 import "../../verification/presentation/verification_page.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
@@ -63,6 +65,7 @@ class SettingsPage extends HookConsumerWidget {
     final preview = kDebugMode && ref.watch(offlinePreviewProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     final typing = ref.watch(typingPreferenceProvider);
+    final transcripts = ref.watch(transcriptsProvider) != null;
     final services = {
       for (final r
           in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
@@ -137,6 +140,14 @@ class SettingsPage extends HookConsumerWidget {
         aliases: "sync diagnostics version licenses open source",
       ),
       if (query.value.isNotEmpty) ...[
+        if (transcripts)
+          (
+            id: "transcripts",
+            title: "Read voice notes",
+            detail: "Chats",
+            icon: Symbols.lyrics_rounded,
+            aliases: "voice note transcript transcribe text speech model audio lyrics",
+          ),
         (
           id: "swipes",
           title: "Swipe actions",
@@ -333,6 +344,7 @@ class SettingsPage extends HookConsumerWidget {
       "verification" => VerificationPage(session: session),
       "swipes" => SwipeSettings(session: session),
       "reactions" => ReactionSettings(session: session),
+      "transcripts" when transcripts => const VoiceNoteSettings(),
       "chats" => section("Chats", [
         SettingsGroup("On this device", [
           SettingsRow(
@@ -353,6 +365,12 @@ class SettingsPage extends HookConsumerWidget {
             detail: "Double-tap and six quick reactions",
             onTap: () => open("reactions"),
           ),
+          if (transcripts)
+            SettingsRow(
+              "Read voice notes",
+              detail: "Text worked out on this phone",
+              onTap: () => open("transcripts"),
+            ),
           SettingsRow(
             "Read receipts",
             detail: "Privacy & security",

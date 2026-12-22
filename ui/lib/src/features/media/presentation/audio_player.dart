@@ -13,6 +13,15 @@ import "package:video_player/video_player.dart";
 
 import "../data/video_source.dart";
 
+/// What to show under the player at [position] milliseconds. Calling [onSeek]
+/// plays from there.
+typedef AudioText = Widget Function(
+  int position, {
+  required Future<Uint8List> Function() load,
+  required bool playing,
+  required ValueChanged<int> onSeek,
+});
+
 /// Only fetch the decrypted audio when the user requests playback.
 class AudioPlayerTile extends StatefulWidget {
   const new({
@@ -20,6 +29,7 @@ class AudioPlayerTile extends StatefulWidget {
     required this.mime,
     this.durationMs,
     this.onDownload,
+    this.text,
     super.key,
   });
 
@@ -27,6 +37,7 @@ class AudioPlayerTile extends StatefulWidget {
   final String mime;
   final int? durationMs;
   final VoidCallback? onDownload;
+  final AudioText? text;
 
   @override
   State<AudioPlayerTile> createState() => _AudioPlayerState();
@@ -38,7 +49,8 @@ class AudioPlayerTile extends StatefulWidget {
       ..add(ObjectFlagProperty<Future<Uint8List> Function()>.has("load", load))
       ..add(StringProperty("mime", mime))
       ..add(IntProperty("durationMs", durationMs))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onDownload", onDownload));
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onDownload", onDownload))
+      ..add(ObjectFlagProperty<AudioText?>.has("text", text));
   }
 }
 
@@ -76,7 +88,17 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
     if (mounted) setState(() => _error = _controller!.value.hasError);
   }
 
-  Future<void> _toggle() async {
+  Future<void> _playFrom(int ms) async {
+    final ctrl = _controller;
+    if (ctrl == null || _error) {
+      await _toggle(from: ms);
+      return;
+    }
+    await _seek(ms.toDouble());
+    if (mounted && !ctrl.value.isPlaying) await _toggle();
+  }
+
+  Future<void> _toggle({int from = 0}) async {
     if (_busy) return;
     final tap = ++_latestTap;
     setState(() => _busy = true);
@@ -93,6 +115,7 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
         _release = release;
         player.addListener(_refresh);
         await player.initialize().timeout(const Duration(seconds: 20));
+        if (from > 0) await player.seekTo(Duration(milliseconds: from));
       }
       if (!mounted || tap != _latestTap) {
         await _close();
@@ -137,7 +160,7 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
     final position = value?.position.inMilliseconds ?? 0;
     final total = duration > 0 ? duration.toDouble() : 1.0;
     final canSeek = ready && !_error && duration > 0;
-    return SizedBox(
+    final controls = SizedBox(
       width: 280,
       child: Row(
         children: [
@@ -191,6 +214,25 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
               tooltip: "Save audio",
               icon: const Icon(Symbols.download_rounded, size: 20),
             ),
+        ],
+      ),
+    );
+    final text = widget.text;
+    if (text == null) return controls;
+    return SizedBox(
+      width: 280,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          controls,
+          text(
+            // At the end, or before the start, there is no place to keep.
+            position < duration ? position : 0,
+            load: widget.load,
+            playing: playing,
+            onSeek: _playFrom,
+          ),
         ],
       ),
     );

@@ -31,7 +31,13 @@ import "../../media/application/source_resolver.dart";
 import "../../media/data/caf.dart";
 import "../../media/presentation/audio_player.dart";
 import "../../session/domain/session.dart";
+import "../../transcripts/application/transcripts.dart";
+import "../../transcripts/presentation/voice_text.dart";
 import "body_text.dart";
+
+/// Names a voice note on this device, apart from any other login's.
+String _noteId(LoomSession session, MediaInfo media) =>
+    "${session.userId()}\n${media.source}";
 
 /// An image or video poster from the timeline, downloaded (and decrypted) by
 /// the core. Audio gets an inline player and other files keep their download action.
@@ -147,6 +153,17 @@ class MediaView extends HookConsumerWidget {
         mime: media.mimetype ?? "audio/mp4",
         durationMs: media.durationMs?.toInt(),
         onDownload: onOpen,
+        text: ref.watch(transcriptsProvider) == null
+            ? null
+            : (position, {required load, required playing, required onSeek}) =>
+                  VoiceText(
+                    id: _noteId(session, media),
+                    load: load,
+                    durationMs: media.durationMs?.toInt(),
+                    position: position,
+                    playing: playing,
+                    onSeek: onSeek,
+                  ),
       );
     }
     if (!isTile(media)) {
