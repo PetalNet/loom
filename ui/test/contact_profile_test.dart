@@ -5,6 +5,7 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
@@ -312,6 +313,62 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("@maya")).findsOne();
       check(find.text("Instagram")).findsAtLeast(1);
+    },
+  );
+
+  testWidgets(
+    "Combine with in the chat menu opens the linking page, phone contacts included",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final session = _FixtureSession([
+        _room("!imsg", "Maya Linden", handles: const ["tel:+15552348910"]),
+        _room("!ig", "Sam Ortiz", network: "instagram", lastMessage: "hey"),
+        _room("!group", "Trip planning", isDirect: false),
+      ]);
+      final container = ProviderContainer.test(
+        overrides: previewOverrides(session),
+      );
+      await t.pumpWidget(
+        UncontrolledProviderScope(container: container, child: const LoomApp()),
+      );
+      await t.pumpAndSettle();
+      final book = container.read(addressBookProvider(session));
+      book.store.phone("dana", "Dana Reyes", const ["tel:+15550001111"]);
+      await book.commit();
+      await t.pumpAndSettle();
+
+      await t.longPress(find.text("Maya Linden").first);
+      await t.pumpAndSettle();
+      await t.tap(find.text("More"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Combine with…"));
+      await t.pumpAndSettle();
+      final page = find.byType(ContactLinkPage);
+      check(page).findsOne();
+      Finder on(String text) =>
+          find.descendant(of: page, matching: find.text(text));
+      check(on("Linked")).findsOne();
+      // Neither the person being combined nor a group is a choice.
+      check(on("Maya Linden")).findsNothing();
+      check(on("Trip planning")).findsNothing();
+      // Someone from the phone's contacts with no chats yet still is.
+      check(on("+15550001111")).findsOne();
+      await t.tap(on("Sam Ortiz"));
+      await t.tap(on("Dana Reyes"));
+      await t.pumpAndSettle();
+      await t.tap(on("Link (2)"));
+      await t.pumpAndSettle();
+      check(page).findsNothing();
+
+      final maya = book.cards.singleWhere(
+        (p) => p.routes.any((r) => r.roomId == "!imsg"),
+      );
+      check(maya.routes.map((r) => r.roomId).toSet()).deepEquals({
+        "!imsg",
+        "!ig",
+      });
+      check(book.handles(maya.id)).contains("tel:+15550001111");
     },
   );
 

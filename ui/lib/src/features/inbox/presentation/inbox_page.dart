@@ -42,6 +42,7 @@ import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/presentation/contact_link_page.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../people/presentation/directory_page.dart";
 import "../../session/domain/session.dart";
@@ -366,19 +367,9 @@ class Inbox extends HookConsumerWidget {
         if (picked == ChatAction.ghost) return await toggleGhost(r);
         if (picked == ChatAction.combine) {
           if (!c.mounted) return;
-          final other = await c.openPage<Contact>(
-            DirectoryPage(
-              title: "Combine ${r.contact.name} with",
-              session: session,
-              // Only other people: group chats never become one person.
-              where: (p) =>
-                  p.id != r.contact.id &&
-                  p.routes.every((e) => direct.contains(e.roomId)),
-              onOpen: (p) => Navigator.pop(c, p),
-            ),
+          return await c.openPage<void>(
+            ContactLinkPage(session: session, contact: person),
           );
-          if (other != null) await people.combine(r.contact, other);
-          return;
         }
         final markUnread = picked == ChatAction.read && r.unread == 0;
         if (markUnread) forgetRoomRead(ref, session, r.latest.roomId);
