@@ -2,9 +2,9 @@ import "dart:async";
 
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
-import "../../../../control.dart";
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
+import "../../settings/application/control.dart";
 
 final typingPreferenceProvider = NotifierProvider<TypingPreference, bool>(
   TypingPreference.new,

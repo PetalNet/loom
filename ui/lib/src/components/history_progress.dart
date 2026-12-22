@@ -1,8 +1,12 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../style.dart";
+import "../app/theme.dart";
+import "../features/session/domain/session.dart";
 
 /// Reports explicit history recovery; opening the inbox never paginates rooms.
 class HistoryProgress extends HookWidget {

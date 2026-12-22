@@ -1,6 +1,15 @@
 import "dart:async";
 
-import "../../../../style.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "../../../components/empty_state.dart";
+import "../../../components/knot_loader.dart";
+import "../../../components/settings_rows.dart";
+import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
 class VerificationPage extends StatefulWidget {

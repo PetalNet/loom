@@ -4,9 +4,9 @@ import "dart:convert";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/photo.dart";
+import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/features/media/application/media.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {

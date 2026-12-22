@@ -1,15 +1,21 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/loom.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
+import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
+import "package:loom_ui_shell/src/features/inbox/application/room_reads.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 
 const Direct _direct = (
   sender: "mailto:me@example.org",

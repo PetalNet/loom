@@ -1,6 +1,16 @@
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        IntProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../session/domain/session.dart";
 import "../application/timeline_view.dart";
 
 class JumpControls extends ConsumerWidget {

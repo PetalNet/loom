@@ -3,10 +3,10 @@ import "dart:async";
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../control.dart";
-import "../../../../push.dart";
-import "../../../../style.dart";
+import "../../push/application/push.dart";
+import "../../settings/application/control.dart";
 
 const _alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
 const _bridge = MethodChannel("dev.petalnet.loom/local_imessage");

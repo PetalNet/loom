@@ -3,13 +3,12 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../control.dart";
-import "../../../../style.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "room_reads.dart";
 
 part "inbox_rows.g.dart";

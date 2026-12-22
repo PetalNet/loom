@@ -1,20 +1,29 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../account_devices.dart";
-import "../../../../chat_accounts.dart";
-import "../../../../chat_preferences.dart";
-import "../../../../control.dart";
-import "../../../../notification_settings.dart";
-import "../../../../providers.dart";
-import "../../../../push.dart" show pushSupported;
-import "../../../../style.dart";
 import "../../../app/build_info.dart";
+import "../../../app/theme.dart";
 import "../../../components/photo.dart";
+import "../../../components/settings_rows.dart";
 import "../../auth/presentation/login_page.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../ghost/ghost_ui.dart";
+import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../push/application/push.dart" show pushSupported;
+import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart";
+import "../../session/application/sync.dart";
+import "../../session/domain/session.dart";
 import "../../verification/presentation/verification_page.dart";
+import "../application/control.dart";
+import "../application/preferences.dart";
+import "account_devices.dart";
+import "chat_accounts.dart";
+import "chat_preferences.dart";
 
 typedef _Category = ({
   String id,

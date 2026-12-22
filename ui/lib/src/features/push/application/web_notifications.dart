@@ -2,8 +2,8 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../control.dart";
 import "../../session/application/account.dart";
+import "../../settings/application/control.dart";
 
 part "web_notifications.g.dart";
 

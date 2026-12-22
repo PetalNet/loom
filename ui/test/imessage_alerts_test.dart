@@ -3,11 +3,11 @@ import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/notification_settings.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");

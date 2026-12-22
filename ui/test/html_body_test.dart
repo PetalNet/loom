@@ -1,7 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/html_body.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/html_body.dart";
 import "package:material_ui/material_ui.dart";
 
 const _style = TextStyle(fontSize: 15, color: Color(0xff000000));

@@ -1,15 +1,24 @@
 import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
-import "../../../../control.dart";
-import "../../../../conversation.dart" show Conversation;
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/avatar.dart";
+import "../../../components/network_mark.dart";
+import "../../../components/section.dart";
+import "../../conversation/presentation/conversation_page.dart"
+    show Conversation;
 import "../../networks/registry.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart";
 import "../application/address_book.dart";
+import "../application/people.dart";
 import "directory_page.dart";
 
 Future<void> openContactProfile(

@@ -1,7 +1,7 @@
-// Renders the splash's logo formation (lib/knot/formation.dart), 0 to
-// LOOM_FORMATION_UNTIL seconds (default formationEnd, 7.4 s), as PNG frames
-// for the web page's first-paint video, plus formed.png (the knot at rest,
-// for reduced motion):
+// Renders the splash's logo formation
+// (lib/src/components/knot/formation.dart), 0 to LOOM_FORMATION_UNTIL seconds
+// (default formationEnd, 7.4 s), as PNG frames for the web page's first-paint
+// video, plus formed.png (the knot at rest, for reduced motion):
 //
 //   LOOM_FORMATION_FRAMES=/tmp/formation flutter test tool/render_formation_frames.dart
 //
@@ -49,7 +49,7 @@ void main() {
               (height - formationSize.height * scale) / 2,
             )
             ..scale(scale);
-          // lib/splash.dart's glow: a 300 dp circle centred on the splash's
+          // lib/src/app/splash.dart's glow: a 300 dp circle centred on the splash's
           // column, whose top is the formation's; its centre sits 129 dp down.
           const glow = ui.Offset(160, 129);
           canvas.drawCircle(

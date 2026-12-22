@@ -124,24 +124,3 @@ extension ConfirmDialog on BuildContext {
       ) ??
       false;
 }
-
-// Until #291 lands, conversation.dart calls this form; #296 step 10.6
-// removes it.
-Future<bool> confirm(
-  BuildContext context, {
-  required String title,
-  required String action,
-  IconData? icon,
-  Widget? subject,
-  Network? network,
-  String? note,
-  bool destructive = true,
-}) => context.confirm(
-  title: title,
-  action: action,
-  icon: icon,
-  subject: subject,
-  network: network,
-  note: note,
-  destructive: destructive,
-);

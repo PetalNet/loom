@@ -7,11 +7,15 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../control.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../shared/provider_utils.dart";
+import "../../../shared/storage.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../domain/people_book.dart";
 import "address_book.dart";
+import "people.dart";
 
 part "people.g.dart";
 

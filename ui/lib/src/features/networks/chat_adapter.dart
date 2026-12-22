@@ -4,9 +4,9 @@ import "dart:typed_data";
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
-import "../../../control.dart";
-import "../../../loom.dart";
-import "../../../providers.dart";
+import "../composer/application/room_drafts.dart";
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
 
 typedef ChatDraft = ({String text, Event? reply});
 typedef ChatAttachment = ({

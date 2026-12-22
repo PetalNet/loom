@@ -2,9 +2,10 @@ import "dart:convert";
 
 import "package:crypto/crypto.dart";
 
-import "../../../../control.dart" show localApple;
-import "../../../../location.dart" show coords, parseGeo;
-import "../../../../loom.dart";
+import "../../composer/data/location.dart" show coords, parseGeo;
+import "../../conversation/domain/room_events.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart" show localApple;
 import "network.dart";
 
 /// The URL, settings and selected chat only need a stable opaque ID. Include

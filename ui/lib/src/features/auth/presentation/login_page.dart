@@ -1,14 +1,23 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../style.dart";
+import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
 import "../../../shared/debug.dart";
 import "../../preview/data/mock_session.dart"
     show beeperLogin, beeperRequestCode;
 import "../../session/data/live_session.dart";
+import "../../session/domain/session.dart";
 import "brand.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.

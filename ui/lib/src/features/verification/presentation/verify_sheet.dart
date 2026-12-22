@@ -1,9 +1,19 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/loom_dialog.dart";
 import "../../../shared/debug.dart";
+import "../../session/domain/session.dart";
 
 extension VerificationSheet on BuildContext {
   /// Verifies this device with another of the account's devices, in a

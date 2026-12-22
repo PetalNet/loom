@@ -3,11 +3,14 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../loom.dart";
-import "../../../../message_parts.dart"
+import "../../networks/registry.dart" show roomMapProvider;
+import "../../people/application/people.dart";
+import "../../session/domain/session.dart";
+import "../domain/room_events.dart";
+import "../presentation/message_parts.dart"
     show ReplyLine, ReplyLoop, nearbyReplyLines;
-import "../../../../providers.dart";
 import "members.dart";
+import "timeline.dart";
 import "timeline_view.dart";
 
 part "derived.g.dart";

@@ -5,7 +5,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/media/presentation/review.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   final photo = XFile.fromData(

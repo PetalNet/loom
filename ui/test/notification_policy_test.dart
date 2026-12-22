@@ -2,10 +2,10 @@ import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/push.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Session extends MockLoom {

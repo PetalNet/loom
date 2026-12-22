@@ -1,7 +1,9 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/message_parts.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
 
 TimelineEntry _upload(String state, {String? delivery = "sending"}) =>
     TimelineEntry(
