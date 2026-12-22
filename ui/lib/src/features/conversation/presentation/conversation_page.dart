@@ -31,6 +31,7 @@ import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
+import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
@@ -68,6 +69,7 @@ import "../../media/presentation/shared_media.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
@@ -567,7 +569,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   final GlobalKey _timelineArea = GlobalKey();
 
   /// The eased edge above the controls, which the newest message clears.
-  static const _edge = 24.0;
+  static const _edge = 8.0;
 
   void _measureUnder() {
     final body = _body.currentContext?.findRenderObject() as RenderBox?;
@@ -869,9 +871,8 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   /// The open time, the jump flash and what was hidden here (#291).
-  TimelineView get _view => ref.read(
-    timelineViewProvider(widget.session, widget.person.id).notifier,
-  );
+  TimelineView get _view =>
+      ref.read(timelineViewProvider(widget.session, widget.person.id).notifier);
 
   String? error;
   final recorder = VoiceRecorder();
@@ -1904,9 +1905,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final group = rooms.group;
     final direct = rooms.direct;
     final reads = ref.watch(
-      roomReadsProvider(
-        widget.session,
-      ).select(
+      roomReadsProvider(widget.session).select(
         (read) => ISet({...chips.map((r) => r.roomId).where(read.contains)}),
       ),
     );
@@ -1954,93 +1953,194 @@ class _ConversationState extends ConsumerState<Conversation> {
             target: p.id,
             rooms: shownRooms,
           ),
-          IconButton(
-            tooltip: "Chat settings",
-            icon: const Icon(Symbols.tune_rounded),
-            onPressed: () => c.openPage<void>(
-              RouteSettingsPage(
-                session: widget.session,
-                person: p,
-                selected: route.roomId,
-              ),
-            ),
-          ),
-          // Beeper's (i) (Parker 12-08): the chat's details, which so far
-          // are its shared media.
-          IconButton(
-            tooltip: "Chat info",
-            icon: const Icon(Symbols.info_rounded, size: 24),
-            onPressed: () =>
-                c.openPage<void>(SharedMediaPage(p, widget.session)),
+          if (direct) _HeaderCallButton(session: widget.session, person: p),
+          PopupMenuButton<_HeaderMenuAction>(
+            tooltip: "More options",
+            icon: const Icon(Symbols.more_vert_rounded),
+            onSelected: (action) {
+              switch (action) {
+                case _HeaderMenuAction.info:
+                  unawaited(openContactProfile(c, widget.session, p));
+                case _HeaderMenuAction.media:
+                  unawaited(
+                    c.openPage<void>(SharedMediaPage(p, widget.session)),
+                  );
+                case _HeaderMenuAction.ghost:
+                  widget.tick();
+                  final ghost = ref.read(ghostProvider(widget.session));
+                  final chatOn = contactGhosted(ghost, p);
+                  unawaited(
+                    ghost
+                        .setChat(
+                          p.id,
+                          chatOn ? null : ghostForever,
+                          rooms: [for (final r in p.routes) r.roomId],
+                        )
+                        .catchError((Object _) {}),
+                  );
+                case _HeaderMenuAction.settings:
+                  unawaited(
+                    c.openPage<void>(
+                      RouteSettingsPage(
+                        session: widget.session,
+                        person: p,
+                        selected: route.roomId,
+                      ),
+                    ),
+                  );
+              }
+            },
+            itemBuilder: (menuCtx) {
+              final cs = Theme.of(menuCtx).colorScheme;
+              final ghost = ref.read(ghostProvider(widget.session));
+              final chatOn = contactGhosted(ghost, p);
+              final globalOn = ghost.isGlobalActive;
+              final active = chatOn || globalOn;
+              return [
+                PopupMenuItem(
+                  value: _HeaderMenuAction.info,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(
+                        direct ? Symbols.person_rounded : Symbols.group_rounded,
+                        size: 20,
+                      ),
+                      Text(direct ? "Contact info" : "Group info"),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: _HeaderMenuAction.media,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(Symbols.photo_library_rounded, size: 20),
+                      Text("Shared media"),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _HeaderMenuAction.ghost,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(
+                        Symbols.visibility_off_rounded,
+                        size: 20,
+                        fill: active ? 1 : 0,
+                        color: active ? cs.primary : null,
+                      ),
+                      const Expanded(child: Text("Ghost Mode")),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? cs.secondaryContainer
+                              : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          chatOn
+                              ? "On"
+                              : globalOn
+                              ? "Global"
+                              : "Off",
+                          style: type(
+                            11.5,
+                            FontWeight.w600,
+                            active
+                                ? cs.onSecondaryContainer
+                                : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: _HeaderMenuAction.settings,
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Icon(Symbols.tune_rounded, size: 20),
+                      Text("Chat settings"),
+                    ],
+                  ),
+                ),
+              ];
+            },
           ),
           const SizedBox(width: 4),
         ],
         titleSpacing: 0,
-        title: Row(
-          children: [
-            Hero(
-              tag: p.id,
-              // A Matrix-native DM wears no badge (Parker, 12-03).
-              child: Avatar(
-                p,
-                size: 44,
-                active: route.roomId,
-                // Rooms often lack an avatar while the partner has one.
-                photoSource: direct ? heard?.senderAvatar : null,
-                badges:
-                    !(direct &&
+        title: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => unawaited(openContactProfile(c, widget.session, p)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              children: [
+                Hero(
+                  tag: p.id,
+                  // Drop overlapping badges on the header avatar when the
+                  // multi-network switcher chip bar is shown below.
+                  child: Avatar(
+                    p,
+                    size: 44,
+                    active: route.roomId,
+                    // Rooms often lack an avatar while the partner has one.
+                    photoSource: direct ? heard?.senderAvatar : null,
+                    badges:
                         p.routes.length == 1 &&
-                        !_chat(route.roomId).showBadge(route.network)),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: direct
-                        ? () => openContactProfile(
-                            c,
-                            widget.session,
-                            widget.person,
-                          )
-                        : null,
-                    child: Text(
-                      !_chat(route.roomId).members
-                          ? p.name
-                          : ref.watch(
-                                  roomNameProvider(
-                                    widget.session,
-                                    route.roomId,
-                                  ),
-                                ) ??
-                                p.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(20),
-                    ),
+                        !(direct &&
+                            !_chat(route.roomId).showBadge(route.network)),
                   ),
-                  _HeaderStatus(
-                    session: widget.session,
-                    person: p,
-                    chips: chips,
-                    shownRoom: _shownRoom,
-                    names: names,
-                    offline: offline,
-                    direct: direct,
-                    inGroup: rooms.inGroup,
-                    membersRoom: _chat(route.roomId).members
-                        ? route.roomId
-                        : null,
-                    heard: heard,
-                    heardLabel: policy.heardLabel,
-                    routeLabel: policy.routeLabel,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !_chat(route.roomId).members
+                            ? p.name
+                            : ref.watch(
+                                    roomNameProvider(
+                                      widget.session,
+                                      route.roomId,
+                                    ),
+                                  ) ??
+                                  p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(20),
+                      ),
+                      _HeaderStatus(
+                        session: widget.session,
+                        person: p,
+                        chips: chips,
+                        shownRoom: _shownRoom,
+                        names: names,
+                        offline: offline,
+                        direct: direct,
+                        inGroup: rooms.inGroup,
+                        membersRoom: _chat(route.roomId).members
+                            ? route.roomId
+                            : null,
+                        heard: heard,
+                        heardLabel: policy.heardLabel,
+                        routeLabel: policy.routeLabel,
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
       body: SafeArea(
@@ -2196,9 +2296,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                               )] ??= ProviderScope(
                                 key: ValueKey(key),
                                 overrides: [
-                                  currentRowKeyProvider.overrideWithValue(
-                                    key,
-                                  ),
+                                  currentRowKeyProvider.overrideWithValue(key),
                                 ],
                                 child: _TimelineRow(room: _shownRoom),
                               );
@@ -2290,9 +2388,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                   ? row(c, split - k)
                                                   : local != null && !paging
                                                   ? _StartDivider(
-                                                      onAnotherDevice(
-                                                        local,
-                                                      ),
+                                                      onAnotherDevice(local),
                                                     )
                                                   : atStart && !paging
                                                   ? const _StartDivider()
@@ -2848,9 +2944,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                               -emojiPopoverSize.height - 8,
                                             ),
                                             reservedPadding:
-                                                const EdgeInsets.all(
-                                                  12,
-                                                ),
+                                                const EdgeInsets.all(12),
                                             clipBehavior: Clip.antiAlias,
                                             style: const MenuStyle(
                                               alignment:
@@ -3117,20 +3211,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                 : CrossAxisAlignment.start,
             children: [
               if (r.merged && (prev == null || prev.roomId != e.roomId))
-                _Bookend(
-                  id: e.roomId,
-                  network: r.network,
-                ),
+                _Bookend(id: e.roomId, network: r.network),
               // Quiet day dividers (stock2, 3), only where
               // the calendar day changes.
-              if (prev == null ||
-                  !DateUtils.isSameDay(
-                    prev.time,
-                    e.time,
-                  ))
-                DayDivider(
-                  dayLabel(e.time, DateTime.now()),
-                ),
+              if (prev == null || !DateUtils.isSameDay(prev.time, e.time))
+                DayDivider(dayLabel(e.time, DateTime.now())),
               // A preview repeats the target only when it isn't right above.
               if (e.reply case final q? when !r.originalAbove)
                 _quotePill(
@@ -3225,12 +3310,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     label: (k) => tapbacks[k] ?? k,
                                     onInspect: (k) =>
                                         unawaited(_whoReacted(c, e, k)),
-                                    onToggle: (k) => unawaited(
-                                      toggleTapback(
-                                        e,
-                                        k,
-                                      ),
-                                    ),
+                                    onToggle: (k) =>
+                                        unawaited(toggleTapback(e, k)),
                                   ),
                                 ),
                             ],
@@ -3338,9 +3419,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: _bubbleMax(c),
-        ),
+        constraints: BoxConstraints(maxWidth: _bubbleMax(c)),
         child: ReplyQuoteView(
           quote: q,
           name: mine ? null : name,
@@ -3834,9 +3913,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Endpoint>("route", route))
-      ..add(
-        DiagnosticsProperty<EventAnnotations?>("annotations", annotations),
-      )
+      ..add(DiagnosticsProperty<EventAnnotations?>("annotations", annotations))
       ..add(DiagnosticsProperty<TextEditingController>("draft", draft))
       ..add(DiagnosticsProperty<MenuController>("emojiMenu", emojiMenu))
       ..add(DiagnosticsProperty<MenuController>("attachMenu", attachMenu))
@@ -4351,7 +4428,7 @@ class _SendLabel extends HookWidget {
                 if (chosen != null) select(stack[chosen]);
               },
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 40),
+                constraints: const BoxConstraints(minHeight: 28),
                 child: label,
               ),
             ),
@@ -4890,10 +4967,7 @@ class _StartDivider extends StatelessWidget {
       spacing: 12,
       children: [
         const Expanded(child: Divider()),
-        Text(
-          label,
-          style: type(12, FontWeight.w500, c.muted),
-        ),
+        Text(label, style: type(12, FontWeight.w500, c.muted)),
         const Expanded(child: Divider()),
       ],
     ),
@@ -4944,14 +5018,11 @@ class _HoverActions extends HookWidget {
           children: [
             if (onReact case final react?)
               Builder(
-                builder: (b) => action(
-                  Symbols.add_reaction_rounded,
-                  "React",
-                  () {
-                    final box = b.findRenderObject()! as RenderBox;
-                    react(box.localToGlobal(Offset.zero) & box.size);
-                  },
-                ),
+                builder: (b) =>
+                    action(Symbols.add_reaction_rounded, "React", () {
+                      final box = b.findRenderObject()! as RenderBox;
+                      react(box.localToGlobal(Offset.zero) & box.size);
+                    }),
               ),
             action(Symbols.reply_rounded, "Reply", onReply),
             action(Symbols.more_vert_rounded, "More", onMore),
@@ -5175,11 +5246,49 @@ class _TimelineRow extends ConsumerWidget {
     // watched, so renaming a network rebuilds just those rows.
     final label = row.below.expanded
         ? ref.watch(
-            controlProvider(screen.widget.session).select(
-              (p) => p.label(row.event.roomId, row.network.label),
-            ),
+            controlProvider(screen.widget.session)
+                .select((p) => p.label(row.event.roomId, row.network.label)),
           )
         : null;
     return screen._row(c, row, networkLabel: label);
+  }
+}
+
+enum _HeaderMenuAction { info, media, ghost, settings }
+
+class _HeaderCallButton extends ConsumerWidget {
+  const new({required this.session, required this.person});
+  final LoomSession session;
+  final Contact person;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phone = ref.watch(
+      addressBookProvider(session).select((book) {
+        final id = book.store.root(person.id);
+        return book
+                .handles(id)
+                .where((h) => h.startsWith("tel:"))
+                .firstOrNull ??
+            person.routes
+                .map((r) => r.handle)
+                .where((h) => h.startsWith("tel:"))
+                .firstOrNull;
+      }),
+    );
+    if (phone == null) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: "Call",
+      icon: const Icon(Symbols.call_rounded),
+      onPressed: () => unawaited(launchUrl(Uri.parse(phone))),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<Contact>("person", person));
   }
 }

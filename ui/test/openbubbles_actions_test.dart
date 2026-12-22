@@ -301,8 +301,16 @@ void main() {
       await chat.open(t);
       check(find.byType(DayDivider)).findsOne();
       check(find.byType(SwipeToReply)).findsExactly(2);
-      check(find.byTooltip("Chat settings")).findsOne();
-      check(find.byTooltip("Chat info")).findsOne();
+      check(find.byTooltip("Call")).findsOne();
+      check(find.byTooltip("More options")).findsOne();
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      check(find.text("Contact info")).findsOne();
+      check(find.text("Shared media")).findsOne();
+      check(find.text("Ghost Mode")).findsOne();
+      check(find.text("Chat settings")).findsOne();
+      await t.tapAt(const Offset(10, 10));
+      await t.pumpAndSettle();
       check(find.text("Message")).findsOne();
       check(find.textContaining("Submitted")).findsNothing();
       await tap(t, "Mine");
