@@ -1,87 +1,11 @@
 import "dart:math" as math;
 
-import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "bubble_style.dart";
 
 const _messageWidth = 480.0;
-
-/// The day a message starts, between two lines. With [network], the chat
-/// also moves to that network here: "iMessage · Monday" on the same line.
-class DayDivider extends StatelessWidget {
-  const new(this.label, {this.network, super.key});
-  final String label;
-  final ({Widget mark, String label})? network;
-
-  @override
-  Widget build(BuildContext c) {
-    final line = Expanded(
-      child: Divider(height: 1, color: Theme.of(c).colorScheme.outlineVariant),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
-      child: switch (network) {
-        null => Row(
-          spacing: 12,
-          children: [
-            line,
-            Text(label, style: type(12, FontWeight.w500, c.muted)),
-            line,
-          ],
-        ),
-        final network => LayoutBuilder(
-          builder: (c, box) => Row(
-            spacing: 12,
-            children: [
-              line,
-              // A long network name gives way before the day or the lines.
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: math.max(0, box.maxWidth - 2 * (12 + 16)),
-                ),
-                child: Semantics(
-                  label: "${network.label}, $label",
-                  excludeSemantics: true,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      network.mark,
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          network.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type(12, FontWeight.w600, c.muted),
-                        ),
-                      ),
-                      Text(
-                        " · $label",
-                        style: type(12, FontWeight.w500, c.muted),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              line,
-            ],
-          ),
-        ),
-      },
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(StringProperty("label", label))
-      ..add(StringProperty("network", network?.label));
-  }
-}
 
 /// Radius 20 with tucked corners on the sender's side inside a run.
 BorderRadius bubbleCorners({
@@ -220,16 +144,26 @@ Widget composerField(
   ),
   keyboardType: TextInputType.multiline,
   textCapitalization: TextCapitalization.sentences,
-  style: _composerText(Theme.of(c).colorScheme.onSurface),
+  style: _composerText(
+    Theme.of(c).colorScheme.onSurface,
+  ),
   decoration: InputDecoration(
     hintText: hint,
     hintStyle: _composerText(c.muted),
     filled: false,
     isDense: true,
-    contentPadding: const EdgeInsets.fromLTRB(16, 15, 4, 15),
+    contentPadding: const EdgeInsets.fromLTRB(
+      16,
+      15,
+      4,
+      15,
+    ),
     // The buttons keep their 48 px targets
     // without making the field taller.
-    suffixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
+    suffixIconConstraints: const BoxConstraints(
+      minHeight: 48,
+      maxHeight: 48,
+    ),
     enabledBorder: InputBorder.none,
     focusedBorder: InputBorder.none,
     border: InputBorder.none,
