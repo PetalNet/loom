@@ -148,7 +148,7 @@ class SwipeSettings extends ConsumerWidget {
           _note(
             c,
             Symbols.visibility_off_rounded,
-            "Swipe once to protect the current chats. Swipe again to remove that rule.",
+            "Swipe to ghost a chat on every linked network. Swipe again to turn it off.",
           ),
         _note(
           c,

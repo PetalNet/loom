@@ -5,6 +5,7 @@ import "package:loom_ui_shell/control.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/preview.dart";
 import "package:loom_ui_shell/settings_routes.dart";
+import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/style.dart";
 
 class _Broken extends Control {
@@ -27,7 +28,7 @@ void main() {
       "privateReceipts": true,
       "reaction.favorite": "👍",
       "name": "Other",
-      "ghost": Control.forever,
+      "ghost": ghostForever,
       "notifications": false,
     });
     rooms.add("future");
@@ -37,7 +38,7 @@ void main() {
       check(prefs.local("typing", roomScope(room))).equals(false);
       check(prefs.local("reaction.favorite", roomScope(room))).equals("👍");
       check(prefs.local("name", roomScope(room))).isNull();
-      check(prefs.protected(room)).isFalse();
+      check(prefs.local("ghost", roomScope(room))).isNull();
     }
     check(prefs.local("typing", roomScope("future"))).isNull();
     await applyRouteSettings(prefs, ["a"], {"typing": null});
@@ -55,7 +56,9 @@ void main() {
       overrides: previewOverrides(session),
     );
     final prefs = container.read(controlProvider(session));
-    await prefs.set("ghost", Control.forever, scope: roomScope(id));
+    await container
+        .read(ghostProvider(session))
+        .setChat(person.id, ghostForever);
     prefs.record(id, "Skipped · Ghost Mode");
     await t.pumpWidget(
       UncontrolledProviderScope(

@@ -8,7 +8,6 @@ import "package:intl/intl.dart";
 
 import "chat_preferences.dart";
 import "control.dart";
-import "ghost.dart";
 import "identity.dart";
 import "live.dart";
 import "notification_settings.dart";
@@ -141,13 +140,6 @@ class ChatAccounts extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  if (p.active(id) || p.active(null))
-                    Icon(
-                      Symbols.visibility_off_rounded,
-                      color: colors.primary,
-                      size: 19,
-                      semanticLabel: "Ghost Mode",
-                    ),
                   Icon(
                     Symbols.chevron_right_rounded,
                     color: colors.onSurfaceVariant,
@@ -387,8 +379,6 @@ class _Assign extends HookConsumerWidget {
                           ? "Account evidence changed. Clear the manual assignment to use the detected login."
                           : p.account(r.id) != null
                           ? p.label(r.id, network.label)
-                          : p.protected(r.id)
-                          ? "Unassigned · Ghost Mode protection"
                           : "Unassigned",
                     ),
                     value: selected.value.contains(r.id),
@@ -676,16 +666,6 @@ class _AccountPage extends HookConsumerWidget {
               ),
             ]),
             SettingsGroup("Privacy on this device", [
-              SettingsRow(
-                "Ghost Mode",
-                leading: const Icon(Symbols.visibility_off_rounded),
-                detail: p.active(scope)
-                    ? expiration(p.until(scope))
-                    : p.active(null)
-                    ? "Protected by device rule"
-                    : "Off for this account",
-                onTap: () => showGhost(c, session, [], scope: scope),
-              ),
               option("typing", "Share typing activity", typing),
               if (apple)
                 option(
