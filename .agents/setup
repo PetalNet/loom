@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Prepares an Amp orb to analyze and test ui/: the Flutter SDK that CI pins,
-# the Rust toolchain app/rust pins, pub packages, and a first native build of
-# the core, which `flutter test` needs and which takes minutes cold.
+# Prepares an Amp orb to analyze, test and serve ui/: the Flutter SDK that CI
+# pins, the Rust toolchains app/rust and CI's web build pin, pub packages, and
+# first builds of the core, which take minutes cold: native for `flutter test`,
+# wasm for the web app in .amp/services.yaml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,9 +20,12 @@ if ! "$flutter_home/bin/flutter" --version 2>/dev/null | grep -q "^Flutter $flut
     "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${flutter_version}-stable.tar.xz" |
     tar -xJ -C "$HOME/sdk"
 fi
-if ! grep -Fq 'sdk/flutter/bin' "$HOME/.profile" 2>/dev/null; then
-  echo 'export PATH="$HOME/sdk/flutter/bin:$PATH"' >> "$HOME/.profile"
-fi
+# A login shell reads ~/.bash_profile and skips ~/.profile when both exist.
+for profile in "$HOME/.profile" "$HOME/.bash_profile"; do
+  if ! grep -Fq 'sdk/flutter/bin' "$profile" 2>/dev/null; then
+    echo 'export PATH="$HOME/sdk/flutter/bin:$PATH"' >> "$profile"
+  fi
+done
 
 step "Rust $rust_version"
 if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
@@ -31,6 +35,15 @@ fi
 export PATH="$HOME/.cargo/bin:$flutter_home/bin:$PATH"
 (cd app/rust && rustup show active-toolchain >/dev/null)
 
+wasm_toolchain=$(sed -n 's/^ *LOOM_WASM_TOOLCHAIN: //p' .github/workflows/ci.yml)
+wasm_pack_version=$(sed -n 's/.*cargo install --locked wasm-pack --version //p' .github/workflows/ci.yml)
+step "Rust $wasm_toolchain and wasm-pack $wasm_pack_version"
+if ! rustup run "$wasm_toolchain" rustc --version 2>/dev/null; then
+  rustup toolchain install "$wasm_toolchain" --profile minimal --component rust-src --target wasm32-unknown-unknown
+fi
+# Does nothing when this version is already installed.
+(cd app/rust && cargo install --locked wasm-pack --version "$wasm_pack_version")
+
 step "pub get"
 flutter config --no-analytics >/dev/null
 (cd ui && flutter pub get --enforce-lockfile)
@@ -39,5 +52,8 @@ flutter config --no-analytics >/dev/null
 # warm run takes seconds.
 step "Native core build"
 (cd ui && flutter test test/pin_label_test.dart)
+
+step "Web core build"
+.agents/build-web-core
 
 step "Done"
