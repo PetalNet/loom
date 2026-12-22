@@ -19,6 +19,8 @@ import "package:path_provider/path_provider.dart";
 import "package:shared_preferences/shared_preferences.dart";
 import "package:unifiedpush/unifiedpush.dart";
 
+import "../../../app/theme.dart" show nameHue;
+import "../../../components/avatar.dart" show initials;
 import "../../../shared/debug.dart";
 import "../../media/application/source_resolver.dart";
 import "../../session/data/live_session.dart";
@@ -309,6 +311,7 @@ Future<void> _deliver(
       ]);
     }
     LiveSession? session = live;
+    var firstTry = preview;
     final handled = await retryPush(
       current: () async =>
           await _generation() == generation && (await active?.call() ?? true),
@@ -316,7 +319,13 @@ Future<void> _deliver(
         if ((prefs.getStringList(_seenKey) ?? []).contains(event)) {
           return const rust.PushPreview.filtered();
         }
-        if (preview != null) return preview;
+        // A live message may arrive before its key; fetch that one again.
+        if (firstTry case final message?) {
+          if (message case rust.PushPreview_Message(body: null)) {
+            firstTry = null;
+          }
+          return message;
+        }
         session ??= await LiveSession.restore();
         return await session?.resolveNotification(
               roomId: room,
@@ -351,13 +360,28 @@ Future<bool> retryPush({
     Duration(seconds: 6),
   ],
 }) async {
-  for (final delay in waits) {
+  // Not decrypted yet; its key usually follows. Post it without its text only
+  // when the last try finds nothing better.
+  rust.PushPreview? locked;
+  for (final (i, delay) in waits.indexed) {
     if (delay != Duration.zero) await Future<void>.delayed(delay);
     if (!await current()) return false;
+    rust.PushPreview result = const rust.PushPreview.notFound();
     try {
-      final result = await resolve().timeout(const Duration(seconds: 10));
-      if (result is rust.PushPreview_NotFound) continue;
-      if (!await current()) return false;
+      result = await resolve().timeout(const Duration(seconds: 10));
+    } on Object {
+      trace("Notification attempt unavailable");
+    }
+    if (result case rust.PushPreview_Message(body: null)) {
+      locked = result;
+      result = const rust.PushPreview.notFound();
+    }
+    if (result is rust.PushPreview_NotFound) {
+      if (locked == null || i < waits.length - 1) continue;
+      result = locked;
+    }
+    if (!await current()) return false;
+    try {
       await handle(result);
       return true;
     } on Object {
@@ -602,6 +626,40 @@ Future<({String? path, bool fetched})> _cache(
   }
 }
 
+/// A round avatar for the shade: the photo at [source], else [name]'s
+/// initials in the colour Loom gives [id]. Without one, Android shows the
+/// app's icon as if Loom were the sender.
+Future<({String? path, bool fetched})> _face(
+  LiveSession session,
+  String? source, {
+  required String id,
+  required String name,
+}) async {
+  final photo = await _cache(session, source, size: 96);
+  try {
+    final color = nameHue(id).toARGB32();
+    final letters = initials(name, 2);
+    final key =
+        photo.path?.split("/").last ??
+        "${sha256.convert(utf8.encode("$color|$letters"))}";
+    final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
+    if (!dir.existsSync()) await dir.create(recursive: true);
+    final path = "${dir.path}/${key}_face.png";
+    if (!File(path).existsSync()) {
+      await drawFace(
+        path,
+        color: color,
+        photo: photo.path,
+        initials: letters,
+      );
+    }
+    return (path: path, fetched: photo.fetched);
+  } on Object catch (e) {
+    trace("notification face: $e");
+    return photo;
+  }
+}
+
 String _contentUri(String path) =>
     "content://dev.petalnet.loom_ui_shell.notify/notify/${path.split("/").last}";
 
@@ -654,12 +712,28 @@ Future<void> _showMessage(
   final showing = (await _notes.getActiveNotifications()).any(
     (n) => n.id == notificationId(roomId),
   );
+  final senderFace = _face(
+    session,
+    m.senderAvatar,
+    id: m.senderId,
+    name: m.sender,
+  );
+  // Some bridges give a DM's photo to the room, not the person. When both
+  // have the same one, fetch it once: two writers could cut its file short.
+  final roomPhoto = m.roomAvatar ?? (m.isDirect ? m.senderAvatar : null);
   final (avatarRes, imageRes, roomAvatarRes) = await (
-    _cache(session, m.senderAvatar, size: 96),
+    senderFace,
     // Downscale notification image previews so SystemUI never decodes raw
     // multi-megabyte originals on the main thread.
     _cache(session, m.image, size: 512),
-    _cache(session, m.isDirect ? null : m.roomAvatar, size: 96),
+    roomPhoto == m.senderAvatar && (m.isDirect || roomPhoto != null)
+        ? senderFace
+        : _face(
+            session,
+            roomPhoto,
+            id: m.isDirect ? m.senderId : roomId,
+            name: noticeText(m).$1,
+          ),
   ).wait;
   final avatar = avatarRes.path;
   final image = imageRes.path;
@@ -695,14 +769,13 @@ Future<void> _showMessage(
   // lets it bubble; skip redundant ShortcutManager IPC when unchanged.
   var conversation = true;
   final title = noticeText(m).$1;
-  final shortcutIcon = m.isDirect ? messages.last.avatar : roomAvatar;
-  final shortcutStamp = "$title|${shortcutIcon ?? ""}|${!m.isDirect}";
+  final shortcutStamp = "$title|${roomAvatar ?? ""}|${!m.isDirect}";
   if (_publishedShortcuts[roomId] != shortcutStamp) {
     try {
       await publishConversation(
         roomId,
         name: title,
-        icon: shortcutIcon,
+        icon: roomAvatar,
         group: !m.isDirect,
       );
       if (_publishedShortcuts.length >= 128) _publishedShortcuts.clear();

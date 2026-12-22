@@ -339,21 +339,25 @@ class _FaceStack extends StatelessWidget {
   }
 }
 
+/// The first letters of up to [count] words of [name]. Null for a number-only
+/// contact, which gets a person, not "+" (review 12-03).
+String? initials(String name, int count) =>
+    RegExp(r"^[+\d\s().-]*$").hasMatch(name)
+    ? null
+    : name
+          .trim()
+          .split(RegExp(r"\s+"))
+          .take(count)
+          .map((s) => s.characters.first.toUpperCase())
+          .join();
+
 /// The avatar's initial (or an icon) when there is no photo.
 ///
-/// Number-only contacts get a person, not "+" (review
-/// 12-03); small avatars take one letter so it stays
-/// clear of the badge.
+/// Small avatars take one letter so it stays clear of the badge.
 Widget _initial(Contact p, double size, IconData? icon) =>
-    p.kind == Kind.chats && !RegExp(r"^[+\d\s().-]*$").hasMatch(p.name)
+    p.kind == Kind.chats && initials(p.name, 1) != null
     ? Text(
-        p.name
-            .trim()
-            .split(RegExp(r"\s+"))
-            .where((s) => s.isNotEmpty)
-            .take(size >= 56 ? 2 : 1)
-            .map((s) => s.characters.first.toUpperCase())
-            .join(),
+        initials(p.name, size >= 56 ? 2 : 1)!,
         textAlign: TextAlign.center,
         style: type(size * (size >= 56 ? .4 : .36), FontWeight.w500).copyWith(
           height: 1,

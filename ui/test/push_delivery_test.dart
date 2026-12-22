@@ -56,6 +56,7 @@ void main() {
           room: "DM",
           sender: "sender",
           senderId: "user",
+          body: "hi",
           isDirect: true,
           ts: BigInt.one,
         );
@@ -72,6 +73,45 @@ void main() {
       posted++;
     });
     expect(posted, 1);
+  });
+
+  test("a message waits for its key, then posts without its text", () async {
+    rust.PushPreview message(String? body) => rust.PushPreview_Message(
+      room: "DM",
+      sender: "sender",
+      senderId: "user",
+      body: body,
+      isDirect: true,
+      ts: BigInt.one,
+    );
+    Future<rust.PushPreview> offline() => Future.error(StateError("offline"));
+    Future<(int, List<String?>)> run(
+      Future<rust.PushPreview> Function(int attempt) resolve,
+    ) async {
+      var attempt = 0;
+      final posted = <String?>[];
+      final done = await retryPush(
+        current: () async => true,
+        waits: waits,
+        resolve: () => resolve(++attempt),
+        handle: (r) async => posted.add((r as rust.PushPreview_Message).body),
+      );
+      expect(done, isTrue);
+      return (attempt, posted);
+    }
+
+    final late = await run((n) async => message(n < 3 ? null : "hi"));
+    expect(late.$1, 3);
+    expect(late.$2, ["hi"]);
+    final never = await run((_) async => message(null));
+    expect(never.$1, 4);
+    expect(never.$2, [null]);
+    // Losing the network while waiting must not lose the alert.
+    final dropped = await run(
+      (n) => n == 1 ? .syncValue(message(null)) : offline(),
+    );
+    expect(dropped.$1, 4);
+    expect(dropped.$2, [null]);
   });
 
   test("bounded misses and failed delivery allow redelivery", () async {
