@@ -16,8 +16,12 @@ void main() {
     "2-panel sidebar applies hover highlight to the selected chat row and pin",
     (t) async {
       SharedPreferences.setMockInitialValues({});
-      await t.binding.setSurfaceSize(const Size(1220, 850));
-      addTearDown(() => t.binding.setSurfaceSize(null));
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1220, 850);
+      addTearDown(() {
+        t.view.resetPhysicalSize();
+        t.view.resetDevicePixelRatio();
+      });
       final session = MockLoom();
       final pinned = session.book.contacts.firstWhere(
         (p) => session.book.pins.contains(p.id),
@@ -78,8 +82,12 @@ void main() {
     t,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    await t.binding.setSurfaceSize(const Size(1220, 850));
-    addTearDown(() => t.binding.setSurfaceSize(null));
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1220, 850);
+    addTearDown(() {
+      t.view.resetPhysicalSize();
+      t.view.resetDevicePixelRatio();
+    });
     final session = MockLoom();
     final recent = session.book.contacts.firstWhere(
       (p) =>
@@ -110,8 +118,12 @@ void main() {
     t,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    await t.binding.setSurfaceSize(const Size(412, 892));
-    addTearDown(() => t.binding.setSurfaceSize(null));
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(412, 892);
+    addTearDown(() {
+      t.view.resetPhysicalSize();
+      t.view.resetDevicePixelRatio();
+    });
     final session = MockLoom();
 
     await t.pumpWidget(
