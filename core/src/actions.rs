@@ -924,6 +924,7 @@ impl LoomClient {
                 if matches!(action, SasAction::ConfirmMatch) {
                     ensure!(sas.decimals().is_some(), "no comparison available");
                     sas.confirm().await.sdk()?;
+                    self.notify_contacts_changed();
                 } else {
                     sas.accept().await.sdk()?;
                 }
