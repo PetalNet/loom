@@ -26,6 +26,10 @@ pub struct RoomSummary {
     pub encrypted: bool,
     /// `m.bridge` protocol ID (gvoice, instagramgo, googlechat, …) or "matrix".
     pub network: String,
+    /// The bridge's own name and icon (a source for `media_bytes`), for
+    /// networks Loom has no mark for.
+    pub bridge_name: Option<String>,
+    pub bridge_icon: Option<String>,
     pub bridge_account: Option<String>,
     /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
     pub dm_identifiers: Vec<String>,
@@ -449,6 +453,8 @@ impl LoomSession {
                             unread: r.unread,
                             encrypted: r.encrypted,
                             network: r.network,
+                            bridge_name: r.bridge_name,
+                            bridge_icon: r.bridge_icon,
                             bridge_account: r.bridge_account,
                             dm_identifiers: r.dm_identifiers,
                             is_direct: r.is_direct,

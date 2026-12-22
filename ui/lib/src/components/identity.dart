@@ -21,6 +21,7 @@ import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
 import "loom_dialog.dart";
 import "network_mark.dart";
+import "photo.dart";
 
 const _symbols = <IconData>[
   Symbols.work_rounded,
@@ -57,7 +58,7 @@ class AccountMark extends ConsumerWidget {
     final data = ref.watch(
       controlProvider(
         session,
-      ).select((c) => c.value("iconData", "", scope: scope)),
+      ).select((c) => c.scopeMark(scope)),
     );
     return customMark(data, network, size);
   }
@@ -116,6 +117,18 @@ Widget customMark(String data, Network network, double size) {
         );
       },
     );
+  } else if (data.startsWith(mediaMark)) {
+    art = Consumer(
+      builder: (_, ref, _) => switch (ref.watch(accountProvider).value) {
+        null => fallback,
+        final session => MatrixPhoto(
+          session: session,
+          source: data.substring(mediaMark.length),
+          size: size,
+          fallback: fallback,
+        ),
+      },
+    );
   }
   if (art == null) return fallback;
   return ClipRRect(
@@ -135,7 +148,7 @@ String routeName(BuildContext context, Endpoint r) =>
     currentControls(context)?.label(r.roomId, r.network.label) ??
     r.network.label;
 Widget routeMark(BuildContext context, Endpoint r, double size) =>
-    customMark(currentControls(context)?.icon(r.roomId) ?? "", r.network, size);
+    customMark(currentControls(context)?.mark(r.roomId) ?? "", r.network, size);
 
 Future<String?> _picture(BuildContext c) async {
   final input = await ImagePicker().pickImage(

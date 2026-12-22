@@ -4022,7 +4022,7 @@ class _Bookend extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
     child: Row(
       children: [
-        customMark(currentControls(c)?.icon(id) ?? "", network, 16),
+        customMark(currentControls(c)?.mark(id) ?? "", network, 16),
         const SizedBox(width: 6),
         Flexible(
           child: Text(

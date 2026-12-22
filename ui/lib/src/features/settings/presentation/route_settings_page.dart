@@ -9,7 +9,6 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/identity.dart";
-import "../../../components/network_mark.dart";
 import "../../../components/settings_rows.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../ghost/ghost_ui.dart";
@@ -275,7 +274,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                       network: r.network,
                       scope: account,
                     ),
-                    null => Mark(r.network, size: 24),
+                    null => customMark(prefs.mark(r.roomId), r.network, 24),
                   },
                   title: Text(label(r)),
                   subtitle: Text("${r.network.label} · ${r.handle}"),
