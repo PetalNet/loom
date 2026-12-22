@@ -336,16 +336,14 @@ class InAppNotice {
 class LoginServer {
   final String homeserver;
   final bool password;
-  final bool beeper;
 
   const LoginServer({
     required this.homeserver,
     required this.password,
-    required this.beeper,
   });
 
   @override
-  int get hashCode => homeserver.hashCode ^ password.hashCode ^ beeper.hashCode;
+  int get hashCode => homeserver.hashCode ^ password.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -353,8 +351,7 @@ class LoginServer {
       other is LoginServer &&
           runtimeType == other.runtimeType &&
           homeserver == other.homeserver &&
-          password == other.password &&
-          beeper == other.beeper;
+          password == other.password;
 }
 
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.

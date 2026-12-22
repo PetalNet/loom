@@ -1,5 +1,3 @@
-import "dart:async";
-
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -67,9 +65,17 @@ String signInError(Object e, SignInStep step) {
   };
 }
 
-/// Sign-in. Live: a full Matrix ID finds its homeserver through
-/// `.well-known` and its login flows; Beeper accounts sign in with Beeper's
-/// emailed code (as Beeper's own clients do), other servers with a password.
+final _email = RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$");
+
+/// `beeper.com` or a host under it, as a server name or a URL.
+final _beeperServer = RegExp(
+  r"^(https?://)?([^/]+\.)?beeper\.com/?$",
+  caseSensitive: false,
+);
+
+/// Sign-in. Live: a password on any homeserver, found from a full Matrix ID
+/// through `.well-known`, or Beeper's emailed code when the user picks it,
+/// offered for a Beeper server or an email address in place of the Matrix ID.
 /// Preview: the Beeper code screen with the fixed code 123456, no email sent.
 class LoginPage extends HookWidget {
   const new({
@@ -101,48 +107,42 @@ class LoginPage extends HookWidget {
     final request = useState<String?>(null);
     final error = useState<String?>(null);
     final busy = useState(false);
-    final note = useState<String?>(null);
     final verify = beeper.value && request.value != null;
 
-    /// Looks up the server behind the typed account. A full Matrix ID
-    /// overrides the homeserver field. While typing ([auto]), Beeper
-    /// switches to its email code; a password the user chose stays.
-    Future<bool> discover({bool auto = false}) async {
-      final found = await LiveSession.discover(
-        user: user.text,
-        homeserver: server.text,
-      );
-      if (!c.mounted) return false;
-      server.text = found.homeserver.replaceFirst(RegExp(r"/$"), "");
-      if (auto && found.beeper && !beeper.value) {
-        beeper.value = true;
-        note.value = "Beeper accounts sign in with a code sent to your email.";
-        return false;
-      }
+    // A full Matrix ID names its homeserver. The field is for a bare username
+    // and for an ID whose lookup failed.
+    final typed = useValueListenable(user).text.trim();
+    final lookupFailed = useState<String?>(null);
+    final askServer =
+        typed.isNotEmpty &&
+        (!typed.startsWith("@") || lookupFailed.value == typed);
+    final serverText = useValueListenable(server).text.trim();
+    final typedServer = askServer ? serverText : "";
+    final offerBeeper =
+        _email.hasMatch(typed) ||
+        _beeperServer.hasMatch(
+          typedServer.isEmpty && typed.startsWith("@")
+              ? typed.substring(typed.indexOf(":") + 1)
+              : typedServer,
+        );
+
+    /// The homeserver URL to sign [account] in to. A server typed in the
+    /// visible homeserver field wins over the Matrix ID's.
+    Future<String> discover(String account) async {
+      final found =
+          await LiveSession.discover(
+            user: typedServer.isEmpty ? account : "",
+            homeserver: typedServer,
+          ).catchError((Object e, StackTrace stack) {
+            if (c.mounted) lookupFailed.value = account;
+            Error.throwWithStackTrace(e, stack);
+          });
+      if (c.mounted && typedServer.isEmpty) lookupFailed.value = null;
       if (!found.password) {
         throw const FormatException("This server needs a different sign-in");
       }
-      return true;
+      return found.homeserver;
     }
-
-    // Typing a full Matrix ID fills in the homeserver after a short pause.
-    final typed = useValueListenable(user).text.trim();
-    useEffect(() {
-      if (!_live || !RegExp(r"^@[^:\s]+:[^\s]+\.[^\s]+$").hasMatch(typed)) {
-        return null;
-      }
-      final t = Timer(const Duration(milliseconds: 600), () async {
-        try {
-          await discover(auto: true);
-        } on Object catch (e) {
-          trace("discovery failed: $e");
-        }
-      });
-      return t.cancel;
-      // discover is a new closure every build; keying it would restart the
-      // pause on every rebuild.
-      // ignore_keys: discover
-    }, [typed, _live]);
 
     Future<void> done(LoomSession session) async {
       await VerifyGate.prepare(session);
@@ -165,20 +165,21 @@ class LoginPage extends HookWidget {
           : SignInStep.code;
       try {
         if (!beeper.value) {
-          if (user.text.trim().isEmpty || password.text.isEmpty) {
+          final account = user.text.trim();
+          if (account.isEmpty || password.text.isEmpty) {
             throw const FormatException("Enter your username and password.");
           }
-          if (!await discover()) return;
+          final homeserver = await discover(account);
+          if (!c.mounted) return;
           await done(
             await LiveSession.password(
-              homeserver: server.text.trim(),
-              user: user.text.trim(),
+              homeserver: homeserver,
+              user: account,
               password: password.text,
             ),
           );
         } else if (request.value == null) {
-          if (!RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-              .hasMatch(email.text.trim())) {
+          if (!_email.hasMatch(email.text.trim())) {
             throw const FormatException("Enter an email address.");
           }
           final id = _live
@@ -219,6 +220,8 @@ class LoginPage extends HookWidget {
       List<TextInputFormatter>? formatters,
       Iterable<String>? autofill,
     }) => Padding(
+      // Keeps focus in place when the homeserver field comes or goes.
+      key: ValueKey(label),
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -284,13 +287,14 @@ class LoginPage extends HookWidget {
                       hint: "@you:example.org",
                       autofill: const [AutofillHints.username],
                     ),
-                    field(
-                      "Homeserver",
-                      server,
-                      hint: "Found from your Matrix ID",
-                      keyboard: TextInputType.url,
-                      autofill: const [AutofillHints.url],
-                    ),
+                    if (askServer)
+                      field(
+                        "Homeserver",
+                        server,
+                        hint: "example.org",
+                        keyboard: TextInputType.url,
+                        autofill: const [AutofillHints.url],
+                      ),
                     field(
                       "Password",
                       password,
@@ -343,14 +347,6 @@ class LoginPage extends HookWidget {
                           ),
                         ],
                       ),
-                    )
-                  else if (beeper.value && note.value != null && !verify)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Text(
-                        note.value!,
-                        style: type(13, FontWeight.w400, c.muted),
-                      ),
                     ),
                   FilledButton(
                     onPressed: busy.value ? null : proceed,
@@ -379,14 +375,16 @@ class LoginPage extends HookWidget {
                       },
                       child: const Text("Change email"),
                     ),
-                  if (_live && !verify)
+                  if (_live && !verify && (beeper.value || offerBeeper))
                     TextButton(
                       onPressed: busy.value
                           ? null
                           : () {
+                              if (!beeper.value && _email.hasMatch(typed)) {
+                                email.text = typed;
+                              }
                               beeper.value = !beeper.value;
                               error.value = null;
-                              note.value = null;
                             },
                       child: Text(
                         beeper.value

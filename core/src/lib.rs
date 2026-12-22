@@ -542,8 +542,6 @@ pub struct LoginServer {
     pub homeserver: String,
     /// It offers `m.login.password`.
     pub password: bool,
-    /// It is Beeper's, whose clients sign in with an emailed code.
-    pub beeper: bool,
 }
 
 /// Resolves the homeserver for a sign-in: a full Matrix ID's server name
@@ -573,7 +571,6 @@ pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer>
     use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
     let homeserver = client.homeserver().to_string();
     Ok(LoginServer {
-        beeper: client.homeserver().host_str() == Some("matrix.beeper.com"),
         password: flows
             .flows
             .iter()
