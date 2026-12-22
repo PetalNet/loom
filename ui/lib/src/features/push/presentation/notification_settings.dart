@@ -72,7 +72,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
     final preview = NoticePreview.parse(
       prefs.value(
         "notificationPreview",
-        apple ? "private" : "full",
+        "full",
         scope: scope,
       ),
     );
@@ -119,11 +119,6 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 ),
               ]),
             SettingsGroup("Notification previews", [
-              if (apple)
-                const SettingsRow(
-                  "Local iMessage",
-                  detail: "Background alerts always hide sender and message. In Loom, previews stay private until you choose a local or global setting.",
-                ),
               for (final p in NoticePreview.values)
                 SettingsRow(
                   p.label,
@@ -729,7 +724,6 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
         SettingsRow(
           "iMessage alerts",
           leading: const Icon(Symbols.notifications_rounded),
-          detail: "Background alerts hide names and messages.",
           value: controls.value<bool>("notifications", true, scope: localApple),
           onChanged: !ready ? null : (on) => _save(() => alerts(on)),
         ),
@@ -745,7 +739,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
           detail: NoticePreview.parse(
             controls!.value(
               "notificationPreview",
-              "private",
+              "full",
               scope: localApple,
             ),
           ).label,

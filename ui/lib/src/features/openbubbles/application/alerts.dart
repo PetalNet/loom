@@ -99,11 +99,9 @@ Future<void> syncIMessageAlerts(Control control) async {
   if (!pushSupported) return;
   final enabled =
       control.valid && control.value("notifications", true, scope: localApple);
-  // Local iMessage starts private even when an existing Matrix account never
-  // selected a preview. Explicit global or local preferences take precedence.
   final preview = control.valid
       ? NoticePreview.parse(
-          control.value("notificationPreview", "private", scope: localApple),
+          control.value("notificationPreview", "full", scope: localApple),
         )
       : NoticePreview.private;
   await _settings({
@@ -183,14 +181,14 @@ void useIMessageAlerts(Control control, {required bool preview}) {
       control.valid,
       control.mutedAppleRooms.join(),
       control.value("notifications", true, scope: localApple),
-      control.value("notificationPreview", "private", scope: localApple),
+      control.value("notificationPreview", "full", scope: localApple),
     );
     void changed() {
       final current = (
         control.valid,
         control.mutedAppleRooms.join(),
         control.value("notifications", true, scope: localApple),
-        control.value("notificationPreview", "private", scope: localApple),
+        control.value("notificationPreview", "full", scope: localApple),
       );
       if (last == current) return;
       last = current;
