@@ -111,8 +111,6 @@ class _ProfileState extends ConsumerState<_Profile> {
   }
 
   Future<void> _copyValue(String key, String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
     _copyTimer?.cancel();
     setState(() => _copiedKey = key);
     _copyTimer = Timer(const Duration(milliseconds: 1200), () {
@@ -120,6 +118,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         setState(() => _copiedKey = null);
       }
     });
+    await Clipboard.setData(ClipboardData(text: text));
   }
 
   static String _stripScheme(String handle) {
