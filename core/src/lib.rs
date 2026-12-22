@@ -486,8 +486,11 @@ async fn build_client(
             .await
             .sdk()?;
         let crypto_store = stores.crypto.into_crypto_store();
+        // Tabs share these stores, and the SDK's lease only keeps holders with
+        // different names apart.
+        let holder = format!("loom-{}", matrix_sdk::ruma::TransactionId::new());
         let builder = builder.store_config(
-            StoreConfig::new(CrossProcessLockConfig::multi_process("matrix-sdk-client"))
+            StoreConfig::new(CrossProcessLockConfig::multi_process(holder))
                 .state_store(stores.state)
                 .event_cache_store(stores.event_cache)
                 .media_store(stores.media)
