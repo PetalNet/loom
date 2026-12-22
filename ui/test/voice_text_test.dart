@@ -1,0 +1,232 @@
+import "dart:typed_data";
+
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/transcripts/application/transcripts.dart";
+import "package:loom_ui_shell/src/features/transcripts/domain/transcript.dart";
+import "package:loom_ui_shell/src/features/transcripts/presentation/lines.dart";
+import "package:loom_ui_shell/src/features/transcripts/presentation/voice_note_settings.dart";
+import "package:loom_ui_shell/src/features/transcripts/presentation/voice_text.dart";
+import "package:material_ui/material_ui.dart";
+
+import "transcripts_fake.dart";
+
+final String _long = List.generate(120, (i) => "word$i").join(" ");
+
+Widget _app(
+  FakeSpeech f, {
+  int position = 0,
+  bool playing = false,
+  ValueChanged<int>? onSeek,
+  double scale = 1,
+}) => ProviderScope(
+  overrides: [transcriptsProvider.overrideWithValue(f.transcripts)],
+  child: MaterialApp(
+    home: MediaQuery(
+      data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+      child: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 280,
+            child: VoiceText(
+              id: "note",
+              load: () async => Uint8List(4),
+              durationMs: 60000,
+              position: position,
+              playing: playing,
+              onSeek: onSeek ?? (_) {},
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+void main() {
+  double height(WidgetTester t) => t.getSize(find.byType(VoiceText)).height;
+
+  testWidgets("collapsed height never changes as text arrives or plays", (
+    t,
+  ) async {
+    for (final scale in [1.0, 2.0]) {
+      final f = await FakeSpeech.create();
+      await t.pumpWidget(_app(f, scale: scale));
+      final before = height(t);
+      await t.pump();
+      await t.pump();
+      check(find.text("Transcribing…").evaluate()).isNotEmpty();
+      f.runs.single.say("Hi you");
+      await t.pump(const Duration(milliseconds: 200));
+      check(find.text("Hi you").evaluate()).isNotEmpty();
+      check(height(t)).equals(before);
+      f.runs.single.finish(_long);
+      await t.pump(const Duration(milliseconds: 200));
+      check(height(t)).equals(before);
+      await t.pumpWidget(_app(f, scale: scale, position: 20000, playing: true));
+      await t.pumpAndSettle();
+      check(height(t)).equals(before);
+      check(t.takeException()).isNull();
+      await t.pumpWidget(const SizedBox());
+      f.transcripts.dispose();
+    }
+  });
+
+  testWidgets("the line being said sits on top, and a tap seeks to a word", (
+    t,
+  ) async {
+    final f = await FakeSpeech.create();
+    final seeks = <int>[];
+    await t.pumpWidget(_app(f, onSeek: seeks.add));
+    await t.pump();
+    await t.pump();
+    f.runs.single.finish(_long);
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpWidget(
+      _app(f, position: 30000, playing: true, onSeek: seeks.add),
+    );
+    await t.pumpAndSettle();
+    // Word 60 starts at 30 s.
+    final line = find.textContaining("word60");
+    final list = t.getTopLeft(find.byType(ListView));
+    check(t.getTopLeft(line).dy).equals(list.dy);
+    await t.tapAt(t.getTopLeft(line) + const Offset(2, 4));
+    final shown = t.widget<Text>(line).data!;
+    final first = int.parse(shown.split(" ").first.substring(4));
+    check(seeks).deepEquals([first * 500]);
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+  });
+
+  testWidgets("opened, it follows until scrolled by hand, then on request", (
+    t,
+  ) async {
+    final f = await FakeSpeech.create();
+    await t.pumpWidget(_app(f, position: 1, playing: true));
+    await t.pump();
+    await t.pump();
+    f.runs.single.finish(_long);
+    await t.pump(const Duration(milliseconds: 200));
+    await t.tap(find.byTooltip("Show full transcript"));
+    await t.pumpAndSettle();
+    await t.pumpWidget(_app(f, position: 30000, playing: true));
+    await t.pumpAndSettle();
+    check(find.textContaining("word60").evaluate()).isNotEmpty();
+    await t.drag(find.byType(ListView), const Offset(0, 900));
+    await t.pumpAndSettle();
+    check(find.textContaining("word60").evaluate()).isEmpty();
+    await t.pumpWidget(_app(f, position: 32000, playing: true));
+    await t.pumpAndSettle();
+    check(find.textContaining("word64").evaluate()).isEmpty();
+    await t.tap(find.text("Follow along"));
+    await t.pumpAndSettle();
+    check(find.textContaining("word64").evaluate()).isNotEmpty();
+    check(find.text("Follow along").evaluate()).isEmpty();
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+  });
+
+  testWidgets("no speech, failure and a missing model each say so", (t) async {
+    var f = await FakeSpeech.create();
+    await t.pumpWidget(_app(f));
+    await t.pump();
+    await t.pump();
+    f.runs.single.finish();
+    await t.pump(const Duration(milliseconds: 200));
+    check(find.text("No speech found").evaluate()).isNotEmpty();
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+
+    f = await FakeSpeech.create();
+    await t.pumpWidget(_app(f));
+    await t.pump();
+    await t.pump();
+    f.runs.single.fail();
+    await t.pump();
+    await t.pump();
+    await t.tap(find.text("Couldn’t transcribe. Try again"));
+    await t.pump();
+    await t.pump();
+    check(f.runs.length).equals(2);
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+
+    f = await FakeSpeech.create(present: false);
+    await t.pumpWidget(_app(f));
+    await t.pump();
+    check(find.text("Speech model not downloaded").evaluate()).isNotEmpty();
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+  });
+
+  testWidgets("while off it is mentioned once, until dismissed", (t) async {
+    final f = await FakeSpeech.create(on: false);
+    Widget note(String id) => VoiceText(
+      id: id,
+      load: () async => Uint8List(4),
+      position: 0,
+      playing: false,
+      onSeek: (_) {},
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [transcriptsProvider.overrideWithValue(f.transcripts)],
+        child: MaterialApp(
+          home: Scaffold(body: Column(children: [note("a"), note("b")])),
+        ),
+      ),
+    );
+    check(find.text("Read voice notes as text").evaluate().length).equals(1);
+    await t.tap(find.byTooltip("Don’t show this again"));
+    await t.pump();
+    check(find.text("Read voice notes as text").evaluate()).isEmpty();
+    check(f.calls).isEmpty();
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+  });
+
+  testWidgets("settings show the size, progress, timing and removal", (
+    t,
+  ) async {
+    final f = await FakeSpeech.create(on: false, present: false);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [transcriptsProvider.overrideWithValue(f.transcripts)],
+        child: const MaterialApp(home: VoiceNoteSettings()),
+      ),
+    );
+    check(find.textContaining("71 MB").evaluate()).isNotEmpty();
+    await t.tap(find.byType(Switch));
+    await t.pump();
+    f.fetch.add(20000000);
+    await t.pump();
+    await t.pump();
+    check(find.text("Downloading 20 MB of 71 MB").evaluate()).isNotEmpty();
+    await t.tap(find.text("Cancel"));
+    await t.pump();
+    check(find.text("Download speech model").evaluate()).isNotEmpty();
+    await t.pumpWidget(const SizedBox());
+    f.transcripts.dispose();
+  });
+
+  testWidgets("lines are the same however the words arrive", (t) async {
+    const style = TextStyle(fontSize: 14);
+    final words = said(List.generate(900, (i) => "w${i * i}").join(" "));
+    final once = LineBreaker(style, TextScaler.noScaling, 230)..update(words);
+    final bits = LineBreaker(style, TextScaler.noScaling, 230);
+    final grown = <Word>[];
+    for (var i = 0; i < words.length; i += 7) {
+      grown.addAll(words.skip(i).take(7));
+      bits.update(grown);
+    }
+    check(bits.lines).deepEquals(once.lines);
+    check(once.lines.first.from).equals(0);
+    check(once.lines.last.to).equals(words.length);
+    for (var i = 1; i < once.lines.length; i++) {
+      check(once.lines[i].from).equals(once.lines[i - 1].to);
+    }
+    check(once.lineOf(once.lines[5].from)).equals(5);
+  });
+}

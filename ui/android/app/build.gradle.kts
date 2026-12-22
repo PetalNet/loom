@@ -32,6 +32,11 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        // Voice transcripts use sherpa-onnx's C library; nothing uses this one.
+        jniLibs.excludes += "**/libsherpa-onnx-cxx-api.so"
+    }
+
     buildTypes {
         release {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "openbubbles.pro")
