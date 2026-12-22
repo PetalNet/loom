@@ -10,7 +10,7 @@ import "package:material_ui/material_ui.dart";
 
 void main() {
   testWidgets(
-    "a pin has three account marks, newest in front, with overflow and a filter",
+    "a pin past three accounts has two marks, newest in front, with overflow and a filter",
     (tester) async {
       final session = MockLoom();
       final Contact contact = (
@@ -44,13 +44,12 @@ void main() {
       await tester.pumpAndSettle();
       Iterable<Network> marks() =>
           tester.widgetList<Mark>(find.byType(Mark)).map((m) => m.net);
-      check(marks())
-          .deepEquals([Network.discord, Network.signal, Network.whatsapp]);
-      check(find.text("+1").evaluate().length).equals(1);
+      check(marks()).deepEquals([Network.signal, Network.whatsapp]);
+      check(find.text("+2").evaluate().length).equals(1);
       await tester.pumpWidget(pin(only: "instagram"));
       await tester.pumpAndSettle();
       check(marks()).deepEquals([Network.instagram]);
-      check(find.text("+1").evaluate()).isEmpty();
+      check(find.textContaining("+").evaluate()).isEmpty();
     },
   );
 }
