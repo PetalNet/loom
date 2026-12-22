@@ -13,7 +13,7 @@ dependencies:
   clock: ^1.1.2
   collection: ^1.19.0
   crypto: ^3.0.8
-  emoji_picker_flutter: ^4.5.4
+  emoji_picker_flutter: ^5.0.1
   fast_immutable_collections: ^12.0.2
   ffi: ^2.2.0
   file_selector: ^1.1.0
