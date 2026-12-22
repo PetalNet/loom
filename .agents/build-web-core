@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 built=ui/web/pkg/.built
-if [[ -f $built && -z $(find core app/rust .github/workflows/ci.yml .agents/build-web-core \
+if [[ -f $built && -z $(find Cargo.toml Cargo.lock vendor core app/rust .github/workflows/ci.yml .agents/build-web-core \
   -name target -prune -o -type f -newer "$built" -print -quit) ]]; then
   echo "The web core is up to date"
   exit 0
