@@ -22,7 +22,7 @@ before you submit.
 - Rust via [rustup](https://rustup.rs/); `app/rust/rust-toolchain.toml` pins
   the toolchain (1.100.1) and cross-compilation targets
 - For Android: Android NDK 28.2.13676358 and JDK 21
-- For the web: [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) 0.13.1
+- For the web: [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) 0.15.2
 - `flutter_rust_bridge_codegen` 2.13.0, only if you change the bridge API:
 
   ```bash
