@@ -40,6 +40,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/photo.dart";
+import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
 import "../../../shared/browser_menu.dart";
@@ -2153,14 +2154,36 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 return Center(
                                   child: Padding(
                                     padding: const EdgeInsets.all(8),
-                                    child: Text(
-                                      e.body,
-                                      style: type(
-                                        13,
-                                        FontWeight.w400,
-                                        c.muted,
-                                      ),
-                                    ),
+                                    child: e.kind == "utd"
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            spacing: 6,
+                                            children: [
+                                              Icon(
+                                                Symbols.lock_rounded,
+                                                size: 15,
+                                                color: c.muted,
+                                              ),
+                                              Flexible(
+                                                child: Text(
+                                                  e.body,
+                                                  style: type(
+                                                    13,
+                                                    FontWeight.w400,
+                                                    c.muted,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Text(
+                                            e.body,
+                                            style: type(
+                                              13,
+                                              FontWeight.w400,
+                                              c.muted,
+                                            ),
+                                          ),
                                   ),
                                 );
                               }
@@ -2681,79 +2704,120 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     onReview: uploading ? null : _review,
                                   ),
                                 if (editing ?? replyTo case final r?)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      8,
-                                      4,
-                                      0,
-                                    ),
-                                    child: Row(
-                                      spacing: 6,
-                                      children: [
-                                        Icon(
-                                          editing != null
-                                              ? Symbols.edit_rounded
-                                              : Symbols.reply_rounded,
-                                          size: 16,
-                                          color: c.muted,
+                                  Builder(
+                                    builder: (c) {
+                                      final preview = eventPreview(
+                                        r,
+                                        previewOf,
+                                      );
+                                      final thumb =
+                                          r.media != null &&
+                                          QuoteThumb.shows(r.media!);
+                                      return Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          16,
+                                          8,
+                                          4,
+                                          0,
                                         ),
-                                        // A1: who wrote the message, in their
-                                        // hue, never the chat's name; without
-                                        // a sender, only the preview (Eli 12-05).
-                                        if (editing != null
-                                                ? "Editing"
-                                                : replyBarSenderName(
-                                                    r,
-                                                    groupRoom: group,
-                                                    peerName: p.name,
-                                                  )
-                                            case final who?)
-                                          Text(
-                                            who,
-                                            style: type(
-                                              13,
-                                              FontWeight.w600,
-                                              editing == null &&
-                                                      r.delivery ==
-                                                          Delivery.received
-                                                  ? nameHue(r.sender ?? who)
-                                                  : Theme.of(c)
-                                                        .colorScheme
-                                                        .primary,
+                                        child: Row(
+                                          spacing: 6,
+                                          children: [
+                                            Icon(
+                                              editing != null
+                                                  ? Symbols.edit_rounded
+                                                  : Symbols.reply_rounded,
+                                              size: 16,
+                                              color: c.muted,
                                             ),
-                                          ),
-                                        Expanded(
-                                          child: Text(
-                                            r.media != null
-                                                ? "Photo"
-                                                : previewOf(r.body),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: type(
-                                              13,
-                                              FontWeight.w400,
-                                              c.muted,
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: editing != null
-                                              ? "Cancel edit"
-                                              : "Cancel reply",
-                                          visualDensity: VisualDensity.compact,
-                                          iconSize: 18,
-                                          onPressed: editing != null
-                                              ? cancelEdit
-                                              : () => setState(
-                                                  () => replyTo = null,
+                                            // A1: who wrote the message, in their
+                                            // hue, never the chat's name; without
+                                            // a sender, only the preview (Eli 12-05).
+                                            if (editing != null
+                                                    ? "Editing"
+                                                    : replyBarSenderName(
+                                                        r,
+                                                        groupRoom: group,
+                                                        peerName: p.name,
+                                                      )
+                                                case final who?)
+                                              Text(
+                                                who,
+                                                style: type(
+                                                  13,
+                                                  FontWeight.w600,
+                                                  editing == null &&
+                                                          r.delivery ==
+                                                              Delivery.received
+                                                      ? nameHue(r.sender ?? who)
+                                                      : Theme.of(c)
+                                                            .colorScheme
+                                                            .primary,
                                                 ),
-                                          icon: const Icon(
-                                            Symbols.close_rounded,
-                                          ),
+                                              ),
+                                            if (thumb)
+                                              QuoteThumb(
+                                                session: widget.session,
+                                                media: r.media!,
+                                                size: 28,
+                                                fallback: Container(
+                                                  width: 28,
+                                                  height: 28,
+                                                  decoration: BoxDecoration(
+                                                    color: Theme.of(c)
+                                                        .colorScheme
+                                                        .surfaceContainerHighest,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                  child: Icon(
+                                                    QuoteThumb.icon(r.media!),
+                                                    size: 16,
+                                                    color: c.muted,
+                                                  ),
+                                                ),
+                                              )
+                                            else if (preview.icon
+                                                case final icon?)
+                                              Icon(
+                                                icon,
+                                                size: 16,
+                                                color: c.muted,
+                                              ),
+                                            Expanded(
+                                              child: Text(
+                                                preview.text,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type(
+                                                  13,
+                                                  FontWeight.w400,
+                                                  c.muted,
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: editing != null
+                                                  ? "Cancel edit"
+                                                  : "Cancel reply",
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              iconSize: 18,
+                                              onPressed: editing != null
+                                                  ? cancelEdit
+                                                  : () => setState(
+                                                      () => replyTo = null,
+                                                    ),
+                                              icon: const Icon(
+                                                Symbols.close_rounded,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
+                                      );
+                                    },
                                   ),
                                 Focus(
                                   canRequestFocus: false,
