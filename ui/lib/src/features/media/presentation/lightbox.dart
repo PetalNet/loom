@@ -27,11 +27,14 @@ import "../../session/domain/session.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
 import "../data/copy_image.dart";
+import "../data/share_files.dart"
+    if (dart.library.js_interop) "../data/share_files_web.dart";
 import "../data/video_source.dart";
 
 /// Lightbox A (stock2, 8) with the locked extras (lightbox2): black, the
 /// sender and time up top, swipe between the chat's photos, a thumbnail
-/// strip, and Reply, React, Share and Save in the reaction-bar pill.
+/// strip, and Reply, React, Share (where the device can share files) and Save
+/// in the reaction-bar pill.
 /// Pinch or double-tap zooms; the chrome hides and a minimap and the zoom
 /// level show. On Android, tap a photo to toggle the controls. Swipe up
 /// (or Info in the menu) opens the Info dialog (lbinfo).
@@ -367,11 +370,12 @@ class Lightbox extends HookWidget {
                                       Symbols.add_reaction_rounded,
                                       () => act(onReact),
                                     ),
-                                  (
-                                    "Share",
-                                    Symbols.share_rounded,
-                                    () => unawaited(_share(e, say)),
-                                  ),
+                                  if (canShareFiles)
+                                    (
+                                      "Share",
+                                      Symbols.share_rounded,
+                                      () => unawaited(_share(e, say)),
+                                    ),
                                   (
                                     "Save",
                                     Symbols.download_rounded,
@@ -438,7 +442,7 @@ class Lightbox extends HookWidget {
   Future<void> _share(Event e, ValueChanged<String> say) async {
     try {
       final m = e.media!;
-      final result = await SharePlus.instance.share(
+      await SharePlus.instance.share(
         ShareParams(
           files: [
             XFile.fromData(
@@ -448,11 +452,10 @@ class Lightbox extends HookWidget {
             ),
           ],
           fileNameOverrides: [m.filename],
+          // Save is its own button; a failed share must not download too.
+          downloadFallbackEnabled: false,
         ),
       );
-      if (result.status == ShareResultStatus.unavailable) {
-        say("Sharing isn't available here. Use Save instead.");
-      }
     } on Object {
       say("Sharing isn't available here. Use Save instead.");
     }
