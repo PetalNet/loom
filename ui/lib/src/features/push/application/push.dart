@@ -11,6 +11,7 @@ import "package:crypto/crypto.dart" show sha256;
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart" show MethodChannel;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
+import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_conversations/loom_conversations.dart";
 // The FRB types live under the bridge package src; live_session.dart does the same.
 // ignore: implementation_imports
@@ -22,7 +23,11 @@ import "package:unifiedpush/unifiedpush.dart";
 import "../../../app/theme.dart" show nameHue;
 import "../../../components/avatar.dart" show initials;
 import "../../../shared/debug.dart";
+import "../../../shared/storage.dart";
 import "../../media/application/source_resolver.dart";
+import "../../people/application/address_book.dart"
+    show addressKey, profilesKey;
+import "../../people/domain/app_profile.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart" show LoomSession, RoomSummary;
 import "../../settings/application/control.dart";
@@ -517,6 +522,51 @@ final _publishedShortcuts = <String, String>{};
 final _lastRoomAlertMs = <String, int>{};
 const _burstQuietMs = 1500;
 
+/// [m] from a contact, under their name and photo in the app instead of the
+/// room's. A DM's title and picture are its sender's, so they follow.
+rust.PushPreview_Message asContact(
+  rust.PushPreview_Message m,
+  Profiles profiles,
+) {
+  final p = profiles[m.senderId];
+  if (p == null) return m;
+  return rust.PushPreview_Message(
+    room: m.room,
+    sender: p.name,
+    senderId: m.senderId,
+    senderAvatar: p.avatar ?? m.senderAvatar,
+    roomAvatar: m.isDirect ? p.avatar ?? m.roomAvatar : m.roomAvatar,
+    body: m.body,
+    image: m.image,
+    isDirect: m.isDirect,
+    ts: m.ts,
+  );
+}
+
+/// The profiles the app last saved: a push can arrive while it isn't running.
+Profiles savedProfiles(SharedPreferences prefs, String user) {
+  try {
+    final raw = PrefsStorage(prefs).read(profilesKey(user))?.data;
+    return raw == null ? Profiles.none : Profiles(decodeProfiles(raw));
+  } on Object {
+    return Profiles.none;
+  }
+}
+
+/// The photo saved in the address book under [field] ([contactPhoto]).
+Uint8List? savedPhoto(SharedPreferences prefs, String user, String field) {
+  try {
+    final raw = PrefsStorage(prefs).read(addressKey(user))?.data;
+    if (raw == null) return null;
+    final store = ContactStore()
+      ..merge((jsonDecode(raw) as Map<String, dynamic>)["store"] as String);
+    final photo = store.get(field);
+    return photo is String && photo.isNotEmpty ? base64Decode(photo) : null;
+  } on Object {
+    return null;
+  }
+}
+
 /// One message as the room's notification shows it.
 typedef Stacked = ({
   String sender,
@@ -595,6 +645,8 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
 
 /// Media for the shade goes in the app cache's `notify/` folder, which the
 /// FileProvider in AndroidManifest.xml serves to the system UI.
+///
+/// A contact's own photo comes from the saved address book instead.
 Future<({String? path, bool fetched})> _cache(
   LiveSession session,
   String? source, {
@@ -609,13 +661,21 @@ Future<({String? path, bool fetched})> _cache(
     final file = File("${dir.path}/$name");
     var fetched = false;
     if (!file.existsSync()) {
-      final bytes = await session
-          .resolveMediaBytes(
-            source: source,
-            width: size,
-            height: size,
-          )
-          .timeout(const Duration(seconds: 2));
+      final field = contactPhotoField(source);
+      final bytes = field != null
+          ? savedPhoto(
+              await SharedPreferences.getInstance(),
+              session.userId(),
+              field,
+            )
+          : await session
+                .resolveMediaBytes(
+                  source: source,
+                  width: size,
+                  height: size,
+                )
+                .timeout(const Duration(seconds: 2));
+      if (bytes == null) return (path: null, fetched: false);
       await file.writeAsBytes(bytes);
       fetched = true;
     }
@@ -669,7 +729,7 @@ String _contentUri(String path) =>
 Future<void> _showMessage(
   LiveSession session,
   String roomId,
-  rust.PushPreview_Message m,
+  rust.PushPreview_Message message,
   int generation,
   FutureOr<bool> Function()? active,
 ) async {
@@ -695,6 +755,10 @@ Future<void> _showMessage(
     return policy;
   }
 
+  final m = asContact(
+    message,
+    savedProfiles(await SharedPreferences.getInstance(), session.userId()),
+  );
   // commitPush already reloaded SharedPreferences right before calling us.
   final policy = await currentPolicy(reload: false);
   if (policy == null) return;

@@ -14,10 +14,18 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/network_mark.dart";
-import "../../networks/registry.dart" show roomMapProvider;
+import "../../../components/photo.dart";
+import "../../conversation/presentation/message_parts.dart" show Face;
+import "../../networks/registry.dart"
+    show
+        NetworkRegistry,
+        networkRegistryProvider,
+        roomMapProvider,
+        unifiedRoomsProvider;
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/address_book.dart";
+import "../domain/group_people.dart";
 import "../domain/people_book.dart";
 
 /// Full-screen Channels / Linking flow ("+ Link" & "Manage channels").
@@ -54,10 +62,72 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   /// Candidate contact IDs the user checked (pending link).
   final Set<String> _selectedCandidates = {};
 
+  /// Accounts linked by hand that the user unchecked, by store entry.
+  final Set<String> _unlinkedAccounts = {};
+
+  /// People known only from group chats the user checked, by user ID.
+  final Map<String, Typer> _selectedPeople = {};
+
+  /// Room members by room, loaded only while this page is open: smallest
+  /// rooms first, and big rooms once asked for.
+  final Map<String, List<Typer>> _rosters = {};
+  final Set<String> _asked = {};
+  final List<String> _queue = [];
+  int _loading = 0;
+  bool _bigRooms = false;
+  Timer? _redraw;
+
   bool _saving = false;
+
+  static const _atOnce = 6;
+  static const _maxPeople = 50;
+
+  @override
+  void initState() {
+    super.initState();
+    // Rooms may still be arriving when the page opens.
+    ref.listenManual(
+      unifiedRoomsProvider(widget.session),
+      (_, _) => _findPeople(),
+      fireImmediately: true,
+    );
+  }
+
+  void _findPeople() {
+    final registry = ref.read(networkRegistryProvider(widget.session));
+    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value;
+    for (final r in groupRooms(rooms ?? const [], big: _bigRooms)) {
+      if (!registry.forRoom(r.id).deviceOnly && _asked.add(r.id)) {
+        _queue.add(r.id);
+      }
+    }
+    while (_loading < _atOnce && _queue.isNotEmpty) {
+      unawaited(_load(registry, _queue.removeAt(0)));
+    }
+  }
+
+  Future<void> _load(NetworkRegistry registry, String room) async {
+    _loading++;
+    try {
+      _rosters[room] = await registry.forRoom(room).members(room);
+    } on Object {
+      // The other rooms still list their people.
+    }
+    _loading--;
+    if (!mounted) return;
+    if (_queue.isNotEmpty) {
+      unawaited(_load(registry, _queue.removeAt(0)));
+    }
+    // Rosters land in bursts; draw a burst once.
+    _redraw ??= Timer(const Duration(milliseconds: 100), () {
+      _redraw = null;
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
+    _redraw?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -123,7 +193,13 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           book.detach(id, source);
         }
       }
-      if (toAdd.isNotEmpty) {
+      for (final a in _selectedPeople.values) {
+        book.linkAccount(id, a.userId, a.name);
+      }
+      _unlinkedAccounts.forEach(book.store.unlink);
+      if (toAdd.isNotEmpty ||
+          _selectedPeople.isNotEmpty ||
+          _unlinkedAccounts.isNotEmpty) {
         await book.commit();
       }
       if (mounted) Navigator.of(context).pop(true);
@@ -157,10 +233,25 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           c,
     ];
 
+    final groups = groupRooms(book.rooms, big: _bigRooms);
+    final accounts = book.accounts[id] ?? const <LinkedAccount>[];
+    final met = groupPeople(
+      groups,
+      _rosters,
+      known: {
+        widget.session.userId(),
+        for (final r in book.rooms)
+          if (r.isDirect) ?r.dmUser,
+        for (final all in book.accounts.values)
+          for (final a in all) a.userId,
+      },
+    );
+
     final allNetworks = <Network>{
       for (final r in p.routes) r.network,
       for (final c in candidates)
         for (final r in c.routes) r.network,
+      for (final m in met) networkOf(m.room.network),
     }.toList();
 
     final needle = _query.trim().toLowerCase();
@@ -194,6 +285,30 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       return fields.any((s) => s.toLowerCase().contains(needle));
     }
 
+    final metFiltered = [
+      for (final m in met)
+        if ((_networkFilter == null ||
+                networkOf(m.room.network) == _networkFilter) &&
+            [
+              m.person.name,
+              m.person.userId,
+              m.room.name,
+            ].any((s) => s.toLowerCase().contains(needle)))
+          m,
+    ];
+    final accountsFiltered = [
+      for (final a in accounts)
+        if (_networkFilter == null &&
+            [
+              a.name,
+              a.userId,
+              p.name,
+            ].any((s) => s.toLowerCase().contains(needle)))
+          a,
+    ];
+    final skipsHuge =
+        _bigRooms && book.rooms.any((r) => (r.memberCount ?? 0) > hugeRoom);
+
     final targetTokens = _nameTokens(p.name);
     final targetMergeKeys = {
       for (final h in [...book.handles(id), ...p.routes.map((r) => r.handle)])
@@ -216,12 +331,16 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       }
     }
 
-    final addCount = _selectedCandidates
-        .where((cid) => candidates.any((c) => c.id == cid))
-        .length;
-    final removeCount = _unlinkedRooms
-        .where((rid) => p.routes.any((r) => r.roomId == rid))
-        .length;
+    final addCount =
+        _selectedCandidates
+            .where((cid) => candidates.any((c) => c.id == cid))
+            .length +
+        _selectedPeople.length;
+    final removeCount =
+        _unlinkedRooms
+            .where((rid) => p.routes.any((r) => r.roomId == rid))
+            .length +
+        _unlinkedAccounts.length;
     final hasChanges = addCount > 0 || removeCount > 0;
     final canUnlinkAny = (book.members[id]?.length ?? 0) >= 2 || addCount > 0;
 
@@ -360,7 +479,8 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                           hasChanges ? 112 : 32,
                         ),
                         children: [
-                          if (linkedFiltered.isNotEmpty) ...[
+                          if (linkedFiltered.isNotEmpty ||
+                              accountsFiltered.isNotEmpty) ...[
                             const _SectionLabel("Linked"),
                             const SizedBox(height: 8),
                             _StackedRows(
@@ -395,6 +515,20 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                         }
                                       });
                                     },
+                                  ),
+                                for (final a in accountsFiltered)
+                                  _PersonRow(
+                                    session: widget.session,
+                                    name: a.name,
+                                    detail: a.userId,
+                                    checked: !_unlinkedAccounts.contains(
+                                      a.source,
+                                    ),
+                                    onToggle: () => setState(() {
+                                      if (!_unlinkedAccounts.add(a.source)) {
+                                        _unlinkedAccounts.remove(a.source);
+                                      }
+                                    }),
                                   ),
                               ],
                             ),
@@ -434,7 +568,77 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               ),
                               const SizedBox(height: 16),
                             ],
+                          const _SectionLabel("From groups"),
+                          const SizedBox(height: 8),
+                          if (metFiltered.isNotEmpty)
+                            _StackedRows(
+                              children: [
+                                for (final m in metFiltered.take(_maxPeople))
+                                  _PersonRow(
+                                    session: widget.session,
+                                    name: m.person.name,
+                                    avatar: m.person.avatar,
+                                    network: networkOf(m.room.network),
+                                    detail:
+                                        "${m.room.name} · ${_people(m.size)}",
+                                    checked: _selectedPeople.containsKey(
+                                      m.person.userId,
+                                    ),
+                                    onToggle: () => setState(() {
+                                      final user = m.person.userId;
+                                      if (_selectedPeople.remove(user) ==
+                                          null) {
+                                        _selectedPeople[user] = m.person;
+                                      }
+                                    }),
+                                  ),
+                              ],
+                            ),
+                          if (switch ((
+                                _loading > 0,
+                                metFiltered.length > _maxPeople,
+                                met.isEmpty,
+                              )) {
+                                (true, _, _) => "Looking through your groups…",
+                                (_, true, _) =>
+                                  "${metFiltered.length - _maxPeople} more. "
+                                      "Search to narrow it down.",
+                                (_, _, true) => "No one else found",
+                                _ => null,
+                              }
+                              case final note?)
+                            _Note(note),
+                          if (skipsHuge)
+                            const _Note(
+                              "Rooms with more than 5,000 people "
+                              "aren't searched.",
+                            ),
+                          SwitchListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                            ),
+                            title: Text(
+                              "Show people from big rooms",
+                              style: type(14, FontWeight.w500, cs.onSurface),
+                            ),
+                            subtitle: Text(
+                              "Rooms with $bigRoom or more people",
+                              style: type(
+                                12.5,
+                                FontWeight.w400,
+                                cs.onSurfaceVariant,
+                              ),
+                            ),
+                            value: _bigRooms,
+                            onChanged: (on) {
+                              setState(() => _bigRooms = on);
+                              _findPeople();
+                            },
+                          ),
                           if (linkedFiltered.isEmpty &&
+                              accountsFiltered.isEmpty &&
+                              metFiltered.isEmpty &&
+                              _loading == 0 &&
                               suggested.isEmpty &&
                               others.isEmpty &&
                               contacts.isEmpty)
@@ -533,6 +737,126 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
         ),
       ),
     );
+  }
+}
+
+String _people(int n) => n == 1 ? "1 person" : "$n people";
+
+class _Note extends StatelessWidget {
+  const new(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+    child: Text(
+      text,
+      style: type(
+        12.5,
+        FontWeight.w400,
+        Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("text", text));
+  }
+}
+
+/// An account with no chat of its own: someone from a group.
+class _PersonRow extends StatelessWidget {
+  const new({
+    required this.session,
+    required this.name,
+    required this.detail,
+    required this.checked,
+    required this.onToggle,
+    this.avatar,
+    this.network,
+  });
+
+  final LoomSession session;
+  final String name;
+
+  /// The room you share, or the user ID once linked.
+  final String detail;
+  final String? avatar;
+  final Network? network;
+  final bool checked;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: checked
+          ? cs.secondaryContainer.withValues(alpha: 0.55)
+          : cs.surfaceContainer,
+      child: InkWell(
+        onTap: onToggle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            spacing: 12,
+            children: [
+              ClipOval(
+                child: MatrixPhoto(
+                  session: session,
+                  source: avatar,
+                  size: 44,
+                  fallback: Face(name, size: 44),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
+                  children: [
+                    Row(
+                      spacing: 6,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(15, FontWeight.w600, cs.onSurface),
+                          ),
+                        ),
+                        if (network case final net?) Mark(net, size: 14),
+                      ],
+                    ),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(12.5, FontWeight.w400, cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              _CheckCircle(checked: checked, enabled: true),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(StringProperty("name", name))
+      ..add(StringProperty("detail", detail))
+      ..add(StringProperty("avatar", avatar))
+      ..add(DiagnosticsProperty<Network?>("network", network))
+      ..add(FlagProperty("checked", value: checked, ifTrue: "checked"))
+      ..add(DiagnosticsProperty<VoidCallback>("onToggle", onToggle));
   }
 }
 

@@ -1,13 +1,17 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../session/domain/session.dart";
 
 part "members.g.dart";
 
-/// A room's members, for mentions, the header and reader names (#34). A
-/// failed fetch is no one, as before: names fall back to what messages say.
+/// A room's members as the room names them, which is what a mention sends.
+/// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+/// as before: names fall back to what messages say.
 @riverpod
 Future<IList<Typer>> roomMembers(
   Ref ref,
@@ -18,3 +22,17 @@ Future<IList<Typer>> roomMembers(
     .forRoom(roomId)
     .members(roomId)
     .then(IList.new, onError: (Object _) => const IListConst(<Typer>[]));
+
+/// A room's members as the app shows them, for the header, reader names and
+/// reactions (#34): contacts by their own name and photo. Null while loading.
+final ProviderFamily<IList<Typer>?, (LoomSession, String)>
+shownMembersProvider = Provider.autoDispose
+    .family<IList<Typer>?, (LoomSession, String)>((ref, key) {
+      final (session, roomId) = key;
+      final profiles = ref.watch(profilesProvider(session));
+      return ref
+          .watch(roomMembersProvider(session, roomId))
+          .value
+          ?.map(profiles.typer)
+          .toIList();
+    });

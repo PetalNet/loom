@@ -520,6 +520,12 @@ class RoomSummary {
 
   /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
   final List<String> dmIdentifiers;
+
+  /// The other person's user ID in a DM, when there is exactly one.
+  final String? dmUser;
+
+  /// How many people have joined, bridge bots and this account included.
+  final int? memberCount;
   final bool isDirect;
   final bool markedUnread;
   final bool invite;
@@ -578,6 +584,8 @@ class RoomSummary {
     this.bridgeIcon,
     this.bridgeAccount,
     required this.dmIdentifiers,
+    this.dmUser,
+    this.memberCount,
     required this.isDirect,
     required this.markedUnread,
     required this.invite,
@@ -612,6 +620,8 @@ class RoomSummary {
       bridgeIcon.hashCode ^
       bridgeAccount.hashCode ^
       dmIdentifiers.hashCode ^
+      dmUser.hashCode ^
+      memberCount.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
       invite.hashCode ^
@@ -648,6 +658,8 @@ class RoomSummary {
           bridgeIcon == other.bridgeIcon &&
           bridgeAccount == other.bridgeAccount &&
           dmIdentifiers == other.dmIdentifiers &&
+          dmUser == other.dmUser &&
+          memberCount == other.memberCount &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&
           invite == other.invite &&

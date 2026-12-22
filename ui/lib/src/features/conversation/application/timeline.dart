@@ -9,6 +9,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../../shared/provider_utils.dart";
 import "../../../shared/storage.dart";
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -76,10 +77,18 @@ AsyncValue<IList<Event>> mergedConversation(
     for (final r in person.routes)
       ref.watch(timelineProvider(session, r.roomId)),
   ];
+  final profiles = ref.watch(profilesProvider(session));
   final loaded = parts.where((p) => p.hasValue);
   if (loaded.isEmpty && parts.isNotEmpty) return parts.first;
   return AsyncData(
     // byTime returns a fresh list or an already unmodifiable view.
-    byTime([for (final p in loaded) p.requireValue.unlockView]).lockUnsafe,
+    // Contacts replace room profiles here, after the timeline's cache, so
+    // every view of a message agrees and the cache keeps what rooms say.
+    [
+      for (final e in byTime([
+        for (final p in loaded) p.requireValue.unlockView,
+      ]))
+        profiles.event(e),
+    ].lockUnsafe,
   );
 }
