@@ -12,8 +12,10 @@ import "package:flutter/foundation.dart"
         EnumProperty,
         FlagProperty,
         IntProperty,
+        IterableProperty,
         ObjectFlagProperty,
         StringProperty;
+import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -331,6 +333,10 @@ class Inbox extends HookConsumerWidget {
 
     final leftSwipe = swipeChoice(left);
     final rightSwipe = swipeChoice(right);
+    final hoverActions = [
+      for (final a in {rightSwipe, leftSwipe})
+        if (a != SwipeChoice.none && a != SwipeChoice.setup) a,
+    ];
     // Swipe, the chat menu and the chat header all flip this one flag: the
     // contact's (or group's), shown in place on the row. No snackbar.
     Future<void> toggleGhost(ThreadRow r) async {
@@ -914,6 +920,8 @@ class Inbox extends HookConsumerWidget {
                           onTap: () => pick(r),
                           onMenu: (row, lifted) =>
                               unawaited(rowMenu(row, r, lifted)),
+                          actions: hoverActions,
+                          onAction: (a) => unawaited(swipe(r, a)),
                         ),
                       ),
                     );
@@ -1055,6 +1063,8 @@ class _InboxRow extends HookWidget {
     required this.failed,
     required this.onTap,
     required this.onMenu,
+    required this.actions,
+    required this.onAction,
     this.media,
     this.selected = false,
     super.key,
@@ -1075,9 +1085,14 @@ class _InboxRow extends HookWidget {
   /// Opens the row menu from [BuildContext] with the lifted row.
   final void Function(BuildContext, Widget lifted)? onMenu;
 
+  /// The swipe actions, offered as buttons while a mouse hovers the row.
+  final List<SwipeChoice> actions;
+  final ValueChanged<SwipeChoice> onAction;
+
   @override
   Widget build(BuildContext c) {
     final pressed = useState(false);
+    final hovered = useState(false);
 
     Widget content({required bool hero}) => Padding(
       padding: const EdgeInsets.only(left: 16, right: 24),
@@ -1103,39 +1118,95 @@ class _InboxRow extends HookWidget {
               delivery: delivery,
               query: query,
               failed: failed,
+              covered: hero && hovered.value && onMenu != null,
             ),
           ),
         ],
       ),
     );
-    return Listener(
-      onPointerDown: (_) => pressed.value = true,
-      onPointerUp: (_) => pressed.value = false,
-      onPointerCancel: (_) => pressed.value = false,
-      child: AnimatedScale(
-        scale: pressed.value && !MediaQuery.disableAnimationsOf(c) ? 0.985 : 1,
-        duration: c.motion,
-        curve: Curves.easeOutBack,
-        // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
-        // insets; unread is a bold name, a primary time and a primary count
-        // badge.
-        child: Semantics(
-          selected: selected,
-          child: Material(
-            color: selected ? Theme.of(c).hoverColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-            clipBehavior: Clip.antiAlias,
-            child: Builder(
-              builder: (row) => InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: onTap,
-                onLongPress: onMenu == null
-                    ? null
-                    : () => onMenu!(row, content(hero: false)),
-                onSecondaryTap: onMenu == null
-                    ? null
-                    : () => onMenu!(row, content(hero: false)),
-                child: SizedBox(height: 72, child: content(hero: true)),
+    final cs = Theme.of(c).colorScheme;
+    return MouseRegion(
+      onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
+      onExit: (_) => hovered.value = false,
+      child: Listener(
+        onPointerDown: (_) => pressed.value = true,
+        onPointerUp: (_) => pressed.value = false,
+        onPointerCancel: (_) => pressed.value = false,
+        child: AnimatedScale(
+          scale: pressed.value && !MediaQuery.disableAnimationsOf(c)
+              ? 0.985
+              : 1,
+          duration: c.motion,
+          curve: Curves.easeOutBack,
+          // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
+          // insets; unread is a bold name, a primary time and a primary count
+          // badge.
+          child: Semantics(
+            selected: selected,
+            child: Material(
+              color: selected ? Theme.of(c).hoverColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Builder(
+                builder: (row) => Stack(
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: onTap,
+                      onLongPress: onMenu == null
+                          ? null
+                          : () => onMenu!(row, content(hero: false)),
+                      onSecondaryTap: onMenu == null
+                          ? null
+                          : () => onMenu!(row, content(hero: false)),
+                      child: SizedBox(height: 72, child: content(hero: true)),
+                    ),
+                    // A mouse gets the swipe actions and the menu as buttons
+                    // over the row's time and badge, since it cannot swipe.
+                    if (hovered.value && onMenu != null)
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 12,
+                        child: Center(
+                          child: Material(
+                            color: cs.surfaceContainerHighest,
+                            shape: const StadiumBorder(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final a in actions)
+                                    IconButton(
+                                      tooltip: a.label,
+                                      onPressed: () => onAction(a),
+                                      iconSize: 20,
+                                      visualDensity: VisualDensity.compact,
+                                      color: cs.onSurfaceVariant,
+                                      icon: Icon(a.icon),
+                                    ),
+                                  IconButton(
+                                    tooltip: "More",
+                                    onPressed: () =>
+                                        onMenu!(row, content(hero: false)),
+                                    iconSize: 20,
+                                    visualDensity: VisualDensity.compact,
+                                    color: cs.onSurfaceVariant,
+                                    icon: const Icon(
+                                      Symbols.more_horiz_rounded,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1165,6 +1236,10 @@ class _InboxRow extends HookWidget {
           "onMenu",
           onMenu,
         ),
+      )
+      ..add(IterableProperty<SwipeChoice>("actions", actions))
+      ..add(
+        ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("onAction", onAction),
       );
   }
 }
@@ -1183,6 +1258,7 @@ class _RowText extends ConsumerWidget {
     this.delivery = Delivery.received,
     this.query = "",
     this.failed = false,
+    this.covered = false,
   });
   final LoomSession session;
   final String roomId;
@@ -1207,6 +1283,9 @@ class _RowText extends ConsumerWidget {
 
   /// A pin, mute or other menu change didn't save: the preview line says so.
   final bool failed;
+
+  /// The hover actions sit over the time and count, which hide meanwhile.
+  final bool covered;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -1246,13 +1325,16 @@ class _RowText extends ConsumerWidget {
             ),
             GhostMark(session: session, contact: contact),
             const SizedBox(width: 8),
-            Ago(
-              time,
-              style: type(
-                12,
-                bold ? FontWeight.w600 : FontWeight.w400,
-                bold ? cs.primary : cs.onSurfaceVariant,
-              ).merge(figures),
+            Visibility.maintain(
+              visible: !covered,
+              child: Ago(
+                time,
+                style: type(
+                  12,
+                  bold ? FontWeight.w600 : FontWeight.w400,
+                  bold ? cs.primary : cs.onSurfaceVariant,
+                ).merge(figures),
+              ),
             ),
           ],
         ),
@@ -1355,7 +1437,10 @@ class _RowText extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
               ),
-              if (bold) ...[const SizedBox(width: 8), _Count(unread)],
+              if (bold) ...[
+                const SizedBox(width: 8),
+                Visibility.maintain(visible: !covered, child: _Count(unread)),
+              ],
             ],
           ),
       ],
@@ -1375,12 +1460,13 @@ class _RowText extends ConsumerWidget {
       ..add(IntProperty("unread", unread))
       ..add(EnumProperty<Delivery>("delivery", delivery))
       ..add(StringProperty("query", query))
-      ..add(FlagProperty("failed", value: failed, ifTrue: "failed"));
+      ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
+      ..add(FlagProperty("covered", value: covered, ifTrue: "covered"));
   }
 }
 
 /// The inbox's M3 floating toolbar (locked 12-02 18:41, mock o.png): search,
-/// a divider, then fixed window slots (selected 112 dp with its label, others
+/// a divider, then window slots (the selected one as wide as its label, others
 /// 42 dp), and a separate 52 dp New chat FAB. Agents is off by default.
 class _Toolbar extends StatelessWidget {
   const new({
@@ -1407,131 +1493,145 @@ class _Toolbar extends StatelessWidget {
     const shadow = [
       BoxShadow(color: Color(0x99000000), blurRadius: 8, offset: Offset(0, 2)),
     ];
+    final label = DefaultTextStyle.of(
+      c,
+    ).style.merge(type(14, FontWeight.w600, cs.onSecondaryContainer));
+    final painter = TextPainter(
+      text: TextSpan(text: selected, style: label),
+      textDirection: Directionality.of(c),
+      textScaler: MediaQuery.textScalerOf(c),
+      maxLines: 1,
+    )..layout();
+    // The selected window fits its label: 14 dp, the icon, 7 dp, the label
+    // and 14 dp. Everything else in the row takes 195 dp: the pill's 7 dp
+    // edges, Search, a 36 dp Ghost button, the divider, the other window
+    // with its gap, this window's gap and the New chat button.
+    final chip = (56 + painter.width).ceilToDouble();
+    painter.dispose();
     return LayoutBuilder(
-      builder: (c, limits) => SizedBox(
-        height: 52,
-        child: Row(
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(26),
-                boxShadow: shadow,
-              ),
-              child: Padding(
-                // 7 dp all round: a 52 dp pill like the FAB, per desktop9.
-                padding: const EdgeInsets.all(7),
-                child: Row(
-                  children: [
-                    SizedBox.square(
-                      dimension: 38,
-                      child: IconButton(
-                        tooltip: "Search",
-                        padding: EdgeInsets.zero,
-                        color: cs.onSurfaceVariant,
-                        onPressed: onSearch,
-                        icon: const Icon(Symbols.search_rounded, size: 21),
+      builder: (c, limits) {
+        final labelled = limits.maxWidth >= 195 + chip;
+        // A Ghost Mode countdown widens the Ghost button by up to 96 dp.
+        final roomy = limits.maxWidth >= 195 + (labelled ? chip : 38) + 96;
+        return SizedBox(
+          height: 52,
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(26),
+                  boxShadow: shadow,
+                ),
+                child: Padding(
+                  // 7 dp all round: a 52 dp pill like the FAB, per desktop9.
+                  padding: const EdgeInsets.all(7),
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 38,
+                        child: IconButton(
+                          tooltip: "Search",
+                          padding: EdgeInsets.zero,
+                          color: cs.onSurfaceVariant,
+                          onPressed: onSearch,
+                          icon: const Icon(Symbols.search_rounded, size: 21),
+                        ),
                       ),
-                    ),
-                    GhostButton(
-                      session: session,
-                      roomy: limits.maxWidth >= 360,
-                    ),
-                    Container(
-                      width: 1,
-                      height: 24,
-                      margin: const EdgeInsets.symmetric(horizontal: 5),
-                      color: cs.outlineVariant,
-                    ),
-                    for (final (name, icon) in _windows)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 3),
-                        child: Semantics(
-                          button: true,
-                          selected: name == selected,
-                          label: name,
-                          child: Tooltip(
-                            message: name,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(19),
-                              onTap: () => onSelect(name),
-                              child: AnimatedContainer(
-                                duration: c.motion,
-                                curve: Curves.easeOutCubic,
-                                width:
-                                    name == selected && limits.maxWidth >= 302
-                                    ? 94
-                                    : 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: name == selected
-                                      ? cs.secondaryContainer
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(19),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      icon,
-                                      size: 21,
-                                      fill: name == selected ? 1 : 0,
-                                      color: name == selected
-                                          ? cs.onSecondaryContainer
-                                          : cs.onSurfaceVariant,
-                                    ),
-                                    if (name == selected &&
-                                        limits.maxWidth >= 302) ...[
-                                      const SizedBox(width: 7),
-                                      Flexible(
-                                        child: Text(
-                                          name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.clip,
-                                          style: type(
-                                            14,
-                                            FontWeight.w600,
-                                            cs.onSecondaryContainer,
+                      GhostButton(
+                        session: session,
+                        roomy: roomy,
+                      ),
+                      Container(
+                        width: 1,
+                        height: 24,
+                        margin: const EdgeInsets.symmetric(horizontal: 5),
+                        color: cs.outlineVariant,
+                      ),
+                      for (final (name, icon) in _windows)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 3),
+                          child: Semantics(
+                            button: true,
+                            selected: name == selected,
+                            label: name,
+                            child: Tooltip(
+                              message: name,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(19),
+                                onTap: () => onSelect(name),
+                                child: AnimatedContainer(
+                                  duration: c.motion,
+                                  curve: Curves.easeOutCubic,
+                                  width: name == selected && labelled
+                                      ? chip
+                                      : 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: name == selected
+                                        ? cs.secondaryContainer
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(19),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        icon,
+                                        size: 21,
+                                        fill: name == selected ? 1 : 0,
+                                        color: name == selected
+                                            ? cs.onSecondaryContainer
+                                            : cs.onSurfaceVariant,
+                                      ),
+                                      if (name == selected && labelled) ...[
+                                        const SizedBox(width: 7),
+                                        Flexible(
+                                          child: Text(
+                                            name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.clip,
+                                            style: label,
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const Spacer(),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(17),
-                boxShadow: shadow,
-              ),
-              child: SizedBox.square(
-                dimension: 52,
-                child: FloatingActionButton(
-                  tooltip: "New chat",
-                  heroTag: null,
-                  elevation: 0,
-                  backgroundColor: cs.primaryContainer,
-                  foregroundColor: cs.onPrimaryContainer,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(17),
+                    ],
                   ),
-                  onPressed: onNewChat,
-                  child: const Icon(Symbols.add_rounded, size: 26),
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
+              const Spacer(),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(17),
+                  boxShadow: shadow,
+                ),
+                child: SizedBox.square(
+                  dimension: 52,
+                  child: FloatingActionButton(
+                    tooltip: "New chat",
+                    heroTag: null,
+                    elevation: 0,
+                    backgroundColor: cs.primaryContainer,
+                    foregroundColor: cs.onPrimaryContainer,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    onPressed: onNewChat,
+                    child: const Icon(Symbols.add_rounded, size: 26),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

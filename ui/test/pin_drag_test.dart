@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
 import "package:material_ui/material_ui.dart";
@@ -54,6 +55,25 @@ void main() {
       check(events).deepEquals(["drag:true", "A-C", "drag:false"]);
     },
   );
+  testWidgets("a mouse drags without holding and clicks to open", (t) async {
+    await t.pumpWidget(grid());
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(find.text("A")));
+    await t.pump();
+    await mouse.down(t.getCenter(find.text("A")));
+    await mouse.moveTo(t.getCenter(find.text("B")));
+    await mouse.moveTo(t.getCenter(find.text("C")));
+    await t.pump();
+    await mouse.up();
+    await t.pumpAndSettle();
+    check(events).deepEquals(["drag:true", "A-C", "drag:false"]);
+    events.clear();
+    await mouse.down(t.getCenter(find.text("B")));
+    await mouse.up();
+    await t.pumpAndSettle();
+    check(events).deepEquals(["open:B"]);
+  });
   testWidgets("filtered views keep the menu but cannot reorder", (t) async {
     await t.pumpWidget(grid(enabled: false));
     await t.longPress(find.text("B"));
