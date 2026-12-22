@@ -427,11 +427,39 @@ async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<
     let builder = Client::builder().homeserver_url(homeserver);
     #[cfg(not(target_family = "wasm"))]
     let builder = {
+        use matrix_sdk::{
+            SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
+            Synchronous, config::StoreConfig,
+        };
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
         std::fs::create_dir_all(data_dir)?;
+        // The SDK commits under SQLite's default `synchronous = FULL`, an
+        // fsync per transaction, and takes cross-process leases several
+        // times per room: half of a 200-room first sync. Only one process
+        // opens this store (pushes restore into the app's client), so skip
+        // the leases. The state, event and media caches refill from the
+        // server and tolerate losing their last commits to a power cut;
+        // the crypto store keeps FULL so Olm sessions and keys never roll back.
+        let path = data_dir.join(store);
+        let cache = SqliteStoreConfig::new(&path).synchronous(Synchronous::Normal);
+        let keys = SqliteStoreConfig::new(&path);
+        let (state, events, media, crypto) = futures_util::try_join!(
+            SqliteStateStore::open_with_config(&cache),
+            SqliteEventCacheStore::open_with_config(&cache),
+            SqliteMediaStore::open_with_config(&cache),
+            matrix_sdk::SqliteCryptoStore::open_with_config(&keys),
+        )?;
         builder
             .disable_built_in_root_certificates()
             .add_root_certificates(root_certs())
-            .sqlite_store(data_dir.join(store), None)
+            .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
+            .store_config(
+                StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                    .state_store(state)
+                    .event_cache_store(events)
+                    .media_store(media)
+                    .crypto_store(crypto),
+            )
     };
     #[cfg(target_family = "wasm")]
     let builder = {
