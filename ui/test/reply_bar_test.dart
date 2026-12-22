@@ -134,18 +134,8 @@ void main() {
       (_) async => null,
     );
     final session = _PhotoMock();
-    const Contact person = (
-      id: "photo-peer",
-      name: "June",
-      kind: Kind.chats,
-      routes: [
-        (
-          roomId: "!photo-reply:example.org",
-          network: Network.matrix,
-          handle: "@june:example.org",
-        ),
-      ],
-    );
+    final person = session.book.contacts.firstWhere((p) => p.id == "theo");
+    final room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -153,7 +143,7 @@ void main() {
           home: Conversation(
             session: session,
             person: person,
-            initialRoom: "!photo-reply:example.org",
+            initialRoom: room,
             tick: () {},
           ),
         ),
@@ -184,34 +174,32 @@ void main() {
 class _PhotoMock extends MockLoom {
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
-      roomId == "!photo-reply:example.org"
-      ? Stream.value([
-          TimelineEntry(
-            id: "photo-1",
-            eventId: r"$photo-1",
-            sender: "@june:example.org",
-            body: "Photo",
-            ts: BigInt.from(
-              DateTime(2026, 12, 20, 10).millisecondsSinceEpoch,
-            ),
-            isOwn: false,
-            kind: "image",
-            edited: false,
-            reactions: const {},
-            myReactions: const [],
-            reactionStates: const {},
-            reactionBridge: const {},
-            tapbacks: const {},
-            readBy: const [],
-            readReceipts: const [],
-            media: const MediaInfo(
-              source: "camera",
-              filename: "camera.jpg",
-              mimetype: "image/jpeg",
-              width: 200,
-              height: 200,
-            ),
+      Stream.value([
+        TimelineEntry(
+          id: "photo-1",
+          eventId: r"$photo-1",
+          sender: "@june:example.org",
+          body: "Photo",
+          ts: BigInt.from(
+            DateTime(2026, 12, 20, 10).millisecondsSinceEpoch,
           ),
-        ])
-      : super.timeline(roomId: roomId);
+          isOwn: false,
+          kind: "image",
+          edited: false,
+          reactions: const {},
+          myReactions: const [],
+          reactionStates: const {},
+          reactionBridge: const {},
+          tapbacks: const {},
+          readBy: const [],
+          readReceipts: const [],
+          media: const MediaInfo(
+            source: "camera",
+            filename: "camera.jpg",
+            mimetype: "image/jpeg",
+            width: 200,
+            height: 200,
+          ),
+        ),
+      ]);
 }

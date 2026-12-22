@@ -1,3 +1,4 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -17,7 +18,7 @@ typedef TapbackEntry = ({
   String key,
   int count,
   String first,
-  List<String> senders,
+  IList<String> senders,
   bool mine,
   Tapback? step,
 });
@@ -26,7 +27,7 @@ typedef TapbackEntry = ({
 List<TapbackEntry> tapbacksOf(Event e) => [
   for (final MapEntry(:key, :value) in e.reactions.entries)
     () {
-      final unique = value.where((s) => s.trim().isNotEmpty).toSet().toList();
+      final unique = value.where((s) => s.trim().isNotEmpty).toSet().toIList();
       return (
         key: key,
         count: unique.isEmpty ? value.length : unique.length,
@@ -315,12 +316,10 @@ class TapbackRetry extends StatelessWidget {
                 retry ? Symbols.refresh_rounded : Symbols.error_rounded,
                 size: 14,
                 color: cs.error,
-                fill: retry ? 0 : 1,
+                fill: 1,
               ),
               Text(
-                retry
-                    ? "Couldn’t react — tap to retry"
-                    : bad.step?.reason ?? "Couldn’t react",
+                retry ? "Retry" : "Tap to retry",
                 style: type(12, FontWeight.w500, cs.error),
               ),
             ],
