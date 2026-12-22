@@ -33,7 +33,9 @@ Background recovery never submits queued text or repeats a send.
 
 A verified incoming direct message can alert from the private worker without
 waiting for the UI poll. History, outgoing echoes, duplicates and the visible
-chat are suppressed. Background alerts show only Loom and “New message”.
+chat are suppressed. Alerts follow the iMessage preview setting, which shows
+the sender and message by default. A lock screen that hides sensitive content
+shows only Loom and “New message”.
 When the UI is idle the service periodically saves the worker window to the
 encrypted store. Alerts and storage are independent. Verify both on hardware.
 

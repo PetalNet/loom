@@ -173,7 +173,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       "notifications": prefs.value("notifications", true, scope: scope),
       "notificationPreview": prefs.value(
         "notificationPreview",
-        local ? "private" : "full",
+        "full",
         scope: scope,
       ),
     };

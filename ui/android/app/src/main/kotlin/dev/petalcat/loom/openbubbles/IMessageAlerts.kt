@@ -217,8 +217,7 @@ internal object IMessageAlerts {
                         if (notify) state.put("posted", route).put("postedRoom", room)
                         persist()
                         if (notify) {
-                            val preview = if (foreground) state.optString("preview", "private") else "private"
-                            val (title, text) = content(preview, call.argument("sender"), call.argument("text"))
+                            val (title, text) = content(state.optString("preview", "private"), call.argument("sender"), call.argument("text"))
                             post(context, manager, title, text)
                         }
                         notify

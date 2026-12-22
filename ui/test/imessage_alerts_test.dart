@@ -176,7 +176,7 @@ void main() {
       await t.pumpAndSettle();
       check(visible.last["local"]).equals(local);
       check(visible.last["chat"]).equals(peer);
-      check(prefs["preview"]).equals("private");
+      check(prefs["preview"]).equals("full");
       final hash = "a" * 64;
       final scope = roomScope("$localApple:$hash");
       await control.set("muted", true, scope: roomScope("matrix"));

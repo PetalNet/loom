@@ -114,7 +114,7 @@ Future<NoticePolicy> _resolve(
       ? NoticePreview.parse(
           prefs.value(
             "notificationPreview",
-            prefs.account(id) == localApple ? "private" : "full",
+            "full",
             scope: scope,
           ),
         )
