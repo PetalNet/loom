@@ -446,7 +446,13 @@ class _ProfileState extends ConsumerState<_Profile> {
             spacing: 12,
             children: [
               const Icon(Symbols.chat_bubble_rounded, size: 19),
-              Text("Open ${item.label}"),
+              Flexible(
+                child: Text(
+                  "Open ${item.label}",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -474,7 +480,14 @@ class _ProfileState extends ConsumerState<_Profile> {
               spacing: 12,
               children: [
                 Icon(Symbols.link_off_rounded, size: 19, color: cs.error),
-                Text("Unlink ${item.label}", style: TextStyle(color: cs.error)),
+                Flexible(
+                  child: Text(
+                    "Unlink ${item.label}",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: cs.error),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1640,9 +1653,13 @@ class _ChannelCardWidget extends StatelessWidget {
                                   size: 19,
                                   color: menuCs.error,
                                 ),
-                                Text(
-                                  "Unlink ${r.label}",
-                                  style: TextStyle(color: menuCs.error),
+                                Flexible(
+                                  child: Text(
+                                    "Unlink ${r.label}",
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: menuCs.error),
+                                  ),
                                 ),
                               ],
                             ),
