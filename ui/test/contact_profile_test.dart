@@ -128,7 +128,7 @@ void main() {
         _room(
           "!group",
           "Weekend Plans",
-          network: "gmessages",
+          network: "whatsapp",
           isDirect: false,
           faces: const [
             Typer(userId: "@lola:example.org", name: "Lola Hennrich"),
