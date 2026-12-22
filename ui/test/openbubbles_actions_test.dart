@@ -6,9 +6,9 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/src/features/conversation/presentation/chat_visuals.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/timeline_divider.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -299,7 +299,7 @@ void main() {
     (t) async {
       final chat = _Chat();
       await chat.open(t);
-      check(find.byType(DayDivider)).findsOne();
+      check(find.byType(TimelineDivider)).findsOne();
       check(find.byType(SwipeToReply)).findsExactly(2);
       check(find.byTooltip("Call")).findsOne();
       check(find.byTooltip("More options")).findsOne();

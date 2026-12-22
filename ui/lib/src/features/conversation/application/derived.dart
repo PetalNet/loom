@@ -40,10 +40,14 @@ IList<Event> timelineList(
   final all =
       ref.watch(mergedConversationProvider(session, personId)).value ??
       const IListConst<Event>([]);
-  return hidden.isEmpty
-      ? all
-      : all.where((e) => !hidden.contains((e.roomId, e.id))).toIList();
+  bool shown(Event e) => !hidden.contains((e.roomId, e.id)) && !_blank(e);
+  return all.every(shown) ? all : all.where(shown).toIList();
 }
+
+/// A notice with no text draws nothing, so it gets no row: every row in the
+/// list has to keep the dividers on either side of it apart.
+bool _blank(Event e) =>
+    e.delivery == Delivery.system && e.kind != "utd" && e.body.trim().isEmpty;
 
 /// D4 chip order: the network with the newest message first. Typing never
 /// reorders; only a message does.
