@@ -18,6 +18,20 @@ Future<void> publishConversation(
   "group": group,
 });
 
+/// Writes a round avatar PNG to [out]: the cached [photo] file, else
+/// [initials], else a person, on an ARGB [color].
+Future<void> drawFace(
+  String out, {
+  required int color,
+  String? photo,
+  String? initials,
+}) => _channel.invokeMethod("face", {
+  "out": out,
+  "color": color,
+  "photo": photo,
+  "initials": initials,
+});
+
 /// Lets the room's showing notification [id] open as a bubble (Android 11+),
 /// without alerting again. Call after showing it with the room's shortcut.
 Future<void> allowBubble(int id, String roomId) =>

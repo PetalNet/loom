@@ -4,6 +4,7 @@ import "dart:ui" as ui;
 import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 
+import "../../../shared/debug.dart";
 import "../../ghost/ghost_store.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -58,15 +59,21 @@ class NoticePolicy {
       if (room != null) {
         prefs.observe(room);
       } else if (!prefs.knows(id)) {
-        // Timing out the stream cancels the subscription too.
-        final rooms = await session
-            .rooms()
-            .timeout(const Duration(seconds: 3))
-            .first;
-        final match = rooms.where((r) => r.id == id).firstOrNull;
-        if (match != null) {
-          prefs.observe(match);
-          onObserved?.call(match);
+        // A cold background start can miss this deadline. The room then
+        // takes the strictest preference it could have; see [_resolve].
+        try {
+          // Timing out the stream cancels the subscription too.
+          final rooms = await session
+              .rooms()
+              .timeout(const Duration(seconds: 3))
+              .first;
+          final match = rooms.where((r) => r.id == id).firstOrNull;
+          if (match != null) {
+            prefs.observe(match);
+            onObserved?.call(match);
+          }
+        } on Object {
+          trace("Notification room lookup unavailable");
         }
       }
       final guard =
@@ -103,7 +110,7 @@ Future<NoticePolicy> _resolve(
                 prefs.local("notifications", account) == false,
           ));
   final known = prefs.knows(id);
-  final preview = known && enabled && !uncertain
+  var preview = enabled
       ? NoticePreview.parse(
           prefs.value(
             "notificationPreview",
@@ -112,6 +119,17 @@ Future<NoticePolicy> _resolve(
           ),
         )
       : NoticePreview.private;
+  // The room's account isn't known, so any that could own it may hide the
+  // preview, unless the chat has its own setting.
+  if (uncertain && prefs.local("notificationPreview", scope) == null) {
+    for (final account in prefs.savedAccounts) {
+      if (service != null && !account.startsWith("account:$service:")) continue;
+      if (prefs.local("notificationPreview", account) case final String name) {
+        final theirs = NoticePreview.parse(name);
+        if (theirs.index > preview.index) preview = theirs;
+      }
+    }
+  }
   final canIdentify = preview != NoticePreview.private;
   final icon = canIdentify ? prefs.icon(id) : null;
   final label = canIdentify ? prefs.label(id, "") : "";

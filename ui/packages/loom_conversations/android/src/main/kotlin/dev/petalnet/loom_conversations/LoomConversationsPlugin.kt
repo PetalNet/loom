@@ -7,6 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.Person
@@ -62,15 +70,20 @@ class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        val roomId = call.argument<String>("roomId")!!
         when (call.method) {
             "publish" -> publish(
-                roomId,
+                call.argument<String>("roomId")!!,
                 call.argument<String>("name")!!,
                 call.argument<String>("icon"),
                 call.argument<Boolean>("group")!!,
             )
-            "bubble" -> bubble(call.argument<Int>("id")!!, roomId)
+            "bubble" -> bubble(call.argument<Int>("id")!!, call.argument<String>("roomId")!!)
+            "face" -> face(
+                File(call.argument<String>("out")!!),
+                call.argument<String>("photo"),
+                call.argument<String>("initials"),
+                call.argument<Number>("color")!!.toInt(),
+            )
             else -> return result.notImplemented()
         }
         result.success(null)
@@ -94,6 +107,52 @@ class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeFile(path, opts)
+    }
+
+    /**
+     * Writes a round avatar: the photo, else the initials, else a person.
+     * Not every launcher or notification shade rounds icons itself. Drawn here
+     * because a background Flutter engine may have no surface to render with.
+     */
+    private fun face(out: File, photo: String?, initials: String?, color: Int) {
+        val size = MAX_ICON_PX.toFloat()
+        val half = size / 2
+        val bitmap = Bitmap.createBitmap(MAX_ICON_PX, MAX_ICON_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val source = photo?.let { decodeBoundedBitmap(it) }
+        if (source != null) {
+            val scale = size / minOf(source.width, source.height)
+            paint.shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(Matrix().apply {
+                    setScale(scale, scale)
+                    postTranslate((size - source.width * scale) / 2, (size - source.height * scale) / 2)
+                })
+            }
+            canvas.drawCircle(half, half, half, paint)
+        } else {
+            paint.color = color
+            canvas.drawCircle(half, half, half, paint)
+            paint.color = Color.rgb(0x11, 0x13, 0x18)
+            if (initials != null) {
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = size * .4f
+                paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                canvas.drawText(initials, half, half - (paint.ascent() + paint.descent()) / 2, paint)
+            } else {
+                canvas.clipPath(Path().apply { addCircle(half, half, half, Path.Direction.CW) })
+                canvas.drawCircle(half, size * .4f, size * .17f, paint)
+                canvas.drawCircle(half, size * .95f, size * .33f, paint)
+            }
+        }
+        // Another engine may be writing the same face.
+        val draft = File.createTempFile("face", null, out.parentFile)
+        try {
+            draft.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            check(draft.renameTo(out))
+        } finally {
+            draft.delete()
+        }
     }
 
     private fun publish(roomId: String, name: String, icon: String?, group: Boolean) {

@@ -5,6 +5,7 @@ import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -19,6 +20,12 @@ class _Session extends MockLoom {
   Future<void> sendText({required String roomId, required String body}) async {
     calls.add(body);
   }
+}
+
+/// A background start whose room list never loads.
+class _Cold extends MockLoom {
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.error(StateError("not synced"));
 }
 
 void main() {
@@ -70,6 +77,26 @@ void main() {
         ),
       ).map((a) => a.id),
     ).deepEquals(["mute"]);
+  });
+
+  test("a room list that misses a cold start keeps the preview", () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = _Cold();
+    const id = "!new:example";
+    check((await NoticePolicy.load(s, id)).preview).equals(NoticePreview.full);
+    // Any account that might own the room can still hide it.
+    final p = await Control.load(s.userId());
+    addTearDown(p.dispose);
+    await p.set("name", "Work", scope: "account:signal:a");
+    check((await NoticePolicy.load(s, id)).preview).equals(NoticePreview.full);
+    await p.set("notificationPreview", "sender", scope: "account:signal:a");
+    check((await NoticePolicy.load(s, id)).preview)
+        .equals(NoticePreview.sender);
+    await p.set("notificationPreview", "private", scope: "account:slack:b");
+    check((await NoticePolicy.load(s, id)).preview)
+        .equals(NoticePreview.private);
+    await p.set("notificationPreview", "full", scope: roomScope(id));
+    check((await NoticePolicy.load(s, id)).preview).equals(NoticePreview.full);
   });
 
   test(
