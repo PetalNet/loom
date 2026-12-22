@@ -2,8 +2,14 @@ import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_ui/material_ui.dart";
 
-/// A stationary hold opens the menu on release. A drag moves exactly one
-/// contact to the target's slot. Filtered grids keep only the menu gesture.
+/// Distance (logical pixels) a finger must travel after a long press before
+/// pin reordering starts. Above `kTouchSlop` (18 dp) so natural thumb roll on
+/// release still opens the menu instead of being mistaken for a drag.
+const _dragSlop = 24.0;
+
+/// A stationary hold opens the menu on release. A drag past [_dragSlop] moves
+/// exactly one contact to the target's slot. Filtered grids keep only the menu
+/// gesture.
 class PinDrag extends HookWidget {
   const new({
     required this.id,
@@ -28,6 +34,7 @@ class PinDrag extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final holding = useState(false);
+    final dragging = useState(false);
     useAutomaticKeepAlive(wantKeepAlive: holding.value);
     final displacement = useRef(Offset.zero);
     final moved = useRef(false);
@@ -48,70 +55,93 @@ class PinDrag extends HookWidget {
       ),
     );
     if (!enabled) return tile;
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (d) => d.data != id,
-      onAcceptWithDetails: (d) => onMove(d.data, id),
-      builder: (context, incoming, _) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: incoming.isEmpty
-              ? null
-              : Theme.of(context).colorScheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Semantics(
-          onLongPress: onMenu,
-          child: LongPressDraggable<String>(
-            data: id,
-            maxSimultaneousDrags: 1,
-            onDragStarted: () {
-              displacement.value = Offset.zero;
-              moved.value = false;
-              holding.value = true;
-              onDrag(true);
-              final scrollable = Scrollable.maybeOf(context);
-              if (scrollable != null) {
-                scroller.value = EdgeDraggingAutoScroller(
-                  scrollable,
-                  velocityScalar: 10,
-                );
-              }
-            },
-            onDragUpdate: (update) {
-              displacement.value += update.delta;
-              if (displacement.value.distance > 8) moved.value = true;
-              if (moved.value) {
-                scroller.value?.startAutoScrollIfNecessary(
-                  Rect.fromCenter(
-                    center: update.globalPosition,
-                    width: 40,
-                    height: 80,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final feedbackWidth = constraints.hasBoundedWidth
+            ? constraints.maxWidth
+            : 108.0;
+        final feedbackHeight = constraints.hasBoundedHeight
+            ? constraints.maxHeight
+            : 120.0;
+        return DragTarget<String>(
+          onWillAcceptWithDetails: (d) => d.data != id,
+          onAcceptWithDetails: (d) => onMove(d.data, id),
+          builder: (context, incoming, _) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: incoming.isEmpty
+                  ? null
+                  : Theme.of(context).colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Semantics(
+              onLongPress: onMenu,
+              child: LongPressDraggable<String>(
+                data: id,
+                maxSimultaneousDrags: 1,
+                onDragStarted: () {
+                  displacement.value = Offset.zero;
+                  moved.value = false;
+                  holding.value = true;
+                  dragging.value = false;
+                },
+                onDragUpdate: (update) {
+                  displacement.value += update.delta;
+                  if (!moved.value && displacement.value.distance > _dragSlop) {
+                    moved.value = true;
+                    dragging.value = true;
+                    onDrag(true);
+                    final scrollable = Scrollable.maybeOf(context);
+                    if (scrollable != null) {
+                      scroller.value = EdgeDraggingAutoScroller(
+                        scrollable,
+                        velocityScalar: 10,
+                      );
+                    }
+                  }
+                  if (moved.value) {
+                    scroller.value?.startAutoScrollIfNecessary(
+                      Rect.fromCenter(
+                        center: update.globalPosition,
+                        width: 40,
+                        height: 80,
+                      ),
+                    );
+                  }
+                },
+                onDragEnd: (details) {
+                  scroller.value?.stopAutoScroll();
+                  scroller.value = null;
+                  final wasMoved = moved.value;
+                  holding.value = false;
+                  dragging.value = false;
+                  moved.value = false;
+                  if (wasMoved) onDrag(false);
+                  if (!wasMoved && !details.wasAccepted) onMenu();
+                },
+                feedback: Transform.scale(
+                  scale: 1.05,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: HeroMode(
+                      enabled: false,
+                      child: SizedBox(
+                        width: feedbackWidth,
+                        height: feedbackHeight,
+                        child: child,
+                      ),
+                    ),
                   ),
-                );
-              }
-            },
-            onDragEnd: (details) {
-              scroller.value?.stopAutoScroll();
-              scroller.value = null;
-              holding.value = false;
-              onDrag(false);
-              if (!moved.value && !details.wasAccepted) onMenu();
-            },
-            dragAnchorStrategy: pointerDragAnchorStrategy,
-            feedback: FractionalTranslation(
-              translation: const Offset(-.5, -.5),
-              child: Material(
-                color: Colors.transparent,
-                child: HeroMode(
-                  enabled: false,
-                  child: SizedBox(width: 108, height: 120, child: child),
                 ),
+                childWhenDragging: Opacity(
+                  opacity: dragging.value ? .25 : 0,
+                  child: child,
+                ),
+                child: tile,
               ),
             ),
-            childWhenDragging: Opacity(opacity: .25, child: child),
-            child: tile,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
