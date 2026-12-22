@@ -60,6 +60,12 @@ if grep -rhoE --include='*.dart' 'Symbols\.[a-z0-9_]+' ../../lib | grep -v '_rou
   echo "Use the _rounded symbols; the other families are not shipped" >&2
   exit 1
 fi
+# The offline preview is for debug builds. Its button and a message from its
+# fixture account show whether the compiler dropped both.
+if grep -aF -e "Explore offline preview" -e "See you by the west doors." -o main.dart.*; then
+  echo "The offline preview was compiled into a release build" >&2
+  exit 1
+fi
 python3 - <<'PY'
 import json, pathlib
 manifest = pathlib.Path("assets/FontManifest.json")
