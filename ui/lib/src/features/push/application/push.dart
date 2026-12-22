@@ -757,7 +757,7 @@ Future<void> notificationAction(NotificationResponse r) async {
     },
     dismiss: () => dismissRoom(roomId, startedAtMs: startedAtMs),
     policy: (s) async => await _generation() == generation
-        ? await NoticePolicy.load(s, roomId, automatic: r.actionId == "reply")
+        ? await NoticePolicy.load(s, roomId)
         : NoticePolicy.unknown,
   );
 }

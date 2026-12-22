@@ -5,6 +5,7 @@ import "package:hooks_riverpod/misc.dart" show NotifierProviderFamily;
 
 import "../../../../control.dart";
 import "../../../../push.dart";
+import "../../ghost/ghost_store.dart";
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
 
@@ -63,7 +64,7 @@ class RoomReads extends Notifier<Set<String>> {
 
   Future<void> mark(String id) async {
     final prefs = ref.read(controlProvider(_session));
-    if (prefs.protected(id)) {
+    if (ref.read(ghostProvider(_session)).isRoomProtected(id)) {
       prefs.record(id, "Skipped · Ghost Mode");
       return;
     }
@@ -91,13 +92,6 @@ class RoomReads extends Notifier<Set<String>> {
         id,
         adapter.deviceOnly ? "Read on this device" : "Accepted · awaiting sync",
       );
-      if (prefs.hasBoundary(id) && !prefs.protected(id)) {
-        await prefs.set(
-          "cleared",
-          DateTime.now().millisecondsSinceEpoch,
-          scope: roomScope(id),
-        );
-      }
     } on Object {
       prefs.record(id, "Failed");
       if (ref.mounted && deadline != null && _deadlines[id] == deadline) {

@@ -9,6 +9,7 @@ import "control_events.dart"
     if (dart.library.js_interop) "control_events_web.dart";
 import "loom.dart";
 import "providers.dart";
+import "src/features/ghost/ghost_store.dart";
 
 String roomScope(String roomId) => "room:$roomId";
 String _prefix(String user) =>
@@ -52,6 +53,7 @@ Future<void> purgeSettings(String userId) async {
     (k) =>
         _legacyFlags.containsKey(k) ||
         k.startsWith(_prefix(userId)) ||
+        k == ghostKey(userId) ||
         k.startsWith("network.$userId."),
   )) {
     await store.remove(key);
@@ -61,11 +63,13 @@ Future<void> purgeSettings(String userId) async {
 /// Room assignments only select preferences. Send destinations always come from the timeline.
 class Control extends ChangeNotifier {
   new(this.user, this.store, {this.session}) {
+    // Ghost Mode lives in its own store; strip the old rules first so a
+    // later write here can never resurrect them.
+    if (store != null) migrateLegacyGhost(store!, user);
     _readStore();
     if (session != null) {
       _live[session!] = this;
       if (store != null && !_invalid) unawaited(_carryForwardFlags(store!));
-      _schedule();
       if (kIsWeb && store != null) {
         _events = preferenceChanges(_prefix(user))
             .listen((_) => unawaited(_refresh()));
@@ -119,9 +123,7 @@ class Control extends ChangeNotifier {
     inboxRevision++;
     localRoomsRevision++;
     localTimelineRevision++;
-    _schedule();
     notifyListeners();
-    await updatePresence();
   }
 
   final String user;
@@ -133,7 +135,6 @@ class Control extends ChangeNotifier {
   final attempts = <String, ({DateTime at, String result})>{};
   DateTime? lastSync;
   bool _invalid = false;
-  Timer? _timer;
   bool _disposed = false;
   static final _live = Expando<Control>();
   static Future<Control> forSession(LoomSession session) async {
@@ -314,115 +315,13 @@ class Control extends ChangeNotifier {
     final write = items.isEmpty
         ? store?.remove(_key(s))
         : store?.setString(_key(s), jsonEncode(items));
-    // A receipt watermark only guards future automatic sends. Updating it
-    // should not redraw the inbox or restart local timeline subscriptions.
-    if (!_disposed && key != "cleared") notifyListeners();
+    if (!_disposed) notifyListeners();
     if (await write == false) {
       throw StateError("Could not save this device preference");
     }
   }
 
-  int get _now => DateTime.now().millisecondsSinceEpoch;
-  int until(String? scope) => (local("ghost", scope) as int?) ?? 0;
-  bool active(String? scope) => until(scope) > _now;
-  Iterable<String> get rules => _values.keys.where(active);
-  String ruleTitle(String key) {
-    if (key == "global") return "This device";
-    if (key == localApple) return "Local iMessage";
-    if (key.startsWith("account:")) {
-      return value("name", key.split(":")[1], scope: key);
-    }
-    return "${key.startsWith("swipe:") ? "Swipe" : "Chat"} · ${key.substring(key.indexOf(":") + 1)}";
-  }
-
-  bool get anyGhost => _invalid || _values.keys.any(active);
   bool get valid => !_invalid;
-  Iterable<String> _scopes(String id) sync* {
-    yield "global";
-    yield roomScope(id);
-    yield "swipe:$id";
-    final owner = account(id);
-    if (owner != null) {
-      yield owner;
-    } else {
-      final n = service(id);
-      for (final key in _values.keys) {
-        if (key.startsWith(n == null ? "account:" : "account:$n:")) yield key;
-      }
-    }
-  }
-
-  bool protected(String id) => _invalid || _scopes(id).any(active);
-  bool rowEnabled(List<String> ids) =>
-      ids.isNotEmpty && ids.every((id) => active("swipe:$id"));
-  static const forever = 8640000000000000;
-  Future<void> toggleRow(List<String> ids) async {
-    final end = rowEnabled(ids) ? 0 : forever;
-    await Future.wait([for (final id in ids) ghost("swipe:$id", end)]);
-  }
-
-  Future<void> ghost(String? scope, int end) async {
-    final s = scope ?? "global";
-    final fields = _values.putIfAbsent(s, () => {});
-    fields["boundary"] = end == 0 ? _now : end;
-    final saved = set("ghost", end, scope: s);
-    _schedule();
-    await saved;
-    await updatePresence();
-  }
-
-  bool get hasBoundaries =>
-      _values.values.any((v) => v.containsKey("boundary"));
-  bool hasBoundary(String id) =>
-      _scopes(id).any((s) => local("boundary", s) != null);
-  bool allowAutomatic(String room, DateTime? incoming, {String? eventId}) {
-    final scope = roomScope(room);
-    final previous = local("suppressed", scope);
-    if (protected(room)) {
-      if (eventId != null && eventId != previous) {
-        final data = _values.putIfAbsent(scope, () => {});
-        data["suppressed"] = eventId;
-        unawaited(store?.setString(_key(scope), jsonEncode(data)));
-      }
-      return false;
-    }
-    if (eventId != null && eventId == previous) return false;
-    final latest = (local("cleared", roomScope(room)) as int?) ?? 0;
-    for (final s in _scopes(room)) {
-      final b = (local("boundary", s) as int?) ?? 0;
-      if (b > latest &&
-          (incoming == null || incoming.millisecondsSinceEpoch <= b)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  Future<void> updatePresence() async {
-    final Object? live = session;
-    if (live is PresenceControl) {
-      try {
-        await live.setGhostPresence(offline: anyGhost);
-      } on Object {
-        // The next sync will apply the saved policy.
-      }
-    }
-  }
-
-  void _schedule() {
-    _timer?.cancel();
-    final now = _now;
-    final ends =
-        _values.keys.map(until).where((t) => t > now && t < forever).toList()
-          ..sort();
-    if (ends.isEmpty) return;
-    _timer = Timer(Duration(milliseconds: ends.first - now + 1), () {
-      if (_disposed) return;
-      notifyListeners();
-      unawaited(updatePresence());
-      _schedule();
-    });
-  }
 
   void record(String id, String result) {
     attempts[id] = (at: DateTime.now(), result: result);
@@ -435,7 +334,6 @@ class Control extends ChangeNotifier {
       _live[session!] = null;
     }
     unawaited(_events?.cancel());
-    _timer?.cancel();
     super.dispose();
   }
 }
