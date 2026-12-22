@@ -17,7 +17,6 @@ import "src/app/app.dart";
 import "src/app/build_info.dart";
 import "src/app/cursors.dart";
 import "src/app/splash.dart";
-import "src/components/knot/knot.dart";
 import "src/features/media/application/source_resolver.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
@@ -69,7 +68,6 @@ Future<void> main(List<String> args) async {
   }
   // UnifiedPush starts the engine headless to deliver a push; no UI then.
   if (args.contains("--unifiedpush-bg")) return;
-  unawaited(precacheKnot());
   final (settings, seal) = await (
     SharedPreferences.getInstance(),
     openCacheSeal(),
