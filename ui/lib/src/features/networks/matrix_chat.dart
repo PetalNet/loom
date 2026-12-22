@@ -1,10 +1,12 @@
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
-import "../../../control.dart";
-import "../../../loom.dart";
-import "../../../providers.dart";
 import "../../shared/console.dart";
+import "../composer/application/room_drafts.dart";
+import "../composer/application/send.dart";
+import "../session/application/sync.dart";
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
 import "chat_adapter.dart";
 import "reaction_catalog.dart";
 

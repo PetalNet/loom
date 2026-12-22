@@ -7,7 +7,7 @@ import "dart:convert";
 import "package:flutter/foundation.dart";
 import "package:http/http.dart" as http;
 
-import "../../../../loom.dart";
+import "../../session/domain/session.dart";
 
 const _configured = String.fromEnvironment("LOOM_PREVIEW_URL");
 

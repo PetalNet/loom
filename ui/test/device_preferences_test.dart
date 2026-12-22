@@ -1,7 +1,8 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/features/settings/application/preferences.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {

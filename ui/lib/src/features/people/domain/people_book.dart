@@ -3,7 +3,6 @@ import "dart:convert";
 
 import "package:collection/collection.dart";
 
-import "../../../../style.dart";
 import "../../session/domain/session.dart";
 
 /// The identity a handle merges on: exact phone (`tel:`) or email

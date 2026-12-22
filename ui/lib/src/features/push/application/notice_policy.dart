@@ -4,9 +4,9 @@ import "dart:ui" as ui;
 import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 
-import "../../../../control.dart";
 import "../../ghost/ghost_store.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 
 enum NoticePreview {
   full("Full", "Show sender, message and available media"),

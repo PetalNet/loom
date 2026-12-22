@@ -1,12 +1,12 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/settings_routes.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
+import "package:material_ui/material_ui.dart";
 
 class _Broken extends Control {
   new() : super("user", null);

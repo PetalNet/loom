@@ -1,17 +1,30 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        DoubleProperty,
+        IntProperty,
+        IterableProperty,
+        ObjectFlagProperty,
+        defaultTargetPlatform,
+        kIsWeb;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 import "package:path_provider/path_provider.dart";
 import "package:share_plus/share_plus.dart";
-
 import "package:video_player/video_player.dart";
 
-import "../../../../ago.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/ago.dart";
+import "../../../components/loom_dialog.dart";
+import "../../session/domain/session.dart";
+import "../application/media.dart";
 import "../application/source_resolver.dart";
 import "../data/copy_image.dart";
 import "../data/video_source.dart";

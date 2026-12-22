@@ -3,12 +3,14 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
-import "../../control.dart";
-import "../../identity.dart";
-import "../../providers.dart";
 import "../app/theme.dart";
+import "../features/networks/registry.dart" show roomMapProvider;
 import "../features/people/application/address_book.dart";
+import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
+import "../features/settings/application/control.dart";
+import "../features/settings/application/preferences.dart";
+import "identity.dart";
 import "network_mark.dart";
 import "photo.dart";
 

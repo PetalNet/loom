@@ -210,7 +210,7 @@ final class ManualPeopleProvider
   }
 }
 
-String _$manualPeopleHash() => r'd326fe3deb93508c5c432b281ad17ad022096b97';
+String _$manualPeopleHash() => r'6e38677040ccef186edda40a6fc7ad10ee71273a';
 
 /// Contacts combined or split by hand (#111), cached so the inbox paints
 /// them merged before the account data loads.
@@ -338,7 +338,7 @@ final class RoomNameProvider
   }
 }
 
-String _$roomNameHash() => r'311269dc547d5a2ce41bd568bd681076b15b48ea';
+String _$roomNameHash() => r'618e76da8aefd67246a74e486f34277e4f713b7e';
 
 /// A room's name everywhere Loom shows one (inbox row, chat header,
 /// notification title): the name of the person or chat the inbox lists it

@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/location.dart";
+import "package:loom_ui_shell/src/features/composer/data/location.dart";
 
 void main() {
   test("invalid accuracy never breaks a valid location pin", () {

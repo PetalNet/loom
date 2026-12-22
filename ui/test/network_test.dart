@@ -1,7 +1,8 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/loom.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/inbox/domain/pin_order.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
   // m.bridge protocol IDs as the bridges write them: bridgev2's

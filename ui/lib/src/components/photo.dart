@@ -6,8 +6,8 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
-import "../../providers.dart";
 import "../app/theme.dart";
+import "../features/media/application/media.dart";
 import "../features/session/domain/session.dart";
 import "../shared/debug.dart";
 

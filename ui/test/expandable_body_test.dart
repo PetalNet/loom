@@ -1,7 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/expandable_body.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/expandable_body.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {

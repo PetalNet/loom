@@ -4,7 +4,8 @@ import "dart:typed_data";
 import "package:flutter/services.dart" show rootBundle;
 import "package:http/http.dart" as http;
 
-import "../../../../loom.dart";
+import "../../people/domain/people_book.dart";
+import "../../session/domain/session.dart";
 
 String? _request;
 LoomSession? _session;

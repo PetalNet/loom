@@ -1,7 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/licenses.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/licenses_page.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

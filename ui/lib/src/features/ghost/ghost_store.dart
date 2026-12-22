@@ -7,11 +7,13 @@ import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/legacy.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
-import "../../../control.dart";
-import "../../../control_events.dart"
-    if (dart.library.js_interop) "../../../control_events_web.dart";
-import "../../../loom.dart";
-import "../../../providers.dart";
+import "../../shared/storage.dart";
+import "../people/application/people.dart";
+import "../session/application/account.dart";
+import "../session/domain/session.dart";
+import "../settings/application/control.dart";
+import "../settings/data/control_events.dart"
+    if (dart.library.js_interop) "../settings/data/control_events_web.dart";
 
 /// An "until turned off" end time: the latest a [DateTime] can hold.
 const ghostForever = 8640000000000000;

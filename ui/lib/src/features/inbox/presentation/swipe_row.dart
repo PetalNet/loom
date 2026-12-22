@@ -1,10 +1,13 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, EnumProperty, ObjectFlagProperty;
 import "package:flutter/gestures.dart" show DragStartBehavior;
 import "package:flutter/semantics.dart" show CustomSemanticsAction;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../chat_preferences.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../settings/presentation/chat_preferences.dart";
 
 /// Physical directions are independent of the language's writing direction.
 /// A horizontal recognizer yields to the vertical inbox scroll gesture.

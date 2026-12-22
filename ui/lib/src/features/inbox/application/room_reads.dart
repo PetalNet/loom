@@ -3,11 +3,11 @@ import "dart:async";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show NotifierProviderFamily;
 
-import "../../../../control.dart";
-import "../../../../push.dart";
 import "../../ghost/ghost_store.dart";
 import "../../networks/registry.dart";
+import "../../push/application/push.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 
 final NotifierProviderFamily<RoomReads, Set<String>, LoomSession>
 roomReadsProvider = NotifierProvider.autoDispose

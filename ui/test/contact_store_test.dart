@@ -1,9 +1,10 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_contacts/loom_contacts.dart";
-import "package:loom_ui_shell/loom.dart";
-import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 RoomSummary _room(
   String id,
