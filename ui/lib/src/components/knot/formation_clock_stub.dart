@@ -3,7 +3,11 @@
 double formationEpochStart() => DateTime.now().microsecondsSinceEpoch / 1000;
 
 /// Off the web there is no page splash.
+bool hasPageSplash() => false;
+
 bool pageSplashUp() => false;
+
+void pageSplashShow() {}
 
 void pageSplashStatus(String status) {}
 

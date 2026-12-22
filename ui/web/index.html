@@ -33,8 +33,8 @@
        The intro and its first loops share one file: the browser plays from
        one to the other off the main thread, which the core's startup blocks
        for seconds; switching videos from script there froze the knot. It
-       covers Flutter until the app's first real screen is up;
-       lib/splash.dart keeps drawing later splashes. -->
+       covers Flutter until the app's first real screen is up, and comes
+       back for every later splash (lib/splash.dart), still playing. -->
   <style>
     @font-face { font-family: "Schibsted Grotesk"; font-weight: 700; font-display: block;
       src: url("assets/assets/SchibstedGrotesk-Bold.ttf") format("truetype"); }
@@ -43,6 +43,8 @@
     html, body { margin: 0; height: 100%; background: #0a0a0a; }
     #splash { position: fixed; inset: 0; z-index: 1; background: #0a0a0a; display: flex; align-items: center; justify-content: center;
       overflow: hidden; font-family: "Schibsted Grotesk", system-ui, sans-serif; transition: opacity .2s; }
+    #splash[hidden] { display: none; }
+    #splash.down { pointer-events: none; }
     #splash .glow { position: absolute; width: 300px; height: 300px; border-radius: 50%;
       background: radial-gradient(circle, rgba(45,108,246,.08) 0%, transparent 70%); }
     #splash .column { position: relative; display: flex; flex-direction: column; align-items: center; }
@@ -271,14 +273,33 @@
     })();
     // The status line pulses on the wall clock, as lib/splash.dart's does.
     document.querySelector("#splash .status").style.animationDelay = -(Date.now() % 2000) + "ms";
-    // The splash covers Flutter until the app's first real screen is up and
-    // drawing steadily (Splash.watchPageSplash in lib/splash.dart), then
-    // fades: no blank or half-drawn frame shows through.
-    window.addEventListener("loom-app-ready", () => {
+    // The splash covers Flutter until the app's real screen is up and
+    // drawing (Splash.watchPageSplash in lib/splash.dart), then fades: no
+    // blank or half-drawn frame shows through. Each later Flutter splash
+    // brings it back, its video paused while hidden.
+    (() => {
       const s = document.getElementById("splash");
-      s.style.opacity = 0;
-      setTimeout(() => s.remove(), 220);
-    }, { once: true });
+      const videos = [...s.querySelectorAll("video")];
+      let hide;
+      window.addEventListener("loom-app-ready", () => {
+        s.classList.add("down");
+        s.style.opacity = 0;
+        hide = setTimeout(() => {
+          s.hidden = true;
+          for (const v of videos) v.pause();
+        }, 220);
+      });
+      window.addEventListener("loom-splash-show", () => {
+        clearTimeout(hide);
+        s.classList.remove("down");
+        s.hidden = false;
+        s.style.opacity = 1;
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        // The intro plays on where it stopped; after it, the loop does.
+        const [intro, loop] = videos;
+        (intro.ended ? loop : intro).play().catch(() => {});
+      });
+    })();
   </script>
   <!-- Pinch zoom is the browser's own (#112). Flutter web turns a trackpad
        pinch (ctrl+wheel) into a scale event and cancels the browser zoom, and
