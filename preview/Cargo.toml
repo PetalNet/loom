@@ -3,6 +3,8 @@ name = "loom-preview"
 version = "0.1.0"
 edition = "2024"
 description = "Link previews for Loom, fetched server-side so clients never contact the linked site"
+license = "UPL-1.0"
+repository = "https://github.com/petalnet/loom-core"
 publish = false
 
 # Not part of the app's Cargo workspace: a small server of its own.

@@ -2,6 +2,9 @@
 name = "rust_lib_loom_spike"
 version = "0.1.0"
 edition = "2024"
+description = "flutter_rust_bridge bindings from loom-core to the Loom app"
+license = "UPL-1.0"
+repository = "https://github.com/petalnet/loom-core"
 
 [lib]
 crate-type = ["cdylib", "staticlib"]
