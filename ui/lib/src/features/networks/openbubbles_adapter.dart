@@ -125,14 +125,18 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   @override
   Future<void> sendTyping(String id, bool active) async {
     final d = localDirect(id, network);
-    if (d != null && !prefs.protected(id)) {
+    if (d != null &&
+        !(await GhostController.forSession(session)).isRoomProtected(id)) {
       await network.signal(d, typing: active);
     }
   }
 
   @override
   Future<void> markRead(String id, RoomSummary? room) async {
-    if (room == null || prefs.protected(id)) return;
+    if (room == null ||
+        (await GhostController.forSession(session)).isRoomProtected(id)) {
+      return;
+    }
     final scope = roomScope(id);
     if (!readOnly &&
         prefs.value("shareAppleReads", false, scope: scope) &&

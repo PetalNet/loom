@@ -10,6 +10,7 @@ import "package:loom_ui_shell/settings_routes.dart";
 import "package:loom_ui_shell/src/app/shell.dart" show Shell;
 import "package:loom_ui_shell/src/features/conversation/application/derived.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
+import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/style.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -195,9 +196,14 @@ void main() {
 
       check(find.text("second account text").evaluate().isEmpty).isTrue();
       check(find.text("first account text").evaluate().length).equals(1);
-      await prefs.toggleRow([b]);
+      // Split shows one route, but Ghost Mode belongs to the contact: the
+      // header pill follows whichever of its routes is visible.
+      check(find.text("Ghost").evaluate().isEmpty).isTrue();
+      await container
+          .read(ghostProvider(session))
+          .setChat(person.id, ghostForever);
       await t.pumpAndSettle();
-      check(find.text("Ghost Mode").evaluate().isEmpty).isTrue();
+      check(find.text("Ghost").evaluate().length).equals(1);
       final rows = container.read(
         timelineRowsProvider(session, person.id, room: a),
       );
@@ -214,7 +220,7 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("first account text").evaluate().isEmpty).isTrue();
       check(find.text("second account text").evaluate().length).equals(1);
-      check(find.text("Ghost Mode").evaluate().length).equals(1);
+      check(find.text("Ghost").evaluate().length).equals(1);
       await prefs.set("combined", null);
       await t.pumpAndSettle();
       check(find.text("first account text").evaluate().length).equals(1);

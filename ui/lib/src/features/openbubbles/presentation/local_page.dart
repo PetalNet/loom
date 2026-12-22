@@ -6,7 +6,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../../../../control.dart";
 import "../../../../conversation.dart" show Conversation;
-import "../../../../ghost.dart";
 import "../../../../identity.dart";
 import "../../../../notification_settings.dart";
 import "../../../../providers.dart"
@@ -38,9 +37,6 @@ class LocalIMessagePage extends HookConsumerWidget {
       appBar: AppBar(
         title: const Text("iMessage"),
         centerTitle: true,
-        actions: [
-          GhostChip(session: session, scope: localApple),
-        ],
       ),
       body: SafeArea(
         child: ListView(

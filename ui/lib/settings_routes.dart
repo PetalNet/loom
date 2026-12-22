@@ -1,15 +1,16 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "chat_preferences.dart";
 import "control.dart";
-import "ghost.dart";
 import "identity.dart";
 import "notification_settings.dart";
 import "providers.dart";
 import "push.dart";
 import "src/features/conversation/application/outgoing_typing.dart";
+import "src/features/ghost/ghost_ui.dart";
 import "src/features/networks/registry.dart" show networkRegistryProvider;
 import "style.dart";
 
@@ -143,7 +144,16 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final local = adapter.deviceOnly;
     final receipt = adapter.receiptPreference;
     final room = ref.watch(roomMapProvider(session))[id];
-    final protected = prefs.protected(id);
+    final person = widget.person;
+    final (:protected, :chatGhost, :globalGhost) = ref.watch(
+      ghostProvider(session).select(
+        (g) => (
+          protected: g.isRoomProtected(id),
+          chatGhost: contactGhosted(g, person),
+          globalGhost: g.isGlobalActive,
+        ),
+      ),
+    );
     final attempt = prefs.attempts[id];
     final typingDefault = ref.watch(typingPreferenceProvider);
     final reactions = reactionsFor(ref, session, scope);
@@ -272,12 +282,28 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
             ]),
             SettingsGroup("On this device", [
+              // The same flag as the inbox swipe, chat menu and header.
               SettingsRow(
-                "Ghost Mode",
-                detail: protected
+                "Ghost Mode for this chat",
+                detail: chatGhost
                     ? "Protected · Read and typing signals are paused"
+                    : globalGhost
+                    ? "Protected · Ghost Mode is on everywhere"
                     : "Off",
-                onTap: () => showGhost(context, session, [id], swipe: false),
+                value: chatGhost,
+                onChanged: (on) {
+                  ref.read(preferencesProvider.notifier).tick();
+                  unawaited(
+                    ref
+                        .read(ghostProvider(session))
+                        .setChat(
+                          person.id,
+                          on ? ghostForever : null,
+                          rooms: [for (final r in person.routes) r.roomId],
+                        )
+                        .catchError((Object _) {}),
+                  );
+                },
               ),
               if (adapter.readOnly)
                 const SettingsRow(

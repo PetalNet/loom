@@ -15,13 +15,13 @@ import "../../../../body_text.dart";
 import "../../../../chat_preferences.dart";
 import "../../../../control.dart";
 import "../../../../conversation.dart";
-import "../../../../ghost.dart";
 import "../../../../identity.dart";
 import "../../../../photo.dart";
 import "../../../../providers.dart";
 import "../../../../style.dart";
 import "../../../app/build_info.dart";
 import "../../../components/history_progress.dart";
+import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/presentation/contact_profile.dart";
@@ -60,11 +60,11 @@ class Inbox extends HookConsumerWidget {
     Control prefs() => ref.read(controlProvider(session));
     final book = ref.watch(addressBookProvider(session));
     final dragging = useState(false);
-    final (:expanded, :anyGhost, :left, :right) = ref.watch(
+    GhostController ghost() => ref.read(ghostProvider(session));
+    final (:expanded, :left, :right) = ref.watch(
       controlProvider(session).select(
         (p) => (
           expanded: p.value("pins.expanded", false),
-          anyGhost: p.anyGhost,
           left: p.value<String>("swipe.left", ""),
           right: p.value<String>("swipe.right", ""),
         ),
@@ -298,6 +298,23 @@ class Inbox extends HookConsumerWidget {
 
     final leftSwipe = swipeChoice(left);
     final rightSwipe = swipeChoice(right);
+    // Swipe, the chat menu and the chat header all flip this one flag: the
+    // contact's (or group's), shown in place on the row. No snackbar.
+    Future<void> toggleGhost(ThreadRow r) async {
+      final person = (fullByRoom[r.latest.roomId] ?? r).contact;
+      final rooms = [for (final e in person.routes) e.roomId];
+      final g = ghost();
+      ref.read(preferencesProvider.notifier).tick();
+      if (!contactGhosted(g, person)) {
+        return await g.setChat(person.id, ghostForever, rooms: rooms);
+      }
+      // Off means off on every linked route, including a room flag kept
+      // from before the contact was linked.
+      for (final id in [person.id, ...rooms]) {
+        if (g.isChatActive(id)) await g.setChat(id, null);
+      }
+    }
+
     Future<void> applyChatAction(ThreadRow r, ChatAction picked) async {
       failed.value = null;
       final people = ref.read(manualPeopleProvider(session).notifier);
@@ -307,6 +324,7 @@ class Inbox extends HookConsumerWidget {
           return await book.pin(person.id, !book.pinIds.contains(person.id));
         }
         if (picked == ChatAction.split) return await people.split(r.contact);
+        if (picked == ChatAction.ghost) return await toggleGhost(r);
         if (picked == ChatAction.combine) {
           if (!c.mounted) return;
           final other = await c.openPage<Contact>(
@@ -325,13 +343,10 @@ class Inbox extends HookConsumerWidget {
         }
         final markUnread = picked == ChatAction.read && r.unread == 0;
         if (markUnread) forgetRoomRead(ref, session, r.latest.roomId);
-        var skipped = 0;
         Future<void> read(String id) async {
           if (!c.mounted) return;
-          if (ref.read(controlProvider(session)).protected(id)) {
-            skipped++;
-            return;
-          }
+          // Ghosted routes stay unread; the row's own mark says why.
+          if (ghost().isRoomProtected(id)) return;
           if (rooms[id]?.unread == BigInt.zero &&
               rooms[id]?.markedUnread == false) {
             return;
@@ -356,7 +371,9 @@ class Inbox extends HookConsumerWidget {
               ),
               ChatAction.read =>
                 r.unread > 0 ? read(id) : adapter.markUnread(id),
-              ChatAction.combine || ChatAction.split => Future<void>.value(),
+              ChatAction.combine ||
+              ChatAction.split ||
+              ChatAction.ghost => Future<void>.value(),
             };
           },
           markUnread: markUnread,
@@ -374,15 +391,6 @@ class Inbox extends HookConsumerWidget {
             await book.pin(person.id, false);
           }
         }
-        if (skipped > 0 && c.mounted) {
-          ScaffoldMessenger.of(c).showSnackBar(
-            SnackBar(
-              content: Text(
-                "Ghost Mode kept $skipped ${skipped == 1 ? "route" : "routes"} unread.",
-              ),
-            ),
-          );
-        }
         if (!ok && c.mounted) failed.value = r.contact.id;
       } on Object {
         if (c.mounted) failed.value = r.contact.id;
@@ -398,67 +406,11 @@ class Inbox extends HookConsumerWidget {
       }
       if (action == SwipeChoice.none) return;
       if (action == SwipeChoice.ghost) {
-        final routes = r.contact.routes.map((route) => route.roomId).toList();
-        // A later link must not silently join a previously protected row.
-        final control = prefs();
-        final protected = routes
-            .where((id) => control.active("swipe:$id"))
-            .toList();
-        final ids = protected.isEmpty ? routes : protected;
-        final wasEnabled = control.rowEnabled(ids);
-        final prior = {
-          for (final id in ids) "swipe:$id": control.until("swipe:$id"),
-        };
         try {
-          await control.toggleRow(ids);
+          await toggleGhost(r);
         } on Object {
           if (c.mounted) failed.value = r.contact.id;
-          return;
         }
-        if (!c.mounted) return;
-        final stillProtected = ids.any(
-          ref.read(controlProvider(session)).protected,
-        );
-        ScaffoldMessenger.of(c)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      !wasEnabled
-                          ? "Ghost Mode on until you turn it off"
-                          : stillProtected
-                          ? "Row rule removed. Another Ghost Mode rule still applies."
-                          : "Row Ghost Mode off",
-                    ),
-                  ),
-                  if (!wasEnabled)
-                    IconButton(
-                      tooltip: "Ghost Mode timer",
-                      onPressed: () => showGhost(c, session, ids),
-                      icon: const Icon(Symbols.timer_rounded),
-                    ),
-                ],
-              ),
-              action: SnackBarAction(
-                label: "Undo",
-                onPressed: () async {
-                  if (!c.mounted) return;
-                  final current = ref.read(controlProvider(session));
-                  if (current.rowEnabled(ids) == wasEnabled) return;
-                  try {
-                    for (final entry in prior.entries) {
-                      await current.ghost(entry.key, entry.value);
-                    }
-                  } on Object {
-                    if (c.mounted) failed.value = r.contact.id;
-                  }
-                },
-              ),
-            ),
-          );
         return;
       }
       await applyChatAction(r, ChatAction.values.byName(action.name));
@@ -487,7 +439,11 @@ class Inbox extends HookConsumerWidget {
               ),
         canArchive: true,
         canRead: r.contact.routes.any(
-          (route) => !prefs().protected(route.roomId),
+          (route) => !ghost().isRoomProtected(route.roomId),
+        ),
+        ghosted: contactGhosted(
+          ghost(),
+          (fullByRoom[r.latest.roomId] ?? r).contact,
         ),
         canCombine: r.contact.routes.every((e) => direct.contains(e.roomId)),
       );
@@ -536,11 +492,7 @@ class Inbox extends HookConsumerWidget {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: "Ghost Mode",
-                      onPressed: () => showGhost(c, session, []),
-                      icon: const Icon(Symbols.visibility_off_rounded),
-                    ),
+                    GhostButton(session: session, roomy: false),
                     // Not mocked yet: the toolbar has no avatar (o.png), so
                     // account and settings sit in the search pill.
                     IconButton(
@@ -557,171 +509,173 @@ class Inbox extends HookConsumerWidget {
       body: SafeArea(
         child: Stack(
           children: [
-            Padding(
-              padding: EdgeInsets.only(top: anyGhost ? 48 : 0),
-              child: CustomScrollView(
-                controller: scroll,
-                slivers: [
-                  if (search && accounts.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 52,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          children: [
-                            for (final x in accounts)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: FilterChip(
-                                  label: Text(x.name),
-                                  avatar: AccountMark(
-                                    session: session,
-                                    network: x.network,
-                                    scope: x.scope,
-                                    size: 20,
-                                  ),
-                                  selected: accountFilter.value == x.scope,
-                                  onSelected: (on) =>
-                                      accountFilter.value = on ? x.scope : null,
+            CustomScrollView(
+              controller: scroll,
+              slivers: [
+                if (search && accounts.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 52,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
+                          for (final x in accounts)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: FilterChip(
+                                label: Text(x.name),
+                                avatar: AccountMark(
+                                  session: session,
+                                  network: x.network,
+                                  scope: x.scope,
+                                  size: 20,
                                 ),
+                                selected: accountFilter.value == x.scope,
+                                onSelected: (on) =>
+                                    accountFilter.value = on ? x.scope : null,
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                  if (!search) const SliverToBoxAdapter(child: NewVersionBar()),
-                  if (search)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                        child: Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final f in [
-                              "All",
-                              "Archive",
-                              "Low",
-                              "Bridges",
-                            ])
-                              // Segmented like stock3's choices: tonal
-                              // stadiums, no outlines.
-                              ChoiceChip(
-                                label: Text(f),
-                                selected: filter.value == f,
-                                showCheckmark: false,
-                                side: BorderSide.none,
-                                shape: const StadiumBorder(),
-                                backgroundColor: Theme.of(c)
-                                    .colorScheme
-                                    .surfaceContainerHigh,
-                                selectedColor: Theme.of(c)
-                                    .colorScheme
-                                    .secondaryContainer,
-                                onSelected: (_) => filter.value = f,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (pins.isNotEmpty) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
-                      sliver: SliverGrid.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              mainAxisExtent: 120,
                             ),
-                        itemCount: pins.length,
-                        itemBuilder: (c, i) {
-                          final id = pins[i];
-                          final filtered = byContact[id];
-                          final r = filtered == null
-                              ? null
-                              : fullByRoom[filtered.latest.roomId] ?? filtered;
-                          final person = r?.contact ?? cards[id]!;
-                          final unread = r?.unread ?? 0;
-                          final badge = accountFilter.value == null
-                              ? null
-                              : filtered?.latest.roomId;
-                          void menu() {
-                            if (r == null) {
-                              showDialog<void>(
-                                context: c,
-                                builder: (d) => AlertDialog(
-                                  title: Text(person.name),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(d),
-                                      child: const Text("Cancel"),
-                                    ),
-                                    TextButton(
-                                      onPressed: () {
-                                        Navigator.pop(d);
-                                        unawaited(book.pin(id, false));
-                                      },
-                                      child: const Text("Unpin"),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              return;
-                            }
-                            final lifted = Padding(
-                              padding: const EdgeInsets.only(
-                                left: 16,
-                                right: 24,
-                              ),
-                              child: Row(
-                                spacing: 16,
-                                children: [
-                                  Avatar(person, size: 40),
-                                  Expanded(
-                                    child: _RowText(
-                                      session: session,
-                                      roomId: r.latest.roomId,
-                                      contact: person,
-                                      time: r.latest.time,
-                                      preview: _preview(r, rooms),
-                                      unread: unread,
-                                      delivery: r.latest.delivery,
-                                      failed: failed.value == id,
-                                    ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                if (!search) const SliverToBoxAdapter(child: NewVersionBar()),
+                if (search)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final f in [
+                            "All",
+                            "Archive",
+                            "Low",
+                            "Bridges",
+                          ])
+                            // Segmented like stock3's choices: tonal
+                            // stadiums, no outlines.
+                            ChoiceChip(
+                              label: Text(f),
+                              selected: filter.value == f,
+                              showCheckmark: false,
+                              side: BorderSide.none,
+                              shape: const StadiumBorder(),
+                              backgroundColor: Theme.of(c)
+                                  .colorScheme
+                                  .surfaceContainerHigh,
+                              selectedColor: Theme.of(c)
+                                  .colorScheme
+                                  .secondaryContainer,
+                              onSelected: (_) => filter.value = f,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (pins.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
+                    sliver: SliverGrid.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            mainAxisExtent: 120,
+                          ),
+                      itemCount: pins.length,
+                      itemBuilder: (c, i) {
+                        final id = pins[i];
+                        final filtered = byContact[id];
+                        final r = filtered == null
+                            ? null
+                            : fullByRoom[filtered.latest.roomId] ?? filtered;
+                        final person = r?.contact ?? cards[id]!;
+                        final unread = r?.unread ?? 0;
+                        final badge = accountFilter.value == null
+                            ? null
+                            : filtered?.latest.roomId;
+                        void menu() {
+                          if (r == null) {
+                            showDialog<void>(
+                              context: c,
+                              builder: (d) => AlertDialog(
+                                title: Text(person.name),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(d),
+                                    child: const Text("Cancel"),
+                                  ),
+                                  TextButton(
+                                    onPressed: () {
+                                      Navigator.pop(d);
+                                      unawaited(book.pin(id, false));
+                                    },
+                                    child: const Text("Unpin"),
                                   ),
                                 ],
                               ),
                             );
-                            unawaited(
-                              rowMenu(c, filtered!, lifted, row: false),
-                            );
+                            return;
                           }
+                          final lifted = Padding(
+                            padding: const EdgeInsets.only(
+                              left: 16,
+                              right: 24,
+                            ),
+                            child: Row(
+                              spacing: 16,
+                              children: [
+                                Avatar(person, size: 40),
+                                Expanded(
+                                  child: _RowText(
+                                    session: session,
+                                    roomId: r.latest.roomId,
+                                    contact: person,
+                                    time: r.latest.time,
+                                    preview: _preview(r, rooms),
+                                    unread: unread,
+                                    delivery: r.latest.delivery,
+                                    failed: failed.value == id,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                          unawaited(
+                            rowMenu(c, filtered!, lifted, row: false),
+                          );
+                        }
 
-                          return PinDrag(
-                            key: ValueKey(id),
-                            id: id,
-                            enabled: accountFilter.value == null,
-                            onMove: move,
-                            onDrag: (active) => dragging.value = active,
-                            onMenu: menu,
-                            onOpen: () {
-                              if (r != null) {
-                                pick(r);
-                              } else {
-                                unawaited(
-                                  openContactProfile(c, session, person),
-                                );
-                              }
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: Column(
-                                children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      Hero(
+                        return PinDrag(
+                          key: ValueKey(id),
+                          id: id,
+                          enabled: accountFilter.value == null,
+                          onMove: move,
+                          onDrag: (active) => dragging.value = active,
+                          onMenu: menu,
+                          onOpen: () {
+                            if (r != null) {
+                              pick(r);
+                            } else {
+                              unawaited(
+                                openContactProfile(c, session, person),
+                              );
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Column(
+                              children: [
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    GhostRowEffect(
+                                      session: session,
+                                      contact: person,
+                                      radius: 32,
+                                      child: Hero(
                                         tag: id,
                                         child: Avatar(
                                           person,
@@ -730,136 +684,143 @@ class Inbox extends HookConsumerWidget {
                                           onlyBadge: badge,
                                         ),
                                       ),
-                                      _PinGhost(
+                                    ),
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      child: GhostMark(
                                         session: session,
-                                        person: person,
-                                      ),
-                                      if (unread > 0)
-                                        Positioned(
-                                          top: -2,
-                                          right: -2,
-                                          child: _Count(unread),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    pinLabel(
-                                      person.name,
-                                      direct: person.routes.every(
-                                        (e) =>
-                                            rooms[e.roomId]?.isDirect ?? false,
+                                        contact: person,
+                                        size: 18,
                                       ),
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: type(
-                                      13,
-                                      FontWeight.w500,
-                                      Theme.of(c).colorScheme.onSurface,
+                                    if (unread > 0)
+                                      Positioned(
+                                        top: -2,
+                                        right: -2,
+                                        child: _Count(unread),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  pinLabel(
+                                    person.name,
+                                    direct: person.routes.every(
+                                      (e) => rooms[e.roomId]?.isDirect ?? false,
                                     ),
                                   ),
-                                  if (failed.value == id ||
-                                      unread > 0 &&
-                                          r?.latest.delivery ==
-                                              Delivery.received)
-                                    Flexible(
-                                      child: Text(
-                                        failed.value == id
-                                            ? "Couldn’t save"
-                                            : r!.latest.body,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.center,
-                                        style: type(
-                                          12,
-                                          FontWeight.w400,
-                                          c.muted,
-                                        ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type(
+                                    13,
+                                    FontWeight.w500,
+                                    Theme.of(c).colorScheme.onSurface,
+                                  ),
+                                ),
+                                if (failed.value == id ||
+                                    unread > 0 &&
+                                        r?.latest.delivery == Delivery.received)
+                                  Flexible(
+                                    child: Text(
+                                      failed.value == id
+                                          ? "Couldn’t save"
+                                          : r!.latest.body,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: type(
+                                        12,
+                                        FontWeight.w400,
+                                        c.muted,
                                       ),
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
-                          );
-                        },
-                      ),
+                          ),
+                        );
+                      },
                     ),
-                    if (ids.length > 6)
-                      SliverToBoxAdapter(
-                        child: Center(
-                          child: TextButton.icon(
-                            onPressed: () =>
-                                prefs().set("pins.expanded", !expanded),
-                            icon: Icon(
-                              expanded
-                                  ? Symbols.expand_less_rounded
-                                  : Symbols.expand_more_rounded,
-                            ),
-                            label: Text(
-                              expanded
-                                  ? "Collapse"
-                                  : "Expand (+${ids.length - 6})",
-                            ),
+                  ),
+                  if (ids.length > 6)
+                    SliverToBoxAdapter(
+                      child: Center(
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              prefs().set("pins.expanded", !expanded),
+                          icon: Icon(
+                            expanded
+                                ? Symbols.expand_less_rounded
+                                : Symbols.expand_more_rounded,
+                          ),
+                          label: Text(
+                            expanded
+                                ? "Collapse"
+                                : "Expand (+${ids.length - 6})",
                           ),
                         ),
                       ),
-                    if (visible.isNotEmpty)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                          child: Text(
-                            "Recent",
-                            style: type(14, FontWeight.w500, c.muted),
-                          ),
+                    ),
+                  if (visible.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Text(
+                          "Recent",
+                          style: type(14, FontWeight.w500, c.muted),
                         ),
                       ),
-                  ],
-                  const SliverToBoxAdapter(child: SizedBox(height: 12)),
-                  if (!search)
-                    SliverToBoxAdapter(child: HistoryProgress(session)),
-                  if (visible.isEmpty && pins.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: s.hasError
-                          ? const EmptyState(
-                              Symbols.error_rounded,
-                              "Can't load your chats",
-                              "Check the connection; Loom retries on its own.",
-                            )
-                          : !s.hasValue
-                          ? const KnotLoader()
-                          : query.value.isNotEmpty
-                          ? const EmptyState(
-                              Symbols.search_off_rounded,
-                              "No matches",
-                              "Try a name, a number or words from a message.",
-                            )
-                          : filter.value == "Archive"
-                          ? const EmptyState(
-                              Symbols.archive_rounded,
-                              "Nothing archived",
-                              "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
-                            )
-                          : const EmptyState(
-                              Symbols.chat_rounded,
-                              "No chats yet",
-                              "Start one with +, or connect a network in Settings.",
-                            ),
                     ),
-                  SliverList.builder(
-                    itemCount: visible.length,
-                    itemBuilder: (c, i) {
-                      final r = visible[i];
-                      final unread = r.unread;
-                      final server = servers.contains(r.latest.roomId)
-                          ? rooms[r.latest.roomId]?.server
-                          : null;
-                      final row = SwipeRow(
-                        key: ValueKey(r.contact.id),
-                        left: leftSwipe,
-                        right: rightSwipe,
-                        run: (action) => unawaited(swipe(r, action)),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                if (!search)
+                  SliverToBoxAdapter(child: HistoryProgress(session)),
+                if (visible.isEmpty && pins.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: s.hasError
+                        ? const EmptyState(
+                            Symbols.error_rounded,
+                            "Can't load your chats",
+                            "Check the connection; Loom retries on its own.",
+                          )
+                        : !s.hasValue
+                        ? const KnotLoader()
+                        : query.value.isNotEmpty
+                        ? const EmptyState(
+                            Symbols.search_off_rounded,
+                            "No matches",
+                            "Try a name, a number or words from a message.",
+                          )
+                        : filter.value == "Archive"
+                        ? const EmptyState(
+                            Symbols.archive_rounded,
+                            "Nothing archived",
+                            "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
+                          )
+                        : const EmptyState(
+                            Symbols.chat_rounded,
+                            "No chats yet",
+                            "Start one with +, or connect a network in Settings.",
+                          ),
+                  ),
+                SliverList.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (c, i) {
+                    final r = visible[i];
+                    final unread = r.unread;
+                    final server = servers.contains(r.latest.roomId)
+                        ? rooms[r.latest.roomId]?.server
+                        : null;
+                    final row = SwipeRow(
+                      key: ValueKey(r.contact.id),
+                      left: leftSwipe,
+                      right: rightSwipe,
+                      run: (action) => unawaited(swipe(r, action)),
+                      child: GhostRowEffect(
+                        session: session,
+                        contact: (fullByRoom[r.latest.roomId] ?? r).contact,
                         child: _InboxRow(
                           session: session,
                           contact: r.contact,
@@ -880,29 +841,24 @@ class Inbox extends HookConsumerWidget {
                           onMenu: (row, lifted) =>
                               unawaited(rowMenu(row, r, lifted)),
                         ),
-                      );
-                      final header = headers[i];
-                      return header == null
-                          ? row
-                          : Column(
-                              key: ValueKey("group $header"),
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [Section(header), row],
-                            );
-                    },
-                  ),
-                  SliverToBoxAdapter(
-                    child: SizedBox(height: search ? 16 : 112),
-                  ),
-                ],
-              ),
+                      ),
+                    );
+                    final header = headers[i];
+                    return header == null
+                        ? row
+                        : Column(
+                            key: ValueKey("group $header"),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [Section(header), row],
+                          );
+                  },
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: search ? 16 : 112),
+                ),
+              ],
             ),
-            if (anyGhost)
-              Align(
-                alignment: Alignment.topCenter,
-                child: GhostChip(session: session),
-              ),
             if (!search) ...[
               // Rows fade under both edges and scroll on under the floating
               // toolbar and FAB, which keep their elevation (M3 FAB and
@@ -916,7 +872,7 @@ class Inbox extends HookConsumerWidget {
                 bottom: 18,
                 child: _Toolbar(
                   selected: filter.value,
-                  onGhost: () => showGhost(c, session, []),
+                  session: session,
                   onSearch: () =>
                       c.openPage<void>(Inbox(session: session, search: true)),
                   onSelect: (name) {
@@ -1009,43 +965,6 @@ AsyncValue<String> _preview(ThreadRow r, Map<String, RoomSummary> rooms) =>
         !(rooms[r.latest.roomId]?.previewSettled ?? true)
     ? const AsyncLoading()
     : AsyncData(r.latest.body);
-
-/// A pin's Ghost Mode mark. It watches its own answer, so a rule change
-/// redraws this mark instead of the whole inbox.
-class _PinGhost extends ConsumerWidget {
-  const new({required this.session, required this.person});
-  final LoomSession session;
-  final Contact person;
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final protected = ref.watch(
-      controlProvider(session).select(
-        (p) => person.routes.any((e) => p.protected(e.roomId)),
-      ),
-    );
-    // Stays positioned either way, so the pin's Stack lays out as before.
-    return Positioned(
-      top: 0,
-      left: 0,
-      child: protected
-          ? const Icon(
-              Symbols.visibility_off_rounded,
-              size: 18,
-              semanticLabel: "Ghost Mode",
-            )
-          : const SizedBox.shrink(),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person));
-  }
-}
 
 /// One chat in the inbox list. It keeps its own pressed state, so pressing a
 /// row rebuilds that row, not the whole inbox (#287).
@@ -1201,11 +1120,6 @@ class _RowText extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final name = ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
-    final protected = ref.watch(
-      controlProvider(session).select(
-        (prefs) => contact.routes.any((route) => prefs.protected(route.roomId)),
-      ),
-    );
     final cs = Theme.of(c).colorScheme;
     final bold = unread > 0;
     final own = delivery != Delivery.received && delivery != Delivery.system;
@@ -1235,12 +1149,7 @@ class _RowText extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (protected)
-              const Icon(
-                Symbols.visibility_off_rounded,
-                size: 16,
-                semanticLabel: "Ghost Mode",
-              ),
+            GhostMark(session: session, contact: contact),
             const SizedBox(width: 8),
             Ago(
               time,
@@ -1361,13 +1270,13 @@ class _Toolbar extends StatelessWidget {
   const new({
     required this.selected,
     required this.onSearch,
-    required this.onGhost,
+    required this.session,
     required this.onSelect,
     required this.onNewChat,
   });
   final String selected;
   final VoidCallback onSearch;
-  final VoidCallback onGhost;
+  final LoomSession session;
   final ValueChanged<String> onSelect;
   final VoidCallback onNewChat;
 
@@ -1408,17 +1317,9 @@ class _Toolbar extends StatelessWidget {
                         icon: const Icon(Symbols.search_rounded, size: 21),
                       ),
                     ),
-                    SizedBox.square(
-                      dimension: 36,
-                      child: IconButton(
-                        tooltip: "Ghost Mode",
-                        icon: const Icon(
-                          Symbols.visibility_off_rounded,
-                          size: 20,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: onGhost,
-                      ),
+                    GhostButton(
+                      session: session,
+                      roomy: limits.maxWidth >= 360,
                     ),
                     Container(
                       width: 1,
@@ -1524,7 +1425,7 @@ class _Toolbar extends StatelessWidget {
     properties
       ..add(StringProperty("selected", selected))
       ..add(ObjectFlagProperty<VoidCallback>.has("onSearch", onSearch))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onGhost", onGhost))
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
       ..add(ObjectFlagProperty<VoidCallback>.has("onNewChat", onNewChat));
   }
