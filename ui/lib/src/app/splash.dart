@@ -13,11 +13,15 @@ import "theme.dart";
 /// then colour circulates until Loom is ready, over a faint glow with the
 /// name and a pulsing status line.
 ///
-/// On web, `web/index.html` carries the first splash on its own: it plays the
-/// same formation as video from the first paint, above Flutter, and shows
-/// this splash's status. It fades only once the app's first real screen is
-/// up ([watchPageSplash]), so there is no hand-off between two renderers.
-/// Until then this splash draws only the ground.
+/// On web, `web/index.html` carries every splash: it plays the same
+/// formation as video from the first paint, above Flutter, and shows this
+/// splash's status. It fades once the app's real screen is up
+/// ([watchPageSplash]) and comes back with the next splash, so there is no
+/// hand-off between two renderers and this splash draws only the ground.
+/// Flutter drawing the formation there repainted and presented the whole
+/// canvas every frame on the page's only thread, which the core's
+/// IndexedDB callbacks share: a first sync of 200 rooms behind it took 97 s
+/// in a browser without a GPU, against 9 s behind the video (#13).
 class Splash extends HookWidget {
   const new({this.status = "Starting…", super.key});
   final String status;
@@ -59,11 +63,11 @@ class Splash extends HookWidget {
     _watching = true;
     var frames = 0;
     void frame(Duration _) {
-      if (_shown > 0) {
+      if (_shown > 0 || ++frames >= 2) {
         _watching = false;
+        if (_shown == 0) pageSplashDone();
         return;
       }
-      if (++frames >= 2) return pageSplashDone();
       WidgetsBinding.instance
         ..addPostFrameCallback(frame)
         ..scheduleFrame();
@@ -76,11 +80,12 @@ class Splash extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final page = useMemoized(pageSplashUp);
+    final page = useMemoized(hasPageSplash);
     final visible = TickerMode.valuesOf(context).enabled;
     useEffect(() {
       if (!visible) return null;
       _shown++;
+      if (page) pageSplashShow();
       return () {
         _shown--;
         watchPageSplash();
