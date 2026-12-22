@@ -2,6 +2,7 @@ import "dart:convert";
 
 import "package:crypto/crypto.dart";
 
+import "../../../components/preview_label.dart";
 import "../../composer/data/location.dart" show coords, parseGeo;
 import "../../conversation/domain/room_events.dart";
 import "../../session/domain/session.dart";
@@ -85,7 +86,8 @@ String localBody(Wire row) {
   final text = row["text"] as String? ?? "";
   if (text.isNotEmpty) return text;
   final media = _media(row);
-  return media?.caption ?? media?.filename ?? "Attachment";
+  if (media != null) return mediaPreview(media).text;
+  return "Attachment";
 }
 
 List<Event> localEvents(
@@ -170,6 +172,9 @@ List<Event> localEvents(
                   : parent["mine"] == true
                   ? me
                   : d.peer,
+              senderName: parent == null || parent["mine"] == true
+                  ? null
+                  : appleHandleLabel(d.peer),
               body: parent == null ? null : localBody(parent),
               media: _media(parent),
             ),

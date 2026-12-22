@@ -90,11 +90,18 @@ class Avatar extends ConsumerWidget {
         : ref.watch(
             addressBookProvider(session).select((book) => book.photo(p.id)),
           );
+    final customSource = session == null || art != null || savedPhoto != null
+        ? null
+        : ref.watch(
+            addressBookProvider(session)
+                .select((book) => book.avatarSource(p.id)),
+          );
     final rooms = session == null || photo != null || savedPhoto != null
         ? null
         : ref.watch(roomMapProvider(session));
     final linked = p.routes.map((r) => rooms?[r.roomId]).nonNulls;
     final source =
+        customSource ??
         linked.where((r) => r.avatar != null).firstOrNull?.avatar ??
         photoSource;
     // A group without a photo shows two of its people, the most recently
@@ -109,11 +116,7 @@ class Avatar extends ConsumerWidget {
     Widget badge(Endpoint r) {
       final icon = art?.element.contains(p.id) ?? false
           ? Mark(r.network, size: mark, element: true)
-          : customMark(
-              control?.icon(r.roomId) ?? "",
-              r.network,
-              mark,
-            );
+          : customMark(control?.icon(r.roomId) ?? "", r.network, mark);
       if (enabled(r, NetworkOption.colour)) {
         return icon;
       }

@@ -5,6 +5,8 @@
 
 import "package:flutter/widgets.dart";
 
+import "../../conversation/domain/sender_label.dart";
+
 /// The text after an "@" that starts a word and runs to [caret], or null
 /// when the caret isn't in one. "@" alone gives "".
 String? mentionQuery(String text, int caret) {
@@ -21,9 +23,7 @@ typedef Mention = ({String userId, String label, String? avatar});
 /// status ("Janet | 🟢 87% weekly left"), else the user ID's localpart.
 String mentionLabel(String name, String userId) {
   final short = name.split(" | ").first.trim();
-  return short.isNotEmpty
-      ? short
-      : userId.split(":").first.replaceFirst("@", "");
+  return short.isNotEmpty ? short : formatSenderId(userId);
 }
 
 const _firstPill = 0xE000;

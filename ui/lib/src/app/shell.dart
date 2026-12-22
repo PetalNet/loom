@@ -18,6 +18,31 @@ import "../features/settings/application/control.dart";
 import "../features/settings/application/preferences.dart";
 import "theme.dart";
 
+/// Exposes which contact is open in the wide 2-panel detail pane so the
+/// sidebar can keep its active row highlighted across both GoRouter and
+/// in-memory selection updates.
+class SelectedSidebarChat extends InheritedWidget {
+  const new({required this.personId, required super.child, super.key});
+
+  final String? personId;
+
+  static ({String? personId})? maybeOf(BuildContext context) {
+    final found = context
+        .dependOnInheritedWidgetOfExactType<SelectedSidebarChat>();
+    return found == null ? null : (personId: found.personId);
+  }
+
+  @override
+  bool updateShouldNotify(SelectedSidebarChat oldWidget) =>
+      personId != oldWidget.personId;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("personId", personId));
+  }
+}
+
 /// Desktop and web layout D (locked 12-02 20:40): a tonal sidebar, square and
 /// flush to the window edges, holding the phone inbox; the conversation flat
 /// on the window background. The sidebar starts at 384 dp and drags between
@@ -90,12 +115,15 @@ class Shell extends HookConsumerWidget {
               ),
               child: ColoredBox(
                 color: tonal,
-                child: NavigatorPopHandler(
-                  onPopWithResult: (_) => sidebarNav.currentState?.maybePop(),
-                  child: Navigator(
-                    key: sidebarNav,
-                    onGenerateRoute: (_) => MaterialPageRoute<void>(
-                      builder: (_) => Inbox(session: session),
+                child: SelectedSidebarChat(
+                  personId: person?.id,
+                  child: NavigatorPopHandler(
+                    onPopWithResult: (_) => sidebarNav.currentState?.maybePop(),
+                    child: Navigator(
+                      key: sidebarNav,
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                        builder: (_) => Inbox(session: session),
+                      ),
                     ),
                   ),
                 ),

@@ -25,18 +25,22 @@ void main() {
     ),
   );
   setUp(events.clear);
-  testWidgets("tapping opens and releasing a stationary hold opens the menu", (
-    t,
-  ) async {
-    await t.pumpWidget(grid());
-    await t.tap(find.text("B"));
-    final gesture = await t.startGesture(t.getCenter(find.text("A")));
-    await t.pump(const Duration(milliseconds: 600));
-    check(events).deepEquals(["open:B", "drag:true"]);
-    await gesture.up();
-    await t.pumpAndSettle();
-    check(events).deepEquals(["open:B", "drag:true", "drag:false", "menu:A"]);
-  });
+  testWidgets(
+    "tapping opens and releasing a hold with slight thumb wobble opens the menu",
+    (t) async {
+      await t.pumpWidget(grid());
+      await t.tap(find.text("B"));
+      final gesture = await t.startGesture(t.getCenter(find.text("A")));
+      await t.pump(const Duration(milliseconds: 600));
+      // Holding still (or minor thumb roll < 24dp) must not trigger grid drag.
+      await gesture.moveBy(const Offset(12, 10));
+      await t.pump();
+      check(events).deepEquals(["open:B"]);
+      await gesture.up();
+      await t.pumpAndSettle();
+      check(events).deepEquals(["open:B", "menu:A"]);
+    },
+  );
   testWidgets(
     "dragging after hold moves the source once without opening menu",
     (t) async {

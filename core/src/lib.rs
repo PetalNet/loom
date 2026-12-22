@@ -336,6 +336,8 @@ impl SubscriptionStop {
 
 pub struct LoomClient {
     contact_store: Mutex<Option<Arc<matrix_sdk::encryption::secret_storage::SecretStore>>>,
+    crypto_store: Option<Arc<matrix_sdk_base::crypto::store::DynCryptoStore>>,
+    contacts_updates: tokio::sync::watch::Sender<u64>,
     client: Client,
     data_dir: PathBuf,
     /// Subscribers have independent caches. A push lookup must never consume
@@ -423,14 +425,19 @@ mod disk {
     }
 }
 
-async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<Client> {
+async fn build_client(
+    data_dir: &Path,
+    store: &str,
+    homeserver: &str,
+) -> Result<(Client, Arc<matrix_sdk_base::crypto::store::DynCryptoStore>)> {
     let builder = Client::builder().homeserver_url(homeserver);
     #[cfg(not(target_family = "wasm"))]
-    let builder = {
+    let (builder, crypto_store) = {
         use matrix_sdk::{
             SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
             Synchronous, config::StoreConfig,
         };
+        use matrix_sdk_base::crypto::store::IntoCryptoStore;
         use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
         std::fs::create_dir_all(data_dir)?;
         // The SDK commits under SQLite's default `synchronous = FULL`, an
@@ -449,7 +456,8 @@ async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<
             SqliteMediaStore::open_with_config(&cache),
             matrix_sdk::SqliteCryptoStore::open_with_config(&keys),
         )?;
-        builder
+        let crypto_store = crypto.into_crypto_store();
+        let builder = builder
             .disable_built_in_root_certificates()
             .add_root_certificates(root_certs())
             .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
@@ -458,15 +466,30 @@ async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<
                     .state_store(state)
                     .event_cache_store(events)
                     .media_store(media)
-                    .crypto_store(crypto),
-            )
+                    .crypto_store(crypto_store.clone()),
+            );
+        (builder, crypto_store)
     };
     #[cfg(target_family = "wasm")]
-    let builder = {
+    let (builder, crypto_store) = {
+        use matrix_sdk::config::StoreConfig;
+        use matrix_sdk_base::crypto::store::IntoCryptoStore;
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
         let _ = data_dir;
-        builder.indexeddb_store(store, None)
+        let stores = matrix_sdk_indexeddb::IndexeddbStores::open(store, None)
+            .await
+            .sdk()?;
+        let crypto_store = stores.crypto.into_crypto_store();
+        let builder = builder.store_config(
+            StoreConfig::new(CrossProcessLockConfig::multi_process("matrix-sdk-client"))
+                .state_store(stores.state)
+                .event_cache_store(stores.event_cache)
+                .media_store(stores.media)
+                .crypto_store(crypto_store.clone()),
+        );
+        (builder, crypto_store)
     };
-    Ok(builder
+    let client = builder
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: false,
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
@@ -474,7 +497,8 @@ async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<
         })
         .build()
         .await
-        .sdk()?)
+        .sdk()?;
+    Ok((client, crypto_store))
 }
 
 /// Where an account signs in, found before asking for a password.
@@ -524,10 +548,20 @@ pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer>
 }
 
 impl LoomClient {
+    #[cfg(test)]
     fn new(client: Client, data_dir: PathBuf) -> Self {
+        Self::with_crypto_store(client, data_dir, None)
+    }
+
+    pub(crate) fn with_crypto_store(
+        client: Client,
+        data_dir: PathBuf,
+        crypto_store: Option<Arc<matrix_sdk_base::crypto::store::DynCryptoStore>>,
+    ) -> Self {
         // The SDK otherwise only reports completion, including on resumed sends.
         client.send_queue().enable_upload_progress(true);
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
+        let contacts_updates = tokio::sync::watch::channel(0u64).0;
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
             let incoming = incoming.clone();
@@ -537,6 +571,16 @@ impl LoomClient {
                     if c.user_id() == Some(&*ev.sender) {
                         *incoming.lock().unwrap() = Some(ev.content.transaction_id.to_string());
                     }
+                }
+            });
+        }
+        {
+            use matrix_sdk::ruma::events::secret::send::ToDeviceSecretSendEvent;
+            let updates = contacts_updates.clone();
+            client.add_event_handler(move |_: ToDeviceSecretSendEvent| {
+                let updates = updates.clone();
+                async move {
+                    updates.send_modify(|v| *v = v.wrapping_add(1));
                 }
             });
         }
@@ -553,6 +597,8 @@ impl LoomClient {
             hidden: tokio::sync::watch::channel(Default::default()).0,
             incoming_verification: incoming,
             contact_store: Mutex::new(None),
+            crypto_store,
+            contacts_updates,
             history: Default::default(),
             fill: Default::default(),
             resent: Default::default(),
@@ -560,6 +606,31 @@ impl LoomClient {
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
         }
+    }
+
+    pub(crate) fn notify_contacts_changed(&self) {
+        self.contacts_updates
+            .send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// Calls `on_change` whenever remote contact data arrives over `/sync` or
+    /// local verification/recovery makes contact encryption keys available.
+    pub async fn subscribe_contacts_until(
+        &self,
+        stop: SubscriptionStop,
+        on_change: impl Fn(u64) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
+        let mut rx = self.contacts_updates.subscribe();
+        rx.borrow_and_update();
+        self.spawn_subscription(stop, async move {
+            while rx.changed().await.is_ok() {
+                let version = *rx.borrow_and_update();
+                if !on_change(version) {
+                    break;
+                }
+            }
+        });
+        Ok(())
     }
 
     /// Restores the session this app saved earlier, if any.
@@ -570,7 +641,7 @@ impl LoomClient {
         };
         let s: StoredSession = serde_json::from_str(&raw)?;
         let start = Instant::now();
-        let client = build_client(&data_dir, &s.store, &s.homeserver).await?;
+        let (client, crypto_store) = build_client(&data_dir, &s.store, &s.homeserver).await?;
         let opened = Instant::now();
         client
             .restore_session(MatrixSession {
@@ -590,7 +661,11 @@ impl LoomClient {
             restore_crypto_ms = opened.elapsed().as_millis() as u64,
             "restored session"
         );
-        Ok(Some(Self::new(client, data_dir)))
+        Ok(Some(Self::with_crypto_store(
+            client,
+            data_dir,
+            Some(crypto_store),
+        )))
     }
 
     /// Logs in with a JWT (Beeper's `org.matrix.login.jwt`) as a new device.
@@ -640,7 +715,7 @@ impl LoomClient {
         Fut: Future<Output = Result<matrix_sdk::ruma::api::client::session::login::v3::Response>>,
     {
         let store = disk::fresh_store(data_dir);
-        let client = build_client(data_dir, &store, homeserver).await?;
+        let (client, crypto_store) = build_client(data_dir, &store, homeserver).await?;
         let resp = send(client.clone()).await?;
         let stored = StoredSession {
             homeserver: client.homeserver().to_string(),
@@ -653,7 +728,11 @@ impl LoomClient {
         // should wrap it with Android Keystore (and WebCrypto on the web).
         disk::write(data_dir, &serde_json::to_string(&stored)?)?;
         info!(user = %stored.user_id, device = %stored.device_id, "logged in");
-        Ok(Self::new(client, data_dir.to_path_buf()))
+        Ok(Self::with_crypto_store(
+            client,
+            data_dir.to_path_buf(),
+            Some(crypto_store),
+        ))
     }
 
     pub fn user_id(&self) -> String {
@@ -729,6 +808,7 @@ impl LoomClient {
         let client = self.client.clone();
         let changes = self.changes.clone();
         let hidden = self.hidden.clone();
+        let contacts_updates = self.contacts_updates.clone();
         let mut queue_errors = client.send_queue().subscribe_errors();
         let mut check_queues = true;
         let lock = self.sync_lock.clone();
@@ -769,14 +849,20 @@ impl LoomClient {
                                 let _ = changes.send(s);
                             }
                         }
+                        let mut contacts_touched = false;
                         for event in &res.account_data {
-                            if event.get_field::<String>("type").ok().flatten().as_deref()
-                                == Some(Self::HIDDEN)
+                            let event_type = event.get_field::<String>("type").ok().flatten();
+                            if event_type.as_deref() == Some(Self::HIDDEN)
                                 && let Ok(Some(content)) =
                                     event.get_field::<serde_json::Value>("content")
                             {
                                 Self::merge_hidden(&hidden, &content);
+                            } else if event_type.as_deref() == Some(contacts::BOOK) {
+                                contacts_touched = true;
                             }
+                        }
+                        if contacts_touched {
+                            contacts_updates.send_modify(|v| *v = v.wrapping_add(1));
                         }
                         // A network error disables only that room's queue;
                         // the server is reachable again, so resume it (same
@@ -1495,6 +1581,7 @@ impl LoomClient {
             .await
             .sdk()?;
         let _ = self.unlock_contacts(&key).await;
+        self.notify_contacts_changed();
         // Events that failed to decrypt before now never ask the backup again.
         let (client, rescued, history) = (
             self.client.clone(),
@@ -1763,7 +1850,7 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
                 };
                 (kind.into(), body.to_owned())
             }
-            MsgLikeKind::UnableToDecrypt(_) => ("utd".into(), "🔒 Unable to decrypt".into()),
+            MsgLikeKind::UnableToDecrypt(_) => ("utd".into(), "Unable to decrypt".into()),
             MsgLikeKind::Redacted => ("redacted".into(), "(deleted)".into()),
             MsgLikeKind::Sticker(s) => ("sticker".into(), s.content().body.clone()),
             MsgLikeKind::Poll(_) => ("other".into(), "(poll)".into()),
@@ -1816,7 +1903,7 @@ pub fn strip_reply_fallback(body: &str) -> &str {
     }
 }
 
-/// Room list previews read "📷 Photo" rather than a bridge's file name.
+/// Room list previews read "Photo" rather than a bridge's file name.
 fn preview_text(c: &TimelineItemContent) -> String {
     let (kind, mut body) = content_text(c);
     if let Some(text) = c
@@ -1828,10 +1915,17 @@ fn preview_text(c: &TimelineItemContent) -> String {
         body = text;
     }
     match kind.as_str() {
-        "image" => "📷 Photo".into(),
-        "video" => "🎥 Video".into(),
-        "audio" => "🎤 Audio".into(),
-        "file" => format!("📎 {body}"),
+        "image" => "Photo".into(),
+        "video" => "Video".into(),
+        "audio" => "Voice message".into(),
+        "file" => {
+            if body.trim().is_empty() {
+                "File".into()
+            } else {
+                body
+            }
+        }
+        "location" => "Location".into(),
         "sticker" => "Sticker".into(),
         "redacted" => "Message deleted".into(),
         // Bridges sometimes send a message with no text (Google Voice MMS).
@@ -2567,10 +2661,11 @@ fn fallback(
     let text = match v["type"].as_str().unwrap_or_default() {
         "m.room.encrypted" => "Encrypted message".to_owned(),
         "m.room.message" => match c["msgtype"].as_str().unwrap_or_default() {
-            "m.image" => "📷 Photo".into(),
-            "m.video" => "🎥 Video".into(),
-            "m.audio" => "🎤 Audio".into(),
-            "m.file" => "📎 File".into(),
+            "m.image" => "Photo".into(),
+            "m.video" => "Video".into(),
+            "m.audio" => "Voice message".into(),
+            "m.file" => "File".into(),
+            "m.location" => "Location".into(),
             _ => match (
                 c["format"].as_str(),
                 c["formatted_body"].as_str(),
@@ -4953,5 +5048,27 @@ mod tests {
         let empty = message(serde_json::json!({"msgtype": "m.text", "body": "fine",
             "format": "org.matrix.custom.html", "formatted_body": "<mx-reply>x</mx-reply>"}));
         assert_eq!(super::fallback(&empty).unwrap().1, "fine");
+    }
+
+    #[test]
+    fn media_previews_use_plain_labels_without_emojis() {
+        let message = |content: serde_json::Value| {
+            ev(
+                serde_json::json!({"type": "m.room.message", "sender": "@b:x",
+            "event_id": "$m", "origin_server_ts": 5, "content": content}),
+            )
+        };
+        for (msgtype, expected) in [
+            ("m.image", "Photo"),
+            ("m.video", "Video"),
+            ("m.audio", "Voice message"),
+            ("m.file", "File"),
+            ("m.location", "Location"),
+        ] {
+            let item = message(serde_json::json!({"msgtype": msgtype, "body": "raw.bin"}));
+            let (_, text, ..) = super::fallback(&item).unwrap();
+            assert_eq!(text, expected);
+            assert!(text.is_ascii(), "expected plain ASCII label, got {text:?}");
+        }
     }
 }

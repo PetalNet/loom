@@ -433,7 +433,7 @@ void main() {
     check(find.text("inbox")).findsOne();
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets("a reply to a photo quotes it with a thumbnail, not an emoji", (
+  testWidgets("a reply to a photo quotes it with a real thumbnail", (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -445,7 +445,7 @@ void main() {
                 eventId: r"$photo",
                 sender: "@ava:example.org",
                 senderName: "Ava",
-                body: "📷 Photo",
+                body: "Photo",
                 media: MediaInfo(
                   source: "launch",
                   filename: "launch.jpg",
@@ -465,7 +465,6 @@ void main() {
     );
     await tester.pump();
     check(find.text("Photo")).findsOne();
-    check(find.text("📷 Photo")).findsNothing();
     check(
       find.descendant(
         of: find.byType(QuoteThumb),
@@ -494,6 +493,16 @@ void main() {
         const MediaInfo(source: "s", filename: "a.png", mimetype: "image/png"),
       ),
     ).equals("Photo");
+    check(
+      QuoteThumb.label(
+        MediaInfo(
+          source: "s",
+          filename: "voice.m4a",
+          mimetype: "audio/mp4",
+          durationMs: BigInt.from(3000),
+        ),
+      ),
+    ).equals("Voice message");
   });
   testWidgets("posterless video fits its bubble and opens on tap", (
     tester,
@@ -608,7 +617,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // Midnight before 1, reactions above 2 and 5, failed send at 4,
+    // Midnight before 1, reactions under 2 and 5, failed send at 4,
     // failed reaction under 5, visible DM receipt under 7 (not 2).
     BorderRadius corners(int i) {
       final clip = tester.widget<ClipRRect>(
@@ -626,15 +635,15 @@ void main() {
     check(find.textContaining("Seen by ")).findsOne();
     for (var i = 0; i < 9; i++) {
       final radius = corners(i);
-      check(radius.topRight.x).equals(i == 3 || i == 7 ? 6 : 20);
-      check(radius.bottomRight.x).equals(i == 2 || i == 6 ? 6 : 20);
+      check(radius.topRight.x).equals(i == 2 || i == 7 ? 6 : 20);
+      check(radius.bottomRight.x).equals(i == 1 || i == 6 ? 6 : 20);
     }
-    // Opening metadata inserts a footer into the otherwise flush 2–3 pair.
+    // Opening metadata inserts a footer into the otherwise flush 1–2 pair.
     for (final r in <double>[20, 6]) {
-      await tester.tap(find.text("fixture 2"));
+      await tester.tap(find.text("fixture 1"));
       await tester.pumpAndSettle();
-      check(corners(2).bottomRight.x).equals(r);
-      check(corners(3).topRight.x).equals(r);
+      check(corners(1).bottomRight.x).equals(r);
+      check(corners(2).topRight.x).equals(r);
     }
   });
   // Eli 12-08: "Seen by Parker Hasenkamp and Parker Hasenkamp". A DM named

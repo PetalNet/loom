@@ -69,7 +69,11 @@ class NoticePolicy {
           onObserved?.call(match);
         }
       }
-      final guard = ghost ?? await GhostController.forSession(session);
+      final guard =
+          ghost ??
+          (prefs.store != null
+              ? GhostController(session.userId(), prefs.store)
+              : await GhostController.forSession(session));
       return await _resolve(prefs, guard, id);
     } on Object {
       return unknown;
@@ -140,7 +144,10 @@ Future<NoticePolicy> _resolve(
   );
 }
 
+final _symbolCache = <String, Uint8List?>{};
+
 Future<Uint8List?> _symbol(String data) async {
+  if (_symbolCache.containsKey(data)) return _symbolCache[data];
   final parts = data.split(":");
   if (parts.length != 3) return null;
   final code = int.tryParse(parts[1]);
@@ -176,7 +183,10 @@ Future<Uint8List?> _symbol(String data) async {
     final image = await picture.toImage(96, 96);
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      return bytes?.buffer.asUint8List();
+      final encoded = bytes?.buffer.asUint8List();
+      if (_symbolCache.length >= 32) _symbolCache.clear();
+      _symbolCache[data] = encoded;
+      return encoded;
     } finally {
       image.dispose();
     }
