@@ -53,6 +53,7 @@ class MatrixPhoto extends HookConsumerWidget {
             height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
+            errorBuilder: (_, _, _) => fallback,
           );
     if (cached) return photo!;
     return AnimatedSwitcher(

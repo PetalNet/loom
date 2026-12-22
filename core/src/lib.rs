@@ -151,6 +151,12 @@ pub struct RoomSummary {
     /// The bridge's protocol ID from `m.bridge` (gvoice, instagramgo,
     /// googlechat, whatsapp, ...), or "matrix" for an unbridged room.
     pub network: String,
+    /// The bridge's own name for its network (`m.bridge`
+    /// `protocol.displayname`), for networks Loom doesn't know.
+    pub bridge_name: Option<String>,
+    /// The bridge's own icon (`protocol.avatar_url`), as the `MediaSource`
+    /// JSON `media_bytes` takes.
+    pub bridge_icon: Option<String>,
     pub bridge_account: Option<String>,
     /// The bridged person's handles (`tel:+1555…`, `mailto:…`) from the DM
     /// ghost's `com.beeper.bridge.identifiers`; empty for groups and Matrix.
@@ -2313,6 +2319,9 @@ pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::Ha
 struct Bridge {
     account: Option<String>,
     network: String,
+    /// `protocol.displayname` and `protocol.avatar_url`.
+    label: Option<String>,
+    icon: Option<matrix_sdk::ruma::OwnedMxcUri>,
     direct: Option<bool>,
     name: Option<String>,
     peer: Option<matrix_sdk_base::RoomHero>,
@@ -2333,6 +2342,8 @@ async fn bridge_info(
     roster: &Roster,
 ) -> Bridge {
     let mut network = None;
+    let mut label = None;
+    let mut icon = None;
     let mut dm = false;
     let mut channel = false;
     let mut server = None;
@@ -2354,6 +2365,19 @@ async fn bridge_info(
                 continue;
             }
             bridged = true;
+            label = label.or_else(|| {
+                c["protocol"]["displayname"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(ToOwned::to_owned)
+            });
+            icon = icon.or_else(|| {
+                c["protocol"]["avatar_url"]
+                    .as_str()
+                    .map(matrix_sdk::ruma::OwnedMxcUri::from)
+                    .filter(|u| u.is_valid())
+            });
             legacy_dm |= c["com.beeper.room_type"] == "dm";
             if kind != "com.beeper.bridge" {
                 dm |= c["com.beeper.room_type"] == "dm";
@@ -2595,6 +2619,8 @@ async fn bridge_info(
         network: network
             .or(bot_network)
             .unwrap_or_else(|| if bridged { "bridge" } else { "matrix" }.to_owned()),
+        label,
+        icon,
         direct,
         name,
         peer,
@@ -2936,6 +2962,8 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         unread: room.num_unread_messages(),
         encrypted: room.encryption_state().is_encrypted(),
         network,
+        bridge_name: bridge.label,
+        bridge_icon: bridge.icon.and_then(|u| avatar_source(&u)),
         bridge_account: bridge.account,
         dm_identifiers,
         is_direct,
@@ -4153,6 +4181,57 @@ mod tests {
             )
             .await;
             assert_eq!(row.network, network, "{room}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_custom_bridge_reports_its_own_name_and_icon() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let icon = "mxc://loom.test/zalo";
+        let cases = [
+            (
+                "!full:loom.test",
+                json!({"id": "zalo", "displayname": " Zalo ", "avatar_url": icon}),
+                Some("Zalo"),
+                true,
+            ),
+            ("!bare:loom.test", json!({"id": "zalo"}), None, false),
+            // Only Matrix media: a web URL would tell its host who is reading.
+            (
+                "!web:loom.test",
+                json!({"id": "zalo", "displayname": "", "avatar_url": "https://example.org/zalo.png"}),
+                None,
+                false,
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, protocol, ..) in &cases {
+            rooms[*room] = json!({"state": {"events": [{"type": "m.bridge", "state_key": "x",
+                "sender": "@sh-zalobot:beeper.local", "origin_server_ts": 1, "event_id": format!("${room}"),
+                "content": {"protocol": protocol, "bridgebot": "@sh-zalobot:beeper.local"}}]}});
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (room, _, name, has_icon) in cases {
+            let row = super::summarize(
+                &client.get_room(&RoomId::parse(room).unwrap()).unwrap(),
+                &json!({}),
+            )
+            .await;
+            assert_eq!(row.network, "zalo", "{room}");
+            assert_eq!(row.bridge_name.as_deref(), name, "{room}");
+            assert_eq!(
+                row.bridge_icon.is_some_and(|i| i.contains(icon)),
+                has_icon,
+                "{room}"
+            );
         }
     }
 
