@@ -10,8 +10,8 @@ Flutter interface for Android and the web.
 > rough edges, and please report what you find.
 >
 > **Built with AI.** Most of Loom's code was written by AI coding agents,
-> including Amp and Claude, working under its maintainers' direction. Many
-> commits credit the agent as a co-author.
+> including Amp, Claude and Codex, working under its maintainers' direction.
+> Many commits credit the agent as a co-author.
 
 **Use Loom:** [Try the web demo](https://petalnet.github.io/loom-core/) ·
 [Add the F-Droid repository](https://fdroid.link/#https://fdroid.petalcat.dev/repo?fingerprint=F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872) ·
