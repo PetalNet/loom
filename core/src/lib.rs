@@ -11,6 +11,7 @@ pub mod account;
 pub mod actions;
 pub mod beeper;
 pub mod bridged;
+mod contacts;
 
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
@@ -34,7 +35,6 @@ use matrix_sdk::{
         OwnedRoomId,
         events::room::message::{RoomMessageEventContent, RoomMessageEventContentWithoutRelation},
     },
-    sliding_sync::VersionBuilder,
 };
 use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm, executor::JoinHandle, sleep::sleep};
 use matrix_sdk_ui::timeline::{
@@ -67,10 +67,22 @@ impl<T, E: std::fmt::Display> SdkResult<T> for std::result::Result<T, E> {
 
 /// A plain HTTP client for non-Matrix requests (native: trusts `root_certs`).
 pub(crate) fn http() -> Result<reqwest::Client> {
-    let builder = reqwest::Client::builder();
     #[cfg(not(target_family = "wasm"))]
-    let builder = builder.tls_certs_only(root_certs());
-    Ok(builder.build()?)
+    {
+        static CLIENT: std::sync::OnceLock<Result<reqwest::Client, reqwest::Error>> =
+            std::sync::OnceLock::new();
+        CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .tls_certs_only(root_certs())
+                    .build()
+            })
+            .as_ref()
+            .cloned()
+            .map_err(|e| anyhow!("HTTP client: {e}"))
+    }
+    #[cfg(target_family = "wasm")]
+    Ok(reqwest::Client::builder().build()?)
 }
 
 /// Mozilla's roots, bundled. reqwest 0.13's default rustls verifier is
@@ -286,7 +298,7 @@ pub struct E2eeStatus {
 
 /// Rows the room list must summarize again: rooms a sync or fill touched,
 /// or every room.
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 struct Stale {
     all: bool,
     rooms: std::collections::HashSet<OwnedRoomId>,
@@ -300,28 +312,52 @@ const FULL_REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
 // including outgoing key requests, before giving a stuck attempt a new start.
 const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// One subscription only. Unlike a Dart port failure this can wake a quiet
+/// stream, and remains cancelled if the consumer leaves before setup completes.
+#[derive(Clone)]
+pub struct SubscriptionStop(tokio::sync::watch::Sender<bool>);
+
+impl Default for SubscriptionStop {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(false).0)
+    }
+}
+
+impl SubscriptionStop {
+    pub fn cancel(&self) {
+        self.0.send_replace(true);
+    }
+
+    async fn cancelled(&self) {
+        let mut signal = self.0.subscribe();
+        let _ = signal.wait_for(|cancelled| *cancelled).await;
+    }
+}
+
 pub struct LoomClient {
+    contact_store: Mutex<Option<Arc<matrix_sdk::encryption::secret_storage::SecretStore>>>,
     client: Client,
     data_dir: PathBuf,
-    /// Bumped after every sync response; room list subscribers recompute.
-    changes: tokio::sync::watch::Sender<u64>,
-    /// The rooms whose row needs summarizing again; see [`Stale`].
-    stale: Arc<Mutex<Stale>>,
+    /// Subscribers have independent caches. A push lookup must never consume
+    /// an invalidation that the inbox also needs.
+    changes: tokio::sync::broadcast::Sender<Stale>,
     syncing: std::sync::atomic::AtomicBool,
     sync_state: tokio::sync::watch::Sender<String>,
     sync_wake: Arc<tokio::sync::Notify>,
     /// Held around every /sync so the loop and push catch-ups never overlap
     /// (overlapping responses decrypt to-device events twice).
     sync_lock: Arc<tokio::sync::Mutex<()>>,
-    timelines: Mutex<HashMap<OwnedRoomId, Arc<Timeline>>>,
+    timelines: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::OnceCell<Arc<Timeline>>>>>,
     /// "room|session" pairs `rescue_utds` already fetched from backup.
     rescued: Arc<Mutex<std::collections::HashSet<String>>>,
     /// "Delete for me": event IDs hidden on this account's devices only.
-    pub(crate) hidden: Arc<Mutex<std::collections::HashSet<String>>>,
+    pub(crate) hidden: tokio::sync::watch::Sender<std::collections::HashSet<String>>,
     /// Events whose bridge failure this process already re-sent, so a second
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
+    notice_handler: tokio::sync::OnceCell<()>,
     /// The newest verification request another of this account's devices
     /// sent us, by flow ID.
     pub(crate) incoming_verification: Arc<Mutex<Option<String>>>,
@@ -402,17 +438,12 @@ async fn build_client(data_dir: &Path, store: &str, homeserver: &str) -> Result<
         let _ = data_dir;
         builder.indexeddb_store(store, None)
     };
-    // Beeper (hungryserv) serves MSC4186 at
-    // /_matrix/client/unstable/org.matrix.simplified_msc3575/sync but does not
-    // advertise it in /versions, so discovery would fail: force it.
     Ok(builder
-        .sliding_sync_version_builder(VersionBuilder::Unstable)
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: false,
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
             auto_enable_backups: false,
         })
-        .handle_refresh_tokens()
         .build()
         .await
         .sdk()?)
@@ -484,20 +515,22 @@ impl LoomClient {
         Self {
             client,
             data_dir,
-            changes: tokio::sync::watch::channel(0).0,
-            stale: Default::default(),
+            changes: tokio::sync::broadcast::channel(128).0,
             syncing: Default::default(),
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
             sync_wake: Default::default(),
             sync_lock: Default::default(),
             timelines: Mutex::new(HashMap::new()),
             rescued: Default::default(),
-            hidden: Default::default(),
+            hidden: tokio::sync::watch::channel(Default::default()).0,
             incoming_verification: incoming,
+            contact_store: Mutex::new(None),
             history: Default::default(),
             fill: Default::default(),
             resent: Default::default(),
             tasks: Mutex::new(Vec::new()),
+            notices: tokio::sync::broadcast::channel(256).0,
+            notice_handler: Default::default(),
         }
     }
 
@@ -667,7 +700,9 @@ impl LoomClient {
         let wake = self.sync_wake.clone();
         let client = self.client.clone();
         let changes = self.changes.clone();
-        let stale = self.stale.clone();
+        let hidden = self.hidden.clone();
+        let mut queue_errors = client.send_queue().subscribe_errors();
+        let mut check_queues = true;
         let lock = self.sync_lock.clone();
         self.spawn(async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
@@ -689,7 +724,7 @@ impl LoomClient {
                 match res {
                     Ok(res) => {
                         {
-                            let mut s = stale.lock().unwrap();
+                            let mut s = Stale::default();
                             let r = &res.rooms;
                             s.rooms.extend(
                                 r.joined
@@ -701,7 +736,19 @@ impl LoomClient {
                             );
                             // Global account data (m.direct, pin order,
                             // bridge state) can change any row.
-                            s.all |= !res.account_data.is_empty();
+                            s.all = !res.account_data.is_empty();
+                            if s.all || !s.rooms.is_empty() {
+                                let _ = changes.send(s);
+                            }
+                        }
+                        for event in &res.account_data {
+                            if event.get_field::<String>("type").ok().flatten().as_deref()
+                                == Some(Self::HIDDEN)
+                                && let Ok(Some(content)) =
+                                    event.get_field::<serde_json::Value>("content")
+                            {
+                                Self::merge_hidden(&hidden, &content);
+                            }
                         }
                         // A network error disables only that room's queue;
                         // the server is reachable again, so resume it (same
@@ -709,14 +756,25 @@ impl LoomClient {
                         if !client.send_queue().is_enabled() {
                             client.send_queue().set_enabled(true).await;
                         }
-                        for room in client.joined_rooms() {
-                            let q = room.send_queue();
-                            if !q.is_enabled() {
-                                q.set_enabled(true);
+                        // Recover pre-existing failures on start, then scan only
+                        // after a recoverable failure or missed notifications.
+                        loop {
+                            use tokio::sync::broadcast::error::TryRecvError;
+                            match queue_errors.try_recv() {
+                                Ok(error) => check_queues |= error.is_recoverable,
+                                Err(TryRecvError::Lagged(_)) => check_queues = true,
+                                Err(_) => break,
+                            }
+                        }
+                        if std::mem::take(&mut check_queues) {
+                            for room in client.joined_rooms() {
+                                let q = room.send_queue();
+                                if !q.is_enabled() {
+                                    q.set_enabled(true);
+                                }
                             }
                         }
                         backoff = 1;
-                        changes.send_modify(|n| *n += 1);
                         status.send_replace("synced".to_owned());
                     }
                     Err(e) => {
@@ -771,18 +829,44 @@ impl LoomClient {
         tasks.push(task);
     }
 
+    fn spawn_subscription(
+        &self,
+        stop: SubscriptionStop,
+        run: impl Future<Output = ()> + SendOutsideWasm + 'static,
+    ) {
+        self.spawn(async move {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => {},
+                () = run => {},
+            }
+        });
+    }
+
     /// Calls `on_rooms` with every joined and invited room, newest activity
-    /// first, now and after every sync response.
+    /// first, now and when the list changes.
     pub async fn subscribe_rooms(
         &self,
         on_rooms: impl Fn(Vec<RoomSummary>) + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
+        self.subscribe_rooms_until(Default::default(), move |rows| {
+            on_rooms(rows);
+            true
+        })
+        .await
+    }
+
+    /// Stop on the first rejected snapshot (e.g. a closed Dart port).
+    pub async fn subscribe_rooms_until(
+        &self,
+        stop: SubscriptionStop,
+        on_rooms: impl Fn(Vec<RoomSummary>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
         let client = self.client.clone();
         let mut changes = self.changes.subscribe();
         let mut notable = client.room_info_notable_update_receiver();
-        let stale = self.stale.clone();
         let fill = self.fill.clone();
-        self.spawn(async move {
+        self.spawn_subscription(stop, async move {
             use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
             let started = Instant::now();
             let mut first = true;
@@ -797,15 +881,9 @@ impl LoomClient {
             // Cache successful latest-event registrations with their rows.
             let mut rows: HashMap<OwnedRoomId, (RoomSummary, bool)> = HashMap::new();
             let mut full_at = started;
+            let mut stale = Stale { all: true, ..Default::default() };
             loop {
-                changes.mark_unchanged();
-                let (all, touched) = {
-                    let mut s = stale.lock().unwrap();
-                    let all = std::mem::take(&mut s.all)
-                        || rows.is_empty()
-                        || full_at.elapsed() > FULL_REFRESH;
-                    (all, std::mem::take(&mut s.rooms))
-                };
+                let Stale { all, rooms: touched } = std::mem::take(&mut stale);
                 if all {
                     full_at = Instant::now();
                 }
@@ -881,42 +959,54 @@ impl LoomClient {
                         "first room list"
                     );
                 }
-                on_rooms(out);
-                // After a sync, receipt, unread marker or latest event change (the latter is
-                // computed in the background, and `fill_preview` fetches it).
-                let mark = |u: &matrix_sdk_base::RoomInfoNotableUpdate| {
-                    stale.lock().unwrap().rooms.insert(u.room_id.clone());
-                };
-                let row_changed = async {
-                    loop {
-                        match notable.recv().await {
+                if !on_rooms(out) {
+                    break;
+                }
+                use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+                loop {
+                    tokio::select! {
+                        update = changes.recv() => match update {
+                            Ok(s) => {
+                                stale.all |= s.all;
+                                stale.rooms.extend(s.rooms);
+                            }
+                            Err(RecvError::Lagged(_)) => stale.all = true,
+                            Err(RecvError::Closed) => return,
+                        },
+                        update = notable.recv() => match update {
                             Ok(u) => {
-                                mark(&u);
-                                if u.reasons.intersects(
-                                    R::LATEST_EVENT | R::READ_RECEIPT | R::UNREAD_MARKER,
-                                ) {
-                                    return true;
+                                stale.rooms.insert(u.room_id);
+                                if !u.reasons.intersects(R::LATEST_EVENT | R::READ_RECEIPT | R::UNREAD_MARKER)
+                                    && full_at.elapsed() < FULL_REFRESH {
+                                    continue;
                                 }
+                                sleep(std::time::Duration::from_millis(300)).await;
                             }
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                stale.lock().unwrap().all = true;
-                                return true;
-                            }
-                            Err(_) => return false,
-                        }
+                            Err(RecvError::Lagged(_)) => stale.all = true,
+                            Err(RecvError::Closed) => return,
+                        },
+                        () = sleep(FULL_REFRESH.saturating_sub(full_at.elapsed())) => stale.all = true,
                     }
-                };
-                tokio::select! {
-                    r = changes.changed() => if r.is_err() { break },
-                    open = row_changed => {
-                        if !open { break }
-                        // Coalesce a burst of updates into one rebuild.
-                        sleep(std::time::Duration::from_millis(300)).await;
-                        while let Ok(u) = notable.try_recv() {
-                            mark(&u);
-                        }
+                    break;
+                }
+                loop {
+                    match notable.try_recv() {
+                        Ok(u) => { stale.rooms.insert(u.room_id); }
+                        Err(TryRecvError::Lagged(_)) => stale.all = true,
+                        Err(_) => break,
                     }
                 }
+                loop {
+                    match changes.try_recv() {
+                        Ok(s) => {
+                            stale.all |= s.all;
+                            stale.rooms.extend(s.rooms);
+                        }
+                        Err(TryRecvError::Lagged(_)) => stale.all = true,
+                        Err(_) => break,
+                    }
+                }
+                stale.all |= full_at.elapsed() >= FULL_REFRESH;
             }
         });
         Ok(())
@@ -931,12 +1021,10 @@ impl LoomClient {
         let room = self.room(room_id)?;
         // Lazy loading skips the member events that name who left.
         if is_alone(&room) && !room.are_members_synced() && room.sync_members().await.is_ok() {
-            self.stale
-                .lock()
-                .unwrap()
-                .rooms
-                .insert(room.room_id().to_owned());
-            self.changes.send_modify(|n| *n += 1);
+            let _ = self.changes.send(Stale {
+                all: false,
+                rooms: [room.room_id().to_owned()].into(),
+            });
         }
         // A latest event timestamp alone is not a preview: rooms whose newest
         // events are state, membership, receipts or unknown types have one and
@@ -991,7 +1079,10 @@ impl LoomClient {
         }
         if !matches!(&res, Ok(Ok(_))) {
             // The room list stops showing this room as loading (#330).
-            self.changes.send_modify(|n| *n += 1);
+            let _ = self.changes.send(Stale {
+                all: false,
+                rooms: [room.room_id().to_owned()].into(),
+            });
         }
         let events = match res {
             Ok(Ok(events)) => events,
@@ -1009,12 +1100,10 @@ impl LoomClient {
                 return Ok(());
             }
         };
-        self.stale
-            .lock()
-            .unwrap()
-            .rooms
-            .insert(room.room_id().to_owned());
-        self.changes.send_modify(|n| *n += 1);
+        let _ = self.changes.send(Stale {
+            all: false,
+            rooms: [room.room_id().to_owned()].into(),
+        });
         rescue_utds(&self.client, &self.rescued, room.room_id(), &events).await;
         Ok(())
     }
@@ -1106,15 +1195,21 @@ impl LoomClient {
 
     async fn timeline(&self, room_id: &str) -> Result<Arc<Timeline>> {
         let room = self.room(room_id)?;
-        if let Some(t) = self.timelines.lock().unwrap().get(room.room_id()) {
-            return Ok(t.clone());
-        }
-        let t = Arc::new(room.timeline().await.sdk()?);
-        self.timelines
-            .lock()
-            .unwrap()
-            .insert(room.room_id().to_owned(), t.clone());
-        Ok(t)
+        // Serialize creation per room without locking other rooms during I/O.
+        // Keep a small warm cache, never evicting active subscriptions.
+        let cell = {
+            let mut cache = self.timelines.lock().unwrap();
+            if cache.len() >= 16 && !cache.contains_key(room.room_id()) {
+                cache.retain(|_, cell| {
+                    Arc::strong_count(cell) > 1
+                        || cell.get().is_some_and(|tl| Arc::strong_count(tl) > 1)
+                });
+            }
+            cache.entry(room.room_id().to_owned()).or_default().clone()
+        };
+        cell.get_or_try_init(|| async { room.timeline().await.sdk().map(Arc::new) })
+            .await
+            .cloned()
     }
 
     /// Calls `on_items` with the full timeline (oldest first) on every change.
@@ -1123,18 +1218,46 @@ impl LoomClient {
         room_id: &str,
         on_items: impl Fn(Vec<TimelineEntry>) + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
+        self.subscribe_timeline_until(room_id, Default::default(), move |items| {
+            on_items(items);
+            true
+        })
+        .await
+    }
+
+    /// Like subscribe_timeline, but the consumer can close the subscription.
+    pub async fn subscribe_timeline_until(
+        &self,
+        room_id: &str,
+        stop: SubscriptionStop,
+        on_items: impl Fn(Vec<TimelineEntry>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => Ok(()),
+            result = self.open_timeline(room_id, stop.clone(), on_items) => result,
+        }
+    }
+
+    async fn open_timeline(
+        &self,
+        room_id: &str,
+        stop: SubscriptionStop,
+        on_items: impl Fn(Vec<TimelineEntry>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
         let tl = self.timeline(room_id).await?;
         let room = self.room(room_id)?;
         let (mut items, stream) = tl.subscribe().await;
         let mut fetched = std::collections::HashSet::new();
         let me = self.client.user_id().map(ToOwned::to_owned);
-        fetch_replies(&tl, &items, &mut fetched);
+        let mut replies = futures_util::stream::FuturesUnordered::new();
         self.load_hidden().await;
+        let mut hidden_changes = self.hidden.subscribe();
         let hidden = self.hidden.clone();
         let visible = move |e: &TimelineEntry| {
             e.event_id
                 .as_ref()
-                .is_none_or(|id| !hidden.lock().unwrap().contains(id))
+                .is_none_or(|id| !hidden.borrow().contains(id))
         };
         // MSS events are not timeline items; the room's event cache has them
         // and wakes this task when one arrives.
@@ -1150,21 +1273,30 @@ impl LoomClient {
         let me_str = me.as_ref().map(|m| m.to_string()).unwrap_or_default();
         let bridged = Bridged::new(&me_str, &bots, &events)
             .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
-        on_items(
+        if !on_items(
             items
                 .iter()
                 .filter_map(|i| entry(i, me.as_deref(), &bridged))
                 .filter(&visible)
                 .collect(),
-        );
-        rescue_utds(&self.client, &self.rescued, room.room_id(), &events).await;
+        ) {
+            return Ok(());
+        }
+        rescue_sessions(
+            &self.client,
+            &self.rescued,
+            room.room_id(),
+            bridged.encrypted_sessions,
+        )
+        .await;
         let (client, rescued, room_id) = (
             self.client.clone(),
             self.rescued.clone(),
             room.room_id().to_owned(),
         );
-        self.spawn(async move {
+        self.spawn_subscription(stop, async move {
             let _keep = cache.1;
+            replies.extend(fetch_replies(&tl, &items, &mut fetched));
             futures_util::pin_mut!(stream);
             let mut cache_open = true;
             let mut ended = false;
@@ -1194,6 +1326,8 @@ impl LoomClient {
                                 cache_open = false;
                             }
                         }
+                        result = hidden_changes.changed() => if result.is_err() { return; },
+                        _ = replies.next(), if !replies.is_empty() => continue,
                         () = quiet => break,
                     }
                     window.get_or_insert_with(|| {
@@ -1203,18 +1337,20 @@ impl LoomClient {
                 if ended && window.is_none() {
                     break;
                 }
-                fetch_replies(&tl, &items, &mut fetched);
+                replies.extend(fetch_replies(&tl, &items, &mut fetched));
                 let events = cache.0.events().await.unwrap_or_default();
                 let bridged = Bridged::new(&me_str, &bots, &events)
                     .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
-                on_items(
+                if !on_items(
                     items
                         .iter()
                         .filter_map(|i| entry(i, me.as_deref(), &bridged))
                         .filter(&visible)
                         .collect(),
-                );
-                rescue_utds(&client, &rescued, &room_id, &events).await;
+                ) {
+                    break;
+                }
+                rescue_sessions(&client, &rescued, &room_id, bridged.encrypted_sessions).await;
             }
         });
         Ok(())
@@ -1296,7 +1432,9 @@ impl LoomClient {
             .flatten()
             .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
             .unwrap_or_default();
-        let mut people = joined_people(&room, &bridge_info(&room, &accounts).await.excluded).await;
+        let roster = Roster::default();
+        let bridge = bridge_info(&room, &accounts, &roster).await;
+        let mut people = joined_people(&room, &bridge.excluded, &roster).await;
         people.sort_by_key(|p| p.name.to_lowercase());
         Ok(people)
     }
@@ -1328,6 +1466,7 @@ impl LoomClient {
             .recover(&key)
             .await
             .sdk()?;
+        let _ = self.unlock_contacts(&key).await;
         // Events that failed to decrypt before now never ask the backup again.
         let (client, rescued, history) = (
             self.client.clone(),
@@ -1761,7 +1900,8 @@ fn fetch_replies(
     tl: &Arc<Timeline>,
     items: &Vector<Arc<TimelineItem>>,
     fetched: &mut std::collections::HashSet<String>,
-) {
+) -> Vec<impl Future<Output = ()> + use<>> {
+    let mut requests = Vec::new();
     for item in items.iter() {
         let Some(ev) = item.as_event() else { continue };
         let Some(reply) = ev.content().in_reply_to() else {
@@ -1781,11 +1921,9 @@ fn fetch_replies(
                 warn!("reply details for {own}: {e}");
             }
         };
-        #[cfg(not(target_family = "wasm"))]
-        runtime().spawn(fut);
-        #[cfg(target_family = "wasm")]
-        matrix_sdk_common::executor::spawn(fut);
+        requests.push(fut);
     }
+    requests
 }
 
 /// Latest read receipt of each author whose message carries one of our
@@ -2001,6 +2139,19 @@ fn entry(
     })
 }
 
+/// A single room summary can need members for bridge, name, avatar, and
+/// group decisions. Avoid loading the roster at all for large named rooms
+/// that don't need it, and never keep stale member events across summaries.
+#[derive(Default)]
+struct Roster(tokio::sync::OnceCell<Vec<serde_json::Value>>);
+impl Roster {
+    async fn members(&self, room: &matrix_sdk::Room) -> &[serde_json::Value] {
+        self.0
+            .get_or_init(|| raw_state(room, "m.room.member"))
+            .await
+    }
+}
+
 /// Reads a state event's raw content without a typed schema, since bridge
 /// metadata uses unstable keys.
 async fn raw_state(room: &matrix_sdk::Room, kind: &str) -> Vec<serde_json::Value> {
@@ -2019,7 +2170,7 @@ async fn raw_state(room: &matrix_sdk::Room, kind: &str) -> Vec<serde_json::Value
 /// The bridge bots allowed to report delivery status in this room.
 pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::HashSet<String> {
     let mut bots = std::collections::HashSet::new();
-    for kind in ["m.bridge", "uk.half-shot.bridge"] {
+    for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         for e in raw_state(room, kind).await {
             // mautrix sends m.bridge as the bot or, in DMs, as the ghost; both
             // live on the bridge's server. A member elsewhere can't name a bot.
@@ -2054,7 +2205,11 @@ struct Bridge {
     identifiers: Vec<String>,
 }
 
-async fn bridge_info(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Bridge {
+async fn bridge_info(
+    room: &matrix_sdk::Room,
+    accounts: &serde_json::Value,
+    roster: &Roster,
+) -> Bridge {
     let mut network = None;
     let mut dm = false;
     let mut channel = false;
@@ -2204,7 +2359,7 @@ async fn bridge_info(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> B
     // Server/management classification keeps its original bounded scan.
     let classify_roster = dm || joined <= 4;
     if classify_roster || (bridged && (direct == Some(true) || room.name().is_none())) {
-        for m in raw_state(room, "m.room.member").await {
+        for m in roster.members(room).await {
             let Some(user) = m["state_key"].as_str() else {
                 continue;
             };
@@ -2393,8 +2548,11 @@ fn fallback(
                 c["formatted_body"].as_str(),
                 c["body"].as_str(),
             ) {
-                (Some("org.matrix.custom.html"), Some(h), _) if !html_text(h).is_empty() => {
-                    html_text(h)
+                (Some("org.matrix.custom.html"), Some(h), _)
+                    if let text = html_text(h)
+                        && !text.is_empty() =>
+                {
+                    text
                 }
                 (_, _, Some(b)) if !b.is_empty() => b.to_owned(),
                 _ => "Message".into(),
@@ -2438,13 +2596,31 @@ async fn rescue_utds(
     }
     let sessions: std::collections::BTreeSet<String> = events
         .iter()
+        // Field reads skip the bodies of every event that isn't encrypted.
         .filter_map(|e| {
-            let v = e.raw().deserialize_as::<serde_json::Value>().ok()?;
-            (v["type"] == "m.room.encrypted")
-                .then(|| v["content"]["session_id"].as_str().map(ToOwned::to_owned))?
+            let raw = e.raw();
+            if raw.get_field::<String>("type").ok()??.as_str() != "m.room.encrypted" {
+                return None;
+            }
+            raw.get_field::<serde_json::Value>("content").ok()??["session_id"]
+                .as_str()
+                .map(ToOwned::to_owned)
         })
-        .filter(|s| tried.lock().unwrap().insert(format!("{room_id}|{s}")))
         .collect();
+    rescue_sessions(client, tried, room_id, sessions).await;
+}
+
+async fn rescue_sessions(
+    client: &Client,
+    tried: &Mutex<std::collections::HashSet<String>>,
+    room_id: &matrix_sdk::ruma::RoomId,
+    mut sessions: std::collections::BTreeSet<String>,
+) {
+    use matrix_sdk::encryption::backups::BackupState;
+    if client.encryption().backups().state() != BackupState::Enabled {
+        return;
+    }
+    sessions.retain(|s| tried.lock().unwrap().insert(format!("{room_id}|{s}")));
     if sessions.is_empty() {
         return;
     }
@@ -2500,7 +2676,11 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
                 room.room_id().to_string()
             }),
     };
+    // One snapshot serves the order and the read check: each read clones the
+    // event. The timestamp guard below drops the order if a sync replaced the
+    // latest event while the preview loaded.
     let raw_latest = (**room).latest_event();
+    let latest_id = raw_latest.event_id();
     let (mut last_sender, mut last_message, mut last_ts) = match RoomExt::latest_event(room).await {
         // Membership and other state neither preview nor bump the room, as in
         // Beeper; `fill_preview` finds the newest real event instead.
@@ -2533,8 +2713,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
     let mut order = match raw_latest {
         matrix_sdk::latest_events::LatestEventValue::Remote(e)
             if last_ts.is_some()
-                && e.event_id().is_some()
-                && e.event_id() == (**room).latest_event().event_id().as_deref()
+                && latest_id.is_some()
                 && e.timestamp().map(|t| u64::from(t.0)) == last_ts =>
         {
             e.raw()
@@ -2555,9 +2734,10 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
     {
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }
-    let bridge = bridge_info(room, accounts).await;
+    let roster = Roster::default();
+    let bridge = bridge_info(room, accounts, &roster).await;
     let present = if is_alone(room) {
-        present_name(room, &bridge.excluded).await
+        present_name(room, &bridge.excluded, &roster).await
     } else {
         None
     };
@@ -2567,7 +2747,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         Some(value) => value,
         None => {
             room.is_direct().await.unwrap_or(false)
-                && !has_other_people(room, &bridge.excluded).await
+                && !has_other_people(room, &bridge.excluded, &roster).await
         }
     };
     let local_bridge = local_bridge(room.room_id()).map(ToOwned::to_owned);
@@ -2595,16 +2775,16 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         },
         // A two-person room that isn't a DM (Beeper's "PetalCat", outside
         // m.direct) shows the other person's photo, as Element does (#118).
-        None => sole_other_avatar(room, &bridge.excluded).await,
+        None => sole_other_avatar(room, &bridge.excluded, &roster).await,
     };
-    let last_read = match ((**room).latest_event().event_id(), room.client().user_id()) {
+    let last_read = match (latest_id, room.client().user_id()) {
         (Some(id), Some(me)) if last_sender.as_deref() == Some(me.as_str()) => {
             read_by_others(room, &id, me, &bridge.excluded).await
         }
         _ => false,
     };
     let former = if alone {
-        former_members(room, &bridge.excluded).await
+        former_members(room, &bridge.excluded, &roster).await
     } else {
         None
     };
@@ -2663,7 +2843,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
                         > ALONE_ARCHIVE
                 }),
         faces: if avatar.is_none() && !is_direct && !is_channel {
-            group_faces(room, &bridge.excluded).await
+            group_faces(room, &bridge.excluded, &roster).await
         } else {
             Vec::new()
         },
@@ -2715,6 +2895,7 @@ fn local_bridge(room_id: &matrix_sdk::ruma::RoomId) -> Option<&str> {
 async fn has_other_people(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> bool {
     if room.joined_members_count() <= 2 {
         return false;
@@ -2730,18 +2911,15 @@ async fn has_other_people(
         }
     }
     let me = room.own_user_id().as_str();
-    let people = raw_state(room, "m.room.member")
-        .await
-        .into_iter()
-        .filter(|m| {
-            let Some(user) = m["state_key"].as_str() else {
-                return false;
-            };
-            m["content"]["membership"] == "join"
-                && user != me
-                && !service.contains(user)
-                && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
-        });
+    let people = roster.members(room).await.iter().filter(|m| {
+        let Some(user) = m["state_key"].as_str() else {
+            return false;
+        };
+        m["content"]["membership"] == "join"
+            && user != me
+            && !service.contains(user)
+            && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
+    });
     people.take(2).count() == 2
 }
 
@@ -2750,18 +2928,16 @@ async fn has_other_people(
 async fn sole_other_avatar(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> Option<matrix_sdk::ruma::OwnedMxcUri> {
     let me = room.own_user_id().as_str();
-    let mut others = raw_state(room, "m.room.member")
-        .await
-        .into_iter()
-        .filter(|m| {
-            m["content"]["membership"] == "join"
-                && m["state_key"]
-                    .as_str()
-                    .is_some_and(|u| u != me && !excluded.contains(u))
-                && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
-        });
+    let mut others = roster.members(room).await.iter().filter(|m| {
+        m["content"]["membership"] == "join"
+            && m["state_key"]
+                .as_str()
+                .is_some_and(|u| u != me && !excluded.contains(u))
+            && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
+    });
     let only = others.next()?;
     if others.next().is_some() {
         return None;
@@ -2775,11 +2951,13 @@ async fn sole_other_avatar(
 async fn joined_people(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> Vec<Typer> {
     let me = room.own_user_id().as_str();
-    raw_state(room, "m.room.member")
+    roster
+        .members(room)
         .await
-        .into_iter()
+        .iter()
         .filter_map(|m| {
             let user = m["state_key"].as_str()?;
             let c = &m["content"];
@@ -2816,9 +2994,10 @@ async fn joined_people(
 async fn group_faces(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> Vec<Typer> {
     const FACES: usize = 2;
-    let people = joined_people(room, excluded).await;
+    let people = joined_people(room, excluded, roster).await;
     if people.len() < 2 {
         return people;
     }
@@ -2930,6 +3109,7 @@ async fn read_by_others(
 async fn present_name(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> Option<String> {
     let me = room.own_user_id().as_str();
     let mut service = excluded.clone();
@@ -2942,9 +3122,10 @@ async fn present_name(
             );
         }
     }
-    let mut heroes: Vec<matrix_sdk::RoomHero> = raw_state(room, "m.room.member")
+    let mut heroes: Vec<matrix_sdk::RoomHero> = roster
+        .members(room)
         .await
-        .into_iter()
+        .iter()
         .filter_map(|m| {
             let user = m["state_key"].as_str()?;
             let c = &m["content"];
@@ -2992,10 +3173,12 @@ async fn present_name(
 async fn former_members(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
+    roster: &Roster,
 ) -> Option<String> {
-    let mut names: Vec<String> = raw_state(room, "m.room.member")
+    let mut names: Vec<String> = roster
+        .members(room)
         .await
-        .into_iter()
+        .iter()
         .filter_map(|m| {
             let user = m["state_key"].as_str()?;
             let prev = &m["unsigned"]["prev_content"];
@@ -3122,6 +3305,102 @@ mod tests {
 
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
+    async fn quiet_and_pre_cancelled_streams_detach_without_another_event() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let loom =
+            super::LoomClient::new(server.client_builder().build().await, std::env::temp_dir());
+        let stop = super::SubscriptionStop::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms_until(stop.clone(), move |_| tx.send(()).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            rx.recv().await.unwrap();
+            stop.cancel();
+            assert_eq!(rx.recv().await, None);
+            // No room lookup or initial callback after cancellation.
+            loom.subscribe_timeline_until("not-a-room", stop, |_| panic!("late snapshot"))
+                .await
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn cancelling_an_idle_timeline_releases_its_callback() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let id = room_id!("!quiet:loom.test");
+        server.sync_joined_room(&client, id).await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let stop = super::SubscriptionStop::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loom.subscribe_timeline_until(id.as_str(), stop.clone(), move |_| tx.send(()).is_ok())
+                .await
+                .unwrap();
+            rx.recv().await.unwrap();
+            stop.cancel();
+            // Drain any already queued initial SDK snapshots.
+            while rx.recv().await.is_some() {}
+        })
+        .await
+        .unwrap();
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn rejected_room_sink_detaches_without_taking_other_updates() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let loom =
+            super::LoomClient::new(server.client_builder().build().await, std::env::temp_dir());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms_until(Default::default(), move |_| tx.send(()).is_ok())
+            .await
+            .unwrap();
+        loom.subscribe_rooms_until(Default::default(), |_| false)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            rx.recv().await.unwrap();
+            while loom.changes.receiver_count() != 1 {
+                tokio::task::yield_now().await;
+            }
+            loom.changes
+                .send(super::Stale {
+                    all: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            rx.recv().await.unwrap();
+            drop(rx);
+            loom.changes
+                .send(super::Stale {
+                    all: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            while loom.changes.receiver_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
     async fn sync_reattaches_and_recovers_without_a_second_owner() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use serde_json::json;
@@ -3129,6 +3408,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let mut room_updates = loom.changes.subscribe();
         let failure = server
             .mock_sync()
             .respond_with_code_and_json(
@@ -3168,6 +3448,10 @@ mod tests {
         })
         .await
         .unwrap();
+        assert!(matches!(
+            room_updates.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         // One worker and two observers, all owned by this account.
         assert_eq!(loom.tasks.lock().unwrap().len(), 3);
         loom.stop().await;
@@ -3678,6 +3962,8 @@ mod tests {
         for p in protocols {
             let room_id = RoomId::parse(format!("!{p}:loom.test")).unwrap();
             let row = super::summarize(&client.get_room(&room_id).unwrap(), &accounts).await;
+            let bots = super::bridge_bots(&client.get_room(&room_id).unwrap()).await;
+            assert!(bots.contains(&format!("@sh-{p}bot:beeper.local")), "{p}");
             assert_eq!(row.network, p);
             if p == "gmessages-rcs" {
                 assert!(!row.is_direct && row.dm_identifiers.is_empty() && row.avatar.is_none());
@@ -4017,6 +4303,12 @@ mod tests {
             let _ = tx.send((room, event, r));
         })
         .await;
+        let (worker, mut worker_rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_notifications_until(move |_, event, _| {
+            let _ = worker.send(event);
+            false
+        })
+        .await;
         let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0);
         let msg = |id: &str, sender: &str, ts: u64| {
             json!({"type": "m.room.message", "event_id": id, "sender": sender,
@@ -4059,6 +4351,9 @@ mod tests {
             };
             got.push((room, event, body));
         }
+        assert_eq!(worker_rx.try_recv().unwrap(), "$new");
+        assert_eq!(loom.notices.receiver_count(), 1);
+        loom.stop().await;
         assert_eq!(
             got,
             vec![(

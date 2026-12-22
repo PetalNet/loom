@@ -1,0 +1,136 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
+
+import "../../../control.dart";
+import "../../../loom.dart";
+import "../../../providers.dart";
+import "../openbubbles/application/contacts.dart";
+import "../openbubbles/application/network.dart";
+import "../openbubbles/application/unified_rooms.dart";
+import "chat_adapter.dart";
+import "matrix_chat.dart";
+import "openbubbles_chat.dart";
+
+part "matrix_adapter.dart";
+part "openbubbles_adapter.dart";
+
+typedef ReceiptPreference = ({String key, String label, bool fallback});
+
+/// A transport owns a disjoint room namespace. The app asks for Loom events,
+/// capabilities and commands, never for native protocol objects.
+abstract interface class NetworkAdapter {
+  bool owns(String id);
+  bool get deviceOnly;
+  bool get readOnly;
+  ChatAdapter get chat;
+  String? senderLabel(String id);
+  ReceiptPreference get receiptPreference;
+  AsyncValue<IList<RoomSummary>> rooms(Ref ref);
+  Future<void> fillPreviews();
+  Stream<IList<Event>> timeline(Ref ref, String id);
+  Stream<List<Typer>> typing(Ref ref, String id);
+  Future<List<Typer>> members(String id);
+  Future<void> sendTyping(String id, bool active);
+  Future<void> markRead(String id, RoomSummary? room);
+  Future<void> markUnread(String id);
+  Future<void> setMuted(String id, bool on);
+  Future<void> setArchived(String id, bool on);
+  Future<void> setLowPriority(String id, bool on);
+}
+
+/// A provider can offer a new chat without the profile depending on its UI.
+typedef NewChatTarget = ({
+  Network service,
+  String sender,
+  String recipient,
+  String? Function() begin,
+  void Function() release,
+});
+
+abstract interface class DirectChatProvider {
+  Iterable<NewChatTarget> destinations(List<String> handles);
+}
+
+class NetworkRegistry {
+  new(Iterable<NetworkAdapter> registered)
+    : adapters = List.unmodifiable(registered);
+  final List<NetworkAdapter> adapters;
+  Iterable<NewChatTarget> destinations(List<String> handles) => adapters
+      .whereType<DirectChatProvider>()
+      .expand((a) => a.destinations(handles));
+
+  /// Never fall back to another provider for a stale or ambiguous address.
+  NetworkAdapter forRoom(String id) => adapters.singleWhere((a) => a.owns(id));
+
+  Future<void> fillPreviews(Iterable<String> ids) async {
+    final owners = ids.map(forRoom).toSet();
+    await Future.wait(owners.map((a) => a.fillPreviews()));
+  }
+
+  AsyncValue<IList<RoomSummary>> rooms(Ref ref) {
+    final sources = [for (final a in adapters) a.rooms(ref)];
+    // Reject a route from the wrong source before it can become selectable.
+    for (final (index, source) in sources.indexed) {
+      if (source.value?.any(
+            (r) => !identical(forRoom(r.id), adapters[index]),
+          ) ??
+          false) {
+        throw StateError("Unexpected room namespace");
+      }
+    }
+    final available = sources.where(
+      (s) => s.hasValue && s.requireValue.isNotEmpty,
+    );
+    if (available.isEmpty) return sources.first;
+    if (available.length == 1) return available.single;
+    final rows = [for (final s in available) ...s.requireValue];
+    final rank = {for (final (i, r) in rows.indexed) r.id: i};
+    rows.sort((a, b) {
+      final order = (b.lastTs ?? BigInt.zero).compareTo(
+        a.lastTs ?? BigInt.zero,
+      );
+      return order != 0 ? order : rank[a.id]!.compareTo(rank[b.id]!);
+    });
+    return AsyncData(rows.lockUnsafe);
+  }
+}
+
+/// The sole registration site. A Matrix bridge shares its login's adapter;
+/// local adapters own their state independently of the login's sync cache.
+final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
+    Provider.autoDispose.family<NetworkRegistry, LoomSession>((ref, session) {
+      final prefs = ref.watch(controlProvider(session).select((p) => p));
+      return NetworkRegistry([
+        MatrixAdapter(session, prefs),
+        if (localAndroid && !ref.watch(offlinePreviewProvider)) ...[
+          for (final archive in [false, true])
+            OpenBubblesAdapter(
+              session,
+              prefs,
+              ref.watch(openBubblesProvider),
+              readOnly: archive,
+            ),
+        ],
+      ]);
+    });
+
+final ProviderFamily<AsyncValue<IList<RoomSummary>>, LoomSession>
+unifiedRoomsProvider = Provider.autoDispose
+    .family<AsyncValue<IList<RoomSummary>>, LoomSession>(
+      (ref, session) => ref.watch(networkRegistryProvider(session)).rooms(ref),
+    );
+
+/// All timeline, avatar and inbox lookups share one index for this snapshot.
+final ProviderFamily<Map<String, RoomSummary>, LoomSession> roomMapProvider =
+    Provider.autoDispose.family<Map<String, RoomSummary>, LoomSession>(
+      (ref, session) => Map.unmodifiable({
+        for (final room
+            in ref.watch(unifiedRoomsProvider(session)).value ??
+                const IListConst<RoomSummary>([]))
+          room.id: room,
+      }),
+    );

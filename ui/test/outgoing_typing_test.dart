@@ -3,11 +3,13 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/control.dart";
 import "package:loom_ui_shell/conversation.dart";
 import "package:loom_ui_shell/mock.dart";
 import "package:loom_ui_shell/preview.dart";
 import "package:loom_ui_shell/providers.dart";
 import "package:loom_ui_shell/src/features/conversation/application/outgoing_typing.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/style.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -48,18 +50,21 @@ void main() {
     "the selected route alone receives activity until idle, clear or exit",
     (t) async {
       final s = _Session();
+      final prefs = Control(s.userId(), null);
+      addTearDown(prefs.dispose);
+      final adapter = MatrixAdapter(s, prefs);
       final typing = OutgoingTyping()
-        ..input(s, "a")
-        ..input(s, "a");
+        ..input(adapter, "a")
+        ..input(adapter, "a");
       await t.pump(const Duration(seconds: 1));
-      typing.input(s, "b");
+      typing.input(adapter, "b");
       check(s.noticesSent).deepEquals([("a", true), ("a", false), ("b", true)]);
       await t.pump(const Duration(seconds: 3));
       check(s.noticesSent).length.equals(3);
       await t.pump(const Duration(seconds: 1));
       check(s.noticesSent.last).equals(("b", false));
       typing
-        ..input(s, "a")
+        ..input(adapter, "a")
         ..stop()
         ..stop();
       check(s.noticesSent).length.equals(6);
@@ -131,6 +136,7 @@ void main() {
     ProviderContainer open() => ProviderContainer.test(
       overrides: [
         deviceSettingsProvider.overrideWithValue(prefs),
+        ...previewOverrides(_Session()),
       ],
     );
     final first = open();

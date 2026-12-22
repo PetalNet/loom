@@ -9,6 +9,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "loom.dart";
+import "src/features/networks/registry.dart";
 import "src/features/people/application/people.dart";
 import "src/features/session/application/account.dart";
 import "src/shared/provider_utils.dart";
@@ -18,6 +19,8 @@ export "src/features/inbox/application/inbox_rows.dart";
 export "src/features/inbox/application/room_reads.dart";
 export "src/features/inbox/data/room_list.dart";
 export "src/features/media/application/media.dart";
+export "src/features/networks/registry.dart"
+    show roomMapProvider, unifiedRoomsProvider;
 export "src/features/people/application/people.dart";
 export "src/features/push/application/web_notifications.dart";
 export "src/features/session/application/account.dart";
@@ -30,12 +33,20 @@ export "src/shared/storage.dart";
 
 part "providers.g.dart";
 
+/// Closing a chat keeps its streams this long, so reopening it is instant,
+/// then cancels them: the core now stops its listener on cancel, and keeping
+/// every opened chat alive until logout left a live subscription per room.
+const _chatGrace = Duration(seconds: 30);
+
 /// Who is typing in one room (never this account). Disposing it when the
 /// chat closes cancels the core's stream, which drops the SDK handler.
 @Riverpod(retry: noRetry)
 Stream<List<Typer>> typing(Ref ref, LoomSession session, String roomId) {
-  ref.retainSession(session);
-  return session.typing(roomId: roomId);
+  ref.retainSessionFor(session, _chatGrace);
+  return ref
+      .watch(networkRegistryProvider(session))
+      .forRoom(roomId)
+      .typing(ref, roomId);
 }
 
 /// One room's timeline; the newest 60 events are cached for offline opening.
@@ -43,9 +54,11 @@ Stream<List<Typer>> typing(Ref ref, LoomSession session, String roomId) {
 class Timeline extends _$Timeline {
   @override
   Stream<IList<Event>> build(LoomSession session, String roomId) {
-    ref.retainSession(session);
+    ref.retainSessionFor(session, _chatGrace);
     final me = session.userId();
-    if (ref.watch(cacheStorageProvider) case final storage?) {
+    final adapter = ref.watch(networkRegistryProvider(session)).forRoom(roomId);
+    if (ref.watch(cacheStorageProvider) case final storage?
+        when !adapter.deviceOnly) {
       persist(
         storage,
         key: "timeline.$me.$roomId",
@@ -59,12 +72,7 @@ class Timeline extends _$Timeline {
         ].lock,
       );
     }
-    final events = RoomEvents(me, roomId);
-    // A fresh list nothing mutates later; wrapping it skips a copy of the
-    // whole history on every snapshot (#100).
-    return applyEdits(
-      snapshots(session.timeline(roomId: roomId)),
-    ).map((entries) => events(entries).lockUnsafe);
+    return adapter.timeline(ref, roomId);
   }
 }
 
@@ -89,7 +97,8 @@ Event _eventFrom(Map<String, Object?> m) => (
   roomId: m["room"]! as String,
   body: m["body"]! as String,
   time: DateTime.fromMillisecondsSinceEpoch(m["ts"]! as int),
-  delivery: Delivery.values.byName(m["d"]! as String),
+  // A cache written by a newer build may carry a state this one lacks.
+  delivery: Delivery.values.asNameMap()[m["d"]] ?? Delivery.received,
   uploadPercent: null,
   readAt: null,
   // Older caches stored counts under "r"; they reload without reactions.

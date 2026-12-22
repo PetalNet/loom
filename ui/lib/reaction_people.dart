@@ -13,10 +13,8 @@ Future<void> showReactionPeople(
   ({LoomSession session, String room})? source,
 }) async {
   final ids = senders.where((s) => s.trim().isNotEmpty).toSet().toList();
-  await showModalBottomSheet<void>(
+  await showLoomDialog<void>(
     context: context,
-    showDragHandle: true,
-    useSafeArea: true,
     builder: (c) => Consumer(
       builder: (c, ref, _) {
         final members = source == null

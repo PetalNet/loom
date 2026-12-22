@@ -24,8 +24,11 @@ class Shell extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // The alerts hook listens to Control itself and diffs what it needs.
+    // Selecting the instance keeps the shell from rebuilding the whole
+    // window on every unrelated preference write.
     useIMessageAlerts(
-      ref.watch(controlProvider(session)),
+      ref.watch(controlProvider(session).select((c) => c)),
       preview: ref.watch(offlinePreviewProvider),
     );
     final width = useState<double>(384);
@@ -58,7 +61,9 @@ class Shell extends HookConsumerWidget {
     final chat = person == null
         ? null
         : Conversation(
-            key: ValueKey(room ?? selected),
+            // The sender is part of a conversation, not its identity. A
+            // route change should preserve the scroll anchor and selection.
+            key: ValueKey((session, person.id)),
             session: session,
             person: person,
             initialRoom: room ?? selected?.roomId,
@@ -109,10 +114,11 @@ class Shell extends HookConsumerWidget {
                     "Pick a chat on the left, or start one with +.",
                   )
                 : Navigator(
-                    key: ValueKey(room ?? selected),
-                    onGenerateRoute: (_) => MaterialPageRoute<void>(
-                      builder: (_) => chat,
-                    ),
+                    key: chat.key,
+                    // A declarative page updates the sender even when the
+                    // same person's wide detail pane remains mounted.
+                    pages: [MaterialPage<void>(child: chat)],
+                    onDidRemovePage: (_) {},
                   ),
           ),
         ],

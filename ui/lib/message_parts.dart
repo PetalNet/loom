@@ -10,6 +10,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "body_text.dart";
 import "providers.dart";
+import "src/features/media/application/source_resolver.dart";
 import "src/features/media/presentation/audio_player.dart";
 import "style.dart";
 
@@ -102,7 +103,9 @@ class MediaView extends HookConsumerWidget {
     final failed = data != null && data.hasError && !data.isLoading;
     useEffect(() {
       if (!failed) return null;
-      debugPrint("Media download failed (try ${attempt.value + 1}): ${data.error}");
+      debugPrint(
+        "Media download failed (try ${attempt.value + 1}): ${data.error}",
+      );
       if (attempt.value >= 3) return null;
       final timer = Timer(Duration(seconds: 2 << attempt.value), retry);
       return timer.cancel;
@@ -113,7 +116,9 @@ class MediaView extends HookConsumerWidget {
     if (audio || (media.mimetype ?? "").startsWith("audio/")) {
       return AudioPlayerTile(
         key: ValueKey((session, media.source)),
-        load: () async => Uint8List.fromList(await session.mediaBytes(source: media.source)),
+        load: () async => Uint8List.fromList(
+          await session.resolveMediaBytes(source: media.source),
+        ),
         mime: media.mimetype ?? "audio/mp4",
         durationMs: media.durationMs?.toInt(),
         onDownload: onOpen,
@@ -231,7 +236,7 @@ class MediaView extends HookConsumerWidget {
         ),
         body: Center(
           child: FutureBuilder(
-            future: session.mediaBytes(source: media.source),
+            future: session.resolveMediaBytes(source: media.source),
             builder: (c, s) => s.hasData
                 ? InteractiveViewer(
                     maxScale: 5,
@@ -483,7 +488,11 @@ class SwipeToReply extends HookWidget {
     final lastDx = useRef<double>(0);
     final shrinking = useRef(0);
     final coasting = useRef(false);
-    useEffect(() => () => scrollEnd.value?.cancel(), const []);
+    useEffect(
+      () =>
+          () => scrollEnd.value?.cancel(),
+      const [],
+    );
     return Listener(
       onPointerSignal: (e) {
         if (e is! PointerScrollEvent) return;
@@ -516,64 +525,66 @@ class SwipeToReply extends HookWidget {
         });
       },
       child: RawGestureDetector(
-      gestures: {
-        _ReplyDrag: GestureRecognizerFactoryWithHandlers<_ReplyDrag>(
-          _ReplyDrag.new,
-          (drag) {
-            drag
-              .._sign = sign
-              ..gestureSettings = MediaQuery.gestureSettingsOf(c)
-              ..supportedDevices = const {
-                PointerDeviceKind.touch,
-                PointerDeviceKind.stylus,
-                PointerDeviceKind.invertedStylus,
-              }
-              ..onlyAcceptDragOnThreshold = true
-              ..onStart = (_) { back.stop(); }
+        gestures: {
+          _ReplyDrag: GestureRecognizerFactoryWithHandlers<_ReplyDrag>(
+            _ReplyDrag.new,
+            (drag) {
+              drag
+                .._sign = sign
+                ..gestureSettings = MediaQuery.gestureSettingsOf(c)
+                ..supportedDevices = const {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.invertedStylus,
+                }
+                ..onlyAcceptDragOnThreshold = true
+                ..onStart = (_) {
+                  back.stop();
+                }
                 ..onUpdate = (d) {
                   pull(d.delta.dx);
                 }
                 ..onEnd = (_) {
                   release();
                 };
-          },
-        ),
-      },
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-        children: [
-          if (pulled > 4)
-            Positioned(
-              left: own ? null : 0,
-              right: own ? 0 : null,
-              width: pulled,
-              child: Opacity(
-                opacity: (pulled / threshold).clamp(0.0, 1.0),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: armed ? s.secondaryContainer : null,
-                      border: Border.all(color: s.outlineVariant, width: 1.5),
-                    ),
-                    child: Icon(
-                      Icons.reply_rounded,
-                      size: 24,
-                      color: armed
-                          ? s.onSecondaryContainer
-                          : s.onSurfaceVariant,
+            },
+          ),
+        },
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+          children: [
+            if (pulled > 4)
+              Positioned(
+                left: own ? null : 0,
+                right: own ? 0 : null,
+                width: pulled,
+                child: Opacity(
+                  opacity: (pulled / threshold).clamp(0.0, 1.0),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: armed ? s.secondaryContainer : null,
+                        border: Border.all(color: s.outlineVariant, width: 1.5),
+                      ),
+                      child: Icon(
+                        Icons.reply_rounded,
+                        size: 24,
+                        color: armed
+                            ? s.onSecondaryContainer
+                            : s.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          Transform.translate(offset: Offset(dx.value, 0), child: child),
-        ],
-      ),
+            Transform.translate(offset: Offset(dx.value, 0), child: child),
+          ],
+        ),
       ),
     );
   }
@@ -704,47 +715,70 @@ class ThreadLine extends HookWidget {
   @override
   Widget build(BuildContext c) {
     final key = useMemoized(GlobalKey.new);
-    final center = useMemoized(() => () {
-      final anchor = key.currentContext;
-      final bubble = anchor is RenderObjectElement && anchor.mounted ? anchor.renderObject : null;
-      final row = c.findRenderObject();
-      if (bubble is! RenderBox || !bubble.attached || !bubble.hasSize || row is! RenderBox || !row.attached) return null;
-      return bubble.localToGlobal(bubble.size.center(Offset.zero), ancestor: row).dy;
-    });
-    final start = useMemoized(() => () {
-      final face = from?.currentContext?.findRenderObject();
-      final row = c.findRenderObject();
-      if (face is! RenderBox || !face.attached || !face.hasSize || row is! RenderBox || !row.attached) return null;
-      return face.localToGlobal(face.size.bottomCenter(Offset.zero), ancestor: row).dy;
-    }, [from]);
+    final center = useMemoized(
+      () => () {
+        final anchor = key.currentContext;
+        final bubble = anchor is RenderObjectElement && anchor.mounted
+            ? anchor.renderObject
+            : null;
+        final row = c.findRenderObject();
+        if (bubble is! RenderBox ||
+            !bubble.attached ||
+            !bubble.hasSize ||
+            row is! RenderBox ||
+            !row.attached) {
+          return null;
+        }
+        return bubble
+            .localToGlobal(bubble.size.center(Offset.zero), ancestor: row)
+            .dy;
+      },
+    );
+    final start = useMemoized(
+      () => () {
+        final face = from?.currentContext?.findRenderObject();
+        final row = c.findRenderObject();
+        if (face is! RenderBox ||
+            !face.attached ||
+            !face.hasSize ||
+            row is! RenderBox ||
+            !row.attached) {
+          return null;
+        }
+        return face
+            .localToGlobal(face.size.bottomCenter(Offset.zero), ancestor: row)
+            .dy;
+      },
+      [from],
+    );
     return CustomPaint(
-    painter: !into && !onward && !(ring && from != null)
-        ? null
-        : _ThreadPainter(
-            into: into,
-            onward: onward,
-            hook: hook,
-            ring: ring,
-            loop: loop,
-            start: from == null ? null : start,
-            bubbleCenter: hook || ring ? center : null,
-            x: x,
-            reach: reach,
-            gap: gap,
-            // The mocks' line: the outline tone at 60% (threadcont fades the
-            // whole layer to .6), flattened onto the background so the
-            // strokes of neighbouring rows don't darken where they meet.
-            color: Color.alphaBlend(
-              Theme.of(c).colorScheme.outline.withValues(alpha: .6),
-              Theme.of(c).colorScheme.surface,
+      painter: !into && !onward && !(ring && from != null)
+          ? null
+          : _ThreadPainter(
+              into: into,
+              onward: onward,
+              hook: hook,
+              ring: ring,
+              loop: loop,
+              start: from == null ? null : start,
+              bubbleCenter: hook || ring ? center : null,
+              x: x,
+              reach: reach,
+              gap: gap,
+              // The mocks' line: the outline tone at 60% (threadcont fades the
+              // whole layer to .6), flattened onto the background so the
+              // strokes of neighbouring rows don't darken where they meet.
+              color: Color.alphaBlend(
+                Theme.of(c).colorScheme.outline.withValues(alpha: .6),
+                Theme.of(c).colorScheme.surface,
+              ),
+              rtl: Directionality.of(c) == TextDirection.rtl,
             ),
-            rtl: Directionality.of(c) == TextDirection.rtl,
-          ),
-    child: Padding(
-      padding: EdgeInsets.only(bottom: loop?.last == true ? 4 : 0),
-      child: buildRow(key),
-    ),
-  );
+      child: Padding(
+        padding: EdgeInsets.only(bottom: loop?.last == true ? 4 : 0),
+        child: buildRow(key),
+      ),
+    );
   }
 }
 
@@ -955,7 +989,7 @@ class DeliveryLine extends StatelessWidget {
           Delivery.system:
     }
     // Beeper's "Seen by" line (Parker 12-08): up to two names, then a count
-    // of people, so accounts that share a name count once; the sheet still
+    // of people, so accounts that share a name count once; the dialog still
     // lists each account.
     final who = {for (final r in readers) names(r.userId)}.toList();
     final seen = switch (who) {
@@ -964,9 +998,8 @@ class DeliveryLine extends StatelessWidget {
       _ => "${who.take(2).join(", ")} and ${who.length - 2} more",
     };
     return GestureDetector(
-      onTap: () => showModalBottomSheet<void>(
+      onTap: () => showLoomDialog<void>(
         context: c,
-        showDragHandle: true,
         builder: (c) => SafeArea(
           child: ListView(
             shrinkWrap: true,

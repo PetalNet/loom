@@ -71,7 +71,7 @@ final class TypingProvider
   }
 }
 
-String _$typingHash() => r'0a758ac9291789a86d64d1a7f7ea3286b94fae30';
+String _$typingHash() => r'a66e27877b870b42193c1f9eff853085714ef0a2';
 
 /// Who is typing in one room (never this account). Disposing it when the
 /// chat closes cancels the core's stream, which drops the SDK handler.
@@ -142,7 +142,7 @@ final class TimelineProvider
   }
 }
 
-String _$timelineHash() => r'ebc4dfd18315aea4643d6b7aba725c8619fbd2b4';
+String _$timelineHash() => r'93551b8686b03c2404aebd3cf33faa6a39965862';
 
 /// One room's timeline; the newest 60 events are cached for offline opening.
 

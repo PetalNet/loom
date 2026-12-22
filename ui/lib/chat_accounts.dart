@@ -68,15 +68,12 @@ class ChatAccounts extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final p = ref.watch(controlProvider(session));
-    final rooms =
-        ref.watch(roomListProvider(session)).value?.unlockView ??
-        const <RoomSummary>[];
+    final rooms = ref.watch(roomMapProvider(session)).values;
     final accounts = <String, Network>{
       "account:matrix:home": Network.matrix,
       if (localAndroid && !ref.watch(offlinePreviewProvider))
         localApple: Network.imessage,
-      for (final scope in p.savedAccounts)
-        scope: Network.values.byName(scope.split(":")[1]),
+      for (final scope in p.savedAccounts) scope: ?p.scopeNetwork(scope),
       for (final room in rooms)
         if (p.account(room.id) case final String key)
           key: networkOf(room.network),
@@ -228,23 +225,22 @@ class _Assign extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final p = ref.watch(controlProvider(session));
-    final rooms =
-        ref
-            .watch(roomListProvider(session))
-            .value
-            ?.where(
-              (r) =>
-                  networkOf(r.network) == network &&
-                  (p.detected(r.id) == null || p.assigned(r.id) != null),
-            )
-            .toList() ??
-        [];
+    final all = ref.watch(roomMapProvider(session)).values;
+    final rooms = all
+        .where(
+          (r) =>
+              p.account(r.id) != localApple &&
+              networkOf(r.network) == network &&
+              (p.detected(r.id) == null || p.assigned(r.id) != null),
+        )
+        .toList();
     final destinations = {
       for (final key in p.savedAccounts)
         if (key.startsWith("account:${network.name}:")) key,
-      for (final room
-          in ref.watch(roomListProvider(session)).value ?? <RoomSummary>[])
-        if (networkOf(room.network) == network && p.detected(room.id) != null)
+      for (final room in all)
+        if (networkOf(room.network) == network &&
+            p.account(room.id) != localApple &&
+            p.detected(room.id) != null)
           p.detected(room.id)!,
     };
     final selected = useState(<String>{});
@@ -445,22 +441,14 @@ class _AccountPage extends HookConsumerWidget {
         [apple],
       ),
     );
-    final rooms =
-        ref
-            .watch(roomListProvider(session))
-            .value
-            ?.where((r) => p.account(r.id) == scope)
-            .toList() ??
-        [];
-    final last =
-        (apple
-                ? local.chats.values
-                      .expand((chat) => chat.values)
-                      .map((row) => row["time"])
-                      .whereType<int>()
-                : rooms.map((r) => r.lastTs?.toInt() ?? 0))
-            .fold<int>(0, (a, b) => a > b ? a : b);
-    final options = ref.watch(networkOptionsProvider(network));
+    final rooms = ref
+        .watch(roomMapProvider(session))
+        .values
+        .where((r) => p.account(r.id) == scope)
+        .toList();
+    final last = rooms
+        .map((r) => r.lastTs?.toInt() ?? 0)
+        .fold<int>(0, (a, b) => a > b ? a : b);
     final typing = ref.watch(typingPreferenceProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     Widget option(String key, String title, bool fallback) {
@@ -698,35 +686,39 @@ class _AccountPage extends HookConsumerWidget {
                     : "Off for this account",
                 onTap: () => showGhost(c, session, [], scope: scope),
               ),
-              if (!apple) ...[
-                option("typing", "Share typing activity", typing),
+              option("typing", "Share typing activity", typing),
+              if (apple)
+                option(
+                  "shareAppleReads",
+                  "Share read receipts",
+                  p.value("shareAppleReads", false),
+                )
+              else
                 option(
                   "privateReceipts",
                   "Private Matrix receipts",
                   p.value("privateReceipts", false),
                 ),
-              ],
             ]),
-            if (!apple)
-              SettingsGroup("Inbox appearance", [
-                for (final key in [
-                  NetworkOption.inAll,
-                  NetworkOption.icon,
-                  NetworkOption.colour,
-                  if (network == Network.discord || network == Network.slack)
-                    NetworkOption.servers,
-                ])
-                  option(
-                    key.name,
-                    const {
-                      "inAll": "Show in All Chats",
-                      "icon": "Show network icon",
-                      "colour": "Colour network icon",
-                      "servers": "Show servers",
-                    }[key.name]!,
-                    options.contains(key),
-                  ),
-              ]),
+            SettingsGroup("Inbox appearance", [
+              for (final key in [
+                NetworkOption.inAll,
+                NetworkOption.icon,
+                NetworkOption.colour,
+                if (network == Network.discord || network == Network.slack)
+                  NetworkOption.servers,
+              ])
+                option(
+                  key.name,
+                  const {
+                    "inAll": "Show in All Chats",
+                    "icon": "Show network icon",
+                    "colour": "Colour network icon",
+                    "servers": "Show servers",
+                  }[key.name]!,
+                  key != NetworkOption.servers,
+                ),
+            ]),
           ],
         ),
       ),

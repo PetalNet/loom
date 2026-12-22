@@ -48,18 +48,25 @@ class NoticePolicy {
     LoomSession session,
     String id, {
     RoomSummary? room,
+    Control? snapshot,
+    ValueChanged<RoomSummary>? onObserved,
     bool automatic = false,
   }) async {
     try {
-      final prefs = await Control.load(session.userId());
+      final prefs = snapshot ?? await Control.load(session.userId());
       if (room != null) {
         prefs.observe(room);
       } else if (!prefs.knows(id)) {
-        final rooms = await session.rooms().first.timeout(
-          const Duration(seconds: 3),
-        );
+        // Timing out the stream cancels the subscription too.
+        final rooms = await session
+            .rooms()
+            .timeout(const Duration(seconds: 3))
+            .first;
         final match = rooms.where((r) => r.id == id).firstOrNull;
-        if (match != null) prefs.observe(match);
+        if (match != null) {
+          prefs.observe(match);
+          onObserved?.call(match);
+        }
       }
       return await _resolve(prefs, id, automatic: automatic);
     } on Object {
@@ -92,7 +99,11 @@ Future<NoticePolicy> _resolve(
   final known = prefs.knows(id);
   final preview = known && enabled && !uncertain
       ? NoticePreview.parse(
-          prefs.value("notificationPreview", "full", scope: scope),
+          prefs.value(
+            "notificationPreview",
+            prefs.account(id) == localApple ? "private" : "full",
+            scope: scope,
+          ),
         )
       : NoticePreview.private;
   final canIdentify = preview != NoticePreview.private;

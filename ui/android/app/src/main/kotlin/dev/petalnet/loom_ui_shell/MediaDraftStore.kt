@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import org.json.JSONArray
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.KeyStore
@@ -53,18 +54,29 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
     }
 
+    // Matrix sign-out discards the Matrix files and their keystore key.
+    // Local bridge drafts belong to the Apple account, even after logout.
+    private fun isApple(scope: String): Boolean {
+        val parts = JSONArray(scope)
+        return parts.optString(0) == "loom.media.v1" &&
+            parts.optString(1) in setOf("local:imessage", "local:imessage:text") &&
+            parts.optString(2).startsWith("local:imessage:")
+    }
+
     private fun file(scope: String): AtomicFile {
         val digest = MessageDigest.getInstance("SHA-256").digest(scope.toByteArray())
         val name = digest.joinToString("") { "%02x".format(it) }
-        return AtomicFile(File(directory, "draft-$name"))
+        val prefix = if (isApple(scope)) "imessage-draft-" else "draft-"
+        return AtomicFile(File(directory, prefix + name))
     }
 
-    private fun key(create: Boolean): SecretKey {
+    private fun key(scope: String, create: Boolean): SecretKey {
+        val keyName = if (isApple(scope)) "$alias.imessage" else alias
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        store.getKey(alias, null)?.let { return it as SecretKey }
+        store.getKey(keyName, null)?.let { return it as SecretKey }
         check(create)
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(alias,
+            init(KeyGenParameterSpec.Builder(keyName,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -81,7 +93,7 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
         require(data.size in 1..limit)
         val cipher = Cipher.getInstance(transform)
-        cipher.init(Cipher.ENCRYPT_MODE, key(true))
+        cipher.init(Cipher.ENCRYPT_MODE, key(scope, true))
         cipher.updateAAD(scope.toByteArray())
         val iv = cipher.iv
         check(iv.size == 12)
@@ -110,7 +122,7 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
             require(length in 29L..(limit + 28L))
             val bytes = it.readBytes()
             val cipher = Cipher.getInstance(transform)
-            cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes, 0, 12))
+            cipher.init(Cipher.DECRYPT_MODE, key(scope, false), GCMParameterSpec(128, bytes, 0, 12))
             cipher.updateAAD(scope.toByteArray())
             cipher.doFinal(bytes, 12, bytes.size - 12)
         }

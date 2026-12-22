@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var diagnostics: MethodChannel? = null
     private val localIMessage = LocalIMessageChannel(this)
     private val engines = EnginePicker(this)
+    private val contacts = ContactImport(this)
     private var picker: OpenBubblesPicker? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -89,9 +90,17 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        contacts.register(messenger)
         HistoryStore(this, messenger)
         MediaDraftStore(this, messenger)
         picker = OpenBubblesPicker(this, messenger)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        if (contacts.onPermissionResult(requestCode)) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -105,6 +114,7 @@ class MainActivity : FlutterActivity() {
         localAlerts = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
+        contacts.detach()
         engines.detach()
         MatrixDeliveryService.detach(flutterEngine)
         localIMessage.detach()
