@@ -14,6 +14,8 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/photo.dart";
+import "../../people/application/address_book.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "../application/members.dart";
 import "../domain/sender_label.dart";
@@ -133,14 +135,15 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
     final cs = Theme.of(context).colorScheme;
     final members = widget.source == null
         ? null
-        : ref
-              .watch(
-                roomMembersProvider(
-                  widget.source!.session,
-                  widget.source!.room,
-                ),
-              )
-              .value;
+        : ref.watch(
+            shownMembersProvider((
+              widget.source!.session,
+              widget.source!.room,
+            )),
+          );
+    final profiles = widget.source == null
+        ? Profiles.none
+        : ref.watch(profilesProvider(widget.source!.session));
     final memberMap = {
       if (members != null)
         for (final m in members) m.userId: m,
@@ -169,7 +172,7 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
     // subtitle when two distinct people actually share the same display name.
     String displayName(String id) {
       if (id == widget.self) return "You";
-      final raw = labels[id];
+      final raw = labels[id] ?? profiles[id]?.name;
       if (raw != null && raw.trim().isNotEmpty) return raw.trim();
       final formatted = formatSenderId(id);
       return formatted.isEmpty ? id : formatted;
@@ -268,7 +271,7 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
                   final entry = entries[i];
                   final id = entry.userId;
                   final name = displayName(id);
-                  final avatar = memberMap[id]?.avatar;
+                  final avatar = memberMap[id]?.avatar ?? profiles[id]?.avatar;
                   final showDuplicateId =
                       id != widget.self &&
                       (nameCounts[name] ?? 0) > 1 &&

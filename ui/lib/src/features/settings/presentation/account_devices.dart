@@ -38,6 +38,7 @@ bool isAccountCache(String key, String user) =>
     key == "cache.rooms.$user" ||
     key == "cache.people.$user" ||
     key == "cache.address.v1.$user" ||
+    key == "cache.profiles.v1.$user" ||
     key.startsWith("cache.timeline.$user.!") ||
     isAccountDraft(key, user);
 

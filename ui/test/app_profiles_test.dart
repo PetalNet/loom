@@ -1,0 +1,588 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_contacts/loom_contacts.dart";
+import "package:loom_spike/src/rust/api/loom.dart" as rust;
+import "package:loom_ui_shell/src/components/photo.dart";
+import "package:loom_ui_shell/src/features/conversation/application/members.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/people/domain/app_profile.dart";
+import "package:loom_ui_shell/src/features/people/domain/group_people.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+const _sam = "@sam:example.org";
+const _roomSam = Typer(userId: _sam, name: "samwise_92", avatar: "grass");
+const _png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+RoomSummary _room(
+  String id,
+  String name, {
+  bool isDirect = false,
+  bool isSpace = false,
+  bool isBridgeBot = false,
+  String? dmUser,
+  int? members,
+  List<String> handles = const [],
+}) => RoomSummary(
+  faces: const [],
+  reactions: true,
+  id: id,
+  name: name,
+  unread: BigInt.zero,
+  previewSettled: true,
+  lastRead: false,
+  encrypted: true,
+  network: "matrix",
+  dmIdentifiers: handles,
+  dmUser: dmUser,
+  memberCount: members,
+  isDirect: isDirect,
+  markedUnread: false,
+  invite: false,
+  isSpace: isSpace,
+  isChannel: false,
+  isBridgeBot: isBridgeBot,
+  favourite: false,
+  lowPriority: false,
+  muted: false,
+  archived: false,
+);
+
+final RoomSummary _dm = _room(
+  "!dm:x",
+  "Sam Ortiz",
+  isDirect: true,
+  dmUser: _sam,
+);
+final RoomSummary _group = _room("!group:x", "Climbing", members: 4);
+
+TimelineEntry _entry(
+  String id, {
+  String? sender,
+  String body = "hello",
+  String? html,
+  ReplyQuote? reply,
+  Map<String, List<String>> reactions = const {},
+  List<String> readBy = const [],
+}) => TimelineEntry(
+  id: id,
+  sender: sender ?? "@user:loom.test",
+  senderName: sender == null ? null : "samwise_92",
+  senderAvatar: sender == null ? null : "grass",
+  body: body,
+  html: html,
+  reply: reply,
+  isOwn: sender == null,
+  kind: "text",
+  ts: BigInt.from(DateTime(2026, 12, 9, 22).millisecondsSinceEpoch),
+  delivery: "sent",
+  edited: false,
+  reactions: reactions,
+  myReactions: const [],
+  reactionStates: const {},
+  reactionBridge: const {},
+  tapbacks: const {},
+  readBy: readBy,
+  readReceipts: [for (final u in readBy) ReadReceipt(userId: u)],
+);
+
+class _Session extends MockLoom {
+  new(this._rooms, {this.rosters = const {}, this.entries = const []});
+  final List<RoomSummary> _rooms;
+  final Map<String, List<Typer>> rosters;
+  final List<TimelineEntry> entries;
+  final asked = <String>[];
+  final sent = <String>[];
+  final typers = StreamController<List<Typer>>.broadcast();
+
+  @override
+  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
+
+  @override
+  Future<List<Typer>> mentionCandidates({required String roomId}) async {
+    asked.add(roomId);
+    if (roomId == "!broken:x") throw StateError("no roster");
+    return rosters[roomId] ?? const [];
+  }
+
+  @override
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value(roomId == "!group:x" ? entries : const []);
+
+  @override
+  Stream<List<Typer>> typing({required String roomId}) =>
+      roomId == "!group:x" ? typers.stream : const Stream.empty();
+
+  @override
+  Future<void> sendText({required String roomId, required String body}) async {
+    sent.add(body);
+  }
+}
+
+AddressBook _book(
+  List<RoomSummary> rooms, {
+  PrefsStorage? cache,
+  bool preview = true,
+}) {
+  final b = AddressBook(MockLoom(), cache, noLinks, preview: preview)
+    ..update(rooms);
+  addTearDown(b.dispose);
+  return b;
+}
+
+void _view(WidgetTester t) {
+  t.view
+    ..physicalSize = const Size(600, 1600)
+    ..devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+}
+
+void main() {
+  group("people from groups", () {
+    final rooms = [
+      _room("!huge:x", "Everyone", members: 9000),
+      _room("!big:x", "City chat", members: 50),
+      _room("!mid:x", "Climbing", members: 12),
+      _room("!small:x", "Trip", members: 3),
+      _room("!unknown:x", "New here"),
+      _room("!space:x", "Space", isSpace: true, members: 2),
+      _room("!bot:x", "Bot", isBridgeBot: true, members: 2),
+      _dm,
+    ];
+
+    test("small rooms come first and big ones wait to be asked for", () {
+      List<String> names({required bool big}) => [
+        for (final r in groupRooms(rooms, big: big)) r.name,
+      ];
+      check(names(big: false)).deepEquals(["Trip", "Climbing"]);
+      check(names(big: true))
+          .deepEquals(["Trip", "Climbing", "City chat", "New here"]);
+    });
+
+    test("each account appears once, by the smallest room you share", () {
+      const ava = Typer(userId: "@ava:x", name: "Ava");
+      const bo = Typer(userId: "@bo:x", name: "Bo");
+      const cy = Typer(userId: "@cy:x", name: "Cy");
+      final met = groupPeople(
+        groupRooms(rooms, big: true),
+        const {
+          "!big:x": [ava, bo, cy, _roomSam],
+          "!mid:x": [bo, ava],
+          "!small:x": [bo],
+        },
+        known: const {_sam},
+      );
+      check([for (final m in met) (m.person.name, m.room.name, m.size)])
+          .deepEquals([
+            ("Bo", "Trip", 3),
+            ("Ava", "Climbing", 12),
+            ("Cy", "City chat", 50),
+          ]);
+    });
+  });
+
+  group("an account linked by hand", () {
+    final ines = _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x");
+
+    test("survives a restart and sync, and can be unlinked", () async {
+      final a = _book([ines, _group]);
+      final id = a.cards.firstWhere((c) => c.name == "Inés").id;
+      a.linkAccount(id, _sam, "samwise_92");
+      await a.commit();
+      check(a.profiles[_sam]?.name).equals("Inés");
+      // No chat, card or inbox row comes of it.
+      check(a.cards.length).equals(2);
+      check(a.cards.firstWhere((c) => c.id == id).routes.length).equals(1);
+
+      final b = _book([]);
+      b.store.merge(a.store.encode());
+      b.update([ines, _group]);
+      final account = b.accounts[id]!.single;
+      check((account.userId, account.name)).equals((_sam, "samwise_92"));
+      check(b.profiles[_sam]?.contactId).equals(id);
+
+      b.store.unlink(account.source);
+      await b.commit();
+      check(b.accounts[id]).isNull();
+      check(b.profiles[_sam]).isNull();
+      // The other device hears of it, and it can be linked again.
+      a.store.merge(b.store.encode());
+      a.update([ines, _group]);
+      check(a.profiles[_sam]).isNull();
+      a.linkAccount(id, _sam, "samwise_92");
+      await a.commit();
+      check(a.profiles[_sam]?.name).equals("Inés");
+    });
+
+    test("writes only fields older versions skip", () {
+      final a = _book([ines]);
+      final id = a.cards.single.id;
+      a.linkAccount(id, _sam, "samwise_92");
+      final source = ContactStore.key(MockLoom().userId(), _sam);
+      for (final field in ["profile", "handles", "phone", "saved", "edited"]) {
+        check(a.store.has("$field/$source")).isFalse();
+      }
+    });
+
+    test("brings its chat along once there is one", () async {
+      final a = _book([ines]);
+      final id = a.cards.single.id;
+      a.linkAccount(id, _sam, "samwise_92");
+      await a.commit();
+      a.update([ines, _dm]);
+      check(a.cards.single.routes.map((r) => r.roomId).toSet())
+          .deepEquals({"!ines:x", "!dm:x"});
+      // Unlinking that chat by hand sticks.
+      a.detach(id, a.sources["!dm:x"]!);
+      a.update([ines, _dm]);
+      check(a.cards.length).equals(2);
+    });
+
+    test("splitting the contact takes it off too", () async {
+      final a = _book([ines]);
+      final card = a.cards.single;
+      a.linkAccount(card.id, _sam, "samwise_92");
+      await a.commit();
+      await a.split(card);
+      check(a.profiles[_sam]).isNull();
+    });
+  });
+
+  group("the resolver", () {
+    test("knows a DM's partner by the contact's name and photo", () async {
+      final a = _book([_dm, _group]);
+      final id = a.cards.firstWhere((c) => c.name == "Sam Ortiz").id;
+      check(a.profiles[_sam]?.name).equals("Sam Ortiz");
+      a.store
+        ..save(id)
+        ..put("name/$id", "Sam from work");
+      await a.setAvatarBytes(id, base64Decode(_png));
+      final p = a.profiles[_sam]!;
+      check(p.name).equals("Sam from work");
+      final field = contactPhotoField(p.avatar);
+      check(field).equals("avatar/$id");
+      check(a.photoField(field!)).isNotNull();
+    });
+
+    test("leaves strangers, groups and chats titled by number alone", () {
+      final a = _book([
+        _group,
+        _room("!n:x", "+1 (555) 010-0100", isDirect: true, dmUser: "@n:x"),
+        _room("!i:x", "@id:x", isDirect: true, dmUser: "@id:x"),
+      ]);
+      check(a.profiles.isEmpty).isTrue();
+      check(Profiles.none.typer(_roomSam)).identicalTo(_roomSam);
+    });
+
+    test("round-trips for notifications", () {
+      final all = IMap<String, AppProfile>(const {
+        _sam: (contactId: "c", name: "Sam Ortiz", avatar: null),
+        "@b:x": (contactId: "d", name: "Bo", avatar: "mxc://x/y"),
+      });
+      check(decodeProfiles(encodeProfiles(all))).equals(all);
+    });
+  });
+
+  test("notifications use the contact saved on the device", () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final user = MockLoom().userId();
+    final a = _book([_dm], cache: PrefsStorage(prefs), preview: false);
+    final id = a.cards.single.id;
+    a.store.put("name/$id", "Sam from work");
+    await a.setAvatarBytes(id, base64Decode(_png));
+    await a.commit();
+    await pumpEventQueue();
+
+    rust.PushPreview_Message notice(String sender) => rust.PushPreview_Message(
+      room: "Climbing",
+      sender: "samwise_92",
+      senderId: sender,
+      senderAvatar: "grass",
+      body: "hi",
+      isDirect: false,
+      ts: BigInt.one,
+    );
+    final profiles = savedProfiles(prefs, user);
+    final m = asContact(notice(_sam), profiles);
+    check(noticeText(m)).equals(("Climbing", "Sam from work: hi"));
+    check(savedPhoto(prefs, user, contactPhotoField(m.senderAvatar)!))
+        .isNotNull();
+    check(asContact(notice("@other:x"), profiles).sender).equals("samwise_92");
+    check(savedProfiles(prefs, "@someone:else")[_sam]).isNull();
+  });
+
+  testWidgets("a contact is themselves across a group chat", (t) async {
+    _view(t);
+    final s = _Session(
+      [_dm, _group],
+      rosters: const {
+        "!group:x": [_roomSam, Typer(userId: "@bo:x", name: "Bo")],
+      },
+      entries: [
+        _entry("theirs", sender: _sam, body: "On belay"),
+        _entry(
+          "reply",
+          reply: const ReplyQuote(
+            eventId: "theirs",
+            sender: _sam,
+            senderName: "samwise_92",
+            body: "On belay",
+          ),
+          body: "[samwise_92](https://matrix.to/#/$_sam) climb on",
+          html: '<a href="https://matrix.to/#/%40sam%3Aexample.org">samwise_92</a> climb on',
+          reactions: const {
+            "🔥": [_sam],
+          },
+          readBy: const [_sam],
+        ),
+      ],
+    );
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (_, ref, _) {
+              final person = ref
+                  .watch(contactsProvider(s))
+                  .where((p) => p.name == "Climbing")
+                  .firstOrNull;
+              return person == null
+                  ? const SizedBox()
+                  : Conversation(session: s, person: person, tick: () {});
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    s.typers.add(const [_roomSam]);
+    // The dots never settle.
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+
+    Finder has(String text) => find.textContaining(text, findRichText: true);
+    check(has("samwise_92")).findsNothing();
+    check(has("Sam Ortiz climb on")).findsOne();
+    check(has("Seen by Sam Ortiz")).findsOne();
+    check(has("Sam Ortiz is typing")).findsAtLeast(1);
+    s.typers.add(const []);
+    await t.pumpAndSettle();
+
+    // Who reacted, by name.
+    await t.longPress(find.text("🔥").first);
+    await t.pumpAndSettle();
+    check(has("samwise_92")).findsNothing();
+    check(
+      find.descendant(of: find.byType(Dialog), matching: has("Sam Ortiz")),
+    ).findsOne();
+    await t.tapAt(const Offset(5, 5));
+    await t.pumpAndSettle();
+
+    // Renaming the contact renames them here at once.
+    final id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
+    book.store
+      ..save(id)
+      ..put("name/$id", "Sam from work");
+    await book.commit();
+    await t.pumpAndSettle();
+    check(has("Sam Ortiz")).findsNothing();
+    check(has("Sam from work climb on")).findsOne();
+    check(
+      c.read(shownMembersProvider((s, "!group:x")))!.map((p) => p.name),
+    ).contains("Sam from work");
+    // The room's own profile is still there for what gets sent.
+    final raw = await c.read(roomMembersProvider(s, "!group:x").future);
+    check(raw.map((p) => p.name)).contains("samwise_92");
+  });
+
+  testWidgets("mentioning a contact never sends their private name", (t) async {
+    _view(t);
+    final s = _Session(
+      [_dm, _group],
+      rosters: const {
+        "!group:x": [_roomSam, Typer(userId: "@bo:x", name: "Bo")],
+      },
+      entries: [_entry("mine")],
+    );
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (_, ref, _) {
+              final person = ref
+                  .watch(contactsProvider(s))
+                  .where((p) => p.name == "Climbing")
+                  .firstOrNull;
+              return person == null
+                  ? const SizedBox()
+                  : Conversation(session: s, person: person, tick: () {});
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
+    book.store
+      ..save(id)
+      ..put("name/$id", "Landlord");
+    await book.commit();
+    await t.pumpAndSettle();
+
+    // Found by the private name, and shown with it.
+    await t.enterText(find.byType(TextField), "hi @landl");
+    await t.pumpAndSettle();
+    await t.tap(find.text("Landlord"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(s.sent.single)
+      ..contains("[samwise_92](https://matrix.to/#/")
+      ..contains("sam")
+      ..not((it) => it.contains("Landlord"));
+  });
+
+  testWidgets("the link page finds, links and unlinks people from groups", (
+    t,
+  ) async {
+    _view(t);
+    final s = _Session(
+      [
+        _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x"),
+        _room("!big:x", "City chat", members: 400),
+        _room("!huge:x", "Everyone", members: 9000),
+        _room("!broken:x", "Broken", members: 5),
+        _group,
+      ],
+      rosters: const {
+        "!group:x": [_roomSam, Typer(userId: "@ines:x", name: "ines_room")],
+        "!big:x": [_roomSam, Typer(userId: "@far:x", name: "Far Away")],
+      },
+    );
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    Future<void> open() async {
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<bool>(
+                    builder: (_) => ContactLinkPage(
+                      session: s,
+                      contact: book.cards.firstWhere((p) => p.name == "Inés"),
+                    ),
+                  ),
+                ),
+                child: const Text("open"),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("open"));
+      await t.pumpAndSettle();
+    }
+
+    await open();
+    // Someone with their own chat isn't offered again by account.
+    check(find.text("ines_room")).findsNothing();
+    check(find.text("Climbing · 4 people")).findsOne();
+    check(find.text("Far Away")).findsNothing();
+    check(s.asked).not((it) => it.contains("!big:x"));
+
+    await t.tap(find.text("Show people from big rooms"));
+    await t.pumpAndSettle();
+    check(find.text("City chat · 400 people")).findsOne();
+    check(s.asked).not((it) => it.contains("!huge:x"));
+    check(find.textContaining("aren't searched")).findsOne();
+
+    await t.tap(find.text("samwise_92"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Link (1)"));
+    await t.pumpAndSettle();
+    check(book.profiles[_sam]?.name).equals("Inés");
+
+    await open();
+    check(find.text(_sam)).findsOne();
+    check(find.text("Climbing · 4 people")).findsNothing();
+    await t.tap(find.text(_sam));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Unlink (1)"));
+    await t.pumpAndSettle();
+    check(book.profiles[_sam]).isNull();
+  });
+
+  testWidgets("a contact's saved photo draws from the address book", (t) async {
+    final s = _Session([_dm]);
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    final id = book.cards.single.id;
+    await book.setAvatarBytes(id, base64Decode(_png));
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: MatrixPhoto(
+            session: s,
+            source: book.profiles[_sam]!.avatar,
+            size: 40,
+            fallback: const Text("fallback"),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.byType(Image)).findsOne();
+  });
+}

@@ -4009,6 +4009,8 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_bridgeIcon = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeAccount = <Option<String>>::sse_decode(deserializer);
         let mut var_dmIdentifiers = <Vec<String>>::sse_decode(deserializer);
+        let mut var_dmUser = <Option<String>>::sse_decode(deserializer);
+        let mut var_memberCount = <Option<u32>>::sse_decode(deserializer);
         let mut var_isDirect = <bool>::sse_decode(deserializer);
         let mut var_markedUnread = <bool>::sse_decode(deserializer);
         let mut var_invite = <bool>::sse_decode(deserializer);
@@ -4040,6 +4042,8 @@ impl SseDecode for crate::api::loom::RoomSummary {
             bridge_icon: var_bridgeIcon,
             bridge_account: var_bridgeAccount,
             dm_identifiers: var_dmIdentifiers,
+            dm_user: var_dmUser,
+            member_count: var_memberCount,
             is_direct: var_isDirect,
             marked_unread: var_markedUnread,
             invite: var_invite,
@@ -4791,6 +4795,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.bridge_icon.into_into_dart().into_dart(),
             self.bridge_account.into_into_dart().into_dart(),
             self.dm_identifiers.into_into_dart().into_dart(),
+            self.dm_user.into_into_dart().into_dart(),
+            self.member_count.into_into_dart().into_dart(),
             self.is_direct.into_into_dart().into_dart(),
             self.marked_unread.into_into_dart().into_dart(),
             self.invite.into_into_dart().into_dart(),
@@ -5545,6 +5551,8 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <Option<String>>::sse_encode(self.bridge_icon, serializer);
         <Option<String>>::sse_encode(self.bridge_account, serializer);
         <Vec<String>>::sse_encode(self.dm_identifiers, serializer);
+        <Option<String>>::sse_encode(self.dm_user, serializer);
+        <Option<u32>>::sse_encode(self.member_count, serializer);
         <bool>::sse_encode(self.is_direct, serializer);
         <bool>::sse_encode(self.marked_unread, serializer);
         <bool>::sse_encode(self.invite, serializer);

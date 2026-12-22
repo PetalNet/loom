@@ -284,14 +284,15 @@ class Avatar extends ConsumerWidget {
 /// recent one down and to the left in front, cut out of it by a ring. The
 /// diagonal runs this way so the network badge in the lower right corner
 /// never covers a face's initial.
-class _FaceStack extends StatelessWidget {
+class _FaceStack extends ConsumerWidget {
   const new({required this.session, required this.faces, required this.size});
   final LoomSession session;
   final List<Typer> faces;
   final double size;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final profiles = ref.watch(profilesProvider(session));
     final face = size * .64;
     final ring = size >= 56 ? 2.0 : 1.5;
     final s = Theme.of(c).colorScheme;
@@ -319,7 +320,7 @@ class _FaceStack extends StatelessWidget {
       height: size,
       child: Stack(
         children: [
-          Positioned(right: 0, top: 0, child: one(faces[1])),
+          Positioned(right: 0, top: 0, child: one(profiles.typer(faces[1]))),
           Positioned(
             left: 0,
             bottom: 0,
@@ -329,7 +330,7 @@ class _FaceStack extends StatelessWidget {
                 color: Theme.of(c).scaffoldBackgroundColor,
                 shape: BoxShape.circle,
               ),
-              child: one(faces[0]),
+              child: one(profiles.typer(faces[0])),
             ),
           ),
         ],
