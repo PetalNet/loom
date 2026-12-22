@@ -73,13 +73,43 @@ void main() {
     check(sent).findsOne();
   });
 
-  testWidgets("channels sit under their server, else their network", (t) async {
+  testWidgets("Channels lead with pinned channels, Chats with people", (
+    t,
+  ) async {
     t.view.physicalSize = const Size(420, 2400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(MockLoom())],
+        child: const LoomApp(),
+      ),
+    );
+    await t.pumpAndSettle();
+    Finder pinned(String name) =>
+        find.descendant(of: find.byType(SliverGrid), matching: find.text(name));
+    check(pinned("Theo")).findsOne();
+    check(pinned("Darkroom")).findsNothing();
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+    check(pinned("Theo")).findsNothing();
+    check(pinned("Darkroom")).findsOne();
+  });
+
+  testWidgets("channels sit under their server, else their network", (t) async {
+    t.view.physicalSize = const Size(420, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final session = MockLoom();
+    // Pinned channels lead the tab in its pin grid instead.
+    for (final p in session.book.contacts) {
+      if (p.kind == Kind.channels) {
+        await session.setFavourite(roomId: p.routes.first.roomId, on: false);
+      }
+    }
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
         child: const LoomApp(),
       ),
     );

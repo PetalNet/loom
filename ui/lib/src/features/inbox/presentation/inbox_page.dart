@@ -222,14 +222,18 @@ class Inbox extends HookConsumerWidget {
       for (final row in visible)
         (fullByRoom[row.latest.roomId] ?? row).contact.id: row,
     };
+    // Pins belong to contacts of either kind, so Chats and Channels each
+    // lead with their own; the Archive, Low and Bridges folders list theirs
+    // as rows.
     final showPins =
-        !search && filter.value == "Chats" ||
+        !search && (filter.value == "Chats" || filter.value == "Channels") ||
         search &&
             accountFilter.value != null &&
             filter.value == "All" &&
             query.value.isEmpty;
+    // A contact without a chat yet is a person, so it pins in Chats.
     final cards = {
-      if (showPins && accountFilter.value == null)
+      if (showPins && accountFilter.value == null && filter.value == "Chats")
         for (final card in book.cards)
           if (card.routes.isEmpty) card.id: card,
     };
@@ -824,7 +828,8 @@ class Inbox extends HookConsumerWidget {
                         ),
                       ),
                     ),
-                  if (visible.isNotEmpty)
+                  // Channels start with their server's heading instead.
+                  if (visible.isNotEmpty && headers.isEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
