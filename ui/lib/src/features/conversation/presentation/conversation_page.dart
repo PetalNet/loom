@@ -3141,6 +3141,8 @@ class _ConversationState extends ConsumerState<Conversation> {
     final next = r.next;
     final own = e.delivery != Delivery.received;
     final key = (e.roomId, e.id);
+    final newNetwork = r.merged && (prev == null || prev.roomId != e.roomId);
+    final newDay = prev == null || !DateUtils.isSameDay(prev.time, e.time);
     // Who wrote what (stock2 5-7, Beeper): the name above the first bubble
     // of a run, the face beside its last.
     final face = !own && r.groupRoom;
@@ -3222,12 +3224,27 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ? CrossAxisAlignment.end
                 : CrossAxisAlignment.start,
             children: [
-              if (r.merged && (prev == null || prev.roomId != e.roomId))
+              // Quiet day dividers (stock2, 3), only where the calendar day
+              // changes. A network change there shares the day's line.
+              if (newDay)
+                DayDivider(
+                  dayLabel(e.time, DateTime.now()),
+                  network: newNetwork
+                      ? (
+                          mark: customMark(
+                            currentControls(c)?.mark(e.roomId) ?? "",
+                            r.network,
+                            16,
+                          ),
+                          label:
+                              currentControls(c)
+                                  ?.label(e.roomId, r.network.label) ??
+                              r.network.label,
+                        )
+                      : null,
+                )
+              else if (newNetwork)
                 _Bookend(id: e.roomId, network: r.network),
-              // Quiet day dividers (stock2, 3), only where
-              // the calendar day changes.
-              if (prev == null || !DateUtils.isSameDay(prev.time, e.time))
-                DayDivider(dayLabel(e.time, DateTime.now())),
               // A preview repeats the target only when it isn't right above.
               if (e.reply case final q? when !r.originalAbove)
                 _quotePill(
