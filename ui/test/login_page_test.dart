@@ -1,9 +1,29 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/auth/presentation/login_page.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
+  testWidgets("an error shows on the field it is about", (t) async {
+    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    Future<void> submit() async {
+      await t.tap(find.text("Open inbox"));
+      await t.pumpAndSettle();
+    }
+
+    Finder on(int field, String text) => find.descendant(
+      of: find.byType(TextField).at(field),
+      matching: find.text(text),
+    );
+    await submit();
+    check(on(0, "Enter your Matrix ID").evaluate()).isNotEmpty();
+    await t.enterText(find.byType(TextField).first, "@eli:example.org");
+    await submit();
+    check(on(1, "Enter your password").evaluate()).isNotEmpty();
+    check(find.text("Enter your Matrix ID").evaluate()).isEmpty();
+  });
+
   testWidgets("only Beeper servers and emails offer the emailed code", (
     t,
   ) async {
@@ -42,6 +62,10 @@ void main() {
     check(offered()).isFalse();
 
     await enter(0, "eli@example.org");
+    // A touch opens the explanation and leaves it open to read.
+    await t.tap(find.byIcon(Symbols.info_rounded));
+    await t.pump(const Duration(seconds: 5));
+    check(find.textContaining("Email code security").evaluate()).isNotEmpty();
     await t.tap(link);
     await t.pump();
     check(find.text("Email address").evaluate()).isNotEmpty();
