@@ -22,6 +22,7 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart" show clock;
 import "../../../components/loom_dialog.dart";
 import "../../../components/preview_label.dart";
+import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/presentation/audio_player.dart";
@@ -189,9 +190,10 @@ class MediaView extends HookConsumerWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.memory(data, fit: BoxFit.contain),
-                // Videos show their poster with a play mark.
-                if ((media.mimetype ?? "").startsWith("video/"))
+                // Videos show their poster with a play mark, and keep the
+                // message menu: the browser's would save the poster.
+                if ((media.mimetype ?? "").startsWith("video/")) ...[
+                  Image.memory(data, fit: BoxFit.contain),
                   Center(
                     child: Container(
                       width: 44,
@@ -206,6 +208,11 @@ class MediaView extends HookConsumerWidget {
                         size: 28,
                       ),
                     ),
+                  ),
+                ] else
+                  NativeImage(
+                    bytes: data,
+                    child: Image.memory(data, fit: BoxFit.contain),
                   ),
               ],
             ),
@@ -251,17 +258,21 @@ class MediaView extends HookConsumerWidget {
         body: Center(
           child: FutureBuilder(
             future: session.resolveMediaBytes(source: media.source),
-            builder: (c, s) => s.hasData
-                ? InteractiveViewer(
-                    maxScale: 5,
-                    child: Image.memory(Uint8List.fromList(s.requireData)),
-                  )
-                : s.hasError
-                ? const Text(
-                    "Could not load this photo.",
-                    style: TextStyle(color: Colors.white),
-                  )
-                : const CircularProgressIndicator(),
+            builder: (c, s) {
+              if (s.data case final data?) {
+                final bytes = Uint8List.fromList(data);
+                return InteractiveViewer(
+                  maxScale: 5,
+                  child: NativeImage(bytes: bytes, child: Image.memory(bytes)),
+                );
+              }
+              return s.hasError
+                  ? const Text(
+                      "Could not load this photo.",
+                      style: TextStyle(color: Colors.white),
+                    )
+                  : const CircularProgressIndicator();
+            },
           ),
         ),
       ),
