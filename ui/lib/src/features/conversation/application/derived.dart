@@ -80,19 +80,25 @@ TimelineReaders timelineReaders(
   final list = ref
       .watch(timelineListProvider(session, personId, room: room))
       .unlockView;
-  // Only whether every route is a DM, not every room's update.
-  final direct = ref.watch(
+  // Only whether each route is a DM or group, not every room's update.
+  final groupRooms = ref.watch(
     roomMapProvider(session).select(
-      (rooms) =>
-          person?.routes.every((r) => rooms[r.roomId]?.isDirect == true) ??
-          false,
+      (rooms) => ISet({
+        for (final r in person?.routes ?? const <Endpoint>[])
+          if (rooms[r.roomId]?.isDirect == false) r.roomId,
+      }),
     ),
   );
+  final direct = person != null && groupRooms.isEmpty;
   // Readers' names and photos come from the room's members (#34), in DMs
   // too: bridge bots and service accounts send receipts, and a DM would
   // otherwise name each of them after the person ("Seen by Parker and
   // Parker", Eli 12-08). Once the members are known, only they count.
-  final facesAt = seenAt(list);
+  final facesAt = seenAt(
+    list,
+    groupRooms: groupRooms.unlockView,
+    self: session.userId(),
+  );
   final members = {
     for (final (roomId, _) in facesAt.keys)
       roomId: ref.watch(roomMembersProvider(session, roomId)).value,
@@ -119,7 +125,7 @@ TimelineReaders timelineReaders(
               .where((e) => e.sender == r.userId && e.senderName != null)
               .firstOrNull
               ?.senderName ??
-          (direct && person != null ? person.name : formatSenderId(r.userId)),
+          (direct ? person.name : formatSenderId(r.userId)),
       avatar: member?.avatar,
     );
   }

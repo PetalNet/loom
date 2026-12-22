@@ -355,7 +355,7 @@ void main() {
       await chat.open(t);
       await menu(t, "❤️");
       check(find.text("You")).findsOne();
-      check(find.text(route.peer)).findsOne();
+      check(find.text("+14155550123")).findsOne();
       check(find.text("Reply")).findsNothing();
       check(chat.calls).isEmpty();
     },
@@ -369,7 +369,7 @@ void main() {
     chat.rows.last["reactions"] = {route.sender: "heart", route.peer: "like"};
     await chat.open(t);
     await menu(t, "👍");
-    check(find.text(route.peer)).findsOne();
+    check(find.text("+14155550123")).findsOne();
     check(find.text("You")).findsNothing();
     check(chat.calls).isEmpty();
   });

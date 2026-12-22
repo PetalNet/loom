@@ -1020,14 +1020,14 @@ class DeliveryLine extends StatelessWidget {
           Delivery.read ||
           Delivery.system:
     }
-    // Beeper's "Seen by" line (Parker 12-08): up to two names, then a count
-    // of people, so accounts that share a name count once; the dialog still
-    // lists each account.
+    // Beeper's "Seen by" line: up to three names, then a count of others,
+    // deduplicating shared display names; tapping opens the full list.
     final who = {for (final r in readers) names(r.userId)}.toList();
     final seen = switch (who) {
       [final a] => a,
       [final a, final b] => "$a and $b",
-      _ => "${who.take(2).join(", ")} and ${who.length - 2} more",
+      [final a, final b, final c] => "$a, $b and $c",
+      _ => "${who.take(3).join(", ")} & ${who.length - 3} others",
     };
     return GestureDetector(
       onTap: () => showLoomDialog<void>(
@@ -1036,6 +1036,19 @@ class DeliveryLine extends StatelessWidget {
           child: ListView(
             shrinkWrap: true,
             children: [
+              ListTile(
+                title: Text(
+                  readers.length == 1
+                      ? "Seen by 1 person"
+                      : "Seen by ${readers.length} people",
+                  style: Theme.of(c).textTheme.titleMedium,
+                ),
+                trailing: IconButton(
+                  onPressed: () => Navigator.pop(c),
+                  tooltip: "Close",
+                  icon: const Icon(Symbols.close_rounded),
+                ),
+              ),
               for (final r in readers)
                 ListTile(
                   leading: face(r.userId, 36),
@@ -1052,7 +1065,16 @@ class DeliveryLine extends StatelessWidget {
       ),
       child: Semantics(
         label: "Read by ${who.join(", ")}",
-        child: _row([Text("Seen by $seen", style: small)]),
+        child: _row([
+          Flexible(
+            child: Text(
+              "Seen by $seen",
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: small,
+            ),
+          ),
+        ]),
       ),
     );
   }

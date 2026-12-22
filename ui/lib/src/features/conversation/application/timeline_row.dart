@@ -102,12 +102,14 @@ IMap<RowKey, TimelineRow> timelineRows(
     final key = (e.roomId, e.id);
     final open = view.expanded == key;
     final read = readers.at[key]?.isNotEmpty ?? false;
+    final isGroupRoom = rooms[e.roomId]?.isDirect == false;
     final delivery =
-        e.delivery != Delivery.received &&
         !open &&
-        (e.delivery == Delivery.queued ||
-            e.delivery == Delivery.failed ||
-            (read && (group || key == readers.last)));
+        ((e.delivery != Delivery.received &&
+                (e.delivery == Delivery.queued ||
+                    e.delivery == Delivery.failed ||
+                    (read && (group || key == readers.last)))) ||
+            (e.delivery == Delivery.received && isGroupRoom && read));
     final retry = tapbacksOf(e)
         .where(
           (t) =>
