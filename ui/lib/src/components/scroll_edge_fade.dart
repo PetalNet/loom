@@ -1,6 +1,54 @@
 import "package:flutter/foundation.dart";
 import "package:material_ui/material_ui.dart";
 
+/// Draws [controller]'s vertical scrollbar over [child], a stack of a
+/// scroll view and its [ScrollEdgeFade]s. The scroll view's own scrollbar
+/// would be under the fades: turn that off with [none].
+class UnfadedScrollbar extends StatelessWidget {
+  const new({
+    required this.controller,
+    required this.child,
+    this.overhang = 0,
+    super.key,
+  });
+  final ScrollController controller;
+  final Widget child;
+
+  /// How far the scroll view runs past the stack's bottom edge, where the
+  /// scrollbar stops.
+  final double overhang;
+
+  /// The scroll view's behavior, without the scrollbar.
+  static ScrollBehavior none(BuildContext context) =>
+      ScrollConfiguration.of(context).copyWith(scrollbars: false);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<ScrollController>("controller", controller))
+      ..add(DoubleProperty("overhang", overhang));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    // The scrollbar takes its insets from the media padding.
+    return MediaQuery(
+      data: media.copyWith(
+        padding: media.padding + EdgeInsets.only(bottom: overhang),
+      ),
+      child: Builder(
+        builder: (c) => ScrollConfiguration.of(c).buildScrollbar(
+          c,
+          MediaQuery(data: media, child: child),
+          ScrollableDetails.vertical(controller: controller),
+        ),
+      ),
+    );
+  }
+}
+
 /// Blends scrolling content into the scaffold without intercepting input.
 ///
 /// The blend eases in and out rather than ramping linearly, so
