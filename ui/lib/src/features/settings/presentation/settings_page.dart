@@ -1,20 +1,29 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../account_devices.dart";
-import "../../../../chat_accounts.dart";
-import "../../../../chat_preferences.dart";
-import "../../../../control.dart";
-import "../../../../ghost.dart";
-import "../../../../notification_settings.dart";
-import "../../../../providers.dart";
-import "../../../../push.dart" show pushSupported;
-import "../../../../style.dart";
 import "../../../app/build_info.dart";
+import "../../../app/theme.dart";
 import "../../../components/photo.dart";
+import "../../../components/settings_rows.dart";
 import "../../auth/presentation/login_page.dart";
 import "../../conversation/application/outgoing_typing.dart";
+import "../../ghost/ghost_ui.dart";
+import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../push/application/push.dart" show pushSupported;
+import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart";
+import "../../session/application/sync.dart";
+import "../../session/domain/session.dart";
 import "../../verification/presentation/verification_page.dart";
+import "../application/control.dart";
+import "../application/preferences.dart";
+import "account_devices.dart";
+import "chat_accounts.dart";
+import "chat_preferences.dart";
 
 typedef _Category = ({
   String id,
@@ -37,12 +46,22 @@ class SettingsPage extends HookConsumerWidget {
     final query = useState("");
     final prefs = ref.watch(preferencesProvider);
     final controls = ref.watch(controlProvider(session));
+    final (:ghostAny, :ghostGlobal, :ghostUntil, :ghostChats) = ref.watch(
+      ghostProvider(session).select(
+        (g) => (
+          ghostAny: g.anyActive,
+          ghostGlobal: g.isGlobalActive,
+          ghostUntil: g.globalUntil,
+          ghostChats: g.activeChats.length,
+        ),
+      ),
+    );
     final preview = ref.watch(offlinePreviewProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     final typing = ref.watch(typingPreferenceProvider);
     final services = {
       for (final r
-          in ref.watch(roomListProvider(session)).value ?? <RoomSummary>[])
+          in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network).label,
     };
     final items = <_Category>[
@@ -68,7 +87,8 @@ class SettingsPage extends HookConsumerWidget {
         title: "Chats",
         detail: "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "conversation gestures double tap",
+        aliases:
+            "combined combine networks split conversation gestures double tap",
       ),
       (
         id: "notifications",
@@ -92,9 +112,7 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "privacy",
         title: "Privacy & security",
-        detail: controls.anyGhost
-            ? "Ghost Mode active"
-            : "Ghost Mode and receipts",
+        detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
         aliases:
             "typing indicators share private read receipts invisible ghost",
@@ -145,6 +163,7 @@ class SettingsPage extends HookConsumerWidget {
 
     final active = page.value ?? (wide ? "account" : null);
     final needle = query.value.trim().toLowerCase();
+    const startsSection = {"chats", "privacy"};
     final matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
@@ -262,10 +281,13 @@ class SettingsPage extends HookConsumerWidget {
                   for (final (i, item) in matches.indexed)
                     category(
                       item,
-                      start: i == 0 || needle.isEmpty && (i == 2 || i == 5),
+                      start:
+                          i == 0 ||
+                          needle.isEmpty && startsSection.contains(item.id),
                       end:
                           i == matches.length - 1 ||
-                          needle.isEmpty && (i == 1 || i == 4),
+                          needle.isEmpty &&
+                              startsSection.contains(matches[i + 1].id),
                     ),
                 ],
               ),
@@ -310,6 +332,14 @@ class SettingsPage extends HookConsumerWidget {
       "chats" => section("Chats", [
         SettingsGroup("On this device", [
           SettingsRow(
+            "Combine networks",
+            detail: controls.value("combined", true)
+                ? "Combined · Chips choose where to send."
+                : "Split · Chips switch the chat and sender.",
+            value: controls.value("combined", true),
+            onChanged: (enabled) => controls.set("combined", enabled),
+          ),
+          SettingsRow(
             "Swipe actions",
             detail: "Configure left and right",
             onTap: () => open("swipes"),
@@ -335,14 +365,21 @@ class SettingsPage extends HookConsumerWidget {
       "privacy" => section("Privacy & security", [
         SettingsGroup("On this device", [
           SettingsRow(
-            "Ghost Mode",
+            "Ghost Mode everywhere",
             leading: const Icon(Symbols.visibility_off_rounded),
-            detail: controls.active(null)
-                ? "All accounts · ${expiration(controls.until(null))}"
-                : controls.anyGhost
-                ? "Specific accounts or chats protected"
-                : "Off",
-            onTap: () => showGhost(c, session, []),
+            detail: ghostGlobal
+                ? switch (ghostRemaining(ghostUntil, DateTime.now())) {
+                    final left? => "On · $left left",
+                    null => "On until turned off",
+                  }
+                : ghostChats > 0
+                ? "Off · $ghostChats ${ghostChats == 1 ? "chat" : "chats"} ghosted"
+                : "No read receipts, typing or online status",
+            value: ghostGlobal,
+            onChanged: (_) {
+              ref.read(preferencesProvider.notifier).tick();
+              ref.read(ghostProvider(session)).toggleGlobal().ignore();
+            },
           ),
           SettingsRow(
             "Share typing activity",

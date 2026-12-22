@@ -6,11 +6,12 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
 
 /// Serves the original bytes for the file and records what was asked for.
 class _Files extends MockLoom {

@@ -3,7 +3,6 @@ import "dart:convert";
 
 import "package:collection/collection.dart";
 
-import "../../../../style.dart";
 import "../../session/domain/session.dart";
 
 /// The identity a handle merges on: exact phone (`tel:`) or email
@@ -69,15 +68,49 @@ class PeopleBook {
     this.pins,
     this.folders, {
     this.fromRooms = false,
+    this.canonical = false,
     this.links = noLinks,
   });
   final List<Contact> contacts;
   final Set<String> pins;
   final Map<String, Folder> folders;
   final bool fromRooms;
+  final bool canonical;
   final PeopleLinks links;
   List<Contact> directory(List<RoomSummary> all) {
-    if (!fromRooms) return contacts;
+    if (canonical) {
+      final allowed = all.map((r) => r.id).toSet();
+      return [
+        for (final p in contacts)
+          if (p.routes.any((r) => allowed.contains(r.roomId)))
+            (
+              id: p.id,
+              name: p.name,
+              kind: p.kind,
+              routes: p.routes
+                  .where((r) => allowed.contains(r.roomId))
+                  .toList(),
+            ),
+      ];
+    }
+    if (!fromRooms) {
+      final known = {
+        for (final p in contacts)
+          for (final r in p.routes) r.roomId,
+      };
+      final extra = all.where((r) => !known.contains(r.id)).toList();
+      if (extra.isEmpty) return contacts;
+      return [
+        ...contacts,
+        ...PeopleBook(
+          [],
+          pins,
+          folders,
+          fromRooms: true,
+          links: links,
+        ).directory(extra),
+      ];
+    }
     // Spaces are containers, not chats.
     final rooms = [...all.where((r) => !r.isSpace)];
     // One person per set of DMs that share an exact phone number or email
@@ -112,7 +145,18 @@ class PeopleBook {
             id: g.length == 1
                 ? newest.id
                 : "person:${(g.map((r) => r.id).toList()..sort()).first}",
-            name: newest.name.isEmpty ? newest.id : newest.name,
+            name:
+                g
+                    .where(
+                      (r) =>
+                          !r.dmIdentifiers.any(
+                            (s) => s.endsWith(":${r.name}"),
+                          ) &&
+                          r.name.isNotEmpty,
+                    )
+                    .firstOrNull
+                    ?.name ??
+                (newest.name.isEmpty ? newest.id : newest.name),
             // Discord guild channels belong in Channels; DMs and group
             // DMs stay in Chats.
             kind: g.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
@@ -148,7 +192,9 @@ class PeopleBook {
       rows.add((
         contact: p,
         // Live rows take pins and Low from the rooms' Matrix tags.
-        pinned: pins.contains(p.id) || group.any((r) => r.favourite),
+        pinned:
+            pins.contains(p.id) ||
+            (!canonical && group.any((r) => r.favourite)),
         folder:
             folders[p.id] ??
             (group.every((r) => r.isBridgeBot)

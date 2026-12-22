@@ -9,12 +9,12 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
-import "package:loom_ui_shell/attach_panel.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:material_ui/material_ui.dart";
 
 /// Records media sends instead of refusing them like the preview does.
 class _Sends extends MockLoom {

@@ -4,14 +4,14 @@ import "dart:async";
 
 import "package:flutter/foundation.dart";
 import "package:http/http.dart" as http;
-
 import "package:loom_spike/loom_bridge.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 
-import "../../../../control.dart";
 import "../../../shared/console.dart";
+import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
+import "../../settings/application/control.dart";
 import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
@@ -82,13 +82,16 @@ class LiveSession
   /// Only the interactive app has a first frame. UnifiedPush must be able to
   /// restore and finish even if Flutter never builds a widget.
   static Future<LiveSession?> restoreForUi() async {
+    final dir = await _dir;
     if (kIsWeb || defaultTargetPlatform == TargetPlatform.android) {
-      final saved = await readSavedIdentity(await _dir);
+      final saved = await readSavedIdentity(dir);
       if (saved != null) {
         _init.ignore();
         return LiveSession.restoring(saved.user, saved.device, _restoreHandle);
       }
     }
+    // Only absence skips the bridge. Rust diagnoses unreadable records.
+    if (!await hasSavedSession(dir)) return null;
     return await restore();
   }
 
@@ -102,15 +105,17 @@ class LiveSession
     return await rust.beeperRequestCode(email: email);
   }
 
-  static Future<LiveSession> login(String request, String code) async =>
-      LiveSession(
-        await rust.beeperLogin(
-          dataDir: await _dir,
-          request: request,
-          code: code,
-          deviceName: _device,
-        ),
-      );
+  static Future<LiveSession> login(String request, String code) async {
+    await _init;
+    return LiveSession(
+      await rust.beeperLogin(
+        dataDir: await _dir,
+        request: request,
+        code: code,
+        deviceName: _device,
+      ),
+    );
+  }
 
   static String get _device => kIsWeb ? "Loom (web)" : "Loom";
 
@@ -130,15 +135,18 @@ class LiveSession
     required String homeserver,
     required String user,
     required String password,
-  }) async => LiveSession(
-    await rust.passwordLogin(
-      dataDir: await _dir,
-      homeserver: homeserver,
-      user: user,
-      password: password,
-      deviceName: _device,
-    ),
-  );
+  }) async {
+    await _init;
+    return LiveSession(
+      await rust.passwordLogin(
+        dataDir: await _dir,
+        homeserver: homeserver,
+        user: user,
+        password: password,
+        deviceName: _device,
+      ),
+    );
+  }
 
   @override
   String userId() => _user;
@@ -159,7 +167,7 @@ class LiveSession
   Future<void> _applyPresence(rust.LoomSession handle) async {
     var offline = true;
     try {
-      offline = (await Control.forSession(this)).anyGhost;
+      offline = (await GhostController.forSession(this)).anyActive;
     } on Object {
       // A missing privacy policy must never advertise an active user.
     }
@@ -168,12 +176,24 @@ class LiveSession
 
   @override
   Stream<List<RoomSummary>> rooms() async* {
-    yield* (await ready).rooms();
+    final session = await ready;
+    final stop = rust.SubscriptionCancellation.create();
+    try {
+      yield* session.rooms(cancellation: stop);
+    } finally {
+      stop.cancel();
+    }
   }
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
-    yield* (await ready).timeline(roomId: roomId);
+    final session = await ready;
+    final stop = rust.SubscriptionCancellation.create();
+    try {
+      yield* session.timeline(roomId: roomId, cancellation: stop);
+    } finally {
+      stop.cancel();
+    }
   }
 
   @override
@@ -263,8 +283,10 @@ class LiveSession
   @override
   Future<void> markRead({required String roomId, bool private = false}) async {
     final session = await ready;
+    if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
+      throw StateError("Ghost Mode is active");
+    }
     final policy = await Control.forSession(this);
-    if (policy.protected(roomId)) throw StateError("Ghost Mode is active");
     if (!await session.markRead(
       roomId: roomId,
       private:
@@ -281,7 +303,10 @@ class LiveSession
     required bool typing,
   }) async {
     // A typing notice from before restore would be stale by the time it ran.
-    if (typing && (await Control.forSession(this)).protected(roomId)) return;
+    if (typing &&
+        (await GhostController.forSession(this)).isRoomProtected(roomId)) {
+      return;
+    }
     await resolved?.sendTyping(roomId: roomId, typing: typing);
   }
 

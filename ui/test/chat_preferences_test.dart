@@ -5,15 +5,16 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/chat_preferences.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/message_menu.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/reaction_people.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/chat_preferences.dart";
+import "package:material_ui/material_ui.dart";
 
 class _Session extends MockLoom {
   final sent = <String>[];
@@ -93,7 +94,6 @@ void main() {
       check(
         decodeShortcuts(
           prefs.value("reaction.quick", "", scope: scope),
-          local: false,
         ).first,
       ).equals("😂");
       await t.tap(find.byTooltip("Reset quick reactions"));
@@ -138,11 +138,12 @@ void main() {
     },
   );
   test("local shortcuts only accept the six native reactions", () {
-    check(decodeShortcuts("broken", local: false)).deepEquals(quickReactions);
-    check(decodeShortcuts(jsonEncode(quickReactions), local: true))
-        .deepEquals(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
+    check(decodeShortcuts("broken")).deepEquals(quickReactions);
+    check(
+      decodeShortcuts(jsonEncode(quickReactions), service: Network.imessage),
+    ).deepEquals(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
     final custom = quickReactions.reversed.toList();
-    check(decodeShortcuts(jsonEncode(custom), local: false)).deepEquals(custom);
+    check(decodeShortcuts(jsonEncode(custom))).deepEquals(custom);
   });
   testWidgets("first swipe reveals the gear without invoking a chat action", (
     t,

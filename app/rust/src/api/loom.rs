@@ -176,16 +176,6 @@ pub struct TimelineEntry {
     pub html: Option<String>,
 }
 
-/// Room list preview fill: rooms done and to fill, ms since it started, and
-/// rooms pending past 10 s or given up on (shown with `?debug=1`).
-pub struct FillProgress {
-    pub done: u32,
-    pub total: u32,
-    pub ms: u64,
-    pub stale: Vec<String>,
-    pub timed_out: Vec<String>,
-}
-
 pub struct E2eeStatus {
     pub device_id: String,
     pub recovery: String,
@@ -221,6 +211,23 @@ impl MediaCancellation {
     #[frb(sync)]
     pub fn cancel(&self) {
         self.0.notify_one();
+    }
+}
+
+/// One cancellation handle per subscription. A closed Dart port alone isn't
+/// observable by a Rust sink until a new snapshot is sent.
+#[frb(opaque)]
+pub struct SubscriptionCancellation(loom_core::SubscriptionStop);
+
+impl SubscriptionCancellation {
+    #[frb(sync)]
+    pub fn create() -> Self {
+        Self(Default::default())
+    }
+
+    #[frb(sync)]
+    pub fn cancel(&self) {
+        self.0.cancel();
     }
 }
 
@@ -419,11 +426,16 @@ impl LoomSession {
         on_rt(async move { c.observe_sync(move |s| sink.add(s).is_ok()).await }).await
     }
 
-    pub async fn rooms(&self, sink: StreamSink<Vec<RoomSummary>>) -> Result<()> {
+    pub async fn rooms(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Vec<RoomSummary>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
         let c = self.inner.clone();
         on_rt(async move {
-            c.subscribe_rooms(move |rooms| {
-                let _ = sink.add(
+            c.subscribe_rooms_until(stop, move |rooms| {
+                sink.add(
                     rooms
                         .into_iter()
                         .map(|r| RoomSummary {
@@ -465,7 +477,8 @@ impl LoomSession {
                             reactions: r.reactions,
                         })
                         .collect(),
-                );
+                )
+                .is_ok()
             })
             .await
         })
@@ -475,12 +488,14 @@ impl LoomSession {
     pub async fn timeline(
         &self,
         room_id: String,
+        cancellation: &SubscriptionCancellation,
         sink: StreamSink<Vec<TimelineEntry>>,
     ) -> Result<()> {
+        let stop = cancellation.0.clone();
         let c = self.inner.clone();
         on_rt(async move {
-            c.subscribe_timeline(&room_id, move |items| {
-                let _ = sink.add(
+            c.subscribe_timeline_until(&room_id, stop, move |items| {
+                sink.add(
                     items
                         .into_iter()
                         .map(|i| TimelineEntry {
@@ -544,7 +559,8 @@ impl LoomSession {
                             html: i.html,
                         })
                         .collect(),
-                );
+                )
+                .is_ok()
             })
             .await
         })
@@ -554,12 +570,6 @@ impl LoomSession {
     pub async fn paginate_back(&self, room_id: String, count: u16) -> Result<bool> {
         let c = self.inner.clone();
         on_rt(async move { c.paginate_back(&room_id, count).await }).await
-    }
-
-    /// Fetches the newest events of a room the list has no preview for.
-    pub async fn fill_preview(&self, room_id: String) -> Result<()> {
-        let c = self.inner.clone();
-        on_rt(async move { c.fill_preview(&room_id).await }).await
     }
 
     pub async fn send_text(&self, room_id: String, body: String) -> Result<()> {
@@ -636,12 +646,13 @@ impl LoomSession {
     pub async fn notifications(&self, sink: StreamSink<InAppNotice>) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move {
-            c.subscribe_notifications(move |room_id, event_id, r| {
-                let _ = sink.add(InAppNotice {
+            c.subscribe_notifications_until(move |room_id, event_id, r| {
+                sink.add(InAppNotice {
                     room_id,
                     event_id,
                     preview: preview(r),
-                });
+                })
+                .is_ok()
             })
             .await;
             Ok(())
@@ -778,6 +789,21 @@ impl LoomSession {
         on_rt(async move { c.people_links().await }).await
     }
 
+    pub async fn unlock_contacts(&self, key: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.unlock_contacts(&key).await }).await
+    }
+
+    pub async fn read_contacts(&self) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.read_contacts().await }).await
+    }
+
+    pub async fn write_contacts(&self, data: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.write_contacts(&data).await }).await
+    }
+
     /// Replaces the account's manual contact links.
     pub async fn set_people_links(&self, json: String) -> Result<()> {
         let c = self.inner.clone();
@@ -800,11 +826,6 @@ impl LoomSession {
         .await
     }
 
-    pub async fn request_device_verification(&self, device_id: String) -> Result<String> {
-        let c = self.inner.clone();
-        on_rt(async move { c.request_sas(&device_id).await }).await
-    }
-
     /// This account's avatar, a source for `media_bytes`.
     pub async fn own_avatar(&self) -> Result<Option<String>> {
         let c = self.inner.clone();
@@ -821,18 +842,6 @@ impl LoomSession {
         })
         .await
         .ok();
-    }
-
-    #[frb(sync)]
-    pub fn fill_progress(&self) -> FillProgress {
-        let p = self.inner.fill_progress();
-        FillProgress {
-            done: p.done,
-            total: p.total,
-            ms: p.ms,
-            stale: p.stale,
-            timed_out: p.timed_out,
-        }
     }
 
     /// Chats done and total while recovery decrypts history; empty when idle.
@@ -1019,7 +1028,7 @@ pub fn init_app() {
 fn init_native_logging() {
     flutter_rust_bridge::setup_default_user_utils();
     use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
-    let filter = EnvFilter::new("loom_core=info,matrix_sdk::sliding_sync=info,warn");
+    let filter = EnvFilter::new("loom_core=info,warn");
     let noise = filter_fn(|m| !crate::known_sdk_noise(m));
     #[cfg(target_os = "android")]
     let _ = tracing_subscriber::registry()

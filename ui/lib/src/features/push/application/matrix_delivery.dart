@@ -1,0 +1,203 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:crypto/crypto.dart";
+import "package:flutter/services.dart";
+import "package:flutter/widgets.dart";
+import "package:flutter_local_notifications/flutter_local_notifications.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:path_provider/path_provider.dart";
+
+import "../../openbubbles/application/alerts.dart";
+import "../../openbubbles/application/network.dart";
+import "../../session/data/live_session.dart";
+import "../../session/data/saved_identity.dart"
+    if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
+import "../../session/domain/session.dart" show LoomSession;
+import "push.dart";
+
+const _delivery = MethodChannel("dev.petalnet.loom/matrix_delivery");
+
+Future<bool> backgroundDeliveryEnabled() async {
+  final enabled = await _delivery.invokeMethod<bool>("globalEnabled");
+  if (enabled == null) throw StateError("No delivery preference");
+  return enabled;
+}
+
+/// Only change the device gate. Each service keeps its own opt-out and
+/// registration, including when the gate is changed during a reconnect.
+Future<void> setBackgroundDelivery(
+  bool enabled,
+  LoomSession? session,
+  WidgetRef ref,
+) async {
+  final local = enabled ? ref.read(openBubblesProvider) : null;
+  if (await _delivery.invokeMethod<bool>("setGlobalEnabled", enabled) != true) {
+    throw StateError("Could not update background delivery");
+  }
+  if (!enabled) {
+    if (await setIMessageBackground(false)) {
+      throw StateError("Local service still running");
+    }
+    return;
+  }
+  if (session is LiveSession) {
+    unawaited(resumeMatrixDelivery(session));
+  }
+  await local?.resumeBackground();
+}
+
+String matrixDeliveryScope(String user, String device) =>
+    sha256.convert(utf8.encode(jsonEncode([user, device]))).toString();
+
+Future<({String scope, String user})?> _identity() async {
+  final directory = await getApplicationSupportDirectory();
+  final login = await readSavedIdentity("${directory.path}/loom");
+  if (login == null) return null;
+  return (
+    scope: matrixDeliveryScope(login.user, login.device),
+    user: login.user,
+  );
+}
+
+typedef MatrixDeliveryStatus = ({bool enabled, bool running, bool ready});
+
+Future<MatrixDeliveryStatus> matrixDeliveryStatus() async {
+  final result = await _delivery.invokeMapMethod<String, Object?>("status");
+  if (result == null) throw StateError("No delivery status");
+  final running = result["running"] == true;
+  final ready = running && result["ready"] == true;
+  return (enabled: result["enabled"] == true, running: running, ready: ready);
+}
+
+// An asynchronous restore or resume must not re-enable a logging-out session.
+// The marker follows this exact session, even if the same user signs in again.
+final _signingOut = Expando<bool>();
+
+Future<void> stopMatrixDelivery({LiveSession? signingOut}) async {
+  if (!pushSupported) return;
+  if (signingOut != null) _signingOut[signingOut] = true;
+  try {
+    final method = signingOut == null ? "disable" : "signOut";
+    if (await _delivery.invokeMethod<bool>(method) != true) {
+      throw StateError("Android did not stop the connection");
+    }
+  } on MissingPluginException {
+    // There is no service on platforms without the Android host.
+  }
+}
+
+void recoverMatrixDelivery(LiveSession session) {
+  _signingOut[session] = null;
+  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    unawaited(resumeMatrixDelivery(session));
+  }
+}
+
+/// The activity is the only owner allowed to enroll a new login. Boot and
+/// headless engines may only restart an already enrolled account.
+Future<bool> enableMatrixDelivery(
+  LiveSession session, {
+  bool automatic = false,
+  bool Function()? current,
+}) async {
+  if (!pushSupported || _signingOut[session] == true) return false;
+  final id = await _identity();
+  if (id == null || id.user != session.userId()) return false;
+  final device = session.restoringDeviceId;
+  if (device != null && id.scope != matrixDeliveryScope(id.user, device)) {
+    return false;
+  }
+  if (_signingOut[session] == true || current?.call() == false) return false;
+  return await _delivery.invokeMethod<bool>(
+        automatic ? "autoEnable" : "enable",
+        id.scope,
+      ) ??
+      false;
+}
+
+Future<void> resumeMatrixDelivery(
+  LiveSession session, {
+  bool Function()? current,
+}) async {
+  if (!pushSupported) return;
+  try {
+    await session.ready;
+    await enableMatrixDelivery(session, automatic: true, current: current);
+  } on Object {
+    // A later resume retries. The UI and UnifiedPush remain independent.
+  }
+}
+
+/// Called only by Android's dedicated engine in the main application process.
+/// Rust shares the existing client, encryption store and sync loop.
+Future<void> runMatrixDelivery(
+  void Function(NotificationResponse) action,
+) async {
+  var closed = false;
+  StreamSubscription<String>? sync;
+  StreamSubscription<Object?>? notices;
+  Future<void> report(String state) async {
+    if (closed) return;
+    try {
+      await _delivery.invokeMethod<bool>("report", state);
+    } on PlatformException {
+      // The Android owner may already be shutting down.
+    } on MissingPluginException {
+      // The channel was detached on shutdown.
+    }
+  }
+
+  _delivery.setMethodCallHandler((call) async {
+    if (call.method != "shutdown") throw MissingPluginException();
+    closed = true;
+    await notices?.cancel();
+    await sync?.cancel();
+    return true;
+  });
+  try {
+    final scope = await _delivery.invokeMethod<String>("ready");
+    final id = await _identity();
+    if (id == null || id.scope != scope) {
+      await report("signedOut");
+      return;
+    }
+    await initPush(action, distributor: false);
+    if (closed) return;
+    final session = await LiveSession.restore();
+    if (closed) return;
+    if (session == null ||
+        session.userId() != id.user ||
+        (await _identity())?.scope != scope) {
+      await report("signedOut");
+      return;
+    }
+    if (closed) return;
+    notices = listenAndroidNotices(
+      session,
+      active: () async {
+        if (closed) return false;
+        try {
+          return await _delivery.invokeMethod<bool>("foreground") == false &&
+              (await _identity())?.scope == scope &&
+              !closed;
+        } on Object {
+          return false;
+        }
+      },
+    );
+    sync = session.startSync().listen(
+      (state) {
+        if (state == "synced") {
+          unawaited(report("connected"));
+        } else if (state != "running") {
+          unawaited(report("offline"));
+        }
+      },
+      onError: (Object _) => unawaited(report("offline")),
+      onDone: () => unawaited(report("failed")),
+    );
+  } on Object {
+    await report("failed");
+  }
+}

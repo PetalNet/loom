@@ -3,7 +3,7 @@ import "dart:async";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
-import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 const _options = StorageOptions();

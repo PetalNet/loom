@@ -1,9 +1,22 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/history.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   final backup = Backup(
@@ -35,10 +48,40 @@ void main() {
   Future<void> show(WidgetTester t, {bool night = false}) async {
     await t.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => t.binding.setSurfaceSize(null));
+    final session = MockLoom();
+    final network = OpenBubblesNetwork()..backup = backup;
+    addTearDown(network.dispose);
+    const record = MethodChannel("com.llfbandit.record/messages");
+    final messenger = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(record, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+    final chat = backup.chats.first;
+    final Contact person = (
+      id: chat.id,
+      name: chat.title,
+      kind: Kind.chats,
+      routes: [
+        (roomId: archiveRoomId(chat), network: Network.imessage, handle: ""),
+      ],
+    );
     await t.pumpWidget(
-      MaterialApp(
-        theme: theme(night: night),
-        home: BackupHistory(backup: backup),
+      ProviderScope(
+        overrides: [
+          ...previewOverrides(session),
+          networkRegistryProvider(session).overrideWith((ref) {
+            final prefs = ref.read(controlProvider(session));
+            return NetworkRegistry([
+              MatrixAdapter(session, prefs),
+              OpenBubblesAdapter(session, prefs, network, readOnly: true),
+            ]);
+          }),
+          openBubblesProvider.overrideWithValue(network),
+          contactsProvider(session).overrideWithValue([person].lock),
+        ],
+        child: MaterialApp(
+          theme: theme(night: night),
+          home: BackupHistory(backup: backup),
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -56,6 +99,7 @@ void main() {
     check(find.textContaining("2 messages skipped")).findsOne();
     await t.tap(find.text("Weekend"));
     await t.pumpAndSettle();
+    check(find.byType(Conversation)).findsOne();
     check(find.text("Attachment unavailable")).findsOne();
     check(find.text("Message 98")).findsOne();
     check(find.text("Early train")).findsNothing();

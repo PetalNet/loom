@@ -30,7 +30,7 @@ final class TimelineListProvider
   /// here.
   TimelineListProvider._({
     required TimelineListFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, String, {String? room}) super.argument,
   }) : super(
          retry: null,
          name: r'timelineListProvider',
@@ -56,8 +56,8 @@ final class TimelineListProvider
 
   @override
   IList<Event> create(Ref ref) {
-    final argument = this.argument as (LoomSession, String);
-    return timelineList(ref, argument.$1, argument.$2);
+    final argument = this.argument as (LoomSession, String, {String? room});
+    return timelineList(ref, argument.$1, argument.$2, room: argument.room);
   }
 
   /// {@macro riverpod.override_with_value}
@@ -79,7 +79,7 @@ final class TimelineListProvider
   }
 }
 
-String _$timelineListHash() => r'e2bc731bcafa169f92c486f7e465e08e44c28ef7';
+String _$timelineListHash() => r'13d5fc8f313a8bcccb800d48125c8e8a2ad62b5c';
 
 /// What a chat derives from its snapshot once, for every row to select
 /// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
@@ -87,7 +87,11 @@ String _$timelineListHash() => r'e2bc731bcafa169f92c486f7e465e08e44c28ef7';
 /// here.
 
 final class TimelineListFamily extends $Family
-    with $FunctionalFamilyOverride<IList<Event>, (LoomSession, String)> {
+    with
+        $FunctionalFamilyOverride<
+          IList<Event>,
+          (LoomSession, String, {String? room})
+        > {
   TimelineListFamily._()
     : super(
         retry: null,
@@ -102,8 +106,14 @@ final class TimelineListFamily extends $Family
   /// The person's merged timeline, oldest first, without what was hidden
   /// here.
 
-  TimelineListProvider call(LoomSession session, String personId) =>
-      TimelineListProvider._(argument: (session, personId), from: this);
+  TimelineListProvider call(
+    LoomSession session,
+    String personId, {
+    String? room,
+  }) => TimelineListProvider._(
+    argument: (session, personId, room: room),
+    from: this,
+  );
 
   @override
   String toString() => r'timelineListProvider';
@@ -175,7 +185,7 @@ final class ChipOrderProvider
   }
 }
 
-String _$chipOrderHash() => r'c7f0330ab19cd33076bfc2ad404e92b5118c8599';
+String _$chipOrderHash() => r'329e967a723870ec320072272bd24f594e88b891';
 
 /// D4 chip order: the network with the newest message first. Typing never
 /// reorders; only a message does.
@@ -210,7 +220,7 @@ final class TimelineReadersProvider
     with $Provider<TimelineReaders> {
   TimelineReadersProvider._({
     required TimelineReadersFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, String, {String? room}) super.argument,
   }) : super(
          retry: null,
          name: r'timelineReadersProvider',
@@ -236,8 +246,8 @@ final class TimelineReadersProvider
 
   @override
   TimelineReaders create(Ref ref) {
-    final argument = this.argument as (LoomSession, String);
-    return timelineReaders(ref, argument.$1, argument.$2);
+    final argument = this.argument as (LoomSession, String, {String? room});
+    return timelineReaders(ref, argument.$1, argument.$2, room: argument.room);
   }
 
   /// {@macro riverpod.override_with_value}
@@ -259,10 +269,14 @@ final class TimelineReadersProvider
   }
 }
 
-String _$timelineReadersHash() => r'c0ebd49d17271a6b991d47a1904562ffc489637a';
+String _$timelineReadersHash() => r'ef5fc564d6ad53c5924dc8948f67d0414f08af18';
 
 final class TimelineReadersFamily extends $Family
-    with $FunctionalFamilyOverride<TimelineReaders, (LoomSession, String)> {
+    with
+        $FunctionalFamilyOverride<
+          TimelineReaders,
+          (LoomSession, String, {String? room})
+        > {
   TimelineReadersFamily._()
     : super(
         retry: null,
@@ -272,8 +286,14 @@ final class TimelineReadersFamily extends $Family
         isAutoDispose: true,
       );
 
-  TimelineReadersProvider call(LoomSession session, String personId) =>
-      TimelineReadersProvider._(argument: (session, personId), from: this);
+  TimelineReadersProvider call(
+    LoomSession session,
+    String personId, {
+    String? room,
+  }) => TimelineReadersProvider._(
+    argument: (session, personId, room: room),
+    from: this,
+  );
 
   @override
   String toString() => r'timelineReadersProvider';
@@ -292,7 +312,7 @@ final class ReplyLinesProvider
     with $Provider<IMap<RowKey, RowReply>> {
   ReplyLinesProvider._({
     required ReplyLinesFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, String, {String? room}) super.argument,
   }) : super(
          retry: null,
          name: r'replyLinesProvider',
@@ -319,8 +339,8 @@ final class ReplyLinesProvider
 
   @override
   IMap<RowKey, RowReply> create(Ref ref) {
-    final argument = this.argument as (LoomSession, String);
-    return replyLines(ref, argument.$1, argument.$2);
+    final argument = this.argument as (LoomSession, String, {String? room});
+    return replyLines(ref, argument.$1, argument.$2, room: argument.room);
   }
 
   /// {@macro riverpod.override_with_value}
@@ -342,13 +362,13 @@ final class ReplyLinesProvider
   }
 }
 
-String _$replyLinesHash() => r'f01b49c8125f89e191cee009bc8c6a2b6ee449b3';
+String _$replyLinesHash() => r'f2d0e6f66371ea8462df0e7ef7eeb7e40553f176';
 
 final class ReplyLinesFamily extends $Family
     with
         $FunctionalFamilyOverride<
           IMap<RowKey, RowReply>,
-          (LoomSession, String)
+          (LoomSession, String, {String? room})
         > {
   ReplyLinesFamily._()
     : super(
@@ -359,8 +379,14 @@ final class ReplyLinesFamily extends $Family
         isAutoDispose: true,
       );
 
-  ReplyLinesProvider call(LoomSession session, String personId) =>
-      ReplyLinesProvider._(argument: (session, personId), from: this);
+  ReplyLinesProvider call(
+    LoomSession session,
+    String personId, {
+    String? room,
+  }) => ReplyLinesProvider._(
+    argument: (session, personId, room: room),
+    from: this,
+  );
 
   @override
   String toString() => r'replyLinesProvider';

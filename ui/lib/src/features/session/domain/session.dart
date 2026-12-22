@@ -172,37 +172,6 @@ abstract interface class LoomSession {
   });
 }
 
-/// Reset is a splice replacing the entire vector. Future SDK deltas can enter
-/// here without changing screens, person merging or stream ownership.
-typedef ListEdit<T> = ({int index, int remove, List<T> insert});
-Stream<ListEdit<T>> snapshots<T>(Stream<List<T>> source) =>
-    Stream.multi((sink) {
-      var length = 0;
-      final sub = source.listen(
-        (items) {
-          sink.add((index: 0, remove: length, insert: items));
-          length = items.length;
-        },
-        onError: sink.addError,
-        onDone: sink.close,
-      );
-      sink.onCancel = sub.cancel;
-    });
-
-Stream<List<T>> applyEdits<T>(Stream<ListEdit<T>> edits) =>
-    Stream.multi((sink) {
-      final values = <T>[];
-      final sub = edits.listen(
-        (e) {
-          values.replaceRange(e.index, e.index + e.remove, e.insert);
-          sink.add(List.unmodifiable(values));
-        },
-        onError: sink.addError,
-        onDone: sink.close,
-      );
-      sink.onCancel = sub.cancel;
-    });
-
 enum Network {
   matrix("Matrix", "matrix.svg", darkBadge: "matrix-dark.svg"),
   chat("Google Chat", "google-chat.svg"),
@@ -346,9 +315,15 @@ Network networkOf(String protocol) => switch (protocol.trim().toLowerCase()) {
   "linkedin" => Network.linkedin,
   "twitter" || "twittergo" || "x" => Network.twitter,
   "bluesky" || "bsky" => Network.bluesky,
-  "imessage" || "imessagego" || "bluebubbles" || "openbubbles" => Network.imessage,
-  "snapchat" || "snapchatgo" || "mautrix-snapchat" ||
-  "go.mau.fi/mautrix-snapchat" || "snap" => Network.snapchat,
+  "imessage" ||
+  "imessagego" ||
+  "bluebubbles" ||
+  "openbubbles" => Network.imessage,
+  "snapchat" ||
+  "snapchatgo" ||
+  "mautrix-snapchat" ||
+  "go.mau.fi/mautrix-snapchat" ||
+  "snap" => Network.snapchat,
   "irc" || "heisenbridge" => Network.irc,
   "msteams" || "teams" || "go.mau.fi/mautrix-teams" => Network.teams,
   "groupme" => Network.groupme,

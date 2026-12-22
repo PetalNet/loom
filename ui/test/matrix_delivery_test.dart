@@ -4,8 +4,8 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/live.dart";
-import "package:loom_ui_shell/matrix_delivery.dart";
+import "package:loom_ui_shell/src/features/push/application/matrix_delivery.dart";
+import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 
 class _Session extends Fake implements rust.LoomSession {
   @override

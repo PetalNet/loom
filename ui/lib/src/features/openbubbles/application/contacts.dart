@@ -1,42 +1,197 @@
-import "../../../../control.dart" show localApple;
-import "../../../../loom.dart";
+import "dart:convert";
+
+import "package:crypto/crypto.dart";
+
+import "../../composer/data/location.dart" show coords, parseGeo;
+import "../../conversation/domain/room_events.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart" show localApple;
 import "network.dart";
 
-/// Match only unambiguous direct conversations. No contact identifiers or
-/// links are written to the Matrix account's synced people directory.
-Map<Direct, Contact> localMatches(
-  Iterable<Direct> routes,
-  Iterable<Contact> contacts,
-  Map<String, RoomSummary> rooms,
-) {
-  final owners = <String, Set<Contact>>{};
-  for (final contact in contacts) {
-    for (final route in contact.routes) {
-      final room = rooms[route.roomId];
-      if (room == null || !room.isDirect) continue;
-      for (final key in room.dmIdentifiers.map(mergeKey).nonNulls) {
-        (owners[key] ??= {}).add(contact);
-      }
-    }
+/// The URL, settings and selected chat only need a stable opaque ID. Include
+/// the connection, so an old screen cannot act on a replacement login.
+String localRoomId(Direct route, String? scope) =>
+    "$localApple:${sha256.convert(utf8.encode(jsonEncode([scope, route.sender, route.peer])))}";
+
+bool isLocalRoom(String id) => id.startsWith("$localApple:");
+
+/// A single index per live connection. Never retain old accounts or return
+/// stale routes after sign-out, history deletion or recipient cancellation.
+final _indexes = Expando<_DirectIndex>();
+
+class _DirectIndex {
+  new(this.scope);
+  final String? scope;
+  final byDirect = <Direct, String>{};
+  final byId = <String, Direct>{};
+
+  String id(Direct route) => byDirect.putIfAbsent(route, () {
+    final id = localRoomId(route, scope);
+    byId[id] = route;
+    return id;
+  });
+
+  void prune(OpenBubblesNetwork network) {
+    byDirect.removeWhere((route, id) {
+      if (network.chats.containsKey(route)) return false;
+      byId.remove(id);
+      return true;
+    });
   }
-  final matches = <Direct, Contact>{};
-  final counts = <String, int>{};
-  for (final route in routes) {
-    final people = owners[mergeKey(route.peer)];
-    if (people == null || people.length != 1) continue;
-    final person = people.single;
-    matches[route] = person;
-    counts.update(person.id, (n) => n + 1, ifAbsent: () => 1);
-  }
-  // Two sending identities for the same person require an explicit choice.
-  matches.removeWhere((_, person) => counts[person.id] != 1);
-  return matches;
 }
 
-/// Presentation only. Never forward this local badge to a session API.
-Contact localContact(String name) => (
-  id: localApple,
-  name: name,
-  kind: Kind.chats,
-  routes: [(roomId: localApple, network: Network.imessage, handle: "")],
-);
+_DirectIndex _index(OpenBubblesNetwork network) {
+  final current = _indexes[network];
+  if (current != null && current.scope == network.historyScope) return current;
+  return _indexes[network] = _DirectIndex(network.historyScope);
+}
+
+Map<Direct, String> indexedRoomIds(OpenBubblesNetwork network) {
+  final index = _index(network)..prune(network);
+  network.chats.keys.forEach(index.id);
+  return index.byDirect;
+}
+
+Direct? localDirect(String roomId, OpenBubblesNetwork network) {
+  if (!isLocalRoom(roomId) || roomId.startsWith("$localApple:archive:")) {
+    return null;
+  }
+  final index = _index(network);
+  final route = index.byId[roomId];
+  if (route != null && network.chats.containsKey(route)) return route;
+  indexedRoomIds(network);
+  return index.byId[roomId];
+}
+
+MediaInfo? _media(Wire? row) {
+  if (row == null || row["unsent"] == true) return null;
+  final info = row["media"];
+  if (info is! Wire ||
+      info["source"] is! String ||
+      !(info["source"]! as String).startsWith("loom-imessage:")) {
+    return null;
+  }
+  return MediaInfo(
+    source: info["source"]! as String,
+    filename: info["filename"] as String? ?? "Attachment",
+    mimetype: info["mimetype"] as String?,
+    caption: info["caption"] as String?,
+    size: info["size"] is int ? BigInt.from(info["size"]! as int) : null,
+  );
+}
+
+String localBody(Wire row) {
+  if (row["unsent"] == true) return "Message unsent";
+  final text = row["text"] as String? ?? "";
+  if (text.isNotEmpty) return text;
+  final media = _media(row);
+  return media?.caption ?? media?.filename ?? "Attachment";
+}
+
+List<Event> localEvents(
+  String me,
+  String roomId,
+  Direct d,
+  Map<String, Wire> messages, {
+  bool Function(String)? hidden,
+}) {
+  Event project(String guid, Wire row) {
+    final mine = row["mine"] == true;
+    final removed = row["unsent"] == true;
+    final media = _media(row);
+    final reactions = <String, List<String>>{};
+    final own = <String, String>{};
+    if (row["reactions"] case final Wire actors when !removed) {
+      for (final entry in actors.entries) {
+        final emoji = tapbacks[entry.value];
+        if (emoji == null) continue;
+        final self = entry.key == d.sender;
+        if (self) own[emoji] = "sent";
+        (reactions[emoji] ??= []).add(self ? me : entry.key);
+      }
+    }
+    final reply = removed ? null : row["replyTo"] as String?;
+    final parent = reply != null && hidden?.call(reply) == true
+        ? null
+        : messages[reply];
+    final read = mine && row["receipt"] == "read";
+    final uncertain = row["status"] == "uncertain";
+    return (
+      id: guid,
+      roomId: roomId,
+      eventId: guid,
+      time: DateTime.fromMillisecondsSinceEpoch(row["time"]! as int),
+      body: localBody(row),
+      edited: !removed && row["edited"] == true,
+      sender: mine ? me : d.peer,
+      senderName: mine ? null : appleHandleLabel(d.peer),
+      senderAvatar: null,
+      reactions: reactions,
+      myReactions: own,
+      tapbacks: const <String, Tapback>{},
+      html: null,
+      geo: removed ? null : _sharedPoint(row["text"] as String?),
+      kind: removed
+          ? "redacted"
+          : media == null
+          ? "text"
+          : switch (media.mimetype?.split("/").first) {
+              "image" => "image",
+              "audio" => "audio",
+              "video" => "video",
+              _ => "file",
+            },
+      media: media,
+      uploadPercent: null,
+      readAt: null,
+      readers: [if (read) ReadReceipt(userId: d.peer)],
+      delivery: !mine
+          ? Delivery.received
+          : read
+          ? Delivery.read
+          : row["receipt"] == "delivered"
+          ? Delivery.delivered
+          : row["status"] == "sending"
+          ? Delivery.queued
+          : uncertain
+          ? Delivery.failed
+          : Delivery.sent,
+      rejected: uncertain
+          ? "Delivery unconfirmed. Check before sending again."
+          : row["actionError"] != null
+          ? "Change unconfirmed"
+          : null,
+      reply: reply == null
+          ? null
+          : ReplyQuote(
+              eventId: reply,
+              sender: parent == null
+                  ? null
+                  : parent["mine"] == true
+                  ? me
+                  : d.peer,
+              body: parent == null ? null : localBody(parent),
+              media: _media(parent),
+            ),
+    );
+  }
+
+  return byTime([
+    [
+      for (final entry in messages.entries)
+        if (hidden?.call(entry.key) != true) project(entry.key, entry.value),
+    ],
+  ]);
+}
+
+// A plain-text transport can carry Loom's location fallback. Only render a
+// pin for the exact two-line format we send, never arbitrary prose.
+String? _sharedPoint(String? text) {
+  if (text == null || !text.startsWith("Location: ")) return null;
+  final parts = text.split("\n");
+  if (parts.length != 2) return null;
+  final point = parseGeo(parts.last);
+  return point != null && parts.first == "Location: ${coords(point)}"
+      ? parts.last
+      : null;
+}

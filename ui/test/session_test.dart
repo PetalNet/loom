@@ -1,5 +1,6 @@
 import "dart:async";
 import "dart:convert";
+import "dart:io" show Platform;
 
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
@@ -7,18 +8,34 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/ago.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/location.dart";
-import "package:loom_ui_shell/message_parts.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/onboarding.dart";
-import "package:loom_ui_shell/photo.dart";
-import "package:loom_ui_shell/preview.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/select_text.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/components/ago.dart";
+import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/network_mark.dart";
+import "package:loom_ui_shell/src/components/photo.dart";
+import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/composer/application/send.dart";
+import "package:loom_ui_shell/src/features/composer/data/location.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/select_text.dart";
+import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/application/sync.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/onboarding.dart";
+import "package:loom_ui_shell/src/shared/clock.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 ProviderContainer containerFor(MockLoom session) => ProviderContainer.test(
@@ -90,7 +107,7 @@ class _SameNames extends MockLoom {
     for (final id in ["!one:x", "!two:x"])
       RoomSummary(
         faces: const [],
-reactions: true,
+        reactions: true,
         id: id,
         name: "Alex",
         unread: BigInt.one,
@@ -132,35 +149,65 @@ class _Device extends Fake implements LoomSession, DeviceVerification {
 
 class _RunTimeline extends MockLoom {
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) => Stream.value([
-    for (var i = 0; i < 9; i++)
-      TimelineEntry(
-        id: "run$i", sender: userId(), body: "fixture $i", isOwn: true, kind: "text",
-        ts: BigInt.from(DateTime(2026, 12, 3, 23, 59 + i).millisecondsSinceEpoch),
-        delivery: i == 4 ? "failed" : "sent", edited: false,
-        reactions: i == 2 || i == 5 ? {"love": ["@peer:example.org"]} : {}, myReactions: const [], reactionStates: const {},
-        reactionBridge: const {}, tapbacks: i == 5 ? const {"love": Tapback(step: "failed", retry: true)} : {},
-        readBy: const [], readReceipts: i == 2 || i == 7 ? const [ReadReceipt(userId: "@theo:example.org")] : [],
-      ),
-  ]);
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value([
+        for (var i = 0; i < 9; i++)
+          TimelineEntry(
+            id: "run$i",
+            sender: userId(),
+            body: "fixture $i",
+            isOwn: true,
+            kind: "text",
+            ts: BigInt.from(
+              DateTime(2026, 12, 3, 23, 59 + i).millisecondsSinceEpoch,
+            ),
+            delivery: i == 4 ? "failed" : "sent",
+            edited: false,
+            reactions: i == 2 || i == 5
+                ? {
+                    "love": ["@peer:example.org"],
+                  }
+                : {},
+            myReactions: const [],
+            reactionStates: const {},
+            reactionBridge: const {},
+            tapbacks: i == 5
+                ? const {"love": Tapback(step: "failed", retry: true)}
+                : {},
+            readBy: const [],
+            readReceipts: i == 2 || i == 7
+                ? const [ReadReceipt(userId: "@theo:example.org")]
+                : [],
+          ),
+      ]);
 }
 
 /// Theo's DM, where a bridge bot reads your message along with Theo.
 class _BotReads extends MockLoom {
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) => Stream.value([
-    TimelineEntry(
-      id: "mine", sender: userId(), body: "Wht???", isOwn: true, kind: "text",
-      ts: BigInt.from(DateTime(2026, 12, 8, 22, 22).millisecondsSinceEpoch),
-      delivery: "sent", edited: false, reactions: const {}, myReactions: const [],
-      reactionStates: const {}, reactionBridge: const {}, tapbacks: const {},
-      readBy: const ["@theo:example.org", "@bridgebot:example.org"],
-      readReceipts: const [
-        ReadReceipt(userId: "@theo:example.org"),
-        ReadReceipt(userId: "@bridgebot:example.org"),
-      ],
-    ),
-  ]);
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value([
+        TimelineEntry(
+          id: "mine",
+          sender: userId(),
+          body: "Wht???",
+          isOwn: true,
+          kind: "text",
+          ts: BigInt.from(DateTime(2026, 12, 8, 22, 22).millisecondsSinceEpoch),
+          delivery: "sent",
+          edited: false,
+          reactions: const {},
+          myReactions: const [],
+          reactionStates: const {},
+          reactionBridge: const {},
+          tapbacks: const {},
+          readBy: const ["@theo:example.org", "@bridgebot:example.org"],
+          readReceipts: const [
+            ReadReceipt(userId: "@theo:example.org"),
+            ReadReceipt(userId: "@bridgebot:example.org"),
+          ],
+        ),
+      ]);
 }
 
 /// Studio radio, where someone who hasn't written reads your message and
@@ -173,16 +220,26 @@ class _LateMembers extends MockLoom {
       members.future;
 
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) => Stream.value([
-    TimelineEntry(
-      id: "mine", sender: userId(), body: "Who's in?", isOwn: true, kind: "text",
-      ts: BigInt.from(DateTime(2026, 12, 9, 22).millisecondsSinceEpoch),
-      delivery: "sent", edited: false, reactions: const {}, myReactions: const [],
-      reactionStates: const {}, reactionBridge: const {}, tapbacks: const {},
-      readBy: const ["@ava:example.org"],
-      readReceipts: const [ReadReceipt(userId: "@ava:example.org")],
-    ),
-  ]);
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value([
+        TimelineEntry(
+          id: "mine",
+          sender: userId(),
+          body: "Who's in?",
+          isOwn: true,
+          kind: "text",
+          ts: BigInt.from(DateTime(2026, 12, 9, 22).millisecondsSinceEpoch),
+          delivery: "sent",
+          edited: false,
+          reactions: const {},
+          myReactions: const [],
+          reactionStates: const {},
+          reactionBridge: const {},
+          tapbacks: const {},
+          readBy: const ["@ava:example.org"],
+          readReceipts: const [ReadReceipt(userId: "@ava:example.org")],
+        ),
+      ]);
 }
 
 /// A chat with no messages at all, back to its start.
@@ -198,16 +255,31 @@ class _Growing extends MockLoom {
   List<TimelineEntry> _entries = [for (var i = 0; i < 60; i++) _entry(i)];
 
   static TimelineEntry _entry(int i) => TimelineEntry(
-    id: "g$i", sender: i.isEven ? "@theo:example.org" : "@user:loom.test",
-    senderName: "Theo", body: "growing $i", isOwn: i.isOdd, kind: "text",
-    ts: BigInt.from(DateTime(2026, 12, 8, 20).millisecondsSinceEpoch + i * 60000),
-    delivery: "sent", edited: false, reactions: const {}, myReactions: const [],
-    reactionStates: const {}, reactionBridge: const {}, tapbacks: const {},
-    readBy: const [], readReceipts: const [],
+    id: "g$i",
+    sender: i.isEven ? "@theo:example.org" : "@user:loom.test",
+    senderName: "Theo",
+    body: "growing $i",
+    isOwn: i.isOdd,
+    kind: "text",
+    ts: BigInt.from(
+      DateTime(2026, 12, 8, 20).millisecondsSinceEpoch + i * 60000,
+    ),
+    delivery: "sent",
+    edited: false,
+    reactions: const {},
+    myReactions: const [],
+    reactionStates: const {},
+    reactionBridge: const {},
+    tapbacks: const {},
+    readBy: const [],
+    readReceipts: const [],
   );
 
   void add(int n) {
-    _entries = [..._entries, for (var i = 0; i < n; i++) _entry(_entries.length + i)];
+    _entries = [
+      ..._entries,
+      for (var i = 0; i < n; i++) _entry(_entries.length + i),
+    ];
     _more.add(_entries);
   }
 
@@ -227,32 +299,61 @@ class _Growing extends MockLoom {
 
 class _PeerRun extends MockLoom {
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) => Stream.value([
-    for (final i in [1, 2]) TimelineEntry(
-      id: "peer$i", sender: "@peer:example.org", senderName: "Peer", senderAvatar: "grass",
-      body: "bubble $i", isOwn: false, kind: "text", ts: BigInt.from(i * 1000),
-      edited: false, reactions: const {}, myReactions: const [], reactionStates: const {},
-      reactionBridge: const {}, tapbacks: const {}, readBy: const [], readReceipts: const [],
-    ),
-  ]);
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value([
+        for (final i in [1, 2])
+          TimelineEntry(
+            id: "peer$i",
+            sender: "@peer:example.org",
+            senderName: "Peer",
+            senderAvatar: "grass",
+            body: "bubble $i",
+            isOwn: false,
+            kind: "text",
+            ts: BigInt.from(i * 1000),
+            edited: false,
+            reactions: const {},
+            myReactions: const [],
+            reactionStates: const {},
+            reactionBridge: const {},
+            tapbacks: const {},
+            readBy: const [],
+            readReceipts: const [],
+          ),
+      ]);
 }
 
 void main() {
   ageTests();
-  testWidgets("DM rows omit identity; groups bookend the same sender run", (tester) async {
+  testWidgets("DM rows omit identity; groups bookend the same sender run", (
+    tester,
+  ) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _PeerRun();
     for (final id in ["theo", "weekenders"]) {
       final p = s.book.contacts.firstWhere((p) => p.id == id);
-      await tester.pumpWidget(ProviderScope(
-        overrides: [...previewOverrides(s)],
-        child: MaterialApp(home: Conversation(key: ValueKey(id), session: s, person: p, tick: () {})),
-      ));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(s)],
+          child: MaterialApp(
+            home: Conversation(
+              key: ValueKey(id),
+              session: s,
+              person: p,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       final name = find.text("Peer");
-      final face = find.descendant(of: find.byType(CustomScrollView), matching: find.byType(MatrixPhoto));
+      final face = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(MatrixPhoto),
+      );
       check(find.text("bubble 1")).findsOne();
       check(find.text("bubble 2")).findsOne();
       if (id == "theo") {
@@ -261,36 +362,55 @@ void main() {
       } else {
         check(name).findsOne();
         check(face).findsOne();
-        check(tester.getBottomLeft(name).dy).isLessThan(tester.getTopLeft(find.text("bubble 1")).dy);
-        check(tester.getCenter(face).dy).isGreaterThan(tester.getBottomLeft(find.text("bubble 1")).dy);
+        check(tester.getBottomLeft(name).dy)
+            .isLessThan(tester.getTopLeft(find.text("bubble 1")).dy);
+        check(tester.getCenter(face).dy)
+            .isGreaterThan(tester.getBottomLeft(find.text("bubble 1")).dy);
       }
     }
   });
 
   test("Beeper protocol aliases resolve to bundled network marks", () async {
     for (final (id, expected) in [
-      ("gmessages-sms", Network.messages), ("gmessages-rcs", Network.messages),
-      ("gvoice", Network.voice), ("instagramgo", Network.instagram), ("meta", Network.messenger),
-      ("facebookgo", Network.messenger), ("sh-unknown", Network.bridge),
+      ("gmessages-sms", Network.messages),
+      ("gmessages-rcs", Network.messages),
+      ("gvoice", Network.voice),
+      ("instagramgo", Network.instagram),
+      ("meta", Network.messenger),
+      ("facebookgo", Network.messenger),
+      ("sh-unknown", Network.bridge),
     ]) {
       check(networkOf(id)).equals(expected);
     }
     for (final n in Network.values) {
-      check((await rootBundle.load("assets/badges/${n.badge}")).lengthInBytes).isGreaterThan(0);
+      check((await rootBundle.load("assets/badges/${n.badge}")).lengthInBytes)
+          .isGreaterThan(0);
     }
   });
-  testWidgets("verification belongs to this device, not the account", (tester) async {
+  testWidgets("verification belongs to this device, not the account", (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     Future<void> show(_Device session) async {
-      await tester.pumpWidget(ProviderScope(
-        overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
-        child: MaterialApp(home: VerifyGate(session: session, child: const Text("inbox"))),
-      ));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: VerifyGate(session: session, child: const Text("inbox")),
+          ),
+        ),
+      );
       await tester.pump();
     }
-    E2eeStatus status(String id, bool verified) => E2eeStatus(deviceId: id,
-        recovery: "unknown", backup: "unknown", crossSigningComplete: verified, deviceVerified: verified);
+
+    E2eeStatus status(String id, bool verified) => E2eeStatus(
+      deviceId: id,
+      recovery: "unknown",
+      backup: "unknown",
+      crossSigningComplete: verified,
+      deviceVerified: verified,
+    );
     await show(_Device()..status.complete(status("first", true)));
     check(find.text("inbox")).findsOne();
     final second = _Device();
@@ -316,19 +436,42 @@ void main() {
   testWidgets("a reply to a photo quotes it with a thumbnail, not an emoji", (
     tester,
   ) async {
-    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: Scaffold(body: ReplyQuoteView(
-      quote: const ReplyQuote(
-        eventId: r"$photo", sender: "@ava:example.org", senderName: "Ava",
-        body: "📷 Photo",
-        media: MediaInfo(source: "launch", filename: "launch.jpg", mimetype: "image/jpeg"),
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: ReplyQuoteView(
+              quote: const ReplyQuote(
+                eventId: r"$photo",
+                sender: "@ava:example.org",
+                senderName: "Ava",
+                body: "📷 Photo",
+                media: MediaInfo(
+                  source: "launch",
+                  filename: "launch.jpg",
+                  mimetype: "image/jpeg",
+                ),
+              ),
+              name: "Ava",
+              hue: Colors.blue,
+              session: MockLoom(),
+            ),
+          ),
+        ),
       ),
-      name: "Ava", hue: Colors.blue, session: MockLoom(),
-    )))));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
     await tester.pump();
     check(find.text("Photo")).findsOne();
     check(find.text("📷 Photo")).findsNothing();
-    check(find.descendant(of: find.byType(QuoteThumb), matching: find.byType(Image))).findsOne();
+    check(
+      find.descendant(
+        of: find.byType(QuoteThumb),
+        matching: find.byType(Image),
+      ),
+    ).findsOne();
   });
   test("a quoted file or untyped video is named for what it is", () {
     check(
@@ -364,82 +507,121 @@ void main() {
     );
     var opened = false;
     await tester.pumpWidget(
-      ProviderScope(child: MaterialApp(
-        home: Center(
-          child: SizedBox(
-            width: 160,
-            child: MediaView(
-              session: MockLoom(),
-              media: video,
-              onOpen: () => opened = true,
+      ProviderScope(
+        child: MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 160,
+              child: MediaView(
+                session: MockLoom(),
+                media: video,
+                onOpen: () => opened = true,
+              ),
             ),
           ),
         ),
-      )),
+      ),
     );
     check(tester.getSize(find.byType(MediaView))).equals(const Size(160, 120));
     await tester.tap(find.byIcon(Symbols.play_arrow_rounded));
     check(opened).isTrue();
   });
-  testWidgets("a photo whose download fails retries without reopening the chat", (
+  testWidgets(
+    "a photo whose download fails retries without reopening the chat",
+    (
+      tester,
+    ) async {
+      final s = _LateMedia();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: MediaView(
+              session: s,
+              media: const MediaInfo(
+                source: "photo",
+                filename: "photo.png",
+                mimetype: "image/png",
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      check(find.byIcon(Symbols.broken_image_rounded)).findsOne();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      check(s.fetches).equals(2);
+      check(find.byIcon(Symbols.broken_image_rounded)).findsNothing();
+      check(find.byType(Image)).findsOne();
+    },
+  );
+  testWidgets("only a Matrix DM omits the header network badge", (
     tester,
   ) async {
-    final s = _LateMedia();
-    await tester.pumpWidget(
-      ProviderScope(child: MaterialApp(
-        home: MediaView(
-          session: s,
-          media: const MediaInfo(source: "photo", filename: "photo.png", mimetype: "image/png"),
-        ),
-      )),
-    );
-    await tester.pump();
-    check(find.byIcon(Symbols.broken_image_rounded)).findsOne();
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pump();
-    check(s.fetches).equals(2);
-    check(find.byIcon(Symbols.broken_image_rounded)).findsNothing();
-    check(find.byType(Image)).findsOne();
-  });
-  testWidgets("only a Matrix DM omits the header network badge", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = MockLoom();
     for (final id in ["weekenders", "theo"]) {
       final person = s.book.contacts.firstWhere((p) => p.id == id);
-      await tester.pumpWidget(ProviderScope(
-        overrides: [...previewOverrides(s)],
-        child: MaterialApp(home: Conversation(key: ValueKey(id), session: s, person: person, tick: () {})),
-      ));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(s)],
+          child: MaterialApp(
+            home: Conversation(
+              key: ValueKey(id),
+              session: s,
+              person: person,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      final header = find.descendant(of: find.byType(AppBar), matching: find.byType(Avatar));
+      final header = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(Avatar),
+      );
       final badge = find.descendant(of: header, matching: find.byType(Mark));
       check(badge.evaluate().length).equals(id == "weekenders" ? 1 : 0);
     }
   });
-  testWidgets("bubbles tuck only across adjacent edges in a run", (tester) async {
+  testWidgets("bubbles tuck only across adjacent edges in a run", (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(420, 1100);
     addTearDown(tester.view.reset);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _RunTimeline();
     final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(home: Conversation(session: s, person: dm, tick: () {})),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: dm, tick: () {}),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     // Midnight before 1, reactions above 2 and 5, failed send at 4,
     // failed reaction under 5, visible DM receipt under 7 (not 2).
     BorderRadius corners(int i) {
-      final clip = tester.widget<ClipRRect>(find.ancestor(
-        of: find.text("fixture $i"), matching: find.byType(ClipRRect),
-      ).first);
+      final clip = tester.widget<ClipRRect>(
+        find
+            .ancestor(
+              of: find.text("fixture $i"),
+              matching: find.byType(ClipRRect),
+            )
+            .first,
+      );
       return clip.borderRadius.resolve(TextDirection.ltr);
     }
+
     check(find.text("Retry")).findsOne();
     check(find.textContaining("Seen by ")).findsOne();
     for (var i = 0; i < 9; i++) {
@@ -459,14 +641,19 @@ void main() {
   // every reader it had no member name for after the person.
   testWidgets("a DM's Seen by names only its people", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _BotReads();
     final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(home: Conversation(session: s, person: dm, tick: () {})),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: dm, tick: () {}),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     check(find.text("Seen by ${dm.name}")).findsOne();
   });
@@ -474,19 +661,24 @@ void main() {
   // members load. The old row cache kept the ID-named row.
   testWidgets("Seen by names update once the members load", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _LateMembers();
     final studio = s.book.contacts.firstWhere((p) => p.id == "studio");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(
-        home: Conversation(session: s, person: studio, tick: () {}),
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: studio, tick: () {}),
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     check(find.text("Seen by ava")).findsOne();
-    s.members.complete(const [Typer(userId: "@ava:example.org", name: "Ava Stone")]);
+    s.members.complete(const [
+      Typer(userId: "@ava:example.org", name: "Ava Stone"),
+    ]);
     await tester.pumpAndSettle();
     check(find.text("Seen by Ava Stone")).findsOne();
   });
@@ -494,18 +686,24 @@ void main() {
   // the thread line ("Received … · Matrix", 12-10).
   testWidgets("a group bubble's time starts at the bubble", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = MockLoom();
     final studio = s.book.contacts.firstWhere((p) => p.id == "studio");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(
-        home: Conversation(session: s, person: studio, tick: () {}),
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: studio, tick: () {}),
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
-    final text = find.textContaining("Putting this one on repeat", findRichText: true);
+    final text = find.textContaining(
+      "Putting this one on repeat",
+      findRichText: true,
+    );
     await tester.tap(text);
     await tester.pumpAndSettle();
     final bubble = tester.getRect(
@@ -519,14 +717,19 @@ void main() {
   // #330: a chat with nothing in it says so instead of looking blank.
   testWidgets("an empty chat says no messages yet", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _EmptyChat();
     final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(home: Conversation(session: s, person: dm, tick: () {})),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: dm, tick: () {}),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     check(find.text("No messages yet")).findsOne();
   });
@@ -537,14 +740,19 @@ void main() {
   // later looked up through the old, unmounted one.
   testWidgets("new rows still draw when someone starts typing", (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final s = _Growing();
     final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(s)],
-      child: MaterialApp(home: Conversation(session: s, person: dm, tick: () {})),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: dm, tick: () {}),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     s.add(30);
     await tester.pumpAndSettle();
@@ -649,9 +857,14 @@ void main() {
       final all = c.listen(inboxRowsProvider(s, all: true), (_, _) {});
       final chats = c.listen(inboxRowsProvider(s), (_, _) {});
       await c.read(roomListProvider(s).future);
-      await c
-          .read(networkOptionsProvider(Network.chat).notifier)
-          .change(NetworkOption.inAll, enabled: false);
+      final controls = c.read(controlProvider(s));
+      final chatsOnGoogle = s.book.contacts
+          .expand((c) => c.routes)
+          .where((r) => r.network == Network.chat)
+          .toList();
+      for (final route in chatsOnGoogle) {
+        await controls.set("inAll", false, scope: roomScope(route.roomId));
+      }
       check(
         all.read().requireValue.map((r) => r.contact.id),
       ).not((it) => it.contains("june"));
@@ -666,51 +879,57 @@ void main() {
             .roomId,
       ).equals("!ines-discord:example.org");
       check(
-        open().read(networkOptionsProvider(Network.chat)),
-      ).not((it) => it.contains(NetworkOption.inAll));
+        open()
+            .read(controlProvider(s))
+            .value("inAll", true, scope: roomScope(chatsOnGoogle.first.roomId)),
+      ).isFalse();
     },
   );
-  testWidgets("reopening a room restores only its own unsent draft", (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = await SharedPreferences.getInstance();
-    final session = MockLoom();
-    final p = session.book.contacts.firstWhere((p) => p.id == "ines");
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"),
-      (_) async => null,
-    );
-    Future<void> open(String room) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            deviceSettingsProvider.overrideWithValue(store),
-            ...previewOverrides(session),
-          ],
-          child: MaterialApp(
-            home: Conversation(
-              key: ValueKey(room),
-              session: session,
-              person: p,
-              initialRoom: room,
-              tick: () {},
+  testWidgets(
+    "in Split mode reopening a room restores only its own unsent draft",
+    (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await SharedPreferences.getInstance();
+      final session = MockLoom();
+      await Control(session.userId(), store).set("combined", false);
+      final p = session.book.contacts.firstWhere((p) => p.id == "ines");
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      Future<void> open(String room) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              deviceSettingsProvider.overrideWithValue(store),
+              ...previewOverrides(session),
+            ],
+            child: MaterialApp(
+              home: Conversation(
+                key: ValueKey(room),
+                session: session,
+                person: p,
+                initialRoom: room,
+                tick: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
+        );
+        await tester.pumpAndSettle();
+      }
 
-    final field = find.byType(TextField);
-    await open(p.routes.first.roomId);
-    await tester.enterText(field, "Unsent on first route");
-    await open(p.routes.last.roomId);
-    check(tester.widget<TextField>(field).controller!.text).equals("");
-    await open(p.routes.first.roomId);
-    check(tester.widget<TextField>(field).controller!.text)
-        .equals("Unsent on first route");
-  });
+      final field = find.byType(TextField);
+      await open(p.routes.first.roomId);
+      await tester.enterText(field, "Unsent on first route");
+      await open(p.routes.last.roomId);
+      check(tester.widget<TextField>(field).controller!.text).equals("");
+      await open(p.routes.first.roomId);
+      check(tester.widget<TextField>(field).controller!.text)
+          .equals("Unsent on first route");
+    },
+  );
   testWidgets("a reply draft from an earlier session reaches its original", (
     tester,
   ) async {
@@ -720,26 +939,50 @@ void main() {
     final p = session.book.contacts.firstWhere((p) => p.id == "theo");
     final room = p.routes.single.roomId;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     // Item IDs only hold for one timeline session; the event ID does not change.
     RoomDrafts(store, session.userId()).write(room, "On it", (
-      roomId: room, id: "item-from-last-session", eventId: r"$photo",
-      body: "Photo", time: DateTime(2026, 12, 6), delivery: Delivery.received,
+      roomId: room,
+      id: "item-from-last-session",
+      eventId: r"$photo",
+      body: "Photo",
+      time: DateTime(2026, 12, 6),
+      delivery: Delivery.received,
       uploadPercent: null,
-      readAt: null, reactions: {}, media: null, reply: null, readers: [],
-      rejected: null, myReactions: {}, tapbacks: {}, geo: null, html: null, sender: null,
-      senderName: null, senderAvatar: null, kind: "text", edited: false,
+      readAt: null,
+      reactions: {},
+      media: null,
+      reply: null,
+      readers: [],
+      rejected: null,
+      myReactions: {},
+      tapbacks: {},
+      geo: null,
+      html: null,
+      sender: null,
+      senderName: null,
+      senderAvatar: null,
+      kind: "text",
+      edited: false,
     ));
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        deviceSettingsProvider.overrideWithValue(store),
-        ...previewOverrides(session),
-      ],
-      child: MaterialApp(home: Conversation(
-        session: session, person: p, initialRoom: room, tick: () {},
-      )),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(store),
+          ...previewOverrides(session),
+        ],
+        child: MaterialApp(
+          home: Conversation(
+            session: session,
+            person: p,
+            initialRoom: room,
+            tick: () {},
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip("Send message"));
     await tester.pumpAndSettle();
@@ -764,24 +1007,37 @@ void main() {
     check(draft.text).equals("On it");
     check(draft.reply).isNull();
   });
-  testWidgets("completing a shortcode preserves text after the cursor", (tester) async {
+  testWidgets("completing a shortcode preserves text after the cursor", (
+    tester,
+  ) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"), (_) async => null,
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
     );
     final session = MockLoom();
     final person = session.book.contacts.firstWhere((p) => p.id == "theo");
-    await tester.pumpWidget(ProviderScope(
-      overrides: [...previewOverrides(session)],
-      child: MaterialApp(home: Conversation(
-        session: session, person: person, initialRoom: person.routes.single.roomId, tick: () {},
-      )),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Conversation(
+            session: session,
+            person: person,
+            initialRoom: person.routes.single.roomId,
+            tick: () {},
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     final field = find.byType(TextField);
     await tester.showKeyboard(field);
-    tester.testTextInput.updateEditingValue(const TextEditingValue(
-      text: "Hi :thumbsup everyone", selection: TextSelection.collapsed(offset: 12),
-    ));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: "Hi :thumbsup everyone",
+        selection: TextSelection.collapsed(offset: 12),
+      ),
+    );
     await tester.pump();
     await tester.tap(find.text("👍 :thumbsup:"));
     await tester.pumpAndSettle();
@@ -853,7 +1109,7 @@ void main() {
       bool archived = false,
     }) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: name,
       lastTs: BigInt.from(ts),
@@ -1046,21 +1302,6 @@ reactions: true,
       check(s.attempts).equals(1);
     },
   );
-  test(
-    "vector edits preserve unaffected rows and delete the replaced range",
-    () async {
-      final edits = Stream<ListEdit<int>>.fromIterable([
-        (index: 0, remove: 0, insert: [1, 3, 4]),
-        (index: 1, remove: 1, insert: [2, 3]),
-        (index: 3, remove: 1, insert: []),
-      ]);
-      check(await applyEdits(edits).toList()).deepEquals([
-        [1, 3, 4],
-        [1, 2, 3, 4],
-        [1, 2, 3],
-      ]);
-    },
-  );
   test("preview code must match the active request", () async {
     final id = await beeperRequestCode(email: "avery@example.org");
     await check(
@@ -1120,7 +1361,7 @@ void ageTests() {
         .equals("Dec 31, 2025");
   });
 
-  testWidgets("four networks show two marks and +2, inside the avatar", (
+  testWidgets("four networks show three marks and +1, inside the avatar", (
     tester,
   ) async {
     final p = (
@@ -1169,8 +1410,8 @@ void ageTests() {
     await tester.pumpAndSettle();
     final fan = find.byType(Avatar).first;
     check(find.descendant(of: fan, matching: find.byType(Mark)))
-        .findsExactly(2);
-    check(find.descendant(of: fan, matching: find.text("+2"))).findsOne();
+        .findsExactly(3);
+    check(find.descendant(of: fan, matching: find.text("+1"))).findsOne();
     for (final a in find.byType(Avatar).evaluate()) {
       final box = tester.getRect(find.byWidget(a.widget));
       final marks = find.descendant(
@@ -1185,7 +1426,11 @@ void ageTests() {
     }
     await check(
       find.byKey(const Key("badges")),
-    ).matchesGoldenFileStringPath("goldens/avatar_badges.png");
+    ).matchesGoldenFileStringPath(
+      Platform.isMacOS
+          ? "goldens/avatar_badges_macos.png"
+          : "goldens/avatar_badges.png",
+    );
   });
 
   testWidgets("selection uses primary handles and wash (smartcopy2)", (
@@ -1220,7 +1465,11 @@ void ageTests() {
     ).equals(scheme.primary);
     await check(
       find.byKey(const Key("app")),
-    ).matchesGoldenFileStringPath("goldens/selection_handles.png");
+    ).matchesGoldenFileStringPath(
+      Platform.isMacOS
+          ? "goldens/selection_handles_macos.png"
+          : "goldens/selection_handles.png",
+    );
   });
 
   test("geo: URIs parse with accuracy and reject out-of-range points", () {

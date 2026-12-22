@@ -1,7 +1,8 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/loom.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/inbox/domain/pin_order.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
   // m.bridge protocol IDs as the bridges write them: bridgev2's
@@ -67,7 +68,7 @@ void main() {
       bool pinned = false,
     }) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastMessage: last,
@@ -115,7 +116,7 @@ reactions: true,
   test("pins keep Beeper's order; unordered pins go last", () {
     RoomSummary room(String id, double? order) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastRead: false,
@@ -162,7 +163,7 @@ reactions: true,
   test("a merged person's pin sits at its lowest favourites_order index", () {
     RoomSummary room(String id, double? order, {String? tel}) => RoomSummary(
       faces: const [],
-reactions: true,
+      reactions: true,
       id: id,
       name: id,
       lastRead: false,

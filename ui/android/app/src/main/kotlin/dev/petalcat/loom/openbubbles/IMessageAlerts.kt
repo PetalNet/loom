@@ -146,6 +146,19 @@ internal object IMessageAlerts {
                             require(value in setOf("full", "sender", "private"))
                             state.put("preview", value)
                         }
+                        call.argument<List<String>>("mutedRooms")?.let { rooms ->
+                            val muted = JSONObject()
+                            for (room in rooms) {
+                                require(room.matches(Regex("[a-f0-9]{64}")))
+                                muted.put(digest("mute", room), true)
+                            }
+                            state.put("mutedRooms", muted)
+                            if (muted.has(state.optString("postedRoom"))) {
+                                manager.cancel(TAG, ID)
+                                state.remove("posted")
+                                state.remove("postedRoom")
+                            }
+                        }
                         val after = settings()
                         if (before != after) {
                             manager.cancel(TAG, ID)
@@ -180,14 +193,16 @@ internal object IMessageAlerts {
                         val boot = boot()
                         val foreground = boot >= 0 && boot == state.optInt("boot", -1) &&
                             foreground(now, state.optLong("seenAt", -1L))
-                        val notify = shouldPost(
+                        val room = digest("mute", requireNotNull(call.argument<String>("room")))
+                        val muted = state.optJSONObject("mutedRooms")?.has(room) == true
+                        val notify = !muted && shouldPost(
                             enabled = state.optBoolean("enabled", true),
                             permitted = allowed(),
                             background = effective(),
                             foreground = foreground,
                             visible = route == state.optString("visible"),
                         )
-                        if (notify) state.put("posted", route)
+                        if (notify) state.put("posted", route).put("postedRoom", room)
                         persist()
                         if (notify) {
                             val preview = if (foreground) state.optString("preview", "private") else "private"

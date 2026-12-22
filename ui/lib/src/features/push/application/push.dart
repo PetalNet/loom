@@ -7,20 +7,23 @@ import "dart:convert";
 import "dart:io";
 import "dart:ui";
 
+import "package:crypto/crypto.dart" show sha256;
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart" show MethodChannel;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:loom_conversations/loom_conversations.dart";
-// The FRB types live under the bridge package src; live.dart does the same.
+// The FRB types live under the bridge package src; live_session.dart does the same.
 // ignore: implementation_imports
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 import "package:shared_preferences/shared_preferences.dart";
 import "package:unifiedpush/unifiedpush.dart";
 
-import "../../../../debug.dart";
-import "../../../../live.dart";
-import "../../session/domain/session.dart" show LoomSession;
+import "../../../shared/debug.dart";
+import "../../media/application/source_resolver.dart";
+import "../../session/data/live_session.dart";
+import "../../session/domain/session.dart" show LoomSession, RoomSummary;
+import "../../settings/application/control.dart";
 import "../data/web_notify.dart" show closeAllNotices, closeNotices;
 import "notice_policy.dart";
 
@@ -441,7 +444,14 @@ List<String>? notified(List<String> seen, String eventId) =>
   return (room ?? m.room, "${m.sender}: $body");
 }
 
-int _id(String roomId) => roomId.hashCode & 0x7fffffff;
+// The same room must resolve to the same tray entry after a restart or
+// in a background isolate. Reserve the test notification's 0x7fffffff.
+int notificationId(String roomId) {
+  final bytes = sha256.convert(utf8.encode(roomId)).bytes;
+  final id =
+      ((bytes[0] & 0x7f) << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+  return id == 0x7fffffff ? 0x7ffffffe : id;
+}
 
 AndroidNotificationDetails _details({
   StyleInformation? style,
@@ -546,11 +556,11 @@ Future<String?> _cache(LiveSession session, String? source, {int? size}) async {
     final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
     await dir.create(recursive: true);
     final name =
-        "${source.hashCode & 0x7fffffff}${size == null ? "" : "_$size"}";
+        "${sha256.convert(utf8.encode(source))}${size == null ? "" : "_$size"}";
     final file = File("${dir.path}/$name");
     if (!file.existsSync()) {
       final bytes = await session
-          .mediaBytes(
+          .resolveMediaBytes(
             source: source,
             width: size,
             height: size,
@@ -579,8 +589,29 @@ Future<void> _showMessage(
   FutureOr<bool> Function()? active,
 ) async {
   if (!_ready) throw StateError("Notifications unavailable");
-  final policy = await NoticePolicy.load(session, roomId);
-  if (await _generation() != generation) return;
+  // Refresh preferences and the login generation together. Reuse only
+  // discovered room metadata across media fetches, never the privacy policy.
+  RoomSummary? observed;
+  Future<NoticePolicy?> currentPolicy() async {
+    final snapshot = await Control.load(session.userId());
+    if ((snapshot.store?.getInt(_generationKey) ?? 0) != generation) {
+      return null;
+    }
+    final unknown = !snapshot.knows(roomId) && observed == null;
+    final policy = await NoticePolicy.load(
+      session,
+      roomId,
+      snapshot: snapshot,
+      room: snapshot.knows(roomId) ? null : observed,
+      onObserved: (room) => observed = room,
+    );
+    // Looking up a new room can cross a logout boundary.
+    if (unknown && await _generation() != generation) return null;
+    return policy;
+  }
+
+  final policy = await currentPolicy();
+  if (policy == null) return;
   if (!policy.enabled) {
     await dismissRoom(roomId);
     return;
@@ -593,7 +624,7 @@ Future<void> _showMessage(
   // Stack onto the room's notification only while it is still showing: one
   // dismissed or opened is read.
   final showing = (await _notes.getActiveNotifications()).any(
-    (n) => n.id == _id(roomId),
+    (n) => n.id == notificationId(roomId),
   );
   final (avatar, image, roomAvatar) = await (
     _cache(session, m.senderAvatar, size: 96),
@@ -610,8 +641,8 @@ Future<void> _showMessage(
   ));
 
   // Media downloads can outlive a change to the privacy or Ghost settings.
-  final latest = await NoticePolicy.load(session, roomId);
-  if (await _generation() != generation) return;
+  final latest = await currentPolicy();
+  if (latest == null) return;
   if (!latest.enabled) {
     await dismissRoom(roomId);
     return;
@@ -639,7 +670,7 @@ Future<void> _showMessage(
   if (await _generation() != generation) return;
   if (!(await active?.call() ?? true)) throw StateError("Listener closed");
   await _notes.show(
-    id: _id(roomId),
+    id: notificationId(roomId),
     title: noticeText(m).$1,
     body: noticeText(m).$2,
     notificationDetails: NotificationDetails(
@@ -679,7 +710,7 @@ Future<void> _showMessage(
   );
   if (!conversation) return;
   try {
-    await allowBubble(_id(roomId), roomId);
+    await allowBubble(notificationId(roomId), roomId);
   } on Object catch (e) {
     trace("conversation bubble: $e");
   }
@@ -726,7 +757,7 @@ Future<void> notificationAction(NotificationResponse r) async {
     },
     dismiss: () => dismissRoom(roomId, startedAtMs: startedAtMs),
     policy: (s) async => await _generation() == generation
-        ? await NoticePolicy.load(s, roomId, automatic: r.actionId == "reply")
+        ? await NoticePolicy.load(s, roomId)
         : NoticePolicy.unknown,
   );
 }
@@ -756,7 +787,7 @@ Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
         // A broken stack should not prevent dismissing its notification.
       }
     }
-    await _notes.cancel(id: _id(roomId));
+    await _notes.cancel(id: notificationId(roomId));
     // A headless push can update preferences while Android cancels.
     if (before != null) {
       await prefs.reload();
@@ -852,7 +883,7 @@ Future<void> _showRestricted(
   );
   if (await _generation() != generation) return;
   await _notes.show(
-    id: _id(id),
+    id: notificationId(id),
     title: title,
     body: body,
     notificationDetails: NotificationDetails(

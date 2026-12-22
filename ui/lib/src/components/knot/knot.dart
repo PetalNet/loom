@@ -1,23 +1,20 @@
-import "dart:async";
+import "dart:math" as math;
+import "dart:ui" as ui;
+
 import "package:flutter/foundation.dart";
-import "package:flutter_svg/flutter_svg.dart";
 import "package:material_ui/material_ui.dart";
 
-import "../../shared/debug.dart";
+import "formation.dart";
 
-/// The Loom knot mark (`assets/loom-logo.svg`). Drawn from the picture
-/// [precacheKnot] decoded before the first frame, so it is there from the
-/// first paint instead of popping in once the asset loads.
+/// The Loom knot mark: the motion lab's formed knot at rest ([formedKnot]),
+/// cropped to the knot and scaled to fit [size].
 class Knot extends StatelessWidget {
   const new({required this.size, super.key});
   final double size;
 
-  static PictureInfo? _picture;
-
   @override
-  Widget build(BuildContext context) => _picture == null
-      ? SvgPicture.asset("assets/loom-logo.svg", width: size, height: size)
-      : CustomPaint(size: Size.square(size), painter: _Picture(_picture!));
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: const _Knot());
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -26,30 +23,35 @@ class Knot extends StatelessWidget {
   }
 }
 
-/// Decodes the knot once; call before `runApp`.
-Future<void> precacheKnot() async {
-  try {
-    Knot._picture ??= await vg.loadPicture(
-      const SvgAssetLoader("assets/loom-logo.svg"),
-      null,
-    );
-  } on Object catch (e) {
-    trace("knot precache failed: $e");
-  }
-}
+class _Knot extends CustomPainter {
+  const new();
 
-class _Picture extends CustomPainter {
-  const new(this.info);
-  final PictureInfo info;
+  /// The knot is tessellated once, in a 200 square, where its tube spans
+  /// these bounds: an extent of 132 centred at (100, 95).
+  static const _canvas = Size.square(200);
+  static const _bounds = Rect.fromLTRB(35, 35, 165, 149);
+
+  static final ui.Picture _picture = () {
+    final recorder = ui.PictureRecorder();
+    formedKnot(const Color(0x00000000)).paint(Canvas(recorder), _canvas);
+    return recorder.endRecording();
+  }();
+
   @override
   void paint(Canvas canvas, Size size) {
+    final scale = math.min(
+      size.width / _bounds.width,
+      size.height / _bounds.height,
+    );
     canvas
       ..save()
-      ..scale(size.width / info.size.width, size.height / info.size.height)
-      ..drawPicture(info.picture)
+      ..translate(size.width / 2, size.height / 2)
+      ..scale(scale)
+      ..translate(-_bounds.center.dx, -_bounds.center.dy)
+      ..drawPicture(_picture)
       ..restore();
   }
 
   @override
-  bool shouldRepaint(_Picture oldDelegate) => oldDelegate.info != info;
+  bool shouldRepaint(_Knot oldDelegate) => false;
 }

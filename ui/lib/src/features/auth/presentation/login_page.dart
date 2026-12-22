@@ -1,15 +1,23 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../style.dart";
+import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
 import "../../../shared/debug.dart";
-import "../../openbubbles/application/network.dart";
-import "../../openbubbles/presentation/local_page.dart";
-import "../../preview/data/mock_session.dart" show beeperLogin, beeperRequestCode;
+import "../../preview/data/mock_session.dart"
+    show beeperLogin, beeperRequestCode;
 import "../../session/data/live_session.dart";
+import "../../session/domain/session.dart";
 import "brand.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.
@@ -67,12 +75,10 @@ class LoginPage extends HookWidget {
     this.live = false,
     this.initialError,
     this.onSession,
-    this.onPreview,
   });
   final bool live;
   final String? initialError;
   final ValueChanged<LoomSession>? onSession;
-  final VoidCallback? onPreview;
 
   @override
   Widget build(BuildContext c) {
@@ -379,17 +385,6 @@ class LoginPage extends HookWidget {
                     ),
                   const SizedBox(height: 20),
                   if (initialError case final message?) Text(message),
-                  if (live && localAndroid)
-                    TextButton.icon(
-                      onPressed: busy.value ? null : () => c.openPage<void>(const LocalIMessagePage()),
-                      icon: const Mark(Network.imessage),
-                      label: const Text("Open local iMessage"),
-                    ),
-                  if (onPreview case final onPreview?)
-                    TextButton(
-                      onPressed: busy.value ? null : onPreview,
-                      child: const Text("Explore offline preview"),
-                    ),
                   if (!live)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,7 +425,6 @@ class LoginPage extends HookWidget {
           "onSession",
           onSession,
         ),
-      )
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onPreview", onPreview));
+      );
   }
 }

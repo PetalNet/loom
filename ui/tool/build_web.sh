@@ -53,7 +53,7 @@ done
 # Both renderers must resolve their entrypoint from the same Flutter build.
 cd build/web
 # Flutter loads every font in the manifest before main() and the service
-# worker precaches them all. Loom draws only the Rounded symbols (style.dart),
+# worker precaches them all. Loom draws only the Rounded symbols (*_rounded),
 # and icon tree-shaking skips unused families, so the Outlined and Sharp ones
 # would ship whole: 19 MB on every cold start (#13).
 if grep -rhoE --include='*.dart' 'Symbols\.[a-z0-9_]+' ../../lib | grep -v '_rounded$'; then
@@ -75,8 +75,13 @@ PY
 app=$(sha256sum main.dart.* | sha256sum | cut -d' ' -f1)
 mkdir -p "app/$app"
 mv main.dart.* "app/$app/"
+# The renderer can stay cached across Dart releases. Keep its own digest
+# under app/ so the server and worker both treat it as immutable.
+engine=$(find canvaskit -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+mkdir -p "app/$engine"
+mv canvaskit "app/$engine/"
 grep -Fq 'entrypointBaseUrl: "./"' flutter_bootstrap.js
-sed -i "s|entrypointBaseUrl: \"./\"|entrypointBaseUrl: \"app/$app/\"|" flutter_bootstrap.js
+sed -i "s|entrypointBaseUrl: \"./\"|entrypointBaseUrl: \"app/$app/\", canvasKitBaseUrl: \"app/$engine/canvaskit/\"|" flutter_bootstrap.js
 # Let the page start compiling the core before Dart asks for it (#13).
 grep -Fq '<meta name="loom-core" content="">' index.html
 sed -i "s|<meta name=\"loom-core\" content=\"\">|<meta name=\"loom-core\" content=\"pkg/$revision/$stem\">|" index.html
@@ -91,11 +96,10 @@ printf '{"commit": "%s", "app": "%s", "core": "%s", "built": "%s"}\n' \
 # Loom's service worker (tool/loom_sw.js): this release's commit and the
 # files an offline reload needs first. Its own fetches add whatever else the
 # page loads (assets, splash, other renderers) once seen.
-python3 - "$commit" "app/$app" "pkg/$revision" "$(git rev-parse --show-toplevel)/tool/loom_sw.js" <<'PY'
+python3 - "$commit" "app/$app" "pkg/$revision" "app/$engine/canvaskit" "$(git rev-parse --show-toplevel)/tool/loom_sw.js" <<'PY'
 import json, pathlib, sys
-revision, app, pkg, template = sys.argv[1:]
-files = [p for d in (app, pkg) for p in sorted(pathlib.Path(d).iterdir()) if p.suffix != ".map"]
-files += sorted(p for p in pathlib.Path("canvaskit").glob("skwasm*") if p.suffix in (".js", ".wasm"))
+revision, app, pkg, engine, template = sys.argv[1:]
+files = [p for d in (app, pkg, engine) for p in sorted(pathlib.Path(d).rglob("*")) if p.suffix in (".js", ".mjs", ".wasm")]
 files += sorted(p for p in pathlib.Path("splash").iterdir() if p.is_file())
 files += [pathlib.Path("assets", n) for n in ("FontManifest.json", "AssetManifest.bin", "AssetManifest.bin.json")]
 fonts = json.loads(pathlib.Path("assets/FontManifest.json").read_text())
@@ -114,6 +118,6 @@ PY
 # `file_server { precompressed zstd }`). The core drops from 8.3 MB, as Caddy
 # compresses it per request, to 5.2 MB (#13). Level 19 keeps zstd's window at
 # 8 MiB, the most a browser will decode; --ultra levels exceed it.
-for f in pkg/"$revision"/*.wasm app/"$app"/*.wasm canvaskit/skwasm.wasm; do
+for f in pkg/"$revision"/*.wasm app/"$app"/*.wasm app/"$engine"/canvaskit/skwasm.wasm; do
   zstd -19 -T0 -q -f "$f" -o "$f.zst"
 done

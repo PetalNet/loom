@@ -3,11 +3,11 @@ import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/notification_settings.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
@@ -177,6 +177,15 @@ void main() {
       check(visible.last["local"]).equals(local);
       check(visible.last["chat"]).equals(peer);
       check(prefs["preview"]).equals("private");
+      final hash = "a" * 64;
+      final scope = roomScope("$localApple:$hash");
+      await control.set("muted", true, scope: roomScope("matrix"));
+      await control.set("muted", true, scope: scope);
+      await t.pump();
+      check((prefs["mutedRooms"]! as List).single).equals(hash);
+      await control.set("muted", false, scope: scope);
+      await t.pump();
+      check(prefs["mutedRooms"]! as List).isEmpty();
       await control.set("notificationPreview", "full");
       await t.pump();
       check(prefs["preview"]).equals("full");

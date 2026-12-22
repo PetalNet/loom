@@ -2,9 +2,10 @@ import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Session extends MockLoom {
@@ -103,7 +104,10 @@ void main() {
       check((await NoticePolicy.load(s, room.id)).enabled).isFalse();
       await p.set("notifications", true, scope: roomScope(room.id));
       check((await NoticePolicy.load(s, room.id)).enabled).isTrue();
-      await p.set("ghost", Control.forever, scope: account);
+      // A ghosted chat refuses the notification's Mark as read. Saved from
+      // the foreground, read back from disk like a background isolate.
+      final ghost = await GhostController.load(s.userId());
+      await ghost.setChat(room.id, ghostForever);
       Future<void> action(String id) => performNotificationAction(
         roomId: room.id,
         action: id,
@@ -115,14 +119,13 @@ void main() {
       await action("read");
       await action("reply");
       check(s.calls).deepEquals(["reply", "dismiss"]);
-      await p.set("ghost", null, scope: account);
-      await p.set(
-        "boundary",
-        DateTime.now().millisecondsSinceEpoch,
-        scope: account,
-      );
-      check((await NoticePolicy.load(s, room.id, automatic: true)).allowRead)
-          .isFalse();
+      check((await NoticePolicy.load(s, room.id)).allowRead).isFalse();
+      await ghost.setGlobal(ghostForever);
+      await ghost.setChat(room.id, null);
+      check((await NoticePolicy.load(s, room.id)).allowRead).isFalse();
+      // Turning Ghost Mode off leaves no watermark behind.
+      await ghost.setGlobal(null);
+      check((await NoticePolicy.load(s, room.id)).allowRead).isTrue();
       await p.set("privateReceipts", true, scope: account);
       await action("read");
       check(s.calls).deepEquals(["reply", "dismiss", "read true", "dismiss"]);

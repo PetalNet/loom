@@ -1,17 +1,31 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        DoubleProperty,
+        IntProperty,
+        IterableProperty,
+        ObjectFlagProperty,
+        defaultTargetPlatform,
+        kIsWeb;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 import "package:path_provider/path_provider.dart";
 import "package:share_plus/share_plus.dart";
-
 import "package:video_player/video_player.dart";
 
-import "../../../../ago.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/ago.dart";
+import "../../../components/loom_dialog.dart";
+import "../../session/domain/session.dart";
+import "../application/media.dart";
+import "../application/source_resolver.dart";
 import "../data/copy_image.dart";
 import "../data/video_source.dart";
 
@@ -20,7 +34,7 @@ import "../data/video_source.dart";
 /// strip, and Reply, React, Share and Save in the reaction-bar pill.
 /// Pinch or double-tap zooms; the chrome hides and a minimap and the zoom
 /// level show. On Android, tap a photo to toggle the controls. Swipe up
-/// (or Info in the menu) opens the Info sheet (lbinfo).
+/// (or Info in the menu) opens the Info dialog (lbinfo).
 class Lightbox extends HookWidget {
   const new({
     required this.session,
@@ -392,8 +406,9 @@ class Lightbox extends HookWidget {
     );
   }
 
-  Future<Uint8List> _bytes(Event e) async =>
-      Uint8List.fromList(await session.mediaBytes(source: e.media!.source));
+  Future<Uint8List> _bytes(Event e) async => Uint8List.fromList(
+    await session.resolveMediaBytes(source: e.media!.source),
+  );
 
   String _mime(MediaInfo m) => m.mimetype ?? "image/jpeg";
 
@@ -452,16 +467,14 @@ class Lightbox extends HookWidget {
     }
   }
 
-  /// The Info sheet (lbinfo): quick actions, then what Loom knows about the
+  /// The Info dialog (lbinfo): quick actions, then what Loom knows about the
   /// file and how it arrived. Rows only show for data Loom actually has.
   Future<void> _info(
     BuildContext c,
     Event e,
     ValueChanged<String> say,
-  ) => showModalBottomSheet<void>(
+  ) => showLoomDialog<void>(
     context: c,
-    showDragHandle: true,
-    isScrollControlled: true,
     backgroundColor: Theme.of(c).colorScheme.surfaceContainerLow,
     constraints: const BoxConstraints(maxWidth: 480),
     builder: (s) {

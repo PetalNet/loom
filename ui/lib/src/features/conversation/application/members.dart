@@ -1,7 +1,8 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../loom.dart";
+import "../../networks/registry.dart";
+import "../../session/domain/session.dart";
 
 part "members.g.dart";
 
@@ -12,6 +13,8 @@ Future<IList<Typer>> roomMembers(
   Ref ref,
   LoomSession session,
   String roomId,
-) => session
-    .mentionCandidates(roomId: roomId)
+) => ref
+    .watch(networkRegistryProvider(session))
+    .forRoom(roomId)
+    .members(roomId)
     .then(IList.new, onError: (Object _) => const IListConst(<Typer>[]));

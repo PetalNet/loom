@@ -5,8 +5,10 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../../shared/provider_utils.dart";
+import "../../../shared/storage.dart";
+import "../../session/application/account.dart";
+import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
 
 part "room_list.g.dart";
@@ -36,7 +38,7 @@ class RoomList extends _$RoomList {
     }, fireImmediately: true);
     return Stream.fromFuture(ready.future).asyncExpand(
       (_) => ref.mounted
-          ? applyEdits(snapshots(session.rooms())).map((r) => r.lock)
+          ? session.rooms().map((r) => r.lock)
           : const Stream.empty(),
     );
   }

@@ -1,10 +1,15 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../control.dart";
-import "../../../../providers.dart";
-import "../../../../style.dart";
+import "../../networks/registry.dart";
+import "../../people/application/people.dart";
+import "../../session/application/account.dart";
+import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "room_reads.dart";
 
 part "inbox_rows.g.dart";
 
@@ -30,8 +35,9 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   Ref ref,
   LoomSession session, {
   bool all = false,
+  String? account,
 }) {
-  final rooms = ref.watch(roomListProvider(session));
+  final rooms = ref.watch(unifiedRoomsProvider(session));
   if (!rooms.hasValue) {
     final status = ref.watch(syncStatusProvider(session));
     if (status.hasError ||
@@ -43,29 +49,23 @@ AsyncValue<IList<ThreadRow>> inboxRows(
       );
     }
   }
-  final control = ref.watch(controlProvider(session));
-  final hidden = {
-    if (all)
-      for (final n in Network.values)
-        if (!ref.watch(networkOptionsProvider(n)).contains(NetworkOption.inAll))
-          n,
-  };
+  final control = ref
+      .watch(controlProvider(session).select((p) => (p, p.inboxRevision)))
+      .$1;
   final book = ref.peopleBookOf(session);
   final reads = ref.watch(roomReadsProvider(session));
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
     var list = rs.unlock;
-    if (all) {
-      final excluded = {
-        for (final p in book.directory(list))
-          for (final r in p.routes)
-            if (!control.value(
-              "inAll",
-              !hidden.contains(r.network),
-              scope: roomScope(r.roomId),
-            ))
-              r.roomId,
-      };
-      list = list.where((r) => !excluded.contains(r.id)).toList();
+    // Filter before aggregating. A merged person's most recent message,
+    // unread badge, folder and actions must all belong to the chosen login.
+    if (account != null) {
+      list = list.where((r) => control.account(r.id) == account).toList();
+    } else if (all) {
+      list = list
+          .where(
+            (room) => control.value("inAll", true, scope: roomScope(room.id)),
+          )
+          .toList();
     }
     return book.inbox(session.userId(), list, readRooms: reads).lock;
   }

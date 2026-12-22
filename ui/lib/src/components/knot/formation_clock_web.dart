@@ -14,5 +14,4 @@ void pageSplashStatus(String status) =>
     web.document.querySelector("#splash .status")?.textContent = status;
 
 /// Tells the page that the app's first screen is up, so its splash fades.
-void pageSplashDone() =>
-    web.window.dispatchEvent(web.Event("loom-app-ready"));
+void pageSplashDone() => web.window.dispatchEvent(web.Event("loom-app-ready"));

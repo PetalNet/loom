@@ -1,8 +1,8 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Logins extends MockLoom {
@@ -39,7 +39,7 @@ class _Logins extends MockLoom {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test("a personal assignment does not inherit the work account icon, nickname, overrides or Ghost rule", () async {
+  test("a personal assignment does not inherit the work account icon, nickname or overrides", () async {
     SharedPreferences.setMockInitialValues({});
     final session = _Logins();
     final p = await Control.load(session.userId());
@@ -52,15 +52,11 @@ void main() {
     await p.set("name", "Studio", scope: work);
     await p.set("iconData", "emoji:🌿", scope: work);
     await p.set("typing", false, scope: work);
-    await p.ghost(work, Control.forever);
     check(p.detected(a.id)).isNull();
-    check(p.protected(a.id)).isTrue();
     await p.set("assignment", personal, scope: roomScope(a.id));
-    check(p.protected(a.id)).isFalse();
     check(p.label(a.id, "Original")).equals("Original");
     check(p.icon(a.id)).isNull();
     await p.set("assignment", work, scope: roomScope(a.id));
-    check(p.protected(a.id)).isTrue();
     check(p.label(a.id, "Original")).equals("Studio");
     check(p.icon(a.id)).equals("emoji:🌿");
     check(p.value("typing", true, scope: roomScope(a.id))).isFalse();
@@ -72,28 +68,6 @@ void main() {
     await p.set("iconData", null, scope: work);
     check(p.value("name", "", scope: work)).equals("Studio");
     final other = await Control.load("@other:test");
-    check(other.anyGhost).isFalse();
     check(other.savedAccounts).isEmpty();
-  });
-
-  test("a suppressed event survives restart even with a future timestamp and no timer replay", () async {
-    SharedPreferences.setMockInitialValues({});
-    final now = DateTime.now();
-    final p = await Control.load("@me:test");
-    await p.ghost(null, Control.forever);
-    final future = now.add(const Duration(hours: 1));
-    check(p.allowAutomatic("room", future, eventId: "known")).isFalse();
-    await p.ghost(null, 0);
-    final restored = await Control.load("@me:test");
-    check(restored.anyGhost).isFalse();
-    check(restored.allowAutomatic("room", future, eventId: "known")).isFalse();
-    check(
-      restored.allowAutomatic(
-        "room",
-        now.subtract(const Duration(hours: 1)),
-        eventId: "history",
-      ),
-    ).isFalse();
-    check(restored.allowAutomatic("room", future, eventId: "fresh")).isTrue();
   });
 }

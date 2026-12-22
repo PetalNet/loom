@@ -7,6 +7,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../../shared/http.dart";
 import "../../../shared/provider_utils.dart";
 import "../../session/domain/session.dart";
+import "source_resolver.dart";
 
 part "media.g.dart";
 
@@ -54,7 +55,7 @@ Future<Uint8List> mediaBytes(
     final cancellation = Completer<void>();
     stopCancelling = ref.onDispose(cancellation.complete);
     final bytes = Uint8List.fromList(
-      await session.mediaBytes(
+      await session.resolveMediaBytes(
         source: source,
         width: width,
         height: height,

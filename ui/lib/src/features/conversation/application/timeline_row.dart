@@ -3,10 +3,11 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../../../loom.dart";
-import "../../../../message_parts.dart" show ReplyLine, ReplyLoop;
-import "../../../../providers.dart";
-import "../../../../tapback.dart";
+import "../../networks/registry.dart" show roomMapProvider;
+import "../../people/application/people.dart";
+import "../../session/domain/session.dart";
+import "../presentation/message_parts.dart" show ReplyLine, ReplyLoop;
+import "../presentation/tapback.dart";
 import "derived.dart";
 import "timeline_view.dart";
 
@@ -58,8 +59,9 @@ typedef TimelineRow = ({
 IMap<RowKey, TimelineRow> timelineRows(
   Ref ref,
   LoomSession session,
-  String personId,
-) {
+  String personId, {
+  String? room,
+}) {
   final person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
@@ -70,15 +72,28 @@ IMap<RowKey, TimelineRow> timelineRows(
       (v) => (expanded: v.expanded, flash: v.flash),
     ),
   );
-  final list = ref.watch(timelineListProvider(session, personId)).unlockView;
-  final readers = ref.watch(timelineReadersProvider(session, personId));
-  final replies = ref.watch(replyLinesProvider(session, personId));
-  final rooms = {
-    for (final r
-        in ref.watch(roomListProvider(session)).value ??
-            const IListConst<RoomSummary>([]))
-      r.id: r,
+  final list = ref
+      .watch(timelineListProvider(session, personId, room: room))
+      .unlockView;
+  final readers = ref.watch(
+    timelineReadersProvider(session, personId, room: room),
+  );
+  final replies = ref.watch(replyLinesProvider(session, personId, room: room));
+  // Only the person's rooms' kind and reaction support, so another room's
+  // update (a message elsewhere, its unread count) keeps every row.
+  final ids = {
+    for (final r in person.routes) r.roomId,
+    for (final e in list) e.roomId,
   };
+  final rooms = ref.watch(
+    roomMapProvider(session).select(
+      (all) => IMap({
+        for (final id in ids)
+          if (all[id] case final room?)
+            id: (isDirect: room.isDirect, reactions: room.reactions),
+      }),
+    ),
+  );
   final group = person.routes.any((r) => rooms[r.roomId]?.isDirect == false);
   final annotations = session is EventAnnotations
       ? session as EventAnnotations
@@ -125,7 +140,7 @@ IMap<RowKey, TimelineRow> timelineRows(
           group: group,
           groupRoom: rooms[e.roomId]?.isDirect == false,
           reactions: rooms[e.roomId]?.reactions,
-          merged: person.routes.length > 1,
+          merged: room == null && person.routes.length > 1,
           network: person.routes
               .firstWhere(
                 (r) => r.roomId == e.roomId,

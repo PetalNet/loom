@@ -2,29 +2,28 @@
 // (Apache-2.0). Loom supplies merged rows, badge fan and unread tint; see third_party/openbubbles/NOTICE.
 import "dart:async";
 
-import "package:flutter/foundation.dart" show kReleaseMode;
+import "package:flutter/foundation.dart" show kIsWeb, kReleaseMode;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_web_plugins/url_strategy.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
-import "console.dart";
-import "licenses.dart";
-import "matrix_delivery.dart";
-import "mock.dart";
-import "preview.dart";
-import "providers.dart";
-import "push.dart";
 import "src/app/app.dart";
 import "src/app/build_info.dart";
 import "src/app/cursors.dart";
 import "src/app/splash.dart";
-import "src/components/knot/knot.dart";
+import "src/features/media/application/source_resolver.dart";
+import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
     if (dart.library.io) "src/features/openbubbles/worker.dart";
+import "src/features/push/application/matrix_delivery.dart";
+import "src/features/push/application/push.dart";
+import "src/features/settings/presentation/licenses_page.dart";
 import "src/shared/cache_seal.dart"
     if (dart.library.js_interop) "src/shared/cache_seal_web.dart";
-import "style.dart";
+import "src/shared/console.dart";
+import "src/shared/storage.dart";
 
 /// Android runs notification actions in a background isolate from here.
 @pragma("vm:entry-point")
@@ -34,6 +33,7 @@ Future<void> _notificationAction(NotificationResponse r) =>
 Future<void> main(List<String> args) async {
   if (nativeDesktop) CursorBinding();
   WidgetsFlutterBinding.ensureInitialized();
+  registerLocalMedia("loom-imessage", OpenBubblesNetwork.mediaBytes);
   if (args.contains("--loom-matrix-delivery") && pushSupported) {
     await runMatrixDelivery(_notificationAction);
     return;
@@ -68,25 +68,19 @@ Future<void> main(List<String> args) async {
   }
   // UnifiedPush starts the engine headless to deliver a push; no UI then.
   if (args.contains("--unifiedpush-bg")) return;
-  unawaited(precacheKnot());
   final (settings, seal) = await (
     SharedPreferences.getInstance(),
     openCacheSeal(),
   ).wait;
-  void run(MockLoom? session) => runApp(
-    // Starting the offline preview runs the app again in a fresh scope.
+  runApp(
     ProviderScope(
-      key: ObjectKey(session),
       overrides: [
         deviceSettingsProvider.overrideWithValue(settings),
         cacheSealProvider.overrideWithValue(seal),
-        if (session != null) ...previewOverrides(session),
       ],
       child: const LoomApp(),
     ),
   );
-  preview.addListener(() => run(preview.value));
-  run(null);
   Splash.watchPageSplash();
 }
 

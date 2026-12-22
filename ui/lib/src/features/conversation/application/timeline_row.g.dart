@@ -81,7 +81,7 @@ final class TimelineRowsProvider
   /// reuses the maps and changes only the rows it touches.
   TimelineRowsProvider._({
     required TimelineRowsFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, String, {String? room}) super.argument,
   }) : super(
          retry: null,
          name: r'timelineRowsProvider',
@@ -108,8 +108,8 @@ final class TimelineRowsProvider
 
   @override
   IMap<RowKey, TimelineRow> create(Ref ref) {
-    final argument = this.argument as (LoomSession, String);
-    return timelineRows(ref, argument.$1, argument.$2);
+    final argument = this.argument as (LoomSession, String, {String? room});
+    return timelineRows(ref, argument.$1, argument.$2, room: argument.room);
   }
 
   /// {@macro riverpod.override_with_value}
@@ -131,7 +131,7 @@ final class TimelineRowsProvider
   }
 }
 
-String _$timelineRowsHash() => r'9abbe6ed6754cb6d5cea73d09b80bd083f077caa';
+String _$timelineRowsHash() => r'265ea01aef2e7bcff5b03fa5b2682bedd763eee8';
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
 /// snapshot's derived maps with the view state, so opening a bubble's time
@@ -141,7 +141,7 @@ final class TimelineRowsFamily extends $Family
     with
         $FunctionalFamilyOverride<
           IMap<RowKey, TimelineRow>,
-          (LoomSession, String)
+          (LoomSession, String, {String? room})
         > {
   TimelineRowsFamily._()
     : super(
@@ -156,8 +156,14 @@ final class TimelineRowsFamily extends $Family
   /// snapshot's derived maps with the view state, so opening a bubble's time
   /// reuses the maps and changes only the rows it touches.
 
-  TimelineRowsProvider call(LoomSession session, String personId) =>
-      TimelineRowsProvider._(argument: (session, personId), from: this);
+  TimelineRowsProvider call(
+    LoomSession session,
+    String personId, {
+    String? room,
+  }) => TimelineRowsProvider._(
+    argument: (session, personId, room: room),
+    from: this,
+  );
 
   @override
   String toString() => r'timelineRowsProvider';

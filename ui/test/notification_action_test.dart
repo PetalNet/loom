@@ -2,8 +2,8 @@ import "dart:io";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
 
 class _Session extends MockLoom {
   final calls = <String>[];
