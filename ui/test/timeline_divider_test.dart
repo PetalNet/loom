@@ -1,0 +1,374 @@
+import "dart:async";
+
+import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/rendering.dart" show RenderParagraph;
+import "package:flutter/services.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline_view.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/timeline_divider.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
+
+Event _event(
+  String id,
+  String room,
+  DateTime time, {
+  String? body,
+  Delivery delivery = Delivery.received,
+}) => (
+  id: id,
+  roomId: room,
+  body: body ?? id,
+  time: time,
+  delivery: delivery,
+  uploadPercent: null,
+  readAt: null,
+  reactions: const {},
+  media: null,
+  reply: null,
+  readers: const [],
+  rejected: null,
+  myReactions: const {},
+  tapbacks: const {},
+  eventId: id,
+  geo: null,
+  html: null,
+  sender: "@robin:x",
+  senderName: "Robin",
+  senderAvatar: null,
+  kind: "text",
+  edited: false,
+);
+
+/// A chat whose history starts when [reached] says so.
+class _Session extends MockLoom {
+  final reached = Completer<bool>();
+  @override
+  Future<bool> paginateBack({required String roomId, required int count}) =>
+      reached.future;
+}
+
+class _Events extends Notifier<List<Event>> {
+  @override
+  List<Event> build() => const [];
+  // A method, as a notifier's only public state is [state].
+  // ignore: use_setters_to_change_properties
+  void show(List<Event> next) => state = next;
+}
+
+final _events = NotifierProvider<_Events, List<Event>>(_Events.new);
+
+void main() {
+  final monday = DateTime(2025, 3, 3, 12);
+  final tuesday = DateTime(2025, 3, 4, 12);
+
+  Future<
+    ({
+      ProviderContainer container,
+      _Session session,
+      Contact person,
+      List<String> rooms,
+    })
+  >
+  open(WidgetTester t, {double width = 420}) async {
+    await t.binding.setSurfaceSize(Size(width, 1200));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final session = _Session();
+    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final container = ProviderContainer.test(
+      overrides: [
+        ...previewOverrides(session),
+        mergedConversationProvider(
+          session,
+          person.id,
+        ).overrideWith((ref) => AsyncData(ref.watch(_events).toIList())),
+      ],
+    );
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Conversation(
+            session: session,
+            person: person,
+            initialRoom: person.routes.first.roomId,
+            tick: () {},
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    return (
+      container: container,
+      session: session,
+      person: person,
+      rooms: [for (final r in person.routes) r.roomId],
+    );
+  }
+
+  /// The timeline top to bottom: "-" and what it says for a divider, or the
+  /// text of a row.
+  List<String> read(WidgetTester t, Set<String> bodies) {
+    final all = <(double, String)>[
+      for (final e in find.byType(TimelineDivider).evaluate())
+        if (e.widget case final TimelineDivider d)
+          (
+            t.getCenter(find.byWidget(d)).dy,
+            "- ${[?d.start?.text, ?d.network?.label, ?d.day].join(" · ")}",
+          ),
+      for (final b in bodies)
+        for (final e in find.text(b).evaluate())
+          (t.getCenter(find.byWidget(e.widget)).dy, b),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    return [for (final (_, text) in all) text];
+  }
+
+  // Three rows, the middle one drawn four ways, over every change of
+  // network and day between them, with and without the start of history.
+  for (final start in [false, true]) {
+    testWidgets("no two dividers ever touch (start loaded: $start)", (t) async {
+      final chat = await open(t);
+      final [a, b, ...] = chat.rooms;
+      const bodies = {"one", "two", "three"};
+      if (start) chat.session.reached.complete(true);
+      final view = chat.container.read(
+        timelineViewProvider(chat.session, chat.person.id).notifier,
+      );
+      for (final middle in ["message", "notice", "blank", "hidden"]) {
+        view
+          ..hide((a, "two"), hidden: middle == "hidden")
+          ..hide((b, "two"), hidden: middle == "hidden");
+        for (final (room2, day2, room3, day3) in [
+          for (final room2 in [a, b])
+            for (final day2 in [0, 1])
+              for (final room3 in [a, b])
+                for (final day3 in [day2, day2 + 1]) (room2, day2, room3, day3),
+        ]) {
+          chat.container.read(_events.notifier).show([
+            _event("one", a, monday),
+            _event(
+              "two",
+              room2,
+              monday.add(Duration(days: day2, hours: 1)),
+              body: middle == "blank" ? " " : null,
+              delivery: middle == "notice" || middle == "blank"
+                  ? Delivery.system
+                  : Delivery.received,
+            ),
+            _event("three", room3, monday.add(Duration(days: day3, hours: 2))),
+          ]);
+          await t.pump();
+          await t.pump(const Duration(seconds: 1));
+          final rows = read(t, bodies);
+          final reason = "$middle $room2 $day2 $room3 $day3: $rows";
+          final shown = middle == "message" || middle == "notice";
+          check(
+            because: reason,
+            rows.where((r) => !r.startsWith("- ")),
+          ).deepEquals(["one", if (shown) "two", "three"]);
+          // Every divider has a message right under it.
+          check(because: reason, rows.first).startsWith("- ");
+          check(because: reason, rows.last).equals("three");
+          for (var i = 1; i < rows.length; i++) {
+            check(
+              because: reason,
+              rows[i].startsWith("- ") && rows[i - 1].startsWith("- "),
+            ).isFalse();
+          }
+          check(
+            because: reason,
+            rows.first.startsWith("- Start of conversation"),
+          ).equals(start);
+          check(
+            because: reason,
+            rows.skip(1).where((r) => r.contains("Start of")),
+          ).isEmpty();
+          // Each change is said, however the middle row is drawn.
+          final days = {0, if (shown) day2, day3}.length;
+          check(
+            because: reason,
+            rows.where((r) => r.contains("2025")).length,
+          ).equals(days);
+          // Nothing else in the timeline draws a line.
+          check(find.byType(Divider)).findsExactly(
+            2 * rows.where((r) => r.startsWith("- ")).length,
+          );
+        }
+      }
+    });
+  }
+
+  testWidgets("the start moves with the oldest message", (t) async {
+    final chat = await open(t);
+    final [a, b, ...] = chat.rooms;
+    final events = chat.container.read(_events.notifier);
+    final (one, two, three) = (
+      _event("one", a, monday),
+      _event("two", b, tuesday),
+      _event("three", b, tuesday.add(const Duration(hours: 1))),
+    );
+    const bodies = {"one", "two", "three"};
+    Future<List<String>> show(List<Event> next) async {
+      events.show(next);
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      return read(t, bodies);
+    }
+
+    const chatName = "Google Chat";
+    check(await show([two, three])).deepEquals([
+      "- Discord · Mar 4, 2025",
+      "two",
+      "three",
+    ]);
+    // Older history arrives above without moving what is on screen.
+    final before = t.getTopLeft(find.text("three"));
+    check(await show([one, two, three])).deepEquals([
+      "- $chatName · Mar 3, 2025",
+      "one",
+      "- Discord · Mar 4, 2025",
+      "two",
+      "three",
+    ]);
+    check(t.getTopLeft(find.text("three"))).equals(before);
+    chat.session.reached.complete(true);
+    check(await show([one, two, three])).deepEquals([
+      "- Start of conversation · $chatName · Mar 3, 2025",
+      "one",
+      "- Discord · Mar 4, 2025",
+      "two",
+      "three",
+    ]);
+    check(t.getTopLeft(find.text("three"))).equals(before);
+    // The first message goes away, and the next one takes the start.
+    chat.container
+        .read(timelineViewProvider(chat.session, chat.person.id).notifier)
+        .hide((a, "one"));
+    check(await show([one, two, three])).deepEquals([
+      "- Start of conversation · Discord · Mar 4, 2025",
+      "two",
+      "three",
+    ]);
+  });
+
+  test("a chat on one network names only the start and the day", () {
+    final one = _event("one", "!a", monday);
+    final two = _event("two", "!a", monday.add(const Duration(minutes: 1)));
+    check(gapAbove(null, one, merged: false, start: conversationStart))
+        .equals((start: conversationStart, network: false, day: true));
+    check(gapAbove(one, two, merged: false, start: conversationStart)).isNull();
+  });
+
+  // Sizes are measured in the app's font.
+  Future<void> loadFont(WidgetTester t) => t.runAsync(() async {
+    final font = FontLoader(textFamily);
+    for (final w in ["Regular", "Medium"]) {
+      font.addFont(rootBundle.load("assets/SchibstedGrotesk-$w.ttf"));
+    }
+    await font.load();
+  });
+
+  const chatNetwork = (
+    mark: SizedBox.square(dimension: 16),
+    label: "Google Chat",
+  );
+  Future<void> divider(
+    WidgetTester t,
+    TimelineDivider child, {
+    required double width,
+    double scale = 1,
+  }) => t.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(fontFamily: textFamily),
+      home: Scaffold(
+        body: MediaQuery.withClampedTextScaling(
+          minScaleFactor: scale,
+          maxScaleFactor: scale,
+          child: Center(
+            // The timeline's own margin.
+            child: SizedBox(width: width - 32, child: child),
+          ),
+        ),
+      ),
+    ),
+  );
+  List<RenderParagraph> texts(WidgetTester t) => t
+      .renderObjectList<RenderParagraph>(
+        find.descendant(
+          of: find.byType(TimelineDivider),
+          matching: find.byType(RichText),
+        ),
+      )
+      .toList();
+
+  testWidgets("a tight line shortens the start before the network", (t) async {
+    await loadFont(t);
+    const line = TimelineDivider(
+      start: conversationStart,
+      network: chatNetwork,
+      day: "Mar 3, 2025",
+    );
+    await divider(t, line, width: 480);
+    check(find.text("Start of conversation ·")).findsOne();
+    for (final width in [360.0, 320.0]) {
+      await divider(t, line, width: width);
+      check(find.text("Start ·")).findsOne();
+      check(find.text(" · Mar 3, 2025")).findsOne();
+      check(texts(t).any((p) => p.didExceedMaxLines)).isFalse();
+    }
+    final semantics = t.ensureSemantics();
+    check(
+      find.bySemanticsLabel("Start of conversation, Google Chat, Mar 3, 2025"),
+    ).findsOne();
+    semantics.dispose();
+  });
+
+  testWidgets("the day is never cut, at any width or text size", (t) async {
+    await loadFont(t);
+    const long = (
+      mark: SizedBox.square(dimension: 16),
+      label: "A very long name for a work account on some network",
+    );
+    const elsewhere = (
+      text: "Google Voice messages are on another device",
+      short: null,
+    );
+    for (final start in [null, conversationStart, elsewhere]) {
+      for (final network in [null, chatNetwork, long]) {
+        for (final width in [320.0, 360.0, 420.0]) {
+          for (final scale in [1.0, 1.3, 2.0, 3.0]) {
+            await divider(
+              t,
+              TimelineDivider(
+                start: start,
+                network: network,
+                day: "Mar 3, 2025",
+              ),
+              width: width,
+              scale: scale,
+            );
+            final reason = "${start?.text} ${network?.label} $width $scale";
+            check(because: reason, t.takeException()).isNull();
+            for (final p in texts(t)) {
+              final text = p.text.toPlainText();
+              if (text == network?.label) continue;
+              check(because: "$reason: $text", p.didExceedMaxLines).isFalse();
+            }
+            check(
+              because: reason,
+              texts(t).where((p) => p.text.toPlainText().contains("Mar 3")),
+            ).length.equals(1);
+          }
+        }
+      }
+    }
+  });
+}
