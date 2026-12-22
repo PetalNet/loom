@@ -40,7 +40,9 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
         ..listen(syncStatusProvider(session), (prev, next) {
           if (next.value == "synced") {
             if (!book.ready) {
-              book.ready = true;
+              book
+                ..ready = true
+                ..update(book.rooms);
               unawaited(book.loadLegacy());
             } else if (prev?.value != "synced" &&
                 !book.locked &&
@@ -343,16 +345,9 @@ class AddressBook extends ChangeNotifier {
       if (_closed) return;
       locked = false;
       if (remoteData != null) store.merge(remoteData);
-      // Only initialize after the server answered AND a real room snapshot
-      // arrived. A cleared list still has the import marker.
+      // The book is published only once Beeper's pins are in it, which
+      // waits for a synced room snapshot. A cleared list keeps the marker.
       update(rooms, notify: false);
-      if (!store.has("imported") &&
-          ready &&
-          legacy != null &&
-          rooms.isNotEmpty) {
-        _import();
-        update(rooms, notify: false);
-      }
       pinIds = store.pins;
       final data = store.encode();
       final version = store.revision;
@@ -534,7 +529,16 @@ class AddressBook extends ChangeNotifier {
         ],
       ));
     }
-    if (preview && !store.has("imported") && rooms.isNotEmpty) _import();
+    // Beeper's pins come over once the first sync has delivered the Matrix
+    // rooms and their tags. Contact sync may still be locked: the import
+    // lands in this device's copy and merges when it unlocks.
+    if ((preview || ready) && rooms.any((r) => r.id.startsWith("!"))) {
+      try {
+        _import();
+      } on Object {
+        // Best effort: pins can always be set by hand.
+      }
+    }
     pinIds = store.pins;
     if (store.revision != before) {
       _changed();

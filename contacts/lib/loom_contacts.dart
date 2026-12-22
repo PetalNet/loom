@@ -173,12 +173,32 @@ class ContactStore {
     }
   }
 
+  /// Pins [ordered] once per account: the chats pinned before pins belonged
+  /// to contacts. Everything it writes is stamped at time zero, so any pin,
+  /// unpin, move or removal from any device wins a merge with it, including
+  /// one this device has not received yet. An earlier import marked
+  /// `imported` may have run before the rooms arrived; while no contact has
+  /// ever been pinned or unpinned, importing again overwrites nothing.
   void importPins(Iterable<String> ordered) {
-    if (has("imported")) return;
-    for (final id in ordered.map(root).toSet()) {
-      if (!has("pin/$id")) pin(id, true);
+    if (has("imported.v2")) return;
+    if (!has("imported") || ids("pin").isEmpty) {
+      var next = pins.map(position).fold<double>(-1, max) + 1;
+      for (final id in ordered.map(root).toSet()) {
+        if (has("pin/$id")) continue;
+        _initial("order/$id", next++);
+        _initial("saved/$id", true);
+        _initial("pin/$id", true);
+      }
+      _initial("imported", true);
     }
-    put("imported", true);
+    _initial("imported.v2", true);
+  }
+
+  /// Sets [field] at time zero unless it already has a value.
+  void _initial(String field, Object? value) {
+    if (has(field)) return;
+    _fields[field] = [0, _device, value];
+    revision++;
   }
 
   /// Native lookup keys and local route IDs live in a separate device index.

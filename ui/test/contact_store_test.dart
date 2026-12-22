@@ -111,6 +111,69 @@ void main() {
       ..importPins(["a", "b", "c"]);
     check(newDevice.pins).isEmpty();
   });
+  test("a device importing before it sees the book never undoes a choice", () {
+    final synced = ContactStore()
+      ..importPins(["a", "b"])
+      ..pin("a", false)
+      ..pin("c", true);
+    final offline = ContactStore()..importPins(["a", "b"]);
+    check(offline.pins).deepEquals(["a", "b"]);
+    final before = offline.encode();
+    offline.merge(synced.encode());
+    synced.merge(before);
+    check(offline.pins).deepEquals(["b", "c"]);
+    check(synced.encode()).equals(offline.encode());
+  });
+  test("an earlier import that pinned nothing runs once more, then never", () {
+    final empty = ContactStore()
+      ..put("imported", true)
+      ..pin("manual", true)
+      ..pin("manual", false);
+    check(
+      (ContactStore()
+            ..merge(empty.encode())
+            ..importPins(["a"]))
+          .pins,
+    ).isEmpty();
+    final store = ContactStore()
+      ..put("imported", true)
+      ..importPins(["a", "b"]);
+    check(store.pins).deepEquals(["a", "b"]);
+    store
+      ..pin("a", false)
+      ..importPins(["a", "b", "c"]);
+    check(store.pins).deepEquals(["b"]);
+  });
+  test("pins set before the import keep their places ahead of it", () {
+    final store = ContactStore()
+      ..pin("m", true)
+      ..pin("n", true)
+      ..importPins(["a", "m"]);
+    check(store.pins).deepEquals(["m", "n", "a"]);
+  });
+  test(
+    "Beeper's pins import after the first sync while contacts are locked",
+    () {
+      final book = AddressBook(MockLoom(), null, noLinks, preview: false);
+      addTearDown(book.dispose);
+      final local = _room("local:imessage:x", "Ana", "tel:+15550002");
+      final pinned = _room(
+        "!fav:example.org",
+        "Lola",
+        "mailto:lola@example.org",
+        favourite: true,
+      );
+      book.update([pinned]);
+      check(book.pinIds).isEmpty();
+      // Synced, but the Matrix rooms have not arrived yet.
+      book
+        ..ready = true
+        ..update([local]);
+      check(book.pinIds).isEmpty();
+      book.update([local, pinned]);
+      check(book.pinIds).deepEquals([book.sources[pinned.id]]);
+    },
+  );
   test("an offline move never resurrects an unpinned contact", () {
     final a = ContactStore()..importPins(["a", "b", "c"]);
     final b = ContactStore()..merge(a.encode());
