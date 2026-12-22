@@ -28,17 +28,49 @@ const hashed = (p) => /^\/(app|pkg)\/[0-9a-f]{64}\//.test(p);
 // not an error page, not a partial range.
 const keepable = (res) => res.ok && res.status === 200 && res.type === "basic" && !res.redirected;
 
+async function selectedRenderer() {
+  // Match the variant, not its release hash: background updates run with
+  // the installed worker's URL and the incoming build's manifest.
+  const choice = new URL(self.location.href).searchParams.get("renderer");
+  const variants = PRECACHE.filter(path => path.includes("/canvaskit/") && path.endsWith(".wasm"));
+  const selected = variants.find(path => path.endsWith(`/canvaskit/${choice}`));
+  if (selected) return selected;
+
+  // If resource timing is unavailable, look only in the browser cache.
+  // Don't replace a working offline shell with an incomplete one.
+  for (const path of variants) {
+    const hit = await fetch(path, { mode: "same-origin", cache: "only-if-cached", redirect: "error" })
+      .catch(() => null);
+    if (hit && keepable(hit)) return path;
+  }
+  throw new Error("No cached Flutter renderer");
+}
+
+function needed(path, renderer) {
+  if (path.includes("/canvaskit/")) return path.replace(/\.js$/, ".wasm") === renderer;
+  if (path.startsWith("/app/")) {
+    const dart2js = renderer.endsWith("/canvaskit.wasm");
+    return dart2js ? path.endsWith("/main.dart.js") : !path.endsWith("/main.dart.js");
+  }
+  return true;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
+    const renderer = await selectedRenderer();
     const cache = await caches.open(CACHE);
     for (const url of PRECACHE) {
+      if (!needed(url, renderer)) continue;
       // A hashed file the last release already has is the same bytes.
       const had = hashed(url) && (await caches.match(url));
       if (had) {
         await cache.put(url, had);
         continue;
       }
-      const res = await fetch(url, { cache: "no-cache", credentials: "same-origin", redirect: "error" });
+      // The first page loads before a worker controls it. Reuse those HTTP
+      // responses, but revalidate mutable URLs on a background update.
+      const mode = hashed(url) || !self.registration.active ? "force-cache" : "no-cache";
+      const res = await fetch(url, { cache: mode, credentials: "same-origin", redirect: "error" });
       if (!keepable(res)) throw new Error(`precache ${url}: HTTP ${res.status}`);
       await cache.put(url, res);
     }

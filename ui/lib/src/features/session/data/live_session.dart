@@ -82,13 +82,16 @@ class LiveSession
   /// Only the interactive app has a first frame. UnifiedPush must be able to
   /// restore and finish even if Flutter never builds a widget.
   static Future<LiveSession?> restoreForUi() async {
+    final dir = await _dir;
     if (kIsWeb || defaultTargetPlatform == TargetPlatform.android) {
-      final saved = await readSavedIdentity(await _dir);
+      final saved = await readSavedIdentity(dir);
       if (saved != null) {
         _init.ignore();
         return LiveSession.restoring(saved.user, saved.device, _restoreHandle);
       }
     }
+    // Only absence skips the bridge. Rust diagnoses unreadable records.
+    if (!await hasSavedSession(dir)) return null;
     return await restore();
   }
 
