@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Start the services in .amp/services.yaml, so the web app's portal is up
+# without anyone asking. Leaves services that already run alone. Amp waits at
+# most 10 seconds for this script, then lets it finish on its own.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+amp orb services ensure

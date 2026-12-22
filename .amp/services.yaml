@@ -1,0 +1,15 @@
+# Services every Amp orb runs: .agents/resume starts them. After an edit,
+# `amp orb service restart web` serves the change in about 40 s. After a Rust
+# edit it takes about 100 s, so Amp first reports NOT RESPONDING (it waits 60 s).
+services:
+  web:
+    cwd: ui
+    # A debug build. The core is rebuilt first only when its source changed.
+    command: >-
+      ../.agents/build-web-core &&
+      exec flutter run -d web-server --web-hostname 0.0.0.0 --web-port "$PORT"
+      --no-web-resources-cdn
+    health: /
+    portal:
+      title: Loom
+      description: Choose "Explore offline preview" to look around without an account.
