@@ -3149,13 +3149,13 @@ class _ConversationState extends ConsumerState<Conversation> {
           above.expanded ||
           above.delivery ||
           above.retry != null ||
-          taps.isNotEmpty,
+          (prev != null && prev.reactions.isNotEmpty),
       last:
           !joinsNext ||
           below.expanded ||
           below.delivery ||
           below.retry != null ||
-          next!.reactions.isNotEmpty,
+          taps.isNotEmpty,
     );
     final status = read != null
         ? "Read"
@@ -3225,9 +3225,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   face: r.groupRoom ? _pillFaces[key] ??= GlobalKey() : null,
                 ),
               // A 1:1 header already says who it is.
-              // With tapbacks the name shares their
-              // row instead (Eli 12-09, Beeper).
-              if (face && firstInRun && taps.isEmpty) _SenderName(e),
+              if (face && firstInRun) _SenderName(e),
               _withFace(
                 session: widget.session,
                 face: face,
@@ -3259,62 +3257,24 @@ class _ConversationState extends ConsumerState<Conversation> {
                           // Loom's menu, not the browser's too.
                           onSecondaryTapDown: (_) => skipBrowserMenu(),
                           onSecondaryTap: () => react(e, bubble),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              // Room above the corner for
-                              // the tapbacks (#5): the tail's
-                              // small dot meets the bubble.
-                              Padding(
-                                padding: taps.isEmpty
-                                    ? EdgeInsets.zero
-                                    : EdgeInsets.only(
-                                        top: face && firstInRun ? 0 : 29,
-                                        left: own ? 10 : 0,
-                                        right: own ? 0 : 10,
-                                      ),
-                                child: _nameBeside(
-                                  face && firstInRun && taps.isNotEmpty
-                                      ? e
-                                      : null,
-                                  taps.length,
-                                  _linked(
-                                    e,
-                                    own,
-                                    messageBubble(
-                                      c,
-                                      key: bubbleKey,
-                                      corners: corners,
-                                      maxWidth: _bubbleMax(c),
-                                      own: own,
-                                      tile: _isTile(e),
-                                      failed: e.delivery == Delivery.failed,
-                                      child: _content(
-                                        c,
-                                        e,
-                                        own,
-                                        onMenu: () => react(e, bubble),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                          child: _linked(
+                            e,
+                            own,
+                            messageBubble(
+                              c,
+                              key: bubbleKey,
+                              corners: corners,
+                              maxWidth: _bubbleMax(c),
+                              own: own,
+                              tile: _isTile(e),
+                              failed: e.delivery == Delivery.failed,
+                              child: _content(
+                                c,
+                                e,
+                                own,
+                                onMenu: () => react(e, bubble),
                               ),
-                              if (taps.isNotEmpty)
-                                Positioned(
-                                  top: 0,
-                                  left: own ? 0 : null,
-                                  right: own ? null : 0,
-                                  child: Tapbacks(
-                                    entries: taps,
-                                    own: own,
-                                    label: (k) => tapbacks[k] ?? k,
-                                    onInspect: (k) =>
-                                        unawaited(_whoReacted(c, e, k)),
-                                    onToggle: (k) =>
-                                        unawaited(toggleTapback(e, k)),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -3322,6 +3282,25 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               ),
+              if (taps.isNotEmpty)
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    own ? 15 : (face ? 51 : 15),
+                    4,
+                    own ? 4 : 15,
+                    0,
+                  ),
+                  child: _ReactionPills(
+                    session: widget.session,
+                    roomId: e.roomId,
+                    personId: widget.person.id,
+                    loadMembers: _chat(e.roomId).members,
+                    entries: taps,
+                    own: own,
+                    onInspect: (k) => unawaited(_whoReacted(c, e, k)),
+                    onToggle: (k) => unawaited(toggleTapback(e, k)),
+                  ),
+                ),
               if (below.retry case final bad?)
                 TapbackRetry(
                   bad: bad,
@@ -3341,15 +3320,23 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               if (below.delivery)
-                DeliveryLine(
-                  event: e,
-                  readers: [for (final x in r.readers) x.receipt],
-                  names: (id) => names[id]?.name ?? id,
-                  face: (id, size) => _SenderFace(
-                    session: widget.session,
-                    name: names[id]?.name ?? id,
-                    avatar: names[id]?.avatar,
-                    size: size,
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    own ? 15 : (face ? 47 : 11),
+                    0,
+                    own ? 0 : 15,
+                    0,
+                  ),
+                  child: DeliveryLine(
+                    event: e,
+                    readers: [for (final x in r.readers) x.receipt],
+                    names: (id) => names[id]?.name ?? id,
+                    face: (id, size) => _SenderFace(
+                      session: widget.session,
+                      name: names[id]?.name ?? id,
+                      avatar: names[id]?.avatar,
+                      size: size,
+                    ),
                   ),
                 ),
               if (tapped)
@@ -3616,7 +3603,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   Future<void> _whoReacted(BuildContext c, Event e, String key) {
     final senders = e.reactions[key] ?? const <String>[];
-    final ids = senders.toSet();
+    final ids = {for (final v in e.reactions.values) ...v};
     final list = ref.read(
       timelineListProvider(widget.session, widget.person.id),
     );
@@ -3628,6 +3615,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       source: !_chat(e.roomId).members
           ? null
           : (session: widget.session, room: e.roomId),
+      allReactions: e.reactions,
+      initialKey: key,
+      myKeys: {...e.myReactions.keys, ...e.tapbacks.keys},
+      labelOf: (k) => tapbacks[k] ?? k,
+      onToggle: _reacts(e) ? (k) => toggleTapback(e, k) : null,
       names: {
         for (final row in list)
           if (row.roomId == e.roomId &&
@@ -4836,34 +4828,93 @@ Widget _withFace({
       )
     : child;
 
-/// [bubble] under its sender's name on the tapbacks' 29 dp row: the name
-/// on the left, the tapbacks on the right, so neither adds a line (Eli
-/// 12-09, Beeper). Without [e] the bubble alone.
-Widget _nameBeside(Event? e, int taps, Widget bubble) => e == null
-    ? bubble
-    : Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: 29,
-            child: Padding(
-              // Clear of the tapback stack, which overhangs 10 dp.
-              padding: EdgeInsets.only(
-                left: 13,
-                right: Tapbacks.box + Tapbacks.step * (taps - 1) - 6,
-                bottom: 3,
-              ),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                widthFactor: 1,
-                child: _SenderName.text(e),
-              ),
-            ),
-          ),
-          bubble,
-        ],
-      );
+/// Resolves reactor avatars lazily only for rows that actually have reactions.
+class _ReactionPills extends ConsumerWidget {
+  const new({
+    required this.session,
+    required this.roomId,
+    required this.personId,
+    required this.loadMembers,
+    required this.entries,
+    required this.own,
+    required this.onInspect,
+    required this.onToggle,
+  });
+
+  final LoomSession session;
+  final String roomId;
+  final String personId;
+  final bool loadMembers;
+  final List<TapbackEntry> entries;
+  final bool own;
+  final ValueChanged<String> onInspect;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final members = loadMembers
+        ? ref.watch(roomMembersProvider(session, roomId)).value
+        : null;
+    final byId = <String, ({String name, String? avatar})>{
+      if (members != null)
+        for (final m in members)
+          m.userId: (name: m.name.trim(), avatar: m.avatar),
+    };
+    final events = ref.read(timelineListProvider(session, personId));
+    for (final row in events) {
+      final sender = row.sender;
+      if (row.roomId != roomId || sender == null) continue;
+      final existing = byId[sender];
+      if (existing == null ||
+          existing.name.isEmpty ||
+          (existing.avatar == null && row.senderAvatar != null)) {
+        byId[sender] = (
+          name: (existing != null && existing.name.isNotEmpty)
+              ? existing.name
+              : (row.senderName ?? formatSenderId(sender)),
+          avatar: existing?.avatar ?? row.senderAvatar,
+        );
+      }
+    }
+    return Tapbacks(
+      entries: entries,
+      own: own,
+      label: (k) => tapbacks[k] ?? k,
+      onInspect: onInspect,
+      onToggle: onToggle,
+      avatar: (id, size) {
+        final info = byId[id];
+        final display = id == session.userId()
+            ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
+            : (info?.name.isNotEmpty ?? false
+                  ? info!.name
+                  : formatSenderId(id));
+        return _SenderFace(
+          session: session,
+          name: display,
+          avatar: info?.avatar,
+          size: size,
+        );
+      },
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(StringProperty("roomId", roomId))
+      ..add(StringProperty("personId", personId))
+      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
+      ..add(IterableProperty<TapbackEntry>("entries", entries))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
+      )
+      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onToggle", onToggle));
+  }
+}
 
 Widget _faceRow(Widget? face, Widget child) => face == null
     ? child

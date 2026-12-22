@@ -43,14 +43,36 @@ List<Event> byTime(List<List<Event>> rooms) {
   ];
 }
 
-/// Who has read each of your messages, keyed by (room, message ID). A
-/// reader's receipt sits on the newest event they read, so it counts under
-/// the last of your messages at or before that event, once per user with
-/// their newest read even when several receipts land in one slot.
-Map<(String, String), List<ReadReceipt>> seenAt(List<Event> list) {
+/// Who has read each message, keyed by `(room, message ID)`.
+///
+/// In DMs, a reader's receipt sits under the last of your messages at or before
+/// the event they read. In group rooms ([groupRooms]), each reader's receipt
+/// sits directly under the newest message (incoming or outgoing) they read,
+/// excluding their own sent messages and [self].
+Map<(String, String), List<ReadReceipt>> seenAt(
+  List<Event> list, {
+  Set<String> groupRooms = const {},
+  String? self,
+}) {
   final at = <(String, String), Map<String, ReadReceipt>>{};
   final lastOwnIn = <String, Event>{};
+  final groupLatest =
+      <String, Map<String, ({(String, String) key, ReadReceipt receipt})>>{};
   for (final e in list) {
+    if (groupRooms.contains(e.roomId)) {
+      if (e.delivery == Delivery.system || e.readers.isEmpty) continue;
+      final roomReaders = groupLatest[e.roomId] ??= {};
+      final key = (e.roomId, e.id);
+      for (final r in e.readers) {
+        if (r.userId == self || r.userId == e.sender) continue;
+        final was = roomReaders[r.userId];
+        if (was == null ||
+            (r.ts ?? BigInt.zero) >= (was.receipt.ts ?? BigInt.zero)) {
+          roomReaders[r.userId] = (key: key, receipt: r);
+        }
+      }
+      continue;
+    }
     if (e.delivery != Delivery.received && e.delivery != Delivery.system) {
       lastOwnIn[e.roomId] = e;
     }
@@ -62,6 +84,12 @@ Map<(String, String), List<ReadReceipt>> seenAt(List<Event> list) {
       if (was == null || (r.ts ?? BigInt.zero) > (was.ts ?? BigInt.zero)) {
         readers[r.userId] = r;
       }
+    }
+  }
+  for (final roomReaders in groupLatest.values) {
+    for (final entry in roomReaders.values) {
+      final readers = at[entry.key] ??= {};
+      readers[entry.receipt.userId] = entry.receipt;
     }
   }
   return {
