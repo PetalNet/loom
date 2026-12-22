@@ -340,6 +340,63 @@ impl SubscriptionStop {
     }
 }
 
+/// The sync token of the last response the SDK saved.
+async fn sync_token(client: &Client) -> Option<String> {
+    use matrix_sdk::store::StateStoreDataKey;
+    client
+        .state_store()
+        .get_kv_data(StateStoreDataKey::SyncToken)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.into_sync_token())
+}
+
+/// [`Client::sync_once`], with `from` set until the SDK has applied the
+/// response or the sync ends without one, including when it is dropped.
+async fn sync_once(
+    client: &Client,
+    from: &tokio::sync::watch::Sender<Option<Option<String>>>,
+    settings: SyncSettings,
+) -> matrix_sdk::Result<matrix_sdk::sync::SyncResponse> {
+    struct Clear<'a>(&'a tokio::sync::watch::Sender<Option<Option<String>>>);
+    impl Drop for Clear<'_> {
+        fn drop(&mut self) {
+            self.0.send_replace(None);
+        }
+    }
+    from.send_replace(Some(sync_token(client).await));
+    let clear = Clear(from);
+    // Sent once the state store and event cache have the response, before
+    // the SDK sends key requests, which can take many seconds.
+    let mut applied = client.subscribe_to_all_room_updates();
+    let mut sync = std::pin::pin!(client.sync_once(settings));
+    tokio::select! {
+        res = &mut sync => return res,
+        _ = applied.recv() => {},
+    }
+    drop((clear, applied));
+    sync.await
+}
+
+/// Waits while the SDK applies a /sync response and returns whether it was.
+/// The SDK saves the new token before it reports any room, so a token other
+/// than the one the sync started from tells this from an idle long poll.
+async fn response_applied(
+    client: &Client,
+    from: &tokio::sync::watch::Sender<Option<Option<String>>>,
+) -> bool {
+    let mut from = from.subscribe();
+    let Some(token) = from.borrow_and_update().clone() else {
+        return false;
+    };
+    if sync_token(client).await == token {
+        return false;
+    }
+    let _ = from.changed().await;
+    true
+}
+
 pub struct LoomClient {
     contact_store: Mutex<Option<Arc<matrix_sdk::encryption::secret_storage::SecretStore>>>,
     crypto_store: Option<Arc<matrix_sdk_base::crypto::store::DynCryptoStore>>,
@@ -355,6 +412,9 @@ pub struct LoomClient {
     /// Held around every /sync so the loop and push catch-ups never overlap
     /// (overlapping responses decrypt to-device events twice).
     sync_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The token the /sync in flight started from, until its response is
+    /// applied; None in between. See [`response_applied`].
+    sync_from: Arc<tokio::sync::watch::Sender<Option<Option<String>>>>,
     timelines: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::OnceCell<Arc<Timeline>>>>>,
     /// "room|session" pairs `rescue_utds` already fetched from backup.
     rescued: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -601,6 +661,7 @@ impl LoomClient {
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
             sync_wake: Default::default(),
             sync_lock: Default::default(),
+            sync_from: Arc::new(tokio::sync::watch::channel(None).0),
             timelines: Mutex::new(HashMap::new()),
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
@@ -821,6 +882,7 @@ impl LoomClient {
         let mut queue_errors = client.send_queue().subscribe_errors();
         let mut check_queues = true;
         let lock = self.sync_lock.clone();
+        let sync_from = self.sync_from.clone();
         self.spawn(async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
 
@@ -831,7 +893,7 @@ impl LoomClient {
                     // Drop the expired request before releasing the lock.
                     // The SDK retains its last committed sync token.
                     matrix_sdk_common::timeout::timeout(
-                        client.sync_once(settings.clone()),
+                        sync_once(&client, &sync_from, settings.clone()),
                         SYNC_DEADLINE,
                     )
                     .await
@@ -932,8 +994,11 @@ impl LoomClient {
         // A headless push must not hold the shared lock indefinitely
         // when the user opens Loom during an outage.
         matrix_sdk_common::timeout::timeout(
-            self.client
-                .sync_once(SyncSettings::default().timeout(std::time::Duration::ZERO)),
+            sync_once(
+                &self.client,
+                &self.sync_from,
+                SyncSettings::default().timeout(std::time::Duration::ZERO),
+            ),
             std::time::Duration::from_secs(30),
         )
         .await
@@ -989,6 +1054,7 @@ impl LoomClient {
         let mut changes = self.changes.subscribe();
         let mut notable = client.room_info_notable_update_receiver();
         let fill = self.fill.clone();
+        let sync_from = self.sync_from.clone();
         self.spawn_subscription(stop, async move {
             use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
             let started = Instant::now();
@@ -1104,6 +1170,28 @@ impl LoomClient {
                         () = sleep(FULL_REFRESH.saturating_sub(full_at.elapsed())) => stale.all = true,
                     }
                     break;
+                }
+                // The SDK reports rooms one at a time while it applies a
+                // response. Refreshing then repeats the pass and competes
+                // with the sync for the store and, on the web, the thread.
+                // An empty list does not wait: the rooms are saved well
+                // before the event cache has them, and showing them comes
+                // first.
+                if !rows.is_empty() && response_applied(&client, &sync_from).await {
+                    // The sync loop reports the same rooms, and any account
+                    // data, right after. Its key requests can come first and
+                    // take long, so do not wait for it beyond the debounce.
+                    tokio::select! {
+                        update = changes.recv() => match update {
+                            Ok(s) => {
+                                stale.all |= s.all;
+                                stale.rooms.extend(s.rooms);
+                            }
+                            Err(RecvError::Lagged(_)) => stale.all = true,
+                            Err(RecvError::Closed) => return,
+                        },
+                        () = sleep(std::time::Duration::from_millis(300)) => {},
+                    }
                 }
                 loop {
                     match notable.try_recv() {
@@ -3645,6 +3733,96 @@ mod tests {
         assert_eq!(loom.tasks.lock().unwrap().len(), 3);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
+    }
+
+    /// The SDK reports a room's changes before it has applied the whole
+    /// response. An empty list shows the rooms at once; a list with rooms
+    /// waits for the rest, but never for an idle poll.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn room_list_shows_first_rooms_then_waits_for_the_sync_being_applied() {
+        use matrix_sdk::{
+            ruma::events::AnyGlobalAccountDataEvent, test_utils::mocks::MatrixMockServer,
+        };
+        use serde_json::json;
+        use std::{sync::Arc, time::Duration};
+        use tokio::{sync::Notify, time::timeout};
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        // The SDK runs account data handlers after it has saved the response
+        // and reported its rooms, so this one keeps the response unfinished.
+        let (applying, finish) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        client.add_event_handler({
+            let (applying, finish) = (applying.clone(), finish.clone());
+            move |_: AnyGlobalAccountDataEvent| async move {
+                applying.notify_one();
+                finish.notified().await;
+            }
+        });
+        let sync = server.mock_sync().respond_with_code_and_json(
+            200,
+            json!({
+                "next_batch": "s1",
+                "account_data": {"events": [{"type": "m.direct", "content": {}}]},
+                "rooms": {"join": {"!new:loom.test": {"timeline": {"events": [{
+                    "type": "m.room.message", "sender": "@a:loom.test", "event_id": "$m",
+                    "origin_server_ts": 10, "content": {"msgtype": "m.text", "body": "hi"}
+                }]}}}}
+            }),
+        );
+        let first = sync.mount_as_scoped().await;
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms.len());
+        })
+        .await
+        .unwrap();
+        assert_eq!(rows.recv().await, Some(0));
+        loom.observe_sync(|_| true).await.unwrap();
+        timeout(Duration::from_secs(5), applying.notified())
+            .await
+            .unwrap();
+        // Later syncs stay open, as a long poll with nothing to report.
+        drop(first);
+        server
+            .mock_sync()
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(json!({"next_batch": "s2"}))
+                    .set_delay(Duration::from_secs(60)),
+            )
+            .mount()
+            .await;
+        // The first rooms show while the response is still being applied.
+        assert_eq!(
+            timeout(Duration::from_secs(5), rows.recv()).await.unwrap(),
+            Some(1)
+        );
+        let _ = loom.changes.send(super::Stale {
+            all: true,
+            ..Default::default()
+        });
+        // Well past the debounce that follows a room's update.
+        assert!(timeout(Duration::from_secs(1), rows.recv()).await.is_err());
+        finish.notify_one();
+        assert_eq!(
+            timeout(Duration::from_secs(5), rows.recv()).await.unwrap(),
+            Some(1)
+        );
+        // Let refreshes that follow the sync finish, then change a room
+        // while the next sync is waiting on the server.
+        while timeout(Duration::from_secs(1), rows.recv()).await.is_ok() {}
+        assert!(loom.sync_from.borrow().is_some());
+        let _ = loom.changes.send(super::Stale {
+            all: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            timeout(Duration::from_secs(5), rows.recv()).await.unwrap(),
+            Some(1)
+        );
+        loom.stop().await;
     }
 
     #[cfg(not(target_family = "wasm"))]
