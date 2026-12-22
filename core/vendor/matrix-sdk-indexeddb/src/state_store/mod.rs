@@ -1226,11 +1226,13 @@ impl_state_store!({
     ) -> Result<Vec<RawAnySyncOrStrippedState>> {
         let stripped_range =
             self.encode_to_range(keys::STRIPPED_ROOM_STATE, (room_id, &event_type));
-        let stripped_events = self
+        // Loom: one transaction for both stores, not one each.
+        let txn = self
             .inner
-            .transaction(keys::STRIPPED_ROOM_STATE)
+            .transaction([keys::STRIPPED_ROOM_STATE, keys::ROOM_STATE])
             .with_mode(TransactionMode::Readonly)
-            .build()?
+            .build()?;
+        let stripped_events = txn
             .object_store(keys::STRIPPED_ROOM_STATE)?
             .get_all()
             .with_query(&stripped_range)
@@ -1246,11 +1248,7 @@ impl_state_store!({
         }
 
         let range = self.encode_to_range(keys::ROOM_STATE, (room_id, event_type));
-        Ok(self
-            .inner
-            .transaction(keys::ROOM_STATE)
-            .with_mode(TransactionMode::Readonly)
-            .build()?
+        Ok(txn
             .object_store(keys::ROOM_STATE)?
             .get_all()
             .with_query(&range)
@@ -1272,12 +1270,14 @@ impl_state_store!({
 
         let mut events = Vec::with_capacity(state_keys.len());
 
+        // Loom: one transaction for both stores, not one each.
+        let txn = self
+            .inner
+            .transaction([keys::STRIPPED_ROOM_STATE, keys::ROOM_STATE])
+            .with_mode(TransactionMode::Readonly)
+            .build()?;
+
         {
-            let txn = self
-                .inner
-                .transaction(keys::STRIPPED_ROOM_STATE)
-                .with_mode(TransactionMode::Readonly)
-                .build()?;
             let store = txn.object_store(keys::STRIPPED_ROOM_STATE)?;
 
             for state_key in state_keys {
@@ -1300,11 +1300,6 @@ impl_state_store!({
             }
         }
 
-        let txn = self
-            .inner
-            .transaction(keys::ROOM_STATE)
-            .with_mode(TransactionMode::Readonly)
-            .build()?;
         let store = txn.object_store(keys::ROOM_STATE)?;
 
         for state_key in state_keys {
