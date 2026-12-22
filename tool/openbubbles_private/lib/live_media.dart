@@ -2,6 +2,7 @@ part of "adapter.dart";
 
 // Only the worker retains native attachments. Neither native XML nor the
 // download credentials are accepted from a client or written to snapshots.
+// LiveMediaStore seals them separately, for use by this worker alone.
 extension _MediaRows on DirectMessages {
   Json? _attach(
     String id,
@@ -22,9 +23,11 @@ extension _MediaRows on DirectMessages {
     final token = base64Url.encode(
       List.generate(24, (_) => random.nextInt(256)),
     );
+    final source = "loom-imessage:$token";
     _attachments[id] = attachment;
+    onAttachment?.call(source, attachment);
     return {
-      "source": "loom-imessage:$token",
+      "source": source,
       "filename": attachment.name.replaceAll(RegExp(r"[/\\\x00-\x1f]"), "_"),
       "mimetype": openBubblesMediaMime(attachment.mime),
       "size": length,
@@ -67,22 +70,27 @@ extension _MediaLane on OpenBubblesAdapter {
     final row = _messages._messages.values
         .where((r) => (r.data["media"] as Json?)?["source"] == source)
         .firstOrNull;
-    if (row == null) throw invalid;
-    final id = row.data["id"]! as String;
-    final attachment = _messages._attachments[id];
+    if (!LiveMediaStore.valid(source)) throw invalid;
+    // A saved row can outlive its worker or the live window. Its source then
+    // finds the sealed descriptor instead.
+    final attachment = _messages._attachments[row?.data["id"]];
+    final generation = _media.generation;
     bool current() =>
         _connected &&
         _historyScope == scope &&
-        identical(row, _messages._messages[id]) &&
-        row.data["media"] != null;
-    if (attachment == null || !current()) throw invalid;
+        _media.generation == generation &&
+        (row == null || row.data["media"] != null);
+    if (!current()) throw invalid;
     return _runtime!.mediaRequest(
       op,
       ticket,
       isCurrent: current,
       offset: cmd["offset"] as int?,
       descriptor: () async {
-        final xml = await native.saveAttachment(att: attachment);
+        final xml = attachment == null
+            ? await _media.load(source)
+            : await native.saveAttachment(att: attachment);
+        if (xml == null) throw invalid;
         return {
           "schema": 1,
           "ticket": ticket,

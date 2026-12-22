@@ -356,6 +356,23 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             }
             if (kept.length() > 0) result.put("reactions", kept)
         }
+        // The source is an opaque name. Only the worker can turn it into a
+        // download, so the snapshot still holds no credentials.
+        row.optJSONObject("media")?.let { media ->
+            val source = media.optString("source")
+            val filename = media.optString("filename")
+            val mimetype = media.optString("mimetype")
+            val size = media.optLong("size")
+            val caption = media.optString("caption")
+            if (source.matches(MEDIA) && filename.length <= 255 && mimetype.length <= 255 &&
+                size > 0 && caption.length <= 16384) {
+                val kept = JSONObject().put("source", source).put("filename", filename)
+                    .put("mimetype", mimetype).put("size", size)
+                    .put("voice", media.optBoolean("voice"))
+                if (caption.isNotEmpty()) kept.put("caption", caption)
+                result.put("media", kept)
+            }
+        }
         row.optJSONObject("game")?.let { game ->
             val url = game.opt("url") as? String
             val live = game.opt("isLive") as? Boolean
@@ -371,6 +388,7 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
 
     private companion object {
         val GUID = Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")
+        val MEDIA = Regex("loom-imessage:[A-Za-z0-9_-]{32}")
         val REACTIONS = setOf("heart", "like", "dislike", "laugh", "emphasize", "question")
     }
 }
