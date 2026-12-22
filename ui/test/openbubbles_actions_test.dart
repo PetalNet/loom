@@ -94,7 +94,11 @@ class _Chat {
       const record = MethodChannel("com.llfbandit.record/messages");
       messenger.setMockMethodCallHandler(record, (_) async => null);
       addTearDown(() => messenger.setMockMethodCallHandler(record, null));
-      final session = MockLoom();
+      // Preview chats sit at fixed times of today; yesterday keeps them older
+      // than this test's messages whatever hour or time zone it runs in.
+      final session = MockLoom(
+        now: DateTime.now().subtract(const Duration(days: 1)),
+      );
       var room = localRoomId(route, scope);
       if (archive) {
         network.backup = Backup(
@@ -168,7 +172,11 @@ void main() {
   testWidgets(
     "choosing a new recipient opens Loom before any message is sent",
     (t) async {
-      final session = MockLoom();
+      // Preview chats sit at fixed times of today; yesterday keeps them older
+      // than this test's messages whatever hour or time zone it runs in.
+      final session = MockLoom(
+        now: DateTime.now().subtract(const Duration(days: 1)),
+      );
       final network = OpenBubblesNetwork()
         ..state = {
           "connected": true,

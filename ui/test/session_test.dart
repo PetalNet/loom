@@ -1411,7 +1411,11 @@ void ageTests() {
     }
     await check(
       find.byKey(const Key("badges")),
-    ).matchesGoldenFileStringPath("goldens/avatar_badges.png");
+    ).matchesGoldenFileStringPath(
+      Platform.isMacOS
+          ? "goldens/avatar_badges_macos.png"
+          : "goldens/avatar_badges.png",
+    );
   });
 
   testWidgets("selection uses primary handles and wash (smartcopy2)", (
