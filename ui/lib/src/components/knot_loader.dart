@@ -1,9 +1,9 @@
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
-import "package:flutter_svg/flutter_svg.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
+import "knot/knot.dart";
 
 /// Loading (stock1, 1): the Loom knot instead of a spinner, breathing; a bar
 /// and a label only when there is a real count to show.
@@ -31,12 +31,7 @@ class KnotLoader extends HookWidget {
         children: [
           FadeTransition(
             opacity: Tween<double>(begin: .55, end: 1).animate(pulse),
-            child: SvgPicture.asset(
-              "assets/loom-logo.svg",
-              width: 72,
-              height: 72,
-              semanticsLabel: "Loading",
-            ),
+            child: Semantics(label: "Loading", child: const Knot(size: 72)),
           ),
           if (counted) ...[
             const SizedBox(height: 28),
