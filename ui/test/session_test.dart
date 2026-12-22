@@ -1383,7 +1383,7 @@ void ageTests() {
         .equals("Dec 31, 2025");
   });
 
-  testWidgets("four networks show three marks and +1, inside the avatar", (
+  testWidgets("four networks show two marks and +2, inside the avatar", (
     tester,
   ) async {
     final p = (
@@ -1432,8 +1432,8 @@ void ageTests() {
     await tester.pumpAndSettle();
     final fan = find.byType(Avatar).first;
     check(find.descendant(of: fan, matching: find.byType(Mark)))
-        .findsExactly(3);
-    check(find.descendant(of: fan, matching: find.text("+1"))).findsOne();
+        .findsExactly(2);
+    check(find.descendant(of: fan, matching: find.text("+2"))).findsOne();
     for (final a in find.byType(Avatar).evaluate()) {
       final box = tester.getRect(find.byWidget(a.widget));
       final marks = find.descendant(
