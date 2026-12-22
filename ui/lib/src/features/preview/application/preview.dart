@@ -1,8 +1,10 @@
 import "package:hooks_riverpod/misc.dart" show Override;
 import "package:material_symbols_icons/symbols.dart";
 
-import "../../../../providers.dart";
 import "../../../components/avatar.dart";
+import "../../../shared/storage.dart";
+import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../data/mock_session.dart";
 
 /// A test-only offline session.

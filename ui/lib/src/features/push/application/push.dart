@@ -12,18 +12,18 @@ import "package:flutter/foundation.dart";
 import "package:flutter/services.dart" show MethodChannel;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:loom_conversations/loom_conversations.dart";
-// The FRB types live under the bridge package src; live.dart does the same.
+// The FRB types live under the bridge package src; live_session.dart does the same.
 // ignore: implementation_imports
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 import "package:shared_preferences/shared_preferences.dart";
 import "package:unifiedpush/unifiedpush.dart";
 
-import "../../../../control.dart";
-import "../../../../debug.dart";
-import "../../../../live.dart";
+import "../../../shared/debug.dart";
 import "../../media/application/source_resolver.dart";
+import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart" show LoomSession, RoomSummary;
+import "../../settings/application/control.dart";
 import "../data/web_notify.dart" show closeAllNotices, closeNotices;
 import "notice_policy.dart";
 

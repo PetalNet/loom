@@ -5,11 +5,12 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/message_parts.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/providers.dart";
-import "package:loom_ui_shell/shared_media.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
 
 class _Session extends MockLoom {
   @override

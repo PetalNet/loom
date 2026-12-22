@@ -1,16 +1,24 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, FlagProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../control.dart";
-import "../../../../conversation.dart" show Conversation;
-import "../../../../identity.dart";
-import "../../../../notification_settings.dart";
-import "../../../../providers.dart"
-    show accountProvider, contactsProvider, preferencesProvider;
-import "../../../../style.dart";
+import "../../../app/theme.dart";
+import "../../../components/identity.dart";
+import "../../../components/settings_rows.dart";
+import "../../conversation/presentation/conversation_page.dart"
+    show Conversation;
+import "../../people/application/people.dart" show contactsProvider;
+import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart" show accountProvider;
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart" show preferencesProvider;
 import "../application/alerts.dart";
 import "../application/contacts.dart";
 import "../application/network.dart";

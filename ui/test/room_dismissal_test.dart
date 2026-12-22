@@ -3,8 +3,8 @@ import "package:flutter/services.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
-import "package:loom_ui_shell/live.dart";
-import "package:loom_ui_shell/push.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Room extends Fake implements rust.LoomSession {

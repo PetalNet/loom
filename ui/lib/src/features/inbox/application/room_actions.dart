@@ -1,4 +1,4 @@
-import "../../../../style.dart";
+import "../../session/domain/session.dart";
 
 /// Apply a chat action once per route. A failed route should not strand
 /// unread badges on unrelated networks. Report failure after all attempts.

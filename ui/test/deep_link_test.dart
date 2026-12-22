@@ -2,12 +2,13 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/conversation.dart";
-import "package:loom_ui_shell/inbox.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/providers.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/app/splash.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/web_notifications.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/dto.dart"
     show InAppNotice;
 

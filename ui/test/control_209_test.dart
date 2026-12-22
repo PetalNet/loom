@@ -1,8 +1,8 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/control.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 class _Logins extends MockLoom {

@@ -3,13 +3,18 @@
 // verify_sheet.dart), else the recovery key, else skip for now.
 import "dart:async";
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../../../providers.dart";
-import "../../../../style.dart";
 import "../../../app/splash.dart";
+import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
+import "../../../components/settings_rows.dart";
+import "../../../shared/storage.dart";
+import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
 /// Shows [child] once this device is verified or the user skipped; until

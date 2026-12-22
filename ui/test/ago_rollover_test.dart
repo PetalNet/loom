@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/ago.dart";
+import "package:loom_ui_shell/src/components/ago.dart";
 import "package:loom_ui_shell/src/shared/clock.dart";
 
 void main() {

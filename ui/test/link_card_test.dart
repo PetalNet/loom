@@ -6,12 +6,14 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:http/http.dart" as http;
 import "package:http/testing.dart";
-import "package:loom_ui_shell/body_text.dart";
-import "package:loom_ui_shell/link_card.dart";
-import "package:loom_ui_shell/mock.dart";
-import "package:loom_ui_shell/providers.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/body_text.dart";
 import "package:loom_ui_shell/src/features/media/data/link_preview_service.dart";
-import "package:loom_ui_shell/style.dart";
+import "package:loom_ui_shell/src/features/media/presentation/link_card.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/http.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
 void main() {
   test("the first web link, and whether it is the whole message", () {

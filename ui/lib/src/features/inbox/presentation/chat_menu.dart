@@ -2,8 +2,14 @@ import "dart:async";
 import "dart:math" as math;
 import "dart:ui" show ImageFilter;
 
-import "../../../../message_menu.dart" show MenuRow;
-import "../../../../style.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "../../conversation/presentation/message_menu.dart" show MenuRow;
+import "../../session/domain/session.dart";
 
 enum ChatAction { pin, mute, read, archive, ghost, low, combine, split }
 
@@ -25,7 +31,7 @@ extension ChatMenu on BuildContext {
     barrierDismissible: true,
     barrierLabel: "Close chat menu",
     barrierColor: Colors.transparent,
-    transitionDuration: this.motion,
+    transitionDuration: motion,
     pageBuilder: (c, _, _) => _ChatMenu(
       row: row,
       lifted: lifted,

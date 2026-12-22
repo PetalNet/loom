@@ -53,7 +53,7 @@ done
 # Both renderers must resolve their entrypoint from the same Flutter build.
 cd build/web
 # Flutter loads every font in the manifest before main() and the service
-# worker precaches them all. Loom draws only the Rounded symbols (style.dart),
+# worker precaches them all. Loom draws only the Rounded symbols (*_rounded),
 # and icon tree-shaking skips unused families, so the Outlined and Sharp ones
 # would ship whole: 19 MB on every cold start (#13).
 if grep -rhoE --include='*.dart' 'Symbols\.[a-z0-9_]+' ../../lib | grep -v '_rounded$'; then

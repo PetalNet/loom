@@ -1,17 +1,22 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../control.dart";
-import "../../conversation.dart";
-import "../../inbox.dart";
-import "../../providers.dart";
-import "../../style.dart";
+import "../components/empty_state.dart";
+import "../features/conversation/presentation/conversation_page.dart";
+import "../features/inbox/application/inbox_rows.dart";
+import "../features/inbox/presentation/inbox_page.dart";
 import "../features/openbubbles/application/alerts.dart";
-
-// Until #291 lands, conversation.dart imports this form from here; #296
-// step 10.7 removes it.
-bool isWide(BuildContext c) => c.isWide;
+import "../features/people/application/people.dart";
+import "../features/session/application/account.dart";
+import "../features/session/domain/session.dart";
+import "../features/settings/application/control.dart";
+import "../features/settings/application/preferences.dart";
+import "theme.dart";
 
 /// Desktop and web layout D (locked 12-02 20:40): a tonal sidebar, square and
 /// flush to the window edges, holding the phone inbox; the conversation flat

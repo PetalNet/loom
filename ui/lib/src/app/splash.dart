@@ -1,9 +1,12 @@
 import "dart:math" as math;
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_ui/material_ui.dart";
 
-import "../../style.dart";
 import "../components/knot/formation.dart";
+import "theme.dart";
 
 /// The splash: Parker's logo formation from his motion lab (`knot/`, the
 /// locked knot animation): open strands wave, join and feed into the knot,

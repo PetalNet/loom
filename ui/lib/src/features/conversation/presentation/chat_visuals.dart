@@ -1,6 +1,11 @@
 import "dart:math" as math;
 
-import "../../../../style.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, StringProperty;
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "bubble_style.dart";
 
 const _messageWidth = 480.0;
 
@@ -19,7 +24,7 @@ class DayDivider extends StatelessWidget {
         spacing: 12,
         children: [
           line,
-          Text(label, style: type(12, FontWeight.w500, muted(c))),
+          Text(label, style: type(12, FontWeight.w500, c.muted)),
           line,
         ],
       ),
@@ -83,7 +88,7 @@ Widget messageStamp(
   String? network,
 ]) => Text.rich(
   TextSpan(
-    style: type(12, FontWeight.w400, muted(context)).merge(figures),
+    style: type(12, FontWeight.w400, context.muted).merge(figures),
     children: [
       TextSpan(
         text: "$label ",
@@ -175,7 +180,7 @@ Widget composerField(
   ),
   decoration: InputDecoration(
     hintText: hint,
-    hintStyle: _composerText(muted(c)),
+    hintStyle: _composerText(c.muted),
     filled: false,
     isDense: true,
     contentPadding: const EdgeInsets.fromLTRB(
