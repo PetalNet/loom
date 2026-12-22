@@ -1,0 +1,39 @@
+name: Six trial
+
+# Runs the rust job's checks through Six (plan.roc) beside CI, to compare
+# verdicts and times. Nothing depends on this workflow, so do not make it a
+# required check.
+#
+# A pull request can change the plan, and so what this runs. So the workflow has
+# no secrets and a read-only token, and skips forks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: six rust
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # What CARGO_PROFILE_DEV_DEBUG does for the rust job, which a plan can't set.
+      - name: Keep only line numbers in debug info
+        run: printf '\n[profile.dev]\ndebug = "line-tables-only"\n' >>Cargo.toml
+
+      # Runs the workflows in plan.roc that match the event.
+      - uses: PetalNet/setup-six@v4
+        with:
+          infer: true
