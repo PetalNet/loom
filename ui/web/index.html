@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Loom, a unified chat client.">
-  <!-- The versioned Rust core, filled in by tool/build_web.sh. -->
+  <!-- The versioned Rust core, filled in by tool/build_web.dart. -->
   <meta name="loom-core" content="">
   <meta name="theme-color" content="#0a0a0a">
   <meta name="mobile-web-app-capable" content="yes">
@@ -108,7 +108,7 @@
       window.loomLoadCore = async (root) => {
         const module = (root === early ? await warmCore() : null) ??
           await WebAssembly.compileStreaming(fetch(root + '_bg.wasm'));
-        // build_web.sh moves the worker next to the versioned core.
+        // build_web.dart moves the worker next to the versioned core.
         const worker = new Worker(early ? early.replace(/[^/]*$/, 'core_worker.js') : 'core_worker.js');
         const {names, hash} = await new Promise((resolve, reject) => {
           worker.onerror = (e) => reject(new Error('Could not start the Loom core: ' + e.message));

@@ -35,6 +35,8 @@ concurrency:
 
 env:
   FLUTTER_VERSION: 3.50.1
+  # The Dart in that Flutter, for the signing job, which has no Flutter.
+  DART_VERSION: 3.14.0
 
 defaults:
   run:
@@ -63,7 +65,7 @@ jobs:
           printf '%s\n' "$changed"
           # The core, the bridge, the Android shell, its plugin package, the
           # resolved plugins, the APK script and this workflow.
-          if grep -qE '^(core/|vendor/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.sh$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+          if grep -qE '^(core/|vendor/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.dart$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"
@@ -77,20 +79,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The licences screen lists the core's Rust crates (#113) from
-      # ui/assets/licenses/rust.json, which tool/rust_licenses.py writes from
-      # the Cargo lockfile. Fail when a dependency change left it stale.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-registry-
-
-      - name: Check the Rust licence list is current
-        run: python3 tool/rust_licenses.py --check
-
       - uses: actions/cache@v4
         with:
           path: ~/.pub-cache
@@ -101,6 +89,20 @@ jobs:
         run: |
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      # The licences screen lists the core's Rust crates (#113) from
+      # ui/assets/licenses/rust.json, which tool/rust_licenses.dart writes from
+      # the Cargo lockfile. Fail when a dependency change left it stale.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-
+
+      - name: Check the Rust licence list is current
+        run: dart tool/rust_licenses.dart --check
 
       # One pub workspace (root pubspec.yaml): one lock and one analysis for
       # core/, ui/ and ui/packages, with riverpod_lint and the hooks lints.
@@ -118,9 +120,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the F-Droid importer
-        run: python3 -B -m unittest discover -s tool/fdroid
-
       - name: Test the service worker
         run: node --test tool/test_loom_sw.mjs
 
@@ -135,6 +134,12 @@ jobs:
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           (cd core/rust && rustup show active-toolchain)
+
+      - name: Test the F-Droid importer
+        run: |
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          dart test tool/fdroid
 
       # flutter test builds the core natively through core/hook/build.dart
       # (the tests never call it). The hook runner skips the hook when its
@@ -156,10 +161,7 @@ jobs:
 
       - name: Test the UI
         working-directory: ui
-        run: |
-          flutter config --no-analytics
-          flutter pub get --enforce-lockfile
-          flutter test
+        run: flutter test
 
       # Goldens render differently on macOS, so a changed golden is taken from
       # this Linux run's failure images rather than regenerated locally.
@@ -233,7 +235,7 @@ jobs:
       # day. FRB's build-web needs a nightly for -Z build-std.
       LOOM_WASM_TOOLCHAIN: nightly-2026-12-06
       LOOM_CORE_PKG: ${{ github.workspace }}/.core-pkg
-      # build_web.sh defaults to 2 jobs for a shared build host's memory; the
+      # build_web.dart defaults to 2 jobs for a shared build host's memory; the
       # hosted runner has 4 vCPUs and 16 GB.
       CARGO_BUILD_JOBS: 4
     defaults:
@@ -243,6 +245,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # The version is the first-parent count at this SHA.
 
       - uses: actions/cache@v4
         with:
@@ -256,13 +259,13 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
       # The core's wasm pair, keyed on everything it is built from. On a hit,
-      # build_web.sh reuses it and no Rust toolchain is needed at all.
+      # build_web.dart reuses it and no Rust toolchain is needed at all.
       - name: Restore the core's wasm
         id: core-pkg
         uses: actions/cache@v4
         with:
           path: .core-pkg
-          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.15.2-frb-2.13.0-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.sh') }}
+          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.15.2-frb-2.13.0-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.dart') }}
 
       - name: Prepare Rust for wasm
         if: steps.core-pkg.outputs.cache-hit != 'true'
@@ -295,7 +298,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.sh') }}
+          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.dart') }}
           restore-keys: |
             core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
             core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-
@@ -304,7 +307,7 @@ jobs:
         run: |
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
-          bash tool/build_web.sh
+          dart tool/build_web.dart
 
       - name: Stamp the site with its commit
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -402,7 +405,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
           df -h /
 
-      # AGP 9.3's lint needs JDK 21 (see ui/tool/build_apk.sh).
+      # AGP 9.3's lint needs JDK 21 (see ui/tool/build_apk.dart).
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -433,7 +436,7 @@ jobs:
           flutter config --no-analytics
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")
           flutter pub get --enforce-lockfile
-          bash tool/build_apk.sh android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
+          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
           mkdir -p "$RUNNER_TEMP/unsigned"
           cp "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk" "$RUNNER_TEMP/unsigned/"
 
@@ -465,7 +468,7 @@ jobs:
           name: unsigned-apk-arm64
           path: ${{ runner.temp }}/unsigned
 
-      - name: Prepare apksigner
+      - name: Prepare apksigner and Dart
         run: |
           export ANDROID_HOME="$RUNNER_TOOL_CACHE/loom/android-sdk"
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -483,6 +486,15 @@ jobs:
             yes | "$manager" --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
             "$manager" 'build-tools;36.1.0'
           fi
+          dart="$RUNNER_TOOL_CACHE/loom/dart-$DART_VERSION"
+          if [[ ! -x "$dart/bin/dart" ]]; then
+            curl -fsSL -o "$RUNNER_TEMP/dart.zip" "https://storage.googleapis.com/dart-archive/channels/stable/release/$DART_VERSION/sdk/dartsdk-linux-x64-release.zip"
+            unzip -q "$RUNNER_TEMP/dart.zip" -d "$RUNNER_TEMP/dart"
+            rm -rf "$dart"
+            mv "$RUNNER_TEMP/dart/dart-sdk" "$dart"
+          fi
+          "$dart/bin/dart" --version
+          echo "DART=$dart/bin/dart" >> "$GITHUB_ENV"
           echo /run/current-system/sw/bin >> "$GITHUB_PATH"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
 
@@ -499,7 +511,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.1.0"
           apk="$RUNNER_TEMP/loom-ui-arm64-v8a.apk"
           java -Xmx256m -jar "$tools/lib/apksigner.jar" sign --ks "$key" --ks-key-alias loom --ks-pass env:PASSWORD --out "$apk" "$RUNNER_TEMP/unsigned/app-arm64-v8a-release.apk"
-          python3 ../tool/fdroid/import_loom.py verify "$apk" "$tools" "$(git rev-list --first-parent --count "$GITHUB_SHA")"
+          "$DART" ../tool/fdroid/import_loom.dart verify "$apk" "$tools" "$(git rev-list --first-parent --count "$GITHUB_SHA")"
           mkdir -p build && mv "$apk" build/loom-ui-arm64-v8a.apk
 
       - uses: actions/upload-artifact@v7

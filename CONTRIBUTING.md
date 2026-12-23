@@ -68,15 +68,21 @@ Android (use `android-x64` for an emulator; set `LOOM_JDK21` if JDK 21 is not
 your default):
 
 ```bash
-cd ui && bash tool/build_apk.sh android-arm64
+cd ui && dart tool/build_apk.dart android-arm64
 ```
 
 Web (always use the script; it builds the wasm core and the Flutter site as a
 matched pair):
 
 ```bash
-cd ui && bash tool/build_web.sh
+cd ui && dart tool/build_web.dart
 ```
+
+Both scripts produce the same files from any checkout of a commit, given the
+tool versions above. CI builds each release once and doesn't check this. After
+changing how releases are built, build the same commit in two checkouts and
+compare them with `diff -r`. Two things still depend on the machine: the `.zst`
+files on its zstd version, and an APK's signature on its key.
 
 Locally built APKs use the debug signing key and are for sideloading only.
 On machines with several NDKs installed, set `ANDROID_NDK_HOME` to the pinned
