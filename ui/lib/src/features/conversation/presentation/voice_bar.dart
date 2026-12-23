@@ -16,7 +16,8 @@ import "chat_visuals.dart";
 /// stop button. Stopping turns it into the recorded note: an X to discard it,
 /// the player, and send. [child] is the ordinary text field, which stays laid
 /// out underneath so the bar keeps its size and the button on the right keeps
-/// its place while one fades into the other.
+/// its place while one fades into the other. Nothing here has a fill of its
+/// own: the bar's glass (#392) shows through the note as it does the field.
 class VoiceBar extends StatefulWidget {
   const new({
     required this.recording,
@@ -65,6 +66,16 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
       // Nothing holds the recording once the field is back.
       if (status == AnimationStatus.dismissed) _draft = null;
     });
+
+  /// The field goes as the note comes.
+  late final _under = ReverseAnimation(_over);
+
+  /// The note's button is solid before the field's own, in the same place
+  /// and colour, has faded far, so the two read as one button throughout.
+  late final _button = CurvedAnimation(
+    parent: _over,
+    curve: const Interval(0, .25),
+  );
 
   /// Milliseconds since recording began, every frame.
   final _clock = ValueNotifier<double>(0);
@@ -142,6 +153,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   @override
   void dispose() {
     _ticker?.dispose();
+    _button.dispose();
     _over.dispose();
     _clock.dispose();
     _seconds.dispose();
@@ -255,17 +267,19 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
         : const SizedBox.shrink();
     return Stack(
       children: [
-        // The field cannot be reached while the note covers it.
+        // The field cannot be reached, or seen, while the note is there.
         IgnorePointer(
           ignoring: on,
-          child: ExcludeSemantics(excluding: on, child: widget.child),
+          child: ExcludeSemantics(
+            excluding: on,
+            child: FadeTransition(opacity: _under, child: widget.child),
+          ),
         ),
         Positioned.fill(
           child: AnimatedBuilder(
             animation: _over,
-            builder: (context, bar) => _over.isDismissed
-                ? const SizedBox.shrink()
-                : FadeTransition(opacity: _over, child: bar),
+            builder: (context, bar) =>
+                _over.isDismissed ? const SizedBox.shrink() : bar!,
             child: IgnorePointer(
               ignoring: !on,
               child: ExcludeSemantics(
@@ -274,36 +288,35 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(
-                      child: ColoredBox(
-                        color: Theme.of(context).colorScheme.surfaceContainer,
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          child: SizedBox(
-                            height: 48,
-                            child: AnimatedSwitcher(
-                              duration: context.motion,
-                              child: showing,
-                            ),
+                      child: FadeTransition(
+                        opacity: _over,
+                        child: SizedBox(
+                          height: 48,
+                          child: AnimatedSwitcher(
+                            duration: context.motion,
+                            child: showing,
                           ),
                         ),
                       ),
                     ),
                     // Over the field's own button, in the same place and
                     // colour, so only the icon changes.
-                    if (stop)
-                      composerButton(
-                        context,
-                        tip: "Stop recording",
-                        icon: Symbols.stop_rounded,
-                        action: widget.onStop,
-                      )
-                    else
-                      composerButton(
-                        context,
-                        tip: "Send voice note",
-                        icon: Symbols.arrow_upward_rounded,
-                        action: widget.onSend,
-                      ),
+                    FadeTransition(
+                      opacity: _button,
+                      child: stop
+                          ? composerButton(
+                              context,
+                              tip: "Stop recording",
+                              icon: Symbols.stop_rounded,
+                              action: widget.onStop,
+                            )
+                          : composerButton(
+                              context,
+                              tip: "Send voice note",
+                              icon: Symbols.arrow_upward_rounded,
+                              action: widget.onSend,
+                            ),
+                    ),
                   ],
                 ),
               ),

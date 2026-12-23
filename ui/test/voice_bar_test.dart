@@ -194,6 +194,47 @@ void main() {
     check(shown(find.byTooltip("Play audio")).evaluate()).isNotEmpty();
   });
 
+  // #392: history shows through the top of the message bar. A note keeps
+  // that glass: it paints no fill of its own over the bar, and the field's
+  // hint and buttons fade away under it rather than being covered.
+  testWidgets("a note leaves the bar's glass as it is", (t) async {
+    double field() => t
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: find.byType(TextField),
+                matching: find.descendant(
+                  of: find.byType(VoiceBar),
+                  matching: find.byType(FadeTransition),
+                ),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    final fills = find.descendant(
+      of: find.byType(VoiceBar),
+      matching: find.byType(ColoredBox),
+    );
+    await t.pumpWidget(bar());
+    check(field()).equals(1);
+    await t.pumpWidget(bar(recording: true));
+    await t.pump(const Duration(milliseconds: 60));
+    check(field()).isGreaterThan(0);
+    check(field()).isLessThan(1);
+    check(fills.evaluate()).isEmpty();
+    await t.pump(const Duration(seconds: 1));
+    check(field()).equals(0);
+    check(fills.evaluate()).isEmpty();
+    await t.pumpWidget(bar(draft: note));
+    await t.pumpAndSettle();
+    check(field()).equals(0);
+    check(fills.evaluate()).isEmpty();
+    await t.pumpWidget(bar());
+    await t.pumpAndSettle();
+    check(field()).equals(1);
+  });
+
   testWidgets("with reduced motion the bar changes at once", (t) async {
     await t.pumpWidget(bar(still: true));
     await t.pumpWidget(bar(recording: true, still: true));
