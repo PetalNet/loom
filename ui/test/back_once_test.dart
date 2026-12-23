@@ -1,10 +1,12 @@
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/open_chat.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -26,7 +28,14 @@ void main() {
   Future<(MockLoom, Contact)> open(
     WidgetTester t, {
     bool inRoom = false,
+    bool desktop = false,
   }) async {
+    if (desktop) {
+      t.view
+        ..physicalSize = const Size(1280, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+    }
     final session = MockLoom();
     final ines = session.book.contacts.firstWhere((p) => p.id == "ines");
     if (inRoom) {
@@ -98,6 +107,79 @@ void main() {
     check(chat).findsNothing();
     check(profile).findsNothing();
     check(inbox).findsOne();
+  });
+
+  String shown(WidgetTester t) => t.widget<Conversation>(chat).initialRoom!;
+  String address(WidgetTester t) => GoRouter.of(
+    t.element(chat),
+  ).routerDelegate.currentConfiguration.uri.path;
+
+  testWidgets("another network of the open chat leaves the contact page", (
+    t,
+  ) async {
+    final (session, ines) = await open(t, inRoom: true);
+    final other = ines.routes.last.roomId;
+    check(other).not((r) => r.equals(ines.routes.first.roomId));
+    await tapHeader(t, ines);
+    check(profile).findsOne();
+    openChat(t.element(profile), session, ines, room: other);
+    await t.pumpAndSettle();
+    check(profile).findsNothing();
+    check(chat).findsOne();
+    check(shown(t)).equals(other);
+    await back(t);
+    check(chat).findsNothing();
+    check(inbox).findsOne();
+  });
+
+  testWidgets("a wide window shows one chat however many are picked", (
+    t,
+  ) async {
+    final (session, ines) = await open(t, inRoom: true, desktop: true);
+    check(inbox).findsOne();
+    // The sidebar is the same one throughout, not a copy stacked on it.
+    final sidebar = t.element(inbox);
+    for (final id in ["milo", "theo", "iris"]) {
+      final p = session.book.contacts.firstWhere((p) => p.id == id);
+      await t.tap(find.descendant(of: inbox, matching: find.text(p.name)));
+      await t.pumpAndSettle();
+      // One inbox, one chat, and the address is the chat on screen.
+      check(inbox).findsOne();
+      check(find.byType(Inbox, skipOffstage: false)).findsOne();
+      check(find.byType(Conversation, skipOffstage: false)).findsOne();
+      check(t.widget<Conversation>(chat).person.name).equals(p.name);
+      check(address(t)).equals("/room/${p.routes.first.roomId}");
+    }
+    check(t.element(inbox)).identicalTo(sidebar);
+    check(ines.id).equals("ines");
+    await back(t);
+    check(chat).findsNothing();
+    check(inbox).findsOne();
+  });
+
+  testWidgets("a wide window: Chat on the pane's contact page shows the chat", (
+    t,
+  ) async {
+    final (_, ines) = await open(t, inRoom: true, desktop: true);
+    await tapHeader(t, ines);
+    check(profile).findsOne();
+    await tapChat(t);
+    check(profile).findsNothing();
+    check(chat).findsOne();
+  });
+
+  testWidgets("a wide window: another network leaves the pane's contact page", (
+    t,
+  ) async {
+    final (session, ines) = await open(t, inRoom: true, desktop: true);
+    final other = ines.routes.last.roomId;
+    await tapHeader(t, ines);
+    check(profile).findsOne();
+    openChat(t.element(profile), session, ines, room: other);
+    await t.pumpAndSettle();
+    check(profile).findsNothing();
+    check(shown(t)).equals(other);
+    check(address(t)).equals("/room/$other");
   });
 
   testWidgets("a page that names its screen is only open once", (t) async {

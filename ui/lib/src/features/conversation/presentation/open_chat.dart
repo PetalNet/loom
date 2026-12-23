@@ -4,6 +4,7 @@ import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/shell.dart" show SelectedSidebarChat;
 import "../../../app/theme.dart";
 import "../../inbox/application/inbox_rows.dart";
 import "../../session/domain/session.dart";
@@ -34,25 +35,34 @@ void openChat(
     ];
     final top = open.lastOrNull;
     final path = Uri(pathSegments: ["", "room", target]).toString();
-    if (top == target) {
-      // This very chat is under the pages above it: leave those.
-      Navigator.of(c, rootNavigator: true).popUntil((r) => r.settings is Page);
-    } else if (top == null || open.any({...screenIds(p), target}.contains)) {
-      // No chat is open, or this person's is: `go` shows the one chat.
+    final theirs = {...screenIds(p), target};
+    if (top != null && theirs.contains(top)) {
+      // This person's chat is under the pages above it: leave those, and
+      // show the room asked for. `go` alone keeps the same page, with
+      // whatever was opened on it still in front.
+      _leavePagesAbove(c);
+      if (top != target) router.go(path);
+    } else if (top == null || c.isWide || open.any(theirs.contains)) {
+      // No chat is open, or this person's is, or the window has one chat
+      // pane beside the inbox: `go` shows the one chat.
       router.go(path);
     } else {
-      // Another chat is open (a group whose member was tapped): keep it to
-      // go back to.
+      // A phone with another chat open (a group whose member was tapped):
+      // keep it to go back to.
       unawaited(router.push<void>(path));
     }
     return;
   }
+  final showing = scope.read(selectedChatProvider)?.personId;
   // Phones select too, so widening the window keeps this chat open.
   scope.read(selectedChatProvider.notifier).open((
     personId: p.id,
     roomId: room,
   ));
-  if (c.isWide) return;
+  if (c.isWide) {
+    if (showing == p.id) _leavePagesAbove(c);
+    return;
+  }
   unawaited(
     c.openPage<void>(
       Conversation(
@@ -64,6 +74,18 @@ void openChat(
       screen: Screen("chat", screenIds(p)),
     ),
   );
+}
+
+/// Closes what was opened on top of the chat that is showing, such as its
+/// contact page: on the app's navigator, and on the chat pane's own in a wide
+/// window. Pages opened in the sidebar stay, as the chat is beside them.
+void _leavePagesAbove(BuildContext c) {
+  bool page(Route<Object?> r) => r.settings is Page || r.isFirst;
+  final root = Navigator.of(c, rootNavigator: true);
+  final near = Navigator.of(c);
+  final sidebar = c.getInheritedWidgetOfExactType<SelectedSidebarChat>();
+  if (near != root && sidebar == null) near.popUntil(page);
+  root.popUntil(page);
 }
 
 String? _roomAt(String location) {
