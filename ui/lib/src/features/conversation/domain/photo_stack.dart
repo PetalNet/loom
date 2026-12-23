@@ -6,10 +6,11 @@ import "../../session/domain/session.dart";
 const stackWindow = Duration(seconds: 60);
 
 /// A photo or video that can sit in a stack: nothing of its own to show
-/// beside the picture, so no caption, no reply and no failed send.
+/// beside the picture, so no caption, no reply and no failed send. A sticker
+/// is a cut-out drawn on its own (#238), never a photo of a stack.
 bool _stackable(Event e) {
   final media = e.media;
-  if (media == null) return false;
+  if (media == null || e.kind == "sticker") return false;
   final mime = media.mimetype ?? "";
   return (mime.startsWith("image/") || mime.startsWith("video/")) &&
       e.kind != "audio" &&

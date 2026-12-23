@@ -47,6 +47,7 @@ void main() {
     bool own = false,
     String sender = "@tester:example.org",
     Delivery? delivery,
+    String kind = "text",
     Map<String, List<String>> reactions = const {},
   }) => (
     id: id,
@@ -75,7 +76,7 @@ void main() {
     sender: own ? "@me:example.org" : sender,
     senderName: null,
     senderAvatar: null,
-    kind: "text",
+    kind: kind,
     edited: false,
     readers: [],
     reactions: reactions,
@@ -132,6 +133,23 @@ void main() {
           event("d", 6, own: true),
         ]),
       ).deepEquals({2: 2});
+    });
+
+    test("a sticker is not a photo, and never joins or starts a stack", () {
+      check(
+        photoStacks([
+          event("a", 0, kind: "sticker"),
+          event("b", 2, kind: "sticker"),
+        ]),
+      ).isEmpty();
+      check(
+        photoStacks([
+          event("a", 0),
+          event("b", 2),
+          event("c", 4, kind: "sticker"),
+          event("d", 6),
+        ]),
+      ).deepEquals({0: 2});
     });
 
     test("photos either side of midnight do not stack", () {
