@@ -36,6 +36,9 @@ Future<void> _settings(
 }
 
 Finder get _title => find.text("Settings");
+// Where a finger or pointer lands: the list itself. No one row is sure to be
+// above the fold, since the test font wraps the rows' details.
+Finder get _list => find.byType(Scrollable).first;
 double _offset(WidgetTester t) =>
     t.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
 TextStyle _style(WidgetTester t) => t.widget<Text>(_title).style!;
@@ -43,7 +46,7 @@ TextStyle _style(WidgetTester t) => t.widget<Text>(_title).style!;
 Future<void> _drag(WidgetTester t, double up) async {
   // Slow enough that the list is left where the finger let go.
   await t.timedDrag(
-    find.text("Appearance"),
+    _list,
     Offset(0, -up),
     const Duration(seconds: 1),
   );
@@ -73,7 +76,7 @@ void main() {
   ) async {
     await _settings(t);
     final open = t.getTopLeft(_title).dy;
-    final g = await t.startGesture(t.getCenter(find.text("Appearance")));
+    final g = await t.startGesture(t.getCenter(_list));
     // Past the touch slop, then to the middle of the bar's travel.
     await g.moveBy(const Offset(0, -30));
     await t.pump();
@@ -138,7 +141,7 @@ void main() {
   ) async {
     await _settings(t);
     final pointer = TestPointer(1, PointerDeviceKind.mouse)
-      ..hover(t.getCenter(find.text("Appearance")));
+      ..hover(t.getCenter(_list));
     // Small steps, each one ending its own scroll short of half way.
     for (final at in [6.0, 12.0, 18.0]) {
       await t.sendEventToBinding(pointer.scroll(const Offset(0, 6)));
