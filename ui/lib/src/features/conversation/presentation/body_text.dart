@@ -111,10 +111,10 @@ int _bareEnd(Match m) {
   return m.start + end;
 }
 
-/// The first web link in [text], with whether it is all of the message
+/// The web links in [text], each with whether it is all of the message
 /// (ignoring surrounding space) and the domain a Markdown label shows
-/// instead of the link ("[paypal.com](https://…)"), for a preview card.
-({Uri uri, bool whole, String? shown})? firstLink(String text) {
+/// instead of the link ("[paypal.com](https://…)"), for preview cards.
+Iterable<({Uri uri, bool whole, String? shown})> webLinks(String text) sync* {
   for (final m in _link.allMatches(text)) {
     final markdown = m[2] != null;
     final end = markdown ? m.end : _bareEnd(m);
@@ -124,13 +124,12 @@ int _bareEnd(Match m) {
         !markdown &&
         text.substring(0, m.start).trim().isEmpty &&
         text.substring(end).trim().isEmpty;
-    return (
+    yield (
       uri: uri,
       whole: whole,
       shown: markdown ? _shownDomain(m[1]!) : null,
     );
   }
-  return null;
 }
 
 /// Whether a query parameter only tracks who shared or clicked a link

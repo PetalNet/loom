@@ -3444,47 +3444,45 @@ class _ConversationState extends ConsumerState<Conversation> {
                             bubble,
                             at: d.globalPosition & Size.zero,
                           ),
-                          child: _linked(
-                            e,
-                            own,
-                            messageBubble(
-                              c,
-                              key: bubbleKey,
-                              corners: corners,
-                              maxWidth: _bubbleMax(c),
-                              own: own,
-                              tile: _isTile(e),
-                              failed: e.delivery == Delivery.failed,
-                              child: stack == null
-                                  ? _content(
+                          child: messageBubble(
+                            c,
+                            key: bubbleKey,
+                            corners: corners,
+                            maxWidth: _bubbleMax(c),
+                            own: own,
+                            tile: _isTile(e),
+                            flush: _links(e).isNotEmpty,
+                            failed: e.delivery == Delivery.failed,
+                            child: stack == null
+                                ? _linked(
+                                    c,
+                                    e,
+                                    own,
+                                    _content(
                                       c,
                                       e,
                                       own,
-                                      onMenu: (p) => react(
-                                        e,
-                                        bubble,
-                                        at: p & Size.zero,
-                                      ),
-                                    )
-                                  : PhotoStack(
-                                      session: widget.session,
-                                      photos: stack.unlockView,
-                                      arrival: _joins[key],
-                                      aim: aim,
-                                      onOpen: (photo) =>
-                                          unawaited(openLightbox(photo)),
-                                      onMenu: (photo, cell, pointer) =>
-                                          unawaited(
-                                            react(
-                                              photo,
-                                              cell,
-                                              at: pointer == null
-                                                  ? null
-                                                  : pointer & Size.zero,
-                                            ),
-                                          ),
+                                      onMenu: (p) =>
+                                          react(e, bubble, at: p & Size.zero),
                                     ),
-                            ),
+                                  )
+                                : PhotoStack(
+                                    session: widget.session,
+                                    photos: stack.unlockView,
+                                    arrival: _joins[key],
+                                    aim: aim,
+                                    onOpen: (photo) =>
+                                        unawaited(openLightbox(photo)),
+                                    onMenu: (photo, cell, pointer) => unawaited(
+                                      react(
+                                        photo,
+                                        cell,
+                                        at: pointer == null
+                                            ? null
+                                            : pointer & Size.zero,
+                                      ),
+                                    ),
+                                  ),
                           ),
                         ),
                       ),
@@ -3584,20 +3582,31 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
   }
 
-  /// A text message with a web link gets its preview card (#172).
-  Widget _linked(Event e, bool own, Widget bubble) {
-    final link =
-        e.media == null && e.geo == null && e.delivery != Delivery.failed
-        ? firstLink(e.body)
-        : null;
-    if (link == null || !_chat(e.roomId).linkPreviews) return bubble;
+  /// The links a text message previews: the first five, each once.
+  List<({Uri uri, bool whole, String? shown})> _links(Event e) {
+    if (e.media != null ||
+        e.geo != null ||
+        e.delivery == Delivery.failed ||
+        !_chat(e.roomId).linkPreviews) {
+      return const [];
+    }
+    final seen = <Uri>{};
+    return [
+      for (final l in webLinks(e.body))
+        if (seen.add(l.uri)) l,
+    ].take(5).toList();
+  }
+
+  /// A text message with web links gets their previews under it (#172).
+  Widget _linked(BuildContext c, Event e, bool own, Widget text) {
+    final links = _links(e);
+    if (links.isEmpty) return text;
+    final scheme = Theme.of(c).colorScheme;
     return LinkCard(
       session: widget.session,
-      uri: link.uri,
-      shown: link.shown,
-      whole: link.whole,
-      own: own,
-      bubble: bubble,
+      links: links,
+      ink: own ? scheme.onPrimaryContainer : scheme.onSurface,
+      text: text,
     );
   }
 

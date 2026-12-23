@@ -1,4 +1,6 @@
+import "dart:async";
 import "dart:convert";
+import "dart:typed_data";
 
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
@@ -16,23 +18,28 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
-  test("the first web link, and whether it is the whole message", () {
-    final only = firstLink("  https://www.androidauthority.com/a-b-123/ ")!;
+  test("web links, and whether one is the whole message", () {
+    final only = webLinks("  https://www.androidauthority.com/a-b-123/ ").first;
     check(only.uri.host).equals("www.androidauthority.com");
     check(only.whole).isTrue();
-    final inText = firstLink("see (https://x.org/a), then [b](https://y.org)")!;
+    final inText = webLinks("see (https://x.org/a), then [b](https://y.org)")
+        .first;
     check(inText.uri.toString()).equals("https://x.org/a");
     check(inText.whole).isFalse();
+    check(
+      webLinks("see (https://x.org/a), then [b](https://y.org)")
+          .map((l) => "${l.uri}"),
+    ).deepEquals(["https://x.org/a", "https://y.org"]);
     // A Markdown link shows its label, so the text around it stays.
-    check(firstLink("[read](https://y.org)")!.whole).isFalse();
-    check(firstLink("no links here, ftp://x.org")).isNull();
+    check(webLinks("[read](https://y.org)").first.whole).isFalse();
+    check(webLinks("no links here, ftp://x.org")).isEmpty();
     // The domain a Markdown label shows, for lookalike checks.
-    check(firstLink("[paypal.com](https://bit.ly/x)")!.shown)
+    check(webLinks("[paypal.com](https://bit.ly/x)").first.shown)
         .equals("paypal.com");
-    check(firstLink("[https://www.paypal.com/x](https://bit.ly/x)")!.shown)
+    check(webLinks("[https://www.paypal.com/x](https://bit.ly/x)").first.shown)
         .equals("www.paypal.com");
-    check(firstLink("[read this](https://bit.ly/x)")!.shown).isNull();
-    check(firstLink("https://bit.ly/x")!.shown).isNull();
+    check(webLinks("[read this](https://bit.ly/x)").first.shown).isNull();
+    check(webLinks("https://bit.ly/x").first.shown).isNull();
   });
 
   test("tracked links: only trackers go, other parameters stay as written", () {
@@ -74,10 +81,9 @@ void main() {
               home: Scaffold(
                 body: LinkCard(
                   session: MockLoom(),
-                  uri: Uri.parse(url),
-                  whole: whole,
-                  own: false,
-                  bubble: const Text("bubble"),
+                  links: [(uri: Uri.parse(url), whole: whole, shown: null)],
+                  ink: Colors.black,
+                  text: const Text("text"),
                 ),
               ),
             ),
@@ -91,15 +97,63 @@ void main() {
 
   const article =
       "https://www.androidauthority.com/google-messages-web-3742511/";
-  testWidgets("a previewed link adds its card under the text", (t) async {
+  testWidgets("a previewed link adds its preview under the text", (t) async {
     await show(t, article, whole: false);
-    check(find.text("bubble")).findsOne();
+    check(find.text("text")).findsOne();
     check(find.textContaining("Google Messages for web")).findsOne();
   });
-  testWidgets("a message that is only the link becomes the card", (t) async {
+  testWidgets("a message that is only the link becomes the preview", (t) async {
     await show(t, article, whole: true);
-    check(find.text("bubble")).findsNothing();
+    check(find.text("text")).findsNothing();
     check(find.textContaining("Google Messages for web")).findsOne();
+  });
+  testWidgets("several links wait for each other, the first one large", (
+    t,
+  ) async {
+    final session = _Slow();
+    await t.runAsync(() async {
+      await t.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: LinkCard(
+                session: session,
+                links: [
+                  for (final site in ["first", "none", "last"])
+                    (
+                      uri: Uri.parse("https://$site.example/"),
+                      whole: false,
+                      shown: null,
+                    ),
+                ],
+                ink: Colors.black,
+                text: const Text("text"),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> settle() async {
+        for (var i = 0; i < 20; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await t.pump();
+        }
+      }
+
+      await settle();
+      // The last link is ready but the first is not.
+      check(find.text("text")).findsOne();
+      check(find.text("last.example title")).findsNothing();
+      session.first.complete();
+      await settle();
+    });
+    final first = t.getSize(find.byType(Image).first);
+    final last = t.getSize(find.byType(Image).last);
+    check(find.byType(Image)).findsExactly(2);
+    check(first.width).equals(LinkCard.width);
+    check(last.width).isLessThan(100);
+    check(t.getTopLeft(find.text("first.example title")).dy)
+        .isLessThan(t.getTopLeft(find.text("last.example title")).dy);
   });
   // Loom vouches for no site (Eli 12-09): a link that is cleaned or
   // redirects gets no badge, only a lookalike does.
@@ -120,10 +174,15 @@ void main() {
             home: Scaffold(
               body: LinkCard(
                 session: _Lookalike(),
-                uri: Uri.parse("https://bit.ly/3xAa"),
-                whole: true,
-                own: false,
-                bubble: const Text("bubble"),
+                links: [
+                  (
+                    uri: Uri.parse("https://bit.ly/3xAa"),
+                    whole: true,
+                    shown: null,
+                  ),
+                ],
+                ink: Colors.black,
+                text: const Text("text"),
               ),
             ),
           ),
@@ -151,9 +210,9 @@ void main() {
     await t.pump();
     check(find.text("REALLY GOES TO")).findsNothing();
   });
-  testWidgets("without a preview the bubble's own link stays", (t) async {
+  testWidgets("without a preview the text's own link stays", (t) async {
     await show(t, "https://example.org/nothing", whole: true);
-    check(find.text("bubble")).findsOne();
+    check(find.text("text")).findsOne();
     check(find.byType(Image)).findsNothing();
   });
 
@@ -179,10 +238,15 @@ void main() {
             home: Scaffold(
               body: LinkCard(
                 session: _ViaService(),
-                uri: Uri.parse("https://news.example/story"),
-                whole: true,
-                own: false,
-                bubble: const Text("bubble"),
+                links: [
+                  (
+                    uri: Uri.parse("https://news.example/story"),
+                    whole: true,
+                    shown: null,
+                  ),
+                ],
+                ink: Colors.black,
+                text: const Text("text"),
               ),
             ),
           ),
@@ -293,6 +357,31 @@ class _ViaService extends MockLoom {
     String? shown,
   }) =>
       fetchLinkPreview(client, Uri.parse("https://app.example/_preview/"), url);
+}
+
+/// The first site answers only once [first] completes; "none" has no preview.
+class _Slow extends MockLoom {
+  final first = Completer<void>();
+
+  @override
+  Future<LinkPreview?> linkPreview({
+    required http.Client client,
+    required String url,
+    String? shown,
+  }) async {
+    final uri = Uri.parse(url);
+    if (uri.host == "none.example") return null;
+    if (uri.host == "first.example") await first.future;
+    return (
+      url: uri,
+      removed: const <String>[],
+      lookalike: null,
+      title: "${uri.host} title",
+      siteName: null,
+      image: Uint8List.fromList(await mediaBytes(source: "launch")),
+      icon: null,
+    );
+  }
 }
 
 /// A short link the service found landing on a lookalike of another site.

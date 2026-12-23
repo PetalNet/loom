@@ -82,6 +82,7 @@ Widget messageBubble(
   required Widget child,
   Key? key,
   bool tile = false,
+  bool flush = false,
   bool failed = false,
 }) {
   final colors = Theme.of(c).colorScheme;
@@ -90,7 +91,7 @@ Widget messageBubble(
     borderRadius: corners,
     child: Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: tile ? EdgeInsets.zero : bubblePadding,
+      padding: tile || flush ? EdgeInsets.zero : bubblePadding,
       decoration: BoxDecoration(
         color: failed || tile
             ? null
