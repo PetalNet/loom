@@ -90,9 +90,6 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   /// The choice on screen when the viewer opened.
   String? _openedOn;
 
-  /// The uploaded photo, kept while the viewer is open so swiping away from
-  /// it and back restores it.
-  Uint8List? _customBytes;
   bool _busy = false;
   String? _statusMessage;
 
@@ -121,7 +118,9 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   ) {
     final id = _contactId(book);
     final options = <_LinkedAvatarOption>[];
-    final custom = _customBytes = book.customAvatar(id) ?? _customBytes;
+    // Still offered while another photo is in use: swiping away from an
+    // upload only stops using it.
+    final custom = book.uploadedAvatar(id);
     if (custom != null) {
       options.add((
         key: _customKey,
@@ -230,11 +229,10 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       final bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
       final book = ref.read(addressBookProvider(widget.session));
-      setState(() {
-        _customBytes = bytes;
-        _shownKey = _customKey;
-      });
-      await book.setAvatarBytes(_contactId(book), bytes);
+      // Stored before the rebuild, so the new photo is a choice to rest on.
+      final saved = book.setAvatarBytes(_contactId(book), bytes);
+      setState(() => _shownKey = _customKey);
+      await saved;
     } on Object {
       if (mounted) {
         setState(() => _statusMessage = "Couldn’t read that photo.");
@@ -246,11 +244,8 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
   Future<void> _removeCustomAvatar() async {
     final book = ref.read(addressBookProvider(widget.session));
-    setState(() {
-      _customBytes = null;
-      _shownKey = null;
-    });
-    await book.resetAvatar(_contactId(book));
+    setState(() => _shownKey = null);
+    await book.removeAvatarUpload(_contactId(book));
   }
 
   Future<void> _pickBanner() async {

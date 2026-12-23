@@ -323,6 +323,112 @@ void main() {
     check(book.avatarSource(id)).equals("second");
   });
 
+  test("picking another photo sets an upload aside; only removing deletes "
+      "it", () async {
+    final session = MockLoom();
+    final a = AddressBook(session, null, noLinks, preview: true);
+    final b = AddressBook(session, null, noLinks, preview: true);
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+
+    await a.setAvatarBytes("c1", _tinyPng);
+    await a.setAvatarSource("c1", "mxc://example.org/avatar");
+    check(a.customAvatar("c1")).isNull();
+    check(a.photo("c1")).isNull();
+    check(a.uploadedAvatar("c1")).isNotNull().deepEquals(_tinyPng);
+    b.store.merge(a.store.encode());
+    check(b.uploadedAvatar("c1")).isNotNull();
+    check(b.avatarSource("c1")).equals("mxc://example.org/avatar");
+
+    await a.resetAvatar("c1");
+    check(a.hasAvatarOverride("c1")).isFalse();
+    check(a.uploadedAvatar("c1")).isNotNull();
+
+    // Back in use, it is stored once.
+    await a.setAvatarBytes("c1", a.uploadedAvatar("c1")!);
+    check(a.customAvatar("c1")).isNotNull();
+    check(a.store.get("avatarKept/c1")).isNull();
+
+    await a.resetAvatar("c1");
+    await a.removeAvatarUpload("c1");
+    check(a.uploadedAvatar("c1")).isNull();
+    check(a.hasAvatarOverride("c1")).isFalse();
+  });
+
+  // Swiping saves as it goes, so looking at another photo must not delete
+  // the uploaded one from storage.
+  testWidgets("swiping away from an uploaded photo keeps it as a choice", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+
+    final session = _FixtureSession([
+      _room(
+        "!imsg",
+        "Maya Linden",
+        handles: const ["tel:+15552348910"],
+        avatar: "first",
+      ),
+    ]);
+
+    late AddressBook book;
+    late String id;
+    Widget app({required bool open}) => ProviderScope(
+      overrides: [...previewOverrides(session)],
+      child: MaterialApp(
+        home: Consumer(
+          builder: (context, ref, _) {
+            book = ref.watch(addressBookProvider(session));
+            final card = book.cards
+                .where((c) => c.name == "Maya Linden")
+                .firstOrNull;
+            if (card == null || !open) return const SizedBox.shrink();
+            id = book.store.root(card.id);
+            return ContactMediaViewer.avatar(session: session, contact: card);
+          },
+        ),
+      ),
+    );
+    await t.pumpWidget(app(open: true));
+    await t.pumpAndSettle();
+    await t.runAsync(() => book.setAvatarBytes(id, _tinyPng));
+
+    // Opened on the upload, which is the photo in use.
+    await t.pumpWidget(app(open: false));
+    await t.pumpWidget(app(open: true));
+    await t.pumpAndSettle();
+    check(find.text("Custom photo")).findsExactly(2);
+    check(find.text("Remove custom photo")).findsOne();
+
+    await t.drag(
+      find.byKey(ContactMediaViewer.pagerKey),
+      const Offset(-300, 0),
+    );
+    await t.pumpAndSettle();
+    check(book.customAvatar(id)).isNull();
+    check(book.hasAvatarOverride(id)).isFalse();
+    check(book.uploadedAvatar(id)).isNotNull();
+
+    // Closed and opened again: it opens on the account photo now in use,
+    // and the upload is still there to go back to.
+    await t.pumpWidget(app(open: false));
+    await t.pumpWidget(app(open: true));
+    await t.pumpAndSettle();
+    check(find.text("iMessage")).findsExactly(2);
+    check(find.text("Custom photo")).findsOne();
+    await t.tap(find.text("Custom photo"));
+    await t.pumpAndSettle();
+    check(book.customAvatar(id)).isNotNull();
+
+    // Removing it is the one thing that deletes it.
+    await t.ensureVisible(find.text("Remove custom photo"));
+    await t.tap(find.text("Remove custom photo"));
+    await t.pumpAndSettle();
+    check(book.uploadedAvatar(id)).isNull();
+    check(find.text("Custom photo")).findsNothing();
+  });
+
   testWidgets(
     "top-right menu opens Apple-calm Edit Details, Avatar/Banner viewer, and full-screen Linking page",
     (t) async {

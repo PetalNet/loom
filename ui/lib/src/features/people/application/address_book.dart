@@ -181,6 +181,25 @@ class AddressBook extends ChangeNotifier {
   Uint8List? customAvatar(String id) =>
       _decode(_photos, "avatar/$id", store.get("avatar/$id"));
 
+  /// The photo the user uploaded for [id]: the one in use, else the one set
+  /// aside when another choice was picked, so that looking at a different
+  /// photo never deletes it. Only [removeAvatarUpload] does.
+  Uint8List? uploadedAvatar(String id) =>
+      customAvatar(id) ??
+      _decode(_photos, "avatarKept/$id", store.get("avatarKept/$id"));
+
+  /// Moves the uploaded photo in use, if any, out of use without losing it.
+  void _setAvatarAside(String id) {
+    final raw = store.get("avatar/$id");
+    if (raw is String && raw.isNotEmpty) {
+      store
+        ..save(id)
+        ..put("avatarKept/$id", raw);
+    }
+    _photos.remove("avatar/$id");
+    store.put("avatar/$id", null);
+  }
+
   /// Explicitly chosen linked-account avatar source (e.g. an `mxc://` URL) for
   /// [id], if any.
   String? avatarSource(String id) {
@@ -352,24 +371,36 @@ class AddressBook extends ChangeNotifier {
     store
       ..save(id)
       ..put("avatar/$id", encoded)
+      ..put("avatarKept/$id", null)
       ..put("avatarSource/$id", null);
+    _photos.remove("avatarKept/$id");
     await commit();
   }
 
+  /// Uses a linked account's photo. An uploaded photo is kept as a choice.
   Future<void> setAvatarSource(String id, String source) async {
-    _photos.remove("avatar/$id");
+    _setAvatarAside(id);
     store
       ..save(id)
-      ..put("avatar/$id", null)
       ..put("avatarSource/$id", source);
     await commit();
   }
 
+  /// Goes back to the default photo. An uploaded photo is kept as a choice.
   Future<void> resetAvatar(String id) async {
-    _photos.remove("avatar/$id");
+    _setAvatarAside(id);
+    store.put("avatarSource/$id", null);
+    await commit();
+  }
+
+  /// Deletes the uploaded photo for [id], in use or set aside.
+  Future<void> removeAvatarUpload(String id) async {
+    _photos
+      ..remove("avatar/$id")
+      ..remove("avatarKept/$id");
     store
       ..put("avatar/$id", null)
-      ..put("avatarSource/$id", null);
+      ..put("avatarKept/$id", null);
     await commit();
   }
 
