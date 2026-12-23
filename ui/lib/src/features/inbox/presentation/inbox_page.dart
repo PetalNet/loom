@@ -101,7 +101,12 @@ class Inbox extends HookConsumerWidget {
       ),
     );
     final accountFilter = useState<String?>(null);
-    final filter = useState(search ? "All" : "Chats");
+    // Search, Chats and Channels are the bar's three destinations (#386);
+    // Search has folders of its own.
+    final tab = useState(search ? "Search" : "Chats");
+    final folder = useState("All");
+    final searching = tab.value == "Search";
+    final filter = searching ? folder.value : tab.value;
     final query = useState("");
     final sidebarSelection = SelectedSidebarChat.maybeOf(c);
     final selectedPersonId = !c.isWide
@@ -113,6 +118,63 @@ class Inbox extends HookConsumerWidget {
     // its preview until the next action (no snackbars, Eli).
     final failed = useState<String?>(null);
     final scroll = useScrollController();
+    // Where the bar's marker sits, in tabs: it follows a finger on the bar
+    // and eases to the tab it lands on.
+    final position = useAnimationController(
+      upperBound: _Toolbar.tabs.length - 1,
+      initialValue: _Toolbar.tabs.indexOf(tab.value).toDouble(),
+    );
+    // How much of the page is shown, and which side it leaves or enters
+    // by. One page is ever on screen: it fades out along the way to the
+    // next tab, the tab changes while nothing shows, and the new page fades
+    // in from the other side (M3 shared axis, #386).
+    final reveal = useAnimationController(initialValue: 1);
+    final side = useRef<double>(0);
+    final tracking = useRef(false);
+    // The window to go back to from Search.
+    final window = useRef("Chats");
+    void go(String name) {
+      final to = _Toolbar.tabs.indexOf(name);
+      final leaving = name != tab.value;
+      final out = leaving ? c.motion * (0.5 * reveal.value) : Duration.zero;
+      final enter = c.motion * (1.2 * (leaving ? 1 : 1 - reveal.value));
+      // The marker and the page arrive on the same frame.
+      position.animateTo(
+        to.toDouble(),
+        duration: out + enter,
+        curve: Curves.easeOutCubic,
+      );
+      unawaited(() async {
+        if (leaving) {
+          final from = _Toolbar.tabs.indexOf(tab.value);
+          // A page caught on its way in leaves by the side it came from.
+          if (reveal.value == 1) side.value = to > from ? -1 : 1;
+          await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
+          if (!c.mounted) return;
+          ref.read(preferencesProvider.notifier).tick();
+          if (scroll.hasClients) scroll.jumpTo(0);
+          if (tab.value == "Search") {
+            query.value = "";
+            accountFilter.value = null;
+            folder.value = "All";
+          } else {
+            window.value = tab.value;
+          }
+          side.value = to > from ? 1 : -1;
+          tab.value = name;
+        }
+        await reveal.animateTo(1, duration: enter, curve: Curves.easeOutCubic);
+      }());
+    }
+
+    void select(String name) {
+      if (name == tab.value && reveal.value == 1) {
+        if (scroll.hasClients) scroll.jumpTo(0);
+        return;
+      }
+      go(name);
+    }
+
     void open(Contact p, {String? room}) {
       ref.read(preferencesProvider.notifier).tick();
       if (GoRouter.maybeOf(c) case final router?) {
@@ -156,7 +218,7 @@ class Inbox extends HookConsumerWidget {
     final s = ref.watch(
       inboxRowsProvider(
         session,
-        all: !search && filter.value == "Chats",
+        all: !searching && filter == "Chats",
         account: accountFilter.value,
       ),
     );
@@ -190,16 +252,16 @@ class Inbox extends HookConsumerWidget {
     final visible = data
         .where(
           (r) =>
-              (search && filter.value == "All" ||
+              (searching && filter == "All" ||
                   r.folder ==
-                      (filter.value == "Archive"
+                      (filter == "Archive"
                           ? Folder.archive
-                          : filter.value == "Low"
+                          : filter == "Low"
                           ? Folder.low
-                          : filter.value == "Bridges"
+                          : filter == "Bridges"
                           ? Folder.bridges
                           : Folder.inbox)) &&
-              (search || r.contact.kind.name == filter.value.toLowerCase()) &&
+              (searching || r.contact.kind.name == filter.toLowerCase()) &&
               (r.contact.name.toLowerCase().contains(
                     query.value.toLowerCase(),
                   ) ||
@@ -218,7 +280,7 @@ class Inbox extends HookConsumerWidget {
       visible.sort((a, b) => rank(a) - rank(b));
     }
     // A filter narrows the inbox. A pin still opens the full contact.
-    final complete = search || accountFilter.value != null
+    final complete = searching || accountFilter.value != null
         ? ref.watch(inboxRowsProvider(session)).value ?? const <ThreadRow>[]
         : data;
     final fullByRoom = {
@@ -229,19 +291,19 @@ class Inbox extends HookConsumerWidget {
       for (final row in visible)
         (fullByRoom[row.latest.roomId] ?? row).contact.id: row,
     };
-    final channelsTab = !search && filter.value == "Channels";
+    final channelsTab = !searching && filter == "Channels";
     // Pins belong to contacts of either kind, so Chats and Channels each
     // lead with their own; the Archive, Low and Bridges folders list theirs
     // as rows.
     final showPins =
-        !search && (filter.value == "Chats" || filter.value == "Channels") ||
-        search &&
+        !searching && (filter == "Chats" || filter == "Channels") ||
+        searching &&
             accountFilter.value != null &&
-            filter.value == "All" &&
+            filter == "All" &&
             query.value.isEmpty;
     // A contact without a chat yet is a person, so it pins in Chats.
     final cards = {
-      if (showPins && accountFilter.value == null && filter.value == "Chats")
+      if (showPins && accountFilter.value == null && filter == "Chats")
         for (final card in book.cards)
           if (card.routes.isEmpty) card.id: card,
     };
@@ -537,454 +599,628 @@ class Inbox extends HookConsumerWidget {
     }
 
     return Scaffold(
-      // Search (stock1, 3 search pill): one 48 dp pill holding back, the
-      // field and the account button, in place of a stock AppBar.
-      appBar: search
-          ? AppBar(
-              automaticallyImplyLeading: false,
-              toolbarHeight: 68,
-              titleSpacing: 12,
-              title: Container(
-                height: 48,
-                decoration: BoxDecoration(
-                  color: Theme.of(c).colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: "Back",
-                      onPressed: () => Navigator.maybePop(c),
-                      icon: const Icon(Symbols.arrow_back_rounded, size: 22),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        autofocus: true,
-                        onChanged: (v) => query.value = v.trim(),
-                        style: type(
-                          16,
-                          FontWeight.w400,
-                          Theme.of(c).colorScheme.onSurface,
-                        ),
-                        decoration: const InputDecoration(
-                          hintText: "Search conversations",
-                          filled: false,
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(vertical: 12),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    // Not mocked yet: the toolbar has no avatar (o.png), so
-                    // account and settings sit in the search pill.
-                    IconButton(
-                      tooltip: "Account and Settings",
-                      onPressed: () =>
-                          c.openSettings(SettingsPage(session: session)),
-                      icon: AccountPhoto(session: session, size: 24),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : null,
-      body: SafeArea(
-        child: UnfadedScrollbar(
-          controller: scroll,
+      // Back from Search is the window it was opened over.
+      body: PopScope<void>(
+        canPop: !searching,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) go(window.value);
+        },
+        child: SafeArea(
           child: Stack(
             children: [
-              CustomScrollView(
-                controller: scroll,
-                scrollBehavior: UnfadedScrollbar.none(c),
-                slivers: [
-                  if (search && accounts.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 52,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          children: [
-                            for (final x in accounts)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: FilterChip(
-                                  label: Text(x.name),
-                                  avatar: AccountMark(
-                                    session: session,
-                                    network: x.network,
-                                    scope: x.scope,
-                                    size: 20,
-                                  ),
-                                  selected: accountFilter.value == x.scope,
-                                  onSelected: (on) =>
-                                      accountFilter.value = on ? x.scope : null,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+              Positioned.fill(
+                child: FadeTransition(
+                  opacity: reveal,
+                  child: AnimatedBuilder(
+                    animation: reveal,
+                    builder: (_, page) => Transform.translate(
+                      offset: Offset(side.value * 30 * (1 - reveal.value), 0),
+                      child: page,
                     ),
-
-                  if (!search) const SliverToBoxAdapter(child: NewVersionBar()),
-                  if (search)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                        child: Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final f in [
-                              "All",
-                              "Archive",
-                              "Low",
-                              "Bridges",
-                            ])
-                              // Segmented like stock3's choices: tonal
-                              // stadiums, no outlines.
-                              ChoiceChip(
-                                label: Text(f),
-                                selected: filter.value == f,
-                                showCheckmark: false,
-                                side: BorderSide.none,
-                                shape: const StadiumBorder(),
-                                backgroundColor: Theme.of(c)
+                    child: Column(
+                      children: [
+                        // Search (stock1, 3 search pill): one 48 dp pill
+                        // holding back, the field and the account button.
+                        if (searching)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                            child: Container(
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: Theme.of(c)
                                     .colorScheme
                                     .surfaceContainerHigh,
-                                selectedColor: Theme.of(c)
-                                    .colorScheme
-                                    .secondaryContainer,
-                                onSelected: (_) => filter.value = f,
+                                borderRadius: BorderRadius.circular(24),
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (pins.isNotEmpty && !channelsTab) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
-                      sliver: SliverGrid.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              mainAxisExtent: 120,
-                            ),
-                        itemCount: pins.length,
-                        itemBuilder: (c, i) {
-                          final id = pins[i];
-                          final filtered = byContact[id];
-                          final r = filtered == null
-                              ? null
-                              : fullByRoom[filtered.latest.roomId] ?? filtered;
-                          final person = r?.contact ?? cards[id]!;
-                          final unread = r?.unread ?? 0;
-                          final badge = accountFilter.value == null
-                              ? null
-                              : filtered?.latest.roomId;
-                          void menu() {
-                            if (r == null) {
-                              showDialog<void>(
-                                context: c,
-                                builder: (d) => AlertDialog(
-                                  title: Text(person.name),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(d),
-                                      child: const Text("Cancel"),
-                                    ),
-                                    TextButton(
-                                      onPressed: () {
-                                        Navigator.pop(d);
-                                        unawaited(book.pin(id, false));
-                                      },
-                                      child: const Text("Unpin"),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              return;
-                            }
-                            final lifted = liftedPin(r, person);
-                            unawaited(
-                              rowMenu(c, filtered!, lifted, row: false),
-                            );
-                          }
-
-                          return PinDrag(
-                            key: ValueKey(id),
-                            id: id,
-                            enabled: accountFilter.value == null,
-                            selected: selectedPersonId == id,
-                            onMove: move,
-                            onDrag: (active) => dragging.value = active,
-                            onMenu: menu,
-                            onOpen: () {
-                              if (r != null) {
-                                pick(r);
-                              } else {
-                                unawaited(
-                                  openContactProfile(c, session, person),
-                                );
-                              }
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: Column(
+                              child: Row(
                                 children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      GhostRowEffect(
-                                        session: session,
-                                        contact: person,
-                                        radius: 32,
-                                        child: Hero(
-                                          tag: id,
-                                          child: Avatar(
-                                            person,
-                                            size: 64,
-                                            active: r?.latest.roomId,
-                                            onlyBadge: badge,
-                                          ),
-                                        ),
-                                      ),
-                                      Positioned(
-                                        top: 0,
-                                        left: 0,
-                                        child: GhostMark(
-                                          session: session,
-                                          contact: person,
-                                          size: 18,
-                                        ),
-                                      ),
-                                      if (unread > 0)
-                                        Positioned(
-                                          top: -2,
-                                          right: -2,
-                                          child: _Count(unread),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    pinLabel(
-                                      person.name,
-                                      direct: person.routes.every(
-                                        (e) =>
-                                            rooms[e.roomId]?.isDirect ?? false,
-                                      ),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: type(
-                                      13,
-                                      FontWeight.w500,
-                                      Theme.of(c).colorScheme.onSurface,
+                                  IconButton(
+                                    tooltip: "Back",
+                                    onPressed: () => go(window.value),
+                                    icon: const Icon(
+                                      Symbols.arrow_back_rounded,
+                                      size: 22,
                                     ),
                                   ),
-                                  if (failed.value == id ||
-                                      unread > 0 &&
-                                          r?.latest.delivery ==
-                                              Delivery.received)
-                                    Flexible(
-                                      child: Builder(
-                                        builder: (c) {
-                                          if (failed.value == id) {
-                                            return Text(
-                                              "Couldn’t save",
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              textAlign: TextAlign.center,
-                                              style: type(
-                                                12,
-                                                FontWeight.w400,
-                                                c.muted,
-                                              ),
-                                            );
-                                          }
-                                          final parsed = previewPresentation(
-                                            r!.latest.body,
-                                          );
-                                          return Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            spacing: 3,
-                                            children: [
-                                              if (parsed.icon case final icon?)
-                                                Icon(
-                                                  icon,
-                                                  size: 13,
-                                                  color: c.muted,
-                                                ),
-                                              Flexible(
-                                                child: Text(
-                                                  parsed.text,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  textAlign: TextAlign.center,
-                                                  style: type(
-                                                    12,
-                                                    FontWeight.w400,
-                                                    c.muted,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          );
-                                        },
+                                  Expanded(
+                                    child: TextField(
+                                      autofocus: true,
+                                      onChanged: (v) => query.value = v.trim(),
+                                      style: type(
+                                        16,
+                                        FontWeight.w400,
+                                        Theme.of(c).colorScheme.onSurface,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        hintText: "Search conversations",
+                                        filled: false,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
                                       ),
                                     ),
+                                  ),
+                                  // Not mocked yet: the toolbar has no avatar
+                                  // (o.png), so account and settings sit in
+                                  // the search pill.
+                                  IconButton(
+                                    tooltip: "Account and Settings",
+                                    onPressed: () => c.openSettings(
+                                      SettingsPage(session: session),
+                                    ),
+                                    icon: AccountPhoto(
+                                      session: session,
+                                      size: 24,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    if (ids.length > 6)
-                      SliverToBoxAdapter(
-                        child: Center(
-                          child: TextButton.icon(
-                            onPressed: () =>
-                                prefs().set("pins.expanded", !expanded),
-                            icon: Icon(
-                              expanded
-                                  ? Symbols.expand_less_rounded
-                                  : Symbols.expand_more_rounded,
-                            ),
-                            label: Text(
-                              expanded
-                                  ? "Collapse"
-                                  : "Expand (+${ids.length - 6})",
+                          ),
+                        Expanded(
+                          child: UnfadedScrollbar(
+                            controller: scroll,
+                            child: Stack(
+                              children: [
+                                CustomScrollView(
+                                  controller: scroll,
+                                  scrollBehavior: UnfadedScrollbar.none(c),
+                                  slivers: [
+                                    if (searching && accounts.isNotEmpty)
+                                      SliverToBoxAdapter(
+                                        child: SizedBox(
+                                          height: 52,
+                                          child: ListView(
+                                            scrollDirection: Axis.horizontal,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                            ),
+                                            children: [
+                                              for (final x in accounts)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        right: 8,
+                                                      ),
+                                                  child: FilterChip(
+                                                    label: Text(x.name),
+                                                    avatar: AccountMark(
+                                                      session: session,
+                                                      network: x.network,
+                                                      scope: x.scope,
+                                                      size: 20,
+                                                    ),
+                                                    selected:
+                                                        accountFilter.value ==
+                                                        x.scope,
+                                                    onSelected: (on) =>
+                                                        accountFilter.value = on
+                                                        ? x.scope
+                                                        : null,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+
+                                    if (!searching)
+                                      const SliverToBoxAdapter(
+                                        child: NewVersionBar(),
+                                      ),
+                                    if (searching)
+                                      SliverToBoxAdapter(
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            16,
+                                            12,
+                                            16,
+                                            0,
+                                          ),
+                                          child: Wrap(
+                                            spacing: 8,
+                                            children: [
+                                              for (final f in [
+                                                "All",
+                                                "Archive",
+                                                "Low",
+                                                "Bridges",
+                                              ])
+                                                // Segmented like stock3's choices: tonal
+                                                // stadiums, no outlines.
+                                                ChoiceChip(
+                                                  label: Text(f),
+                                                  selected: filter == f,
+                                                  showCheckmark: false,
+                                                  side: BorderSide.none,
+                                                  shape: const StadiumBorder(),
+                                                  backgroundColor: Theme.of(c)
+                                                      .colorScheme
+                                                      .surfaceContainerHigh,
+                                                  selectedColor: Theme.of(c)
+                                                      .colorScheme
+                                                      .secondaryContainer,
+                                                  onSelected: (_) =>
+                                                      folder.value = f,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    if (pins.isNotEmpty && !channelsTab) ...[
+                                      SliverPadding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          12,
+                                          16,
+                                          12,
+                                          0,
+                                        ),
+                                        sliver: SliverGrid.builder(
+                                          gridDelegate:
+                                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                                crossAxisCount: 3,
+                                                mainAxisExtent: 120,
+                                              ),
+                                          itemCount: pins.length,
+                                          itemBuilder: (c, i) {
+                                            final id = pins[i];
+                                            final filtered = byContact[id];
+                                            final r = filtered == null
+                                                ? null
+                                                : fullByRoom[filtered
+                                                          .latest
+                                                          .roomId] ??
+                                                      filtered;
+                                            final person =
+                                                r?.contact ?? cards[id]!;
+                                            final unread = r?.unread ?? 0;
+                                            final badge =
+                                                accountFilter.value == null
+                                                ? null
+                                                : filtered?.latest.roomId;
+                                            void menu() {
+                                              if (r == null) {
+                                                showDialog<void>(
+                                                  context: c,
+                                                  builder: (d) => AlertDialog(
+                                                    title: Text(person.name),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () =>
+                                                            Navigator.pop(d),
+                                                        child: const Text(
+                                                          "Cancel",
+                                                        ),
+                                                      ),
+                                                      TextButton(
+                                                        onPressed: () {
+                                                          Navigator.pop(d);
+                                                          unawaited(
+                                                            book.pin(id, false),
+                                                          );
+                                                        },
+                                                        child: const Text(
+                                                          "Unpin",
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                                return;
+                                              }
+                                              final lifted = liftedPin(
+                                                r,
+                                                person,
+                                              );
+                                              unawaited(
+                                                rowMenu(
+                                                  c,
+                                                  filtered!,
+                                                  lifted,
+                                                  row: false,
+                                                ),
+                                              );
+                                            }
+
+                                            return PinDrag(
+                                              key: ValueKey(id),
+                                              id: id,
+                                              enabled:
+                                                  accountFilter.value == null,
+                                              selected: selectedPersonId == id,
+                                              onMove: move,
+                                              onDrag: (active) =>
+                                                  dragging.value = active,
+                                              onMenu: menu,
+                                              onOpen: () {
+                                                if (r != null) {
+                                                  pick(r);
+                                                } else {
+                                                  unawaited(
+                                                    openContactProfile(
+                                                      c,
+                                                      session,
+                                                      person,
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                              child: Padding(
+                                                padding: const EdgeInsets.all(
+                                                  4,
+                                                ),
+                                                child: Column(
+                                                  children: [
+                                                    Stack(
+                                                      clipBehavior: Clip.none,
+                                                      children: [
+                                                        GhostRowEffect(
+                                                          session: session,
+                                                          contact: person,
+                                                          radius: 32,
+                                                          child: Hero(
+                                                            tag: id,
+                                                            child: Avatar(
+                                                              person,
+                                                              size: 64,
+                                                              active: r
+                                                                  ?.latest
+                                                                  .roomId,
+                                                              onlyBadge: badge,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        Positioned(
+                                                          top: 0,
+                                                          left: 0,
+                                                          child: GhostMark(
+                                                            session: session,
+                                                            contact: person,
+                                                            size: 18,
+                                                          ),
+                                                        ),
+                                                        if (unread > 0)
+                                                          Positioned(
+                                                            top: -2,
+                                                            right: -2,
+                                                            child: _Count(
+                                                              unread,
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                    const SizedBox(height: 8),
+                                                    Text(
+                                                      pinLabel(
+                                                        person.name,
+                                                        direct: person.routes.every(
+                                                          (e) =>
+                                                              rooms[e.roomId]
+                                                                  ?.isDirect ??
+                                                              false,
+                                                        ),
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: type(
+                                                        13,
+                                                        FontWeight.w500,
+                                                        Theme.of(c)
+                                                            .colorScheme
+                                                            .onSurface,
+                                                      ),
+                                                    ),
+                                                    if (failed.value == id ||
+                                                        unread > 0 &&
+                                                            r
+                                                                    ?.latest
+                                                                    .delivery ==
+                                                                Delivery
+                                                                    .received)
+                                                      Flexible(
+                                                        child: Builder(
+                                                          builder: (c) {
+                                                            if (failed.value ==
+                                                                id) {
+                                                              return Text(
+                                                                "Couldn’t save",
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                textAlign:
+                                                                    TextAlign
+                                                                        .center,
+                                                                style: type(
+                                                                  12,
+                                                                  FontWeight
+                                                                      .w400,
+                                                                  c.muted,
+                                                                ),
+                                                              );
+                                                            }
+                                                            final parsed =
+                                                                previewPresentation(
+                                                                  r!
+                                                                      .latest
+                                                                      .body,
+                                                                );
+                                                            return Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize
+                                                                      .min,
+                                                              spacing: 3,
+                                                              children: [
+                                                                if (parsed.icon
+                                                                    case final icon?)
+                                                                  Icon(
+                                                                    icon,
+                                                                    size: 13,
+                                                                    color:
+                                                                        c.muted,
+                                                                  ),
+                                                                Flexible(
+                                                                  child: Text(
+                                                                    parsed.text,
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    textAlign:
+                                                                        TextAlign
+                                                                            .center,
+                                                                    style: type(
+                                                                      12,
+                                                                      FontWeight
+                                                                          .w400,
+                                                                      c.muted,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            );
+                                                          },
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      if (ids.length > 6)
+                                        SliverToBoxAdapter(
+                                          child: Center(
+                                            child: TextButton.icon(
+                                              onPressed: () => prefs().set(
+                                                "pins.expanded",
+                                                !expanded,
+                                              ),
+                                              icon: Icon(
+                                                expanded
+                                                    ? Symbols
+                                                          .expand_less_rounded
+                                                    : Symbols
+                                                          .expand_more_rounded,
+                                              ),
+                                              label: Text(
+                                                expanded
+                                                    ? "Collapse"
+                                                    : "Expand (+${ids.length - 6})",
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      if (visible.isNotEmpty)
+                                        SliverToBoxAdapter(
+                                          child: Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              16,
+                                              12,
+                                              16,
+                                              0,
+                                            ),
+                                            child: Text(
+                                              "Recent",
+                                              style: type(
+                                                14,
+                                                FontWeight.w500,
+                                                c.muted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                    const SliverToBoxAdapter(
+                                      child: SizedBox(height: 12),
+                                    ),
+                                    if (!searching)
+                                      SliverToBoxAdapter(
+                                        child: HistoryProgress(session),
+                                      ),
+                                    if (visible.isEmpty &&
+                                        (channelsTab || pins.isEmpty))
+                                      SliverFillRemaining(
+                                        hasScrollBody: false,
+                                        child: s.hasError
+                                            ? const EmptyState(
+                                                Symbols.error_rounded,
+                                                "Can't load your chats",
+                                                "Check the connection; Loom retries on its own.",
+                                              )
+                                            : !s.hasValue
+                                            ? const KnotLoader()
+                                            : query.value.isNotEmpty
+                                            ? const EmptyState(
+                                                Symbols.search_off_rounded,
+                                                "No matches",
+                                                "Try a name, a number or words from a message.",
+                                              )
+                                            : filter == "Archive"
+                                            ? const EmptyState(
+                                                Symbols.archive_rounded,
+                                                "Nothing archived",
+                                                "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
+                                              )
+                                            : channelsTab
+                                            ? const EmptyState(
+                                                Symbols.tag_rounded,
+                                                "No channels yet",
+                                                "Server channels show up here. Long-press a chat and pick Move to Channels to add one by hand.",
+                                              )
+                                            : const EmptyState(
+                                                Symbols.chat_rounded,
+                                                "No chats yet",
+                                                "Start one with +, or connect a network in Settings.",
+                                              ),
+                                      ),
+                                    if (channelsTab && visible.isNotEmpty)
+                                      _ChannelsView(
+                                        session: session,
+                                        rows: visible,
+                                        rooms: rooms,
+                                        pins: [
+                                          for (final id in ids)
+                                            if (byContact[id] case final row?)
+                                              (
+                                                row: row,
+                                                contact:
+                                                    (fullByRoom[row
+                                                                .latest
+                                                                .roomId] ??
+                                                            row)
+                                                        .contact,
+                                              ),
+                                        ],
+                                        selectedId: selectedPersonId,
+                                        row: tile,
+                                        onOpen: pick,
+                                        onPinMenu: (at, row) => unawaited(
+                                          rowMenu(
+                                            at,
+                                            row,
+                                            liftedPin(
+                                              fullByRoom[row.latest.roomId] ??
+                                                  row,
+                                              (fullByRoom[row.latest.roomId] ??
+                                                      row)
+                                                  .contact,
+                                            ),
+                                            row: false,
+                                          ),
+                                        ),
+                                      )
+                                    else if (!channelsTab)
+                                      SliverList.builder(
+                                        itemCount: visible.length,
+                                        itemBuilder: (c, i) {
+                                          final r = visible[i];
+                                          // Search says which server a channel is in; elsewhere
+                                          // that is the room's own preference.
+                                          final tagged =
+                                              servers.contains(
+                                                r.latest.roomId,
+                                              ) ||
+                                              searching &&
+                                                  r.contact.kind ==
+                                                      Kind.channels;
+                                          return tile(
+                                            r,
+                                            tag: tagged
+                                                ? rooms[r.latest.roomId]?.server
+                                                : null,
+                                          );
+                                        },
+                                      ),
+                                    // Every tab's rows scroll on under the toolbar.
+                                    const SliverToBoxAdapter(
+                                      child: SizedBox(height: 112),
+                                    ),
+                                  ],
+                                ),
+                                if (!searching) ...[
+                                  // Rows fade under both edges and scroll on under the floating
+                                  // toolbar and FAB, which keep their elevation (M3 FAB and
+                                  // floating toolbar guidelines; Eli 12-05, #155): no solid band
+                                  // hides them above it.
+                                  const ScrollEdgeFade(extent: 16),
+                                  const ScrollEdgeFade(
+                                    extent: 48,
+                                    bottom: true,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
-                      ),
-                    if (visible.isNotEmpty)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                          child: Text(
-                            "Recent",
-                            style: type(14, FontWeight.w500, c.muted),
-                          ),
-                        ),
-                      ),
-                  ],
-                  const SliverToBoxAdapter(child: SizedBox(height: 12)),
-                  if (!search)
-                    SliverToBoxAdapter(child: HistoryProgress(session)),
-                  if (visible.isEmpty && (channelsTab || pins.isEmpty))
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: s.hasError
-                          ? const EmptyState(
-                              Symbols.error_rounded,
-                              "Can't load your chats",
-                              "Check the connection; Loom retries on its own.",
-                            )
-                          : !s.hasValue
-                          ? const KnotLoader()
-                          : query.value.isNotEmpty
-                          ? const EmptyState(
-                              Symbols.search_off_rounded,
-                              "No matches",
-                              "Try a name, a number or words from a message.",
-                            )
-                          : filter.value == "Archive"
-                          ? const EmptyState(
-                              Symbols.archive_rounded,
-                              "Nothing archived",
-                              "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
-                            )
-                          : channelsTab
-                          ? const EmptyState(
-                              Symbols.tag_rounded,
-                              "No channels yet",
-                              "Server channels show up here. Long-press a chat and pick Move to Channels to add one by hand.",
-                            )
-                          : const EmptyState(
-                              Symbols.chat_rounded,
-                              "No chats yet",
-                              "Start one with +, or connect a network in Settings.",
-                            ),
-                    ),
-                  if (channelsTab && visible.isNotEmpty)
-                    _ChannelsView(
-                      session: session,
-                      rows: visible,
-                      rooms: rooms,
-                      pins: [
-                        for (final id in ids)
-                          if (byContact[id] case final row?)
-                            (
-                              row: row,
-                              contact: (fullByRoom[row.latest.roomId] ?? row)
-                                  .contact,
-                            ),
                       ],
-                      selectedId: selectedPersonId,
-                      row: tile,
-                      onOpen: pick,
-                      onPinMenu: (at, row) => unawaited(
-                        rowMenu(
-                          at,
-                          row,
-                          liftedPin(
-                            fullByRoom[row.latest.roomId] ?? row,
-                            (fullByRoom[row.latest.roomId] ?? row).contact,
-                          ),
-                          row: false,
-                        ),
-                      ),
-                    )
-                  else if (!channelsTab)
-                    SliverList.builder(
-                      itemCount: visible.length,
-                      itemBuilder: (c, i) {
-                        final r = visible[i];
-                        // Search says which server a channel is in; elsewhere
-                        // that is the room's own preference.
-                        final tagged =
-                            servers.contains(r.latest.roomId) ||
-                            search && r.contact.kind == Kind.channels;
-                        return tile(
-                          r,
-                          tag: tagged ? rooms[r.latest.roomId]?.server : null,
-                        );
-                      },
                     ),
-                  SliverToBoxAdapter(
-                    child: SizedBox(height: search ? 16 : 112),
-                  ),
-                ],
-              ),
-              if (!search) ...[
-                // Rows fade under both edges and scroll on under the floating
-                // toolbar and FAB, which keep their elevation (M3 FAB and
-                // floating toolbar guidelines; Eli 12-05, #155): no solid band
-                // hides them above it.
-                const ScrollEdgeFade(extent: 16),
-                const ScrollEdgeFade(extent: 48, bottom: true),
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 18,
-                  child: _Toolbar(
-                    selected: filter.value,
-                    onSearch: () =>
-                        c.openPage<void>(Inbox(session: session, search: true)),
-                    onSelect: (name) {
-                      ref.read(preferencesProvider.notifier).tick();
-                      if (scroll.hasClients) scroll.jumpTo(0);
-                      filter.value = name;
-                    },
-                    onNewChat: () => directory("New chat"),
                   ),
                 ),
-              ],
+              ),
+              // The toolbar stays put while the page under it changes, so
+              // Search is one swipe away and one swipe back (#386).
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 18,
+                child: _Toolbar(
+                  position: position,
+                  onSelect: select,
+                  onDragStart: () {
+                    position.stop();
+                    // The page follows the finger only from rest; caught
+                    // mid-change it finishes on release.
+                    tracking.value =
+                        reveal.value == 1 && c.motion > Duration.zero;
+                  },
+                  onDrag: (tabs) {
+                    position.value += tabs;
+                    if (!tracking.value) return;
+                    final away =
+                        position.value - _Toolbar.tabs.indexOf(tab.value);
+                    if (away != 0) side.value = away > 0 ? -1 : 1;
+                    reveal.value = 1 - away.abs().clamp(0, 1);
+                  },
+                  onDragEnd: (speed) {
+                    tracking.value = false;
+                    final at = position.value;
+                    final to = speed.abs() < 300
+                        ? at.round()
+                        : speed > 0
+                        ? at.ceil()
+                        : at.floor();
+                    go(_Toolbar.tabs[to]);
+                  },
+                  onNewChat: () => directory("New chat"),
+                ),
+              ),
             ],
           ),
         ),
@@ -1521,25 +1757,43 @@ class _RowText extends ConsumerWidget {
   }
 }
 
-/// The inbox's M3 floating toolbar (locked 12-02 18:41, mock o.png): search,
-/// a divider, then window slots (the selected one as wide as its label, others
-/// 42 dp), and a separate 52 dp New chat FAB. Agents is off by default.
+/// The inbox's M3 floating toolbar (locked 12-02 18:41, mock o.png): Search,
+/// a divider, then the windows, and a separate 52 dp New chat FAB. The
+/// selected slot is as wide as its label and the others are 38 dp. Agents is
+/// off by default.
+///
+/// One marker shows the selection. It sits at [position], counted in tabs,
+/// so it follows a finger dragged along the bar and every slot's width, icon
+/// and label move with it on the same frame (#386).
 class _Toolbar extends StatelessWidget {
   const new({
-    required this.selected,
-    required this.onSearch,
+    required this.position,
     required this.onSelect,
+    required this.onDragStart,
+    required this.onDrag,
+    required this.onDragEnd,
     required this.onNewChat,
   });
-  final String selected;
-  final VoidCallback onSearch;
+  final Animation<double> position;
   final ValueChanged<String> onSelect;
+  final VoidCallback onDragStart;
+
+  /// A drag along the bar, in tabs.
+  final ValueChanged<double> onDrag;
+
+  /// The drag's end, with its speed in dp a second.
+  final ValueChanged<double> onDragEnd;
   final VoidCallback onNewChat;
 
-  static const List<(String, IconData)> _windows = [
-    ("Chats", Symbols.chat_bubble_rounded),
-    ("Channels", Symbols.tag_rounded),
+  static const List<String> tabs = ["Search", "Chats", "Channels"];
+  static const List<IconData> _icons = [
+    Symbols.search_rounded,
+    Symbols.chat_bubble_rounded,
+    Symbols.tag_rounded,
   ];
+
+  /// The finger's travel for one tab.
+  static const double _reach = 64;
 
   @override
   Widget build(BuildContext c) {
@@ -1549,107 +1803,155 @@ class _Toolbar extends StatelessWidget {
     ];
     final label = DefaultTextStyle.of(c).style
         .merge(type(14, FontWeight.w600, cs.onSecondaryContainer));
-    final painter = TextPainter(
-      text: TextSpan(text: selected, style: label),
-      textDirection: Directionality.of(c),
-      textScaler: MediaQuery.textScalerOf(c),
-      maxLines: 1,
-    )..layout();
-    // The selected window fits its label: 14 dp, the icon, 7 dp, the label
-    // and 14 dp. Everything else in the row takes 159 dp: the pill's 7 dp
-    // edges, Search, the divider, the other window with its gap, this
-    // window's gap and the New chat button.
-    final chip = (56 + painter.width).ceilToDouble();
-    painter.dispose();
+    // A selected slot fits its label: 14 dp, the icon, 7 dp, the label and
+    // 14 dp.
+    final chips = [
+      for (final name in tabs)
+        () {
+          final painter = TextPainter(
+            text: TextSpan(text: name, style: label),
+            textDirection: Directionality.of(c),
+            textScaler: MediaQuery.textScalerOf(c),
+            maxLines: 1,
+          )..layout();
+          final width = (56 + painter.width).ceilToDouble();
+          painter.dispose();
+          return width;
+        }(),
+    ];
     return LayoutBuilder(
       builder: (c, limits) {
-        final labelled = limits.maxWidth >= 159 + chip;
+        // Everything but the selected slot takes 159 dp: the pill's 7 dp
+        // edges, two bare slots, the divider, the windows' gaps and the New
+        // chat button. Labels show only where the widest one fits, so the
+        // bar never changes kind between tabs.
+        final labelled = limits.maxWidth >= 159 + chips.reduce(math.max);
         return SizedBox(
           height: 52,
           child: Row(
             children: [
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: cs.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(26),
                   boxShadow: shadow,
                 ),
-                child: Padding(
-                  // 7 dp all round: a 52 dp pill like the FAB, per desktop9.
-                  padding: const EdgeInsets.all(7),
-                  child: Row(
-                    children: [
-                      SizedBox.square(
-                        dimension: 38,
-                        child: IconButton(
-                          tooltip: "Search",
-                          padding: EdgeInsets.zero,
-                          color: cs.onSurfaceVariant,
-                          onPressed: onSearch,
-                          icon: const Icon(Symbols.search_rounded, size: 21),
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: 24,
-                        margin: const EdgeInsets.symmetric(horizontal: 5),
-                        color: cs.outlineVariant,
-                      ),
-                      for (final (name, icon) in _windows)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 3),
-                          child: Semantics(
-                            button: true,
-                            selected: name == selected,
-                            label: name,
-                            child: Tooltip(
-                              message: name,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(19),
-                                onTap: () => onSelect(name),
-                                child: AnimatedContainer(
-                                  duration: c.motion,
-                                  curve: Curves.easeOutCubic,
-                                  width: name == selected && labelled
-                                      ? chip
-                                      : 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: name == selected
-                                        ? cs.secondaryContainer
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(19),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        icon,
-                                        size: 21,
-                                        fill: name == selected ? 1 : 0,
-                                        color: name == selected
-                                            ? cs.onSecondaryContainer
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                      if (name == selected && labelled) ...[
-                                        const SizedBox(width: 7),
-                                        Flexible(
-                                          child: Text(
-                                            name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.clip,
-                                            style: label,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                child: Material(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(26),
+                  clipBehavior: Clip.antiAlias,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (_) => onDragStart(),
+                    onHorizontalDragUpdate: (d) =>
+                        onDrag(d.primaryDelta! / _reach),
+                    onHorizontalDragEnd: (d) => onDragEnd(d.primaryVelocity!),
+                    child: Padding(
+                      // 7 dp all round: a 52 dp pill like the FAB, per
+                      // desktop9.
+                      padding: const EdgeInsets.all(7),
+                      child: AnimatedBuilder(
+                        animation: position,
+                        builder: (c, _) {
+                          final at = position.value;
+                          // How selected each slot is, from 0 to 1.
+                          final on = [
+                            for (var i = 0; i < tabs.length; i++)
+                              (1 - (at - i).abs()).clamp(0.0, 1.0),
+                          ];
+                          final widths = [
+                            for (var i = 0; i < tabs.length; i++)
+                              if (labelled)
+                                38 + (chips[i] - 38) * on[i]
+                              else
+                                38.0,
+                          ];
+                          // Search, the 11 dp divider, then the windows 3 dp
+                          // apart.
+                          final lefts = [
+                            0.0,
+                            widths[0] + 11,
+                            widths[0] + 11 + widths[1] + 3,
+                          ];
+                          // The marker runs straight from one slot's
+                          // resting place to the next, so it never doubles
+                          // back while the slots change width under it.
+                          (double, double) rest(int i) {
+                            final w = [
+                              for (var j = 0; j < tabs.length; j++)
+                                if (labelled && j == i) chips[j] else 38.0,
+                            ];
+                            final left = switch (i) {
+                              0 => 0.0,
+                              1 => w[0] + 11,
+                              _ => w[0] + 11 + w[1] + 3,
+                            };
+                            return (left, left + w[i]);
+                          }
+
+                          final from = at.floor().clamp(0, tabs.length - 2);
+                          final part = at - from;
+                          final (fromStart, fromEnd) = rest(from);
+                          final (toStart, toEnd) = rest(from + 1);
+                          final start =
+                              fromStart + (toStart - fromStart) * part;
+                          final end = fromEnd + (toEnd - fromEnd) * part;
+                          return SizedBox(
+                            width: lefts[2] + widths[2] + 3,
+                            height: 38,
+                            child: Stack(
+                              children: [
+                                Positioned(
+                                  left: start,
+                                  width: end - start,
+                                  top: 0,
+                                  bottom: 0,
+                                  child: DecoratedBox(
+                                    key: const ValueKey("tab marker"),
+                                    decoration: BoxDecoration(
+                                      color: cs.secondaryContainer,
+                                      borderRadius: BorderRadius.circular(19),
+                                    ),
                                   ),
                                 ),
-                              ),
+                                // The divider gives way while the marker
+                                // crosses it.
+                                Positioned(
+                                  left: widths[0] + 5,
+                                  top: 7,
+                                  child: Opacity(
+                                    opacity: at >= 1
+                                        ? 1
+                                        : ((at - 0.5).abs() * 2).clamp(0, 1),
+                                    child: SizedBox(
+                                      width: 1,
+                                      height: 24,
+                                      child: ColoredBox(
+                                        color: cs.outlineVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                for (var i = 0; i < tabs.length; i++)
+                                  Positioned(
+                                    left: lefts[i],
+                                    width: widths[i],
+                                    top: 0,
+                                    bottom: 0,
+                                    child: _slot(
+                                      cs,
+                                      label,
+                                      i,
+                                      on[i],
+                                      selected: at.round() == i,
+                                      labelled: labelled,
+                                    ),
+                                  ),
+                              ],
                             ),
-                          ),
-                        ),
-                    ],
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1682,13 +1984,84 @@ class _Toolbar extends StatelessWidget {
     );
   }
 
+  /// One destination: its icon, and its label as far as it is selected.
+  Widget _slot(
+    ColorScheme cs,
+    TextStyle label,
+    int i,
+    double on, {
+    required bool selected,
+    required bool labelled,
+  }) {
+    // The icon is centred in a bare slot and 14 dp in under a label.
+    final inset = labelled ? 8.5 + 5.5 * on : 8.5;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: tabs[i],
+      child: Tooltip(
+        message: tabs[i],
+        child: InkWell(
+          borderRadius: BorderRadius.circular(19),
+          onTap: () => onSelect(tabs[i]),
+          child: ClipRect(
+            child: Stack(
+              children: [
+                Positioned(
+                  left: inset,
+                  top: 0,
+                  bottom: 0,
+                  child: Icon(
+                    _icons[i],
+                    size: 21,
+                    fill: on,
+                    color: Color.lerp(
+                      cs.onSurfaceVariant,
+                      cs.onSecondaryContainer,
+                      on,
+                    ),
+                  ),
+                ),
+                // The label comes in over the second half, once the slot
+                // has room for most of it.
+                if (labelled && on > 0.5)
+                  Positioned(
+                    left: inset + 28,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: Opacity(
+                        opacity: (on - 0.5) * 2,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            tabs[i],
+                            maxLines: 1,
+                            softWrap: false,
+                            style: label,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(StringProperty("selected", selected))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onSearch", onSearch))
+      ..add(DiagnosticsProperty<Animation<double>>("position", position))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onDragStart", onDragStart))
+      ..add(ObjectFlagProperty<ValueChanged<double>>.has("onDrag", onDrag))
+      ..add(
+        ObjectFlagProperty<ValueChanged<double>>.has("onDragEnd", onDragEnd),
+      )
       ..add(ObjectFlagProperty<VoidCallback>.has("onNewChat", onNewChat));
   }
 }
