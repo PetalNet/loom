@@ -2433,8 +2433,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                           : _TypingBubble(
                                                               face: group
                                                                   ? _TypingFaces(
-                                                                      session: widget
-                                                                          .session,
+                                                                      session:
+                                                                          widget
+                                                                              .session,
                                                                       typers:
                                                                           typers,
                                                                     )
@@ -3369,8 +3370,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
                       onReply: () => startReply(aim?.photo ?? e),
-                      onMore: () =>
-                          react(aim?.photo ?? e, aim?.cell ?? bubble),
+                      onMore: () => react(aim?.photo ?? e, aim?.cell ?? bubble),
                       onLeave: aim?.clear,
                       child: GestureDetector(
                         // A finger's hold; a mouse's

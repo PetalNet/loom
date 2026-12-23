@@ -72,9 +72,7 @@ typedef _Cell = ({Rect box, BorderRadius shape});
 /// and the size of the whole block. One photo is the lone tile it was
 /// before a second joined it, at [lone].
 (List<_Cell>, Size) _cells(int count, double width, Size lone) {
-  final boxes = count < 2
-      ? [Offset.zero & lone]
-      : stackLayout(count, width);
+  final boxes = count < 2 ? [Offset.zero & lone] : stackLayout(count, width);
   final size = count < 2
       ? lone
       : Size(width, boxes.fold<double>(0, (h, r) => math.max(h, r.bottom)));
@@ -420,8 +418,7 @@ class _PhotoStackState extends State<PhotoStack>
                                   end: aim.hovered == photo ? 1 : 0,
                                 ),
                                 duration: c.motion,
-                                builder: (_, marked, _) =>
-                                    framed(cell, marked),
+                                builder: (_, marked, _) => framed(cell, marked),
                               ),
                             ),
                     ),
