@@ -1,5 +1,6 @@
 package dev.petalnet.loom_ui_shell
 
+import android.annotation.TargetApi
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -157,9 +158,14 @@ class DeliveryService : Service() {
 
     private fun attach(wanted: List<DeliveryConnection>, restored: Boolean) {
         // One that fails to attach releases before the next has its turn.
+        // Never left set, or release() would stop settling and the service
+        // would outlive every connection.
         attaching = true
-        wanted.forEach { it.attach(applicationContext, restored) }
-        attaching = false
+        try {
+            wanted.forEach { runCatching { it.attach(applicationContext, restored) } }
+        } finally {
+            attaching = false
+        }
         settle()
     }
 
@@ -180,6 +186,7 @@ class DeliveryService : Service() {
 
     // Keeps the channel the user turned off, if there is one, and removes the
     // other. Creating a channel again never turns it back on.
+    @TargetApi(26)
     private fun channel(): String {
         val manager = getSystemService(NotificationManager::class.java)
         fun hidden(id: String) =
@@ -190,7 +197,8 @@ class DeliveryService : Service() {
             NotificationChannel(kept, "Background sync", NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
-        manager.deleteNotificationChannel(unused)
+        // This runs before startForeground, where a throw would crash the app.
+        runCatching { manager.deleteNotificationChannel(unused) }
         return kept
     }
 
