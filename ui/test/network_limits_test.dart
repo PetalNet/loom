@@ -1,5 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -151,6 +152,29 @@ void main() {
           find.descendant(of: panel, matching: find.text(name));
       check(pill("Contact")).findsOne();
       check(pill("Location")).findsExactly(carries ? 1 : 0);
+    });
+
+    testWidgets("with a mouse, a right click's menu has Reply, Edit and "
+        "Delete only where the network $what", (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await _open(t, "ines", carries: carries, size: const Size(900, 800));
+        // One of your own messages.
+        await t.tap(
+          find.text("I can grab coffee on the way."),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await t.pumpAndSettle();
+        final menu = find.bySemanticsLabel("Message menu");
+        check(menu).findsOne();
+        check(find.text("Copy")).findsOne();
+        for (final row in ["Reply", "Edit", "Delete"]) {
+          check(because: row, find.text(row)).findsExactly(carries ? 1 : 0);
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets("with a mouse, Reply sits beside a bubble only where the "
