@@ -20,6 +20,7 @@ import "../../push/presentation/notification_settings.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "chat_preferences.dart";
+import "inherited.dart";
 
 bool combinedChat(Control prefs) => prefs.value("combined", true);
 
@@ -61,13 +62,6 @@ const _keys = [
   "notifications",
   "notificationPreview",
 ];
-
-String routeSource(Control prefs, String id, String key) {
-  if (prefs.local(key, roomScope(id)) != null) return "This chat";
-  final owner = prefs.account(id);
-  if (owner != null && prefs.local(key, owner) != null) return "Chat account";
-  return "App default";
-}
 
 /// Freeze the selected set before confirmation. A later link must never
 /// acquire an override from an action that didn't list that conversation.
@@ -168,7 +162,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
         scope: scope,
       ),
     };
-    String source(String key) => routeSource(prefs, id, key);
+    String source(String key) => inherited(prefs, key, scope).label!;
     final names = senderLabels(
       prefs,
       widget.person.routes,
@@ -179,7 +173,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
         time?.toLocal().toString().split(".").first ?? "Unknown";
     Widget toggle(String title, String key, String hint) => SettingsRow(
       title,
-      detail: "${source(key)} · $hint",
+      detail: hint,
+      source: source(key),
+      own: inherited(prefs, key, scope).own,
       value: values[key]! as bool,
       onChanged: _busy
           ? null
@@ -300,6 +296,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                       : local
                       ? "Let this person see when you read their messages."
                       : "Clear your unread count privately. Bridges may behave differently.",
+                  source: inherited(prefs, receipt.key, scope).label,
+                  own: inherited(prefs, receipt.key, scope).own,
                   value: prefs.value(
                     receipt.key,
                     receipt.fallback,
@@ -340,7 +338,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 SettingsRow(
                   "Reset chat overrides",
                   detail:
-                      "Inherit typing, receipts, reactions and alerts again",
+                      "Typing, receipts, reactions and alerts follow the chat account or the app again",
+                  leading: const Icon(Symbols.restore_rounded),
                   onTap: _busy
                       ? null
                       : () => _run(() async {
@@ -351,7 +350,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                             {for (final key in _keys) key: null},
                           );
                           return failed.isEmpty
-                              ? "Inherited settings restored"
+                              ? "This chat follows its account and the app again"
                               : "Couldn’t reset all overrides";
                         }),
                 ),
@@ -364,6 +363,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
               if (_result case final result?) SettingsRow(result),
             ]),
+            if (!adapter.readOnly) followNote(scope),
             SettingsGroup(
               local ? "On this device" : "Across devices",
               [

@@ -31,6 +31,7 @@ import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
 import "chat_preferences.dart";
+import "inherited.dart";
 
 String originalAccount(String scope, Network n) {
   if (scope == localApple) return "OpenBubbles · On this phone";
@@ -449,21 +450,26 @@ class _AccountPage extends HookConsumerWidget {
         .fold<int>(0, (a, b) => a > b ? a : b);
     final typing = ref.watch(typingPreferenceProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
-    Widget option(String key, String title, bool fallback) {
-      final overridden = p.local(key, scope) != null;
-      return SwitchListTile(
-        title: Text(title),
-        subtitle: Text(overridden ? "This account" : "Inherited"),
-        value: p.value(key, fallback, scope: scope),
-        onChanged: (v) => p.set(key, v, scope: scope),
-        secondary: overridden
-            ? IconButton(
-                tooltip: "Reset $title",
-                onPressed: () => p.set(key, null, scope: scope),
-                icon: const Icon(Symbols.restart_alt_rounded),
-              )
-            : null,
-      );
+    // A setting that only exists per account: nothing to follow.
+    Widget option(String key, String title, bool fallback) => SettingsRow(
+      title,
+      value: p.value(key, fallback, scope: scope),
+      onChanged: (v) => p.set(key, v, scope: scope),
+    );
+    // A setting the app also has: say where the value comes from, and offer
+    // the way back once this account has its own.
+    List<Widget> followed(String key, String title, bool fallback) {
+      final from = inherited(p, key, scope);
+      return [
+        SettingsRow(
+          title,
+          source: from.label,
+          own: from.own,
+          value: p.value(key, fallback, scope: scope),
+          onChanged: (v) => p.set(key, v, scope: scope),
+        ),
+        followRow(from, () => p.set(key, null, scope: scope)),
+      ];
     }
 
     final colors = Theme.of(c).colorScheme;
@@ -674,7 +680,7 @@ class _AccountPage extends HookConsumerWidget {
               ),
             ]),
             SettingsGroup("Privacy on this device", [
-              option("typing", "Share typing activity", typing),
+              ...followed("typing", "Share typing activity", typing),
               if (apple)
                 option(
                   "shareAppleReads",
@@ -682,12 +688,13 @@ class _AccountPage extends HookConsumerWidget {
                   p.value("shareAppleReads", false),
                 )
               else
-                option(
+                ...followed(
                   "privateReceipts",
                   "Private Matrix receipts",
                   p.value("privateReceipts", false),
                 ),
             ]),
+            followNote(scope),
             SettingsGroup("Inbox appearance", [
               for (final key in [
                 NetworkOption.inAll,

@@ -293,6 +293,8 @@ class SettingsRow extends StatelessWidget {
   const new(
     this.title, {
     this.detail,
+    this.source,
+    this.own = false,
     this.leading,
     this.value,
     this.onChanged,
@@ -301,6 +303,11 @@ class SettingsRow extends StatelessWidget {
   });
   final String title;
   final String? detail;
+
+  /// Where the value comes from, on a page that can set its own: the place
+  /// it follows, or that it is [own] to this page.
+  final String? source;
+  final bool own;
   final Widget? leading;
   final bool? value;
   final ValueChanged<bool>? onChanged;
@@ -310,10 +317,13 @@ class SettingsRow extends StatelessWidget {
   Widget build(BuildContext c) {
     final s = Theme.of(c).colorScheme;
     final v = value;
+    final ink = own ? s.primary : s.onSurfaceVariant;
     return InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: detail == null ? 56 : 72),
+        constraints: BoxConstraints(
+          minHeight: detail == null && source == null ? 56 : 72,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           child: Row(
@@ -340,6 +350,28 @@ class SettingsRow extends StatelessWidget {
                             ?.copyWith(color: s.onSurfaceVariant),
                       ),
                     ],
+                    if (source case final from?) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        spacing: 6,
+                        children: [
+                          Icon(
+                            own
+                                ? Symbols.tune_rounded
+                                : Symbols.subdirectory_arrow_right_rounded,
+                            size: 16,
+                            color: ink,
+                          ),
+                          Expanded(
+                            child: Text(
+                              from,
+                              style: Theme.of(c).textTheme.labelMedium
+                                  ?.copyWith(color: ink),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -364,8 +396,53 @@ class SettingsRow extends StatelessWidget {
     properties
       ..add(StringProperty("title", title))
       ..add(StringProperty("detail", detail))
+      ..add(StringProperty("source", source))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
       ..add(FlagProperty("value", value: value, ifTrue: "on"))
       ..add(ObjectFlagProperty<ValueChanged<bool>?>.has("onChanged", onChanged))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap));
+  }
+}
+
+/// A line of explanation between groups: an icon and small text.
+class SettingsNote extends StatelessWidget {
+  const new(this.icon, this.text, {super.key});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext c) {
+    final theme = Theme.of(c);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 19, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  text,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<IconData>("icon", icon))
+      ..add(StringProperty("text", text));
   }
 }

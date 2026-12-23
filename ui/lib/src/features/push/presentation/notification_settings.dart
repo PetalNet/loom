@@ -20,6 +20,7 @@ import "../../openbubbles/application/network.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/presentation/inherited.dart";
 import "../application/matrix_delivery.dart";
 import "../application/push.dart";
 import "../application/web_notifications.dart";
@@ -80,6 +81,12 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
 
     Future<void> alerts(bool? enabled) =>
         prefs.set("notifications", enabled, scope: scope);
+    final alertsFrom = scope == null
+        ? null
+        : inherited(prefs, "notifications", scope);
+    final previewFrom = scope == null
+        ? null
+        : inherited(prefs, "notificationPreview", scope);
 
     return Scaffold(
       appBar: AppBar(
@@ -99,7 +106,9 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                   "Message alerts",
                   detail: scope == null
                       ? "Default for this login on this device"
-                      : "Applies to this selection on this device",
+                      : null,
+                  source: alertsFrom?.label,
+                  own: alertsFrom?.own ?? false,
                   value: prefs.value<bool>(
                     "notifications",
                     true,
@@ -107,12 +116,8 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                   ),
                   onChanged: alerts,
                 ),
-                if (scope != null &&
-                    prefs.local("notifications", scope) != null)
-                  SettingsRow(
-                    "Use inherited alerts",
-                    onTap: () => alerts(null),
-                  ),
+                if (alertsFrom != null)
+                  followRow(alertsFrom, () => alerts(null)),
                 const SettingsRow(
                   "Chat mute",
                   detail: "Long-press a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
@@ -123,6 +128,8 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 SettingsRow(
                   p.label,
                   detail: p.description,
+                  source: preview == p ? previewFrom?.label : null,
+                  own: previewFrom?.own ?? false,
                   leading: Icon(
                     preview == p
                         ? Symbols.radio_button_checked_rounded
@@ -131,14 +138,13 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                   onTap: () =>
                       prefs.set("notificationPreview", p.name, scope: scope),
                 ),
-              if (scope != null &&
-                  prefs.local("notificationPreview", scope) != null)
-                SettingsRow(
-                  "Use inherited preview",
-                  onTap: () =>
-                      prefs.set("notificationPreview", null, scope: scope),
+              if (previewFrom != null)
+                followRow(
+                  previewFrom,
+                  () => prefs.set("notificationPreview", null, scope: scope),
                 ),
             ]),
+            if (scope != null) followNote(scope),
             if (kIsWeb)
               SettingsGroup("Browser delivery", [
                 SettingsRow(
@@ -699,6 +705,9 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
       await syncIMessageAlerts(controls);
     }
 
+    final alertsFrom = controls == null
+        ? null
+        : inherited(controls, "notifications", localApple);
     return SettingsGroup("Delivery and alerts", [
       if (_enabled != true)
         _gateLink(context, session, _enabled, _refresh)
@@ -724,14 +733,15 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
         SettingsRow(
           "iMessage alerts",
           leading: const Icon(Symbols.notifications_rounded),
+          source: alertsFrom!.label,
+          own: alertsFrom.own,
           value: controls.value<bool>("notifications", true, scope: localApple),
           onChanged: !ready ? null : (on) => _save(() => alerts(on)),
         ),
-        if (controls.local("notifications", localApple) != null)
-          SettingsRow(
-            "Use inherited alerts",
-            onTap: _saving ? null : () => _save(() => alerts(null)),
-          ),
+        followRow(
+          alertsFrom,
+          _saving ? null : () => _save(() => alerts(null)),
+        ),
       ],
       if (session != null)
         SettingsRow(

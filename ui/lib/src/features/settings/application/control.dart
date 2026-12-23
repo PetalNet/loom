@@ -67,6 +67,10 @@ Future<void> purgeSettings(String userId) async {
   }
 }
 
+/// Where a chat account or chat gets a setting: its own value, the value of
+/// the chat's account, or the app-wide setting.
+enum SettingSource { here, account, app }
+
 /// Room assignments only select preferences. Send destinations always come from the timeline.
 class Control extends ChangeNotifier {
   new(this.user, this.store, {this.session}) {
@@ -273,6 +277,18 @@ class Control extends ChangeNotifier {
     (k) => k.startsWith("account:") && _values[k]!.isNotEmpty,
   );
   Object? local(String key, String? scope) => _values[scope ?? "global"]?[key];
+
+  /// Where [value] finds [key] for an account or chat [scope].
+  SettingSource source(String key, String scope) {
+    if (local(key, scope) != null) return SettingSource.here;
+    if (scope.startsWith("room:")) {
+      final owner = account(scope.substring(5));
+      if (owner != null && local(key, owner) != null) {
+        return SettingSource.account;
+      }
+    }
+    return SettingSource.app;
+  }
   T value<T extends Object>(String key, T fallback, {String? scope}) {
     // Carry forward an older service-wide preference only as the default.
     // Each account or chat can then override it independently.

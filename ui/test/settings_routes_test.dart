@@ -5,6 +5,7 @@ import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/inherited.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -34,7 +35,9 @@ void main() {
     rooms.add("future");
     check(await outcome).deepEquals({"fail"});
     for (final room in ["a", "b"]) {
-      check(routeSource(prefs, room, "typing")).equals("This chat");
+      check(
+        inherited(prefs, "typing", roomScope(room)).label,
+      ).equals("Only this chat");
       check(prefs.local("typing", roomScope(room))).equals(false);
       check(prefs.local("reaction.favorite", roomScope(room))).equals("👍");
       check(prefs.local("name", roomScope(room))).isNull();
@@ -42,7 +45,9 @@ void main() {
     }
     check(prefs.local("typing", roomScope("future"))).isNull();
     await applyRouteSettings(prefs, ["a"], {"typing": null});
-    check(routeSource(prefs, "a", "typing")).equals("App default");
+    check(
+      inherited(prefs, "typing", roomScope("a")).label,
+    ).equals("Follows Settings › Privacy & security");
     check(prefs.value("typing", false, scope: roomScope("a"))).isTrue();
   });
 

@@ -14,6 +14,7 @@ import "../../conversation/presentation/message_menu.dart";
 import "../../networks/reaction_catalog.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
+import "inherited.dart";
 
 enum SwipeChoice {
   setup("Set up", Symbols.settings_rounded),
@@ -47,27 +48,8 @@ Widget _settingsList(List<Widget> children) => SafeArea(
   ),
 );
 
-Widget _note(BuildContext context, IconData icon, String text) {
-  final theme = Theme.of(context);
-  return Padding(
-    padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 19, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            text,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
+Widget _note(BuildContext context, IconData icon, String text) =>
+    SettingsNote(icon, text);
 
 class SwipeSettings extends ConsumerWidget {
   const new({required this.session, super.key});
@@ -233,34 +215,36 @@ class ReactionSettings extends ConsumerWidget {
       await prefs.set(_quick, jsonEncode(items), scope: scope);
     }
 
-    Widget? reset(String key, String label) => prefs.local(key, scope) == null
-        ? null
-        : IconButton.filledTonal(
-            tooltip: "Reset $label",
-            icon: const Icon(Symbols.restore_rounded),
-            onPressed: () => prefs.set(key, null, scope: scope),
-          );
+    // The way back from an own value opens under the setting: to Loom's
+    // set for the whole app, to what it follows for an account or chat.
+    SettingsReveal reset(String key, String label) => SettingsReveal(
+      show: prefs.local(key, scope) != null,
+      child: SettingsRow(
+        switch (scope) {
+          null => "Reset $label",
+          final target => inherited(prefs, key, target).reset,
+        },
+        leading: const Icon(Symbols.restore_rounded),
+        onTap: () => prefs.set(key, null, scope: scope),
+      ),
+    );
     String source(String key) {
       final target = scope;
       if (target == null) {
         return prefs.local(key, null) == null ? "Default" : "App default";
       }
-      if (target.startsWith("room:")) {
-        if (prefs.local(key, target) != null) return "This chat";
-        final owner = prefs.account(target.substring(5));
-        if (owner != null && prefs.local(key, owner) != null) {
-          return "Inherited from chat account";
-        }
-      } else if (prefs.local(key, target) != null) {
-        return "This chat account";
-      }
-      if (choices != null && key == _quick) {
-        final inherited = prefs.local(key, null);
-        if (inherited is! String || !choices.values.every(inherited.contains)) {
+      final from = inherited(prefs, key, target);
+      // A network with its own fixed set can't follow a list it can't send.
+      if (!from.own &&
+          prefs.source(key, target) == SettingSource.app &&
+          choices != null &&
+          key == _quick) {
+        final app = prefs.local(key, null);
+        if (app is! String || !choices.values.every(app.contains)) {
           return "${service!.label} defaults";
         }
       }
-      return "Inherited from app default";
+      return from.label!;
     }
 
     // A limited set is a short centered list. The full picker rises from the
@@ -354,14 +338,13 @@ class ReactionSettings extends ConsumerWidget {
                 color: unsupported ? colors.error : colors.onSurfaceVariant,
               ),
             ),
-            trailing:
-                reset(_favorite, "favorite") ??
-                Icon(
-                  Symbols.chevron_right_rounded,
-                  color: colors.onSurfaceVariant,
-                ),
+            trailing: Icon(
+              Symbols.chevron_right_rounded,
+              color: colors.onSurfaceVariant,
+            ),
             onTap: () => choose(null),
           ),
+          reset(_favorite, "favorite"),
         ]),
         SettingsGroup("Quick reactions", [
           ListTile(
@@ -372,8 +355,8 @@ class ReactionSettings extends ConsumerWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
-            trailing: reset(_quick, "quick reactions"),
           ),
+          reset(_quick, "quick reactions"),
           for (final (index, emoji) in quick.indexed)
             ListTile(
               contentPadding: const EdgeInsetsDirectional.only(
@@ -417,6 +400,10 @@ class ReactionSettings extends ConsumerWidget {
               ),
             ),
         ]),
+        ?switch (scope) {
+          null => null,
+          final target => followNote(target),
+        },
         _note(
           c,
           Symbols.group_rounded,

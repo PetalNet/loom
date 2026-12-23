@@ -121,7 +121,8 @@ void main() {
           prefs.value("reaction.quick", "", scope: scope),
         ).first,
       ).equals("😂");
-      await t.tap(find.byTooltip("Reset quick reactions"));
+      check(find.text("Only this account")).findsOne();
+      await t.tap(find.text("Use the app setting"));
       await t.pumpAndSettle();
       check(prefs.local("reaction.quick", scope)).isNull();
       await prefs.set("reaction.favorite", "👍");
