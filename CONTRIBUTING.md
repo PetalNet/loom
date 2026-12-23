@@ -8,8 +8,8 @@ before you submit.
 
 | Path | Contents |
 |---|---|
-| [`core/`](core/) | `loom-core`, a UI-agnostic Rust facade over `matrix-sdk` and `matrix-sdk-ui`: sync, room lists, timelines, encryption and login. `core/examples/cli.rs` drives it headlessly. |
-| [`app/`](app/) | The Flutter package that binds the core through [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge) v2. The bridge API lives in `app/rust/src/api/`; generated Dart bindings are in `app/lib/src/rust/`. |
+| [`core/`](core/) | `loom-core`, a UI-agnostic Rust facade over `matrix-sdk` and `matrix-sdk-ui`: sync, room lists, timelines, encryption and login. `core/examples/cli.rs` drives it headlessly. The same directory is the Flutter package that binds it through [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge) v2: the bridge API lives in `core/rust/src/api/`, and generated Dart bindings are in `core/lib/src/rust/`. |
+| [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
 | [`docs/`](docs/) | Design and engineering notes, including the original [architecture spike report](docs/spike-report.md). |
@@ -19,7 +19,7 @@ before you submit.
 ### Requirements
 
 - Flutter 3.50.1 (Dart 3.14.0)
-- Rust via [rustup](https://rustup.rs/); `app/rust/rust-toolchain.toml` pins
+- Rust via [rustup](https://rustup.rs/); `core/rust/rust-toolchain.toml` pins
   the toolchain (1.100.1) and cross-compilation targets
 - For Android: Android NDK 28.2.13676358 and JDK 21
 - For the web: [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) 0.15.2
@@ -32,8 +32,8 @@ before you submit.
 ### Setup and checks
 
 The repository is a single pub workspace, so one `flutter pub get` covers
-`app/`, `ui/` and `ui/packages/loom_conversations`. The Rust crates `core/`,
-`app/rust/` and `preview/` are a single Cargo workspace; the lockfile, patches
+`core/`, `ui/` and `ui/packages/loom_conversations`. The Rust crates `core/`,
+`core/rust/` and `preview/` are a single Cargo workspace; the lockfile, patches
 and release profiles are at the root.
 
 ```bash
@@ -55,7 +55,7 @@ cd core && cargo fmt --check && cargo clippy --locked --all-targets && cargo tes
 ### Run the app
 
 Rust is compiled automatically by Flutter's native-assets build hook
-(`app/hook/build.dart`) whenever you build `ui/`; no separate Rust step is
+(`core/hook/build.dart`) whenever you build `ui/`; no separate Rust step is
 needed.
 
 ```bash
@@ -84,10 +84,10 @@ version.
 
 ### Changing the bridge API
 
-After editing `app/rust/src/api/`, regenerate the Dart bindings:
+After editing `core/rust/src/api/`, regenerate the Dart bindings:
 
 ```bash
-cd app && flutter_rust_bridge_codegen generate
+cd core && flutter_rust_bridge_codegen generate
 ```
 
 After changing Riverpod provider signatures in `ui/`, regenerate and commit

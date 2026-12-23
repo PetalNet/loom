@@ -2,7 +2,7 @@
 //!
 //! Everything the UI needs is exposed as plain data (`RoomSummary`,
 //! `TimelineEntry`) plus callbacks that receive full snapshots. The FFI crate
-//! (`app/rust`) turns the callbacks into Dart streams.
+//! (`core/rust`) turns the callbacks into Dart streams.
 
 // Rust 1.97 needs more than 128 queries to lay out the SDK timeline futures.
 #![recursion_limit = "256"]

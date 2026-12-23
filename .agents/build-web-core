@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 built=ui/web/pkg/.built
-if [[ -f $built && -z $(find Cargo.toml Cargo.lock vendor core app/rust .github/workflows/ci.yml .agents/build-web-core \
+if [[ -f $built && -z $(find Cargo.toml Cargo.lock vendor core/Cargo.toml core/src core/rust .github/workflows/ci.yml .agents/build-web-core \
   -name target -prune -o -type f -newer "$built" -print -quit) ]]; then
   echo "The web core is up to date"
   exit 0
@@ -22,5 +22,5 @@ export RUSTUP_TOOLCHAIN
 export RUSTFLAGS='-C target-feature=+bulk-memory,+mutable-globals'
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 wasm-pack build -t no-modules -d "$PWD/ui/web/pkg" --no-typescript --no-opt \
-  --out-name rust_lib_loom_spike app/rust -- --locked -Z build-std=std,panic_abort
+  --out-name rust_lib_loom_spike core/rust -- --locked -Z build-std=std,panic_abort
 mv "$started" "$built"
