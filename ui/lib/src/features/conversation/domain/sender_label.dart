@@ -51,6 +51,27 @@ String emoteHtml(String name, String html) {
       : "${html.substring(0, p.end)}$lead${html.substring(p.end)}";
 }
 
+/// An [emoteLine] that names [was], naming [now] instead: a contact's name
+/// replaces the room's after the line is built (#233).
+String emoteLineAs(String line, String was, String now) {
+  final lead = emoteLine(was, "");
+  return was == now || !line.startsWith(lead)
+      ? line
+      : emoteLine(now, line.substring(lead.length));
+}
+
+/// [emoteLineAs] for an [emoteHtml].
+String emoteHtmlAs(String html, String was, String now) {
+  String lead(String name) =>
+      "* ${const HtmlEscape(HtmlEscapeMode.element).convert(name)} ";
+  final at = _leadingParagraph.matchAsPrefix(html)?.end ?? 0;
+  final old = lead(was);
+  return was == now || !html.startsWith(old, at)
+      ? html
+      : "${html.substring(0, at)}${lead(now)}"
+            "${html.substring(at + old.length)}";
+}
+
 final _leadingParagraph = RegExp(r"\s*<p(?:\s[^>]*)?>", caseSensitive: false);
 
 /// Resolves the sender header for a [ReplyQuote] pill above a reply bubble.

@@ -214,7 +214,9 @@ class RoomEvents {
         kept != null && _sameIn(kept, next) ? kept : next;
     // An emote reads as one line with its sender, wherever it is shown or
     // copied (#233).
-    final emote = e.kind == "emote" ? senderLabel(e.senderName, e.sender) : null;
+    final emote = e.kind == "emote"
+        ? senderLabel(e.senderName, e.sender)
+        : null;
     final Event now = (
       id: e.id,
       roomId: roomId,

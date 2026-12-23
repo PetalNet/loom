@@ -3,6 +3,7 @@ import "dart:convert";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:html/parser.dart" show parseFragment;
 
+import "../../conversation/domain/sender_label.dart";
 import "../../session/domain/session.dart";
 import "people_book.dart";
 
@@ -61,12 +62,22 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
   Event event(Event e) {
     final sender = this[e.sender];
     final reply = _quote(e.reply);
-    final html = _mentions(e.html);
+    // An emote's line names its sender, and was built from the room's
+    // name: it must agree with the name above it (#233).
+    final (was, now) = sender != null && e.kind == "emote"
+        ? (
+            senderLabel(e.senderName, e.sender),
+            senderLabel(sender.name, e.sender),
+          )
+        : ("", "");
+    final html = _mentions(
+      e.html == null ? null : emoteHtmlAs(e.html!, was, now),
+    );
     if (sender == null && identical(reply, e.reply) && html == e.html) return e;
     return (
       id: e.id,
       roomId: e.roomId,
-      body: e.body,
+      body: emoteLineAs(e.body, was, now),
       time: e.time,
       delivery: e.delivery,
       uploadPercent: e.uploadPercent,

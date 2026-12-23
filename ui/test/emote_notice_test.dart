@@ -7,6 +7,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/sender_label.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/people/domain/app_profile.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -75,6 +76,49 @@ void main() {
       "<em>waves</em>",
     ]);
     check(emoteHtml("Noor", "waves")).equals("* Noor waves");
+  });
+
+  test("an emote names a saved contact as the rest of the chat does", () {
+    final profiles = Profiles(
+      {
+        "@noor:x": (contactId: "c1", name: "Aunt <N>", avatar: null),
+      }.lock,
+    );
+    final events = RoomEvents("@me:x", "!room:x")([
+      _entry("a", "emote", "waves", name: "Noor A (Chat)"),
+      _entry(
+        "b",
+        "emote",
+        "waves",
+        name: "Noor A (Chat)",
+        html: "<p><em>waves</em></p><p>twice</p>",
+      ),
+      _entry("c", "emote", "waves", html: "<em>waves</em>"),
+      // Not an emote: only words that look like one.
+      _entry("d", "text", "* Noor waves"),
+      _entry("e", "emote", "shrugs", name: null, sender: "@tavi:x"),
+    ]).map(profiles.event).toList();
+    check(events.map((e) => e.senderName)).deepEquals([
+      "Aunt <N>",
+      "Aunt <N>",
+      "Aunt <N>",
+      "Aunt <N>",
+      null,
+    ]);
+    check(events.map((e) => e.body)).deepEquals([
+      "* Aunt <N> waves",
+      "* Aunt <N> waves",
+      "* Aunt <N> waves",
+      "* Noor waves",
+      "* tavi shrugs",
+    ]);
+    check(events.map((e) => e.html)).deepEquals([
+      null,
+      "<p>* Aunt &lt;N&gt; <em>waves</em></p><p>twice</p>",
+      "* Aunt &lt;N&gt; <em>waves</em>",
+      null,
+      null,
+    ]);
   });
 
   testWidgets("an emote is in italics and a notice is muted", (t) async {
