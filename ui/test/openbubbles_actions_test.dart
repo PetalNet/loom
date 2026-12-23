@@ -317,7 +317,8 @@ void main() {
       final before = t.getRect(find.text("Mine"));
       await tap(t, "Mine");
       await t.pump(const Duration(milliseconds: 400));
-      check(find.textContaining("Sent")).findsNothing();
+      // What became of it waits with its time, past the edge.
+      check(find.textContaining("Sent").hitTestable()).findsNothing();
       check(t.getRect(find.text("Mine"))).equals(before);
       check(chat.calls).isEmpty();
     },
@@ -357,7 +358,10 @@ void main() {
       };
       await chat.open(t);
       await menu(t, "❤️");
-      check(find.text("You")).findsOne();
+      // Your own row is a person like any other, by your account's name,
+      // never the word "You" (#401).
+      check(find.text("You")).findsNothing();
+      check(find.text("avery")).findsOne();
       check(find.text("+14155550123")).findsOne();
       check(find.text("Reply")).findsNothing();
       check(chat.calls).isEmpty();

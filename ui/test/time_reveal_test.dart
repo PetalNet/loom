@@ -19,15 +19,21 @@ void main() {
   final session = MockLoom();
   final person = session.book.contacts.firstWhere((p) => p.id == "ines");
   final room = person.routes.first.roomId;
-  Event event(String id, {MediaInfo? media, bool own = false}) => (
+  Event event(
+    String id, {
+    MediaInfo? media,
+    bool own = false,
+    Delivery? delivery,
+    DateTime? readAt,
+  }) => (
     id: id,
     roomId: room,
     eventId: id,
     body: id,
     time: DateTime(2026, 1, 5, 9, 41),
-    delivery: own ? Delivery.sent : Delivery.received,
+    delivery: delivery ?? (own ? Delivery.sent : Delivery.received),
     uploadPercent: null,
-    readAt: null,
+    readAt: readAt,
     media: media,
     geo: null,
     html: null,
@@ -138,7 +144,19 @@ void main() {
     final levels = [for (final r in open) r.center.dy]..sort();
     check(levels[0]).isCloseTo(rest.first.center.dy, 1);
     check(levels[1]).isCloseTo(rest.photo.center.dy, 1);
-    check(levels[2]).isCloseTo(rest.mine.center.dy, 1);
+    // Yours has what became of it under its time; the pair is level.
+    final status = find.byKey(TimeSlot.statusLabel);
+    final sent = t.getRect(status);
+    final at = t.getRect(
+      find.descendant(
+        of: find.ancestor(of: status, matching: find.byType(TimeSlot)),
+        matching: times,
+      ),
+    );
+    check(sent.top).isGreaterOrEqual(at.bottom - .01);
+    check(
+      at.expandToInclude(sent).center.dy,
+    ).isCloseTo(rest.mine.center.dy, 1);
     check(find.text("9:41", skipOffstage: false)).findsExactly(3);
 
     // Letting go slides everything back to where it was.
@@ -155,6 +173,54 @@ void main() {
     check(t.getRect(find.text("first"))).equals(rest.first);
     check(t.getRect(find.text("mine"))).equals(rest.mine);
     check(stamps()).deepEquals(restStamps);
+  });
+
+  testWidgets("a message you sent says what became of it beside its time", (
+    t,
+  ) async {
+    await show(t, [
+      event("theirs"),
+      event("sent", own: true),
+      event("delivered", delivery: Delivery.delivered),
+      event("seen", delivery: Delivery.read),
+      event(
+        "timed",
+        delivery: Delivery.read,
+        readAt: DateTime(2026, 1, 5, 9, 47),
+      ),
+      event("waiting", delivery: Delivery.queued),
+    ]);
+    final shown = [
+      for (final slot in t.widgetList<TimeSlot>(
+        find.byType(TimeSlot, skipOffstage: false),
+      ))
+        slot.status,
+    ];
+    // A received message has only its time, and one still sending says so
+    // under its bubble.
+    check(shown).unorderedEquals([
+      null,
+      "Sent",
+      "Delivered",
+      "Read",
+      "Read 9:47",
+      null,
+    ]);
+    // Each fits in the column the swipe opens.
+    final drag = await t.startGesture(t.getCenter(find.text("theirs")));
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(-30, 0));
+      await t.pump();
+    }
+    final labels = find.byKey(TimeSlot.statusLabel, skipOffstage: false);
+    check(labels).findsExactly(4);
+    for (final e in labels.evaluate()) {
+      final r = t.getRect(find.byElementPredicate((x) => x == e));
+      check(r.left).isGreaterOrEqual(screen(t) - TimeReveal.width);
+      check(r.right).isLessOrEqual(screen(t));
+    }
+    await drag.up();
+    await t.pumpAndSettle();
   });
 
   testWidgets("a swipe the other way shows no times", (t) async {

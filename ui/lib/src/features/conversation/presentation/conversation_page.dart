@@ -3389,6 +3389,8 @@ class _ConversationState extends ConsumerState<Conversation> {
     // edges on either side of it untuck.
     final above = firstInRun ? null : r.above;
     final names = {for (final x in r.readers) x.receipt.userId: x};
+    // Sent, delivered or read, shown with the time (#400).
+    final status = sentStatus(e, r.read);
     final corners = bubbleCorners(
       own: own,
       first:
@@ -3459,6 +3461,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               // Its time waits past the edge for a sideways swipe (#400).
               _withFace(
                 time: clock(e.time),
+                status: status,
                 own: own,
                 session: widget.session,
                 face: face,
@@ -3470,7 +3473,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                   child: Builder(
                     builder: (bubble) => _HoverActions(
                       own: own,
-                      time: clock(e.time),
+                      time: status == null
+                          ? clock(e.time)
+                          : "${clock(e.time)} · $status",
                       onReact: r.reactions == false
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
@@ -5093,8 +5098,10 @@ Widget _withFace({
   required String time,
   required bool own,
   required Widget child,
+  String? status,
 }) => TimeSlot(
   time: time,
+  status: status,
   own: own,
   child: face
       ? _faceRow(

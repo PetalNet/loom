@@ -3,6 +3,23 @@ import "package:flutter/gestures.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/ago.dart";
+import "../../session/domain/session.dart";
+
+/// What became of a message you sent, for beside its time: "Sent",
+/// "Delivered", or "Read" with when it was read, if the network says.
+/// Null for a received message, and for one still sending or failed, which
+/// says so under its bubble.
+String? sentStatus(Event e, DateTime? read) => switch (e.delivery) {
+  Delivery.received ||
+  Delivery.queued ||
+  Delivery.failed ||
+  Delivery.system => null,
+  _ when read != null => "Read ${clock(read)}",
+  Delivery.read => "Read",
+  Delivery.delivered => "Delivered",
+  _ => "Sent",
+};
 
 /// Message times by swiping, as Beeper and Messages do (#400): a sideways
 /// drag towards the start of the line slides every row over together and
@@ -171,20 +188,24 @@ class TimeShift extends StatelessWidget {
   }
 }
 
-/// A message's bubble with its time waiting past the end edge of the chat,
-/// level with the bubble, where [TimeShift] brings it into view. Works the
+/// A message's bubble with its time, and what became of one you sent,
+/// waiting past the end edge of the chat, level with the bubble, where [TimeShift] brings it into view. Works the
 /// same for text, photos and stacks: it only needs the row.
 class TimeSlot extends StatelessWidget {
   const new({
     required this.time,
     required this.own,
     required this.child,
+    this.status,
     this.edge = 16,
     super.key,
   });
 
   /// The clock time to show.
   final String time;
+
+  /// What became of a message you sent ([sentStatus]), under its time.
+  final String? status;
   final bool own;
   final Widget child;
 
@@ -194,11 +215,15 @@ class TimeSlot extends StatelessWidget {
   /// Finds the time text in tests.
   static const Key label = ValueKey("message-time");
 
+  /// Finds the status under the time in tests.
+  static const Key statusLabel = ValueKey("message-status");
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("time", time))
+      ..add(StringProperty("status", status))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DoubleProperty("edge", edge));
   }
@@ -218,13 +243,29 @@ class TimeSlot extends StatelessWidget {
           width: TimeReveal.width,
           top: 0,
           bottom: 0,
-          child: Center(
-            child: Text(
-              time,
-              key: label,
-              maxLines: 1,
-              softWrap: false,
-              style: type(12, FontWeight.w500, c.muted).merge(figures),
+          // Scaled down to stay inside the column and a one-line bubble's
+          // height at any text size.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  time,
+                  key: label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: type(12, FontWeight.w500, c.muted).merge(figures),
+                ),
+                if (status case final status?)
+                  Text(
+                    status,
+                    key: statusLabel,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: type(11, FontWeight.w400, c.muted).merge(figures),
+                  ),
+              ],
             ),
           ),
         ),
