@@ -51,6 +51,9 @@ class SettingsPage extends HookConsumerWidget {
     // page into another adds to it, so Back returns to the page the link was
     // on (#449).
     final trail = useState<List<String>>([?initialPage]);
+    // What the last link followed came for, to be pointed out on the page
+    // it opened (#421).
+    final lit = useState<({String page, String row})?>(null);
     final search = useTextEditingController();
     final query = useState("");
     final prefs = ref.watch(preferencesProvider);
@@ -179,10 +182,16 @@ class SettingsPage extends HookConsumerWidget {
       ],
     ];
     // A row in the Settings list starts a new trail.
-    void pick(String id) => trail.value = [id];
+    void pick(String id) {
+      lit.value = null;
+      trail.value = [id];
+    }
+
     // A link on a page. A page already on the trail is returned to, not
     // opened a second time, so no Back step passes through it twice.
-    void open(String id) {
+    // [row] names the row, or the group heading, the link is about.
+    void open(String id, {String? row}) {
+      lit.value = row == null ? null : (page: id, row: row);
       final at = trail.value.indexOf(id);
       trail.value = at < 0
           ? [...trail.value, id]
@@ -407,7 +416,7 @@ class SettingsPage extends HookConsumerWidget {
           SettingsRow(
             "Read receipts",
             detail: "Privacy & security",
-            onTap: () => open("privacy"),
+            onTap: () => open("privacy", row: "Private Matrix receipts"),
           ),
         ]),
         const SettingsGroup("Read behavior", [
@@ -498,7 +507,7 @@ class SettingsPage extends HookConsumerWidget {
             "Combine networks",
             detail:
                 "Chats · ${controls.value("combined", true) ? "Combined" : "Split"}",
-            onTap: () => open("chats"),
+            onTap: () => open("chats", row: "Combine networks"),
           ),
           SettingsRow(
             "Notification previews",
@@ -508,7 +517,8 @@ class SettingsPage extends HookConsumerWidget {
                   "private" => "Private",
                   _ => "Full previews",
                 }}",
-            onTap: () => open("notifications"),
+            onTap: () =>
+                open("notifications", row: "Notification previews"),
           ),
         ]),
       ]),
@@ -543,7 +553,13 @@ class SettingsPage extends HookConsumerWidget {
         if (!wide && !direct)
           MaterialPage<void>(key: const ValueKey(0), child: menu),
         for (final id in shown)
-          MaterialPage<void>(key: ValueKey(id), child: detail(id)),
+          MaterialPage<void>(
+            key: ValueKey(id),
+            child: SettingsHighlight(
+              target: lit.value?.page == id ? lit.value?.row : null,
+              child: detail(id),
+            ),
+          ),
       ],
       onDidRemovePage: removed,
     );

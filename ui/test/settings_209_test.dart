@@ -460,4 +460,150 @@ void main() {
       check(find.widgetWithText(AppBar, "Appearance").evaluate()).isNotEmpty();
     }
   });
+
+  // #421: a link to a setting points that setting out.
+  Color surface(WidgetTester t, String row) => t
+      .widget<Material>(
+        find
+            .ancestor(
+              of: find.widgetWithText(SettingsRow, row),
+              matching: find.byType(Material),
+            )
+            .first,
+      )
+      .color!;
+
+  testWidgets("A link to a setting tints that row, then lets it go", (t) async {
+    await _settings(t);
+    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    await _tap(t, "Chats");
+    await t.tap(find.text("Read receipts"));
+    await t.pump();
+    // It arrives tinted with the page: no fade in after the slide.
+    await t.pump(const Duration(milliseconds: 60));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.secondaryContainer);
+    check(
+      surface(t, "Share typing activity"),
+    ).equals(colors.surfaceContainer);
+    await t.pump(const Duration(milliseconds: 2000));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.secondaryContainer);
+    // Then one fade, part-way between the two colours.
+    await t.pump(const Duration(milliseconds: 640));
+    final mid = surface(t, "Private Matrix receipts");
+    check(mid).not((c) => c.equals(colors.secondaryContainer));
+    check(mid).not((c) => c.equals(colors.surfaceContainer));
+    await t.pumpAndSettle();
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.surfaceContainer);
+    // Following the link again points it out again.
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text("Read receipts"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.secondaryContainer);
+    await t.pumpAndSettle();
+  });
+
+  testWidgets("A page picked from the Settings list tints nothing", (t) async {
+    await _settings(t);
+    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    await t.tap(find.text("Privacy & security"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.surfaceContainer);
+    await t.pumpAndSettle();
+  });
+
+  testWidgets("The links on Appearance tint what they are about", (t) async {
+    await _settings(t);
+    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    await _tap(t, "Appearance");
+    await t.tap(find.text("Combine networks"));
+    await t.pump();
+    // Once the page is in: the link row on Appearance has the same title.
+    await t.pump(const Duration(milliseconds: 700));
+    check(surface(t, "Combine networks")).equals(colors.secondaryContainer);
+    check(surface(t, "Swipe actions")).equals(colors.surfaceContainer);
+    await t.pumpAndSettle();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    // A link about a choice between rows tints the whole group together.
+    await t.tap(find.text("Notification previews"));
+    await t.pump();
+    // Once the page is in: the link row on Appearance has the same title.
+    await t.pump(const Duration(milliseconds: 700));
+    for (final row in ["Full", "Sender only", "Private"]) {
+      check(
+        because: row,
+        find.widgetWithText(SettingsRow, row).evaluate(),
+      ).isNotEmpty();
+      check(because: row, surface(t, row)).equals(colors.secondaryContainer);
+    }
+    check(surface(t, "Message alerts")).equals(colors.surfaceContainer);
+    await t.pumpAndSettle();
+    check(surface(t, "Sender only")).equals(colors.surfaceContainer);
+  });
+
+  testWidgets("With reduced motion the tint leaves in one step", (t) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _settings(t);
+    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    await _tap(t, "Chats");
+    await t.tap(find.text("Read receipts"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 2900));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.secondaryContainer);
+    await t.pump(const Duration(milliseconds: 200));
+    check(
+      surface(t, "Private Matrix receipts"),
+    ).equals(colors.surfaceContainer);
+  });
+
+  testWidgets("A linked setting below the fold is scrolled into view", (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 300);
+    addTearDown(t.view.reset);
+    Widget page(String? target) => MaterialApp(
+      home: Scaffold(
+        body: SettingsHighlight(
+          target: target,
+          child: ListView(
+            children: const [
+              SettingsGroup("Sounds", [
+                SettingsRow("Chime", detail: "Plays for new messages"),
+                SettingsRow("Buzz", detail: "Plays for mentions"),
+                SettingsRow("Hum", detail: "Plays for calls"),
+                SettingsRow("Whistle", detail: "Plays for reminders"),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.pumpWidget(page(null));
+    check(t.getRect(find.text("Whistle")).bottom).isGreaterThan(300);
+    await t.pumpWidget(page("Whistle"));
+    await t.pumpAndSettle();
+    check(
+      t.getRect(find.widgetWithText(SettingsRow, "Whistle")).bottom,
+    ).isLessOrEqual(300);
+    // The rows above stay where they can still be seen: no jump to the top.
+    check(t.getRect(find.text("Hum")).top).isGreaterOrEqual(0);
+  });
 }

@@ -17,6 +17,50 @@ class SettingsGroup extends StatelessWidget {
     bool on(Widget r) => r is! SettingsReveal || r.show;
     final first = rows.indexWhere(on);
     final last = rows.lastIndexWhere(on);
+    // The rows a link into this page came for (#421): the whole group when
+    // the link names its heading, otherwise the row with that title.
+    final link = c.dependOnInheritedWidgetOfExactType<_HighlightScope>();
+    final target = link?.target;
+    bool lit(Widget r) =>
+        target != null &&
+        on(r) &&
+        (title == target ||
+            switch (r) {
+              SettingsRow(:final title) ||
+              SettingsReveal(child: SettingsRow(:final title)) =>
+                title == target,
+              _ => false,
+            });
+    final lead = rows.lastIndexWhere(lit);
+    final reduce = MediaQuery.disableAnimationsOf(c);
+    Widget surface(int i, Widget r) {
+      Widget material(Color color) => Material(
+        color: color,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(i == first ? 22 : 5),
+            bottom: Radius.circular(i == last ? 22 : 5),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: r,
+      );
+      if (link == null || !lit(r)) return material(s.surfaceContainer);
+      final tinted = AnimatedBuilder(
+        animation: link.tint,
+        builder: (_, _) => material(
+          Color.lerp(
+            s.surfaceContainer,
+            s.secondaryContainer,
+            link.tint.value,
+          )!,
+        ),
+      );
+      return i == lead
+          ? _BringIntoView(still: reduce, tint: link.tint, child: tinted)
+          : tinted;
+    }
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
@@ -45,17 +89,7 @@ class SettingsGroup extends StatelessWidget {
                   r,
                   Padding(
                     padding: EdgeInsets.only(top: i == first ? 0 : 2),
-                    child: Material(
-                      color: s.surfaceContainer,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(i == first ? 22 : 5),
-                          bottom: Radius.circular(i == last ? 22 : 5),
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: r,
-                    ),
+                    child: surface(i, r),
                   ),
                 ),
             ],
@@ -95,6 +129,145 @@ class SettingsGroup extends StatelessWidget {
       ..add(StringProperty("title", title))
       ..add(IterableProperty<Widget>("rows", rows));
   }
+}
+
+/// Marks what a link into a settings page came for. The row of a
+/// [SettingsGroup] titled [target], or every row of the group with that
+/// heading, arrives in the tint of the selected row in the Settings list,
+/// holds it long enough to be found, then lets it go. Nothing is marked while
+/// [target] is null.
+class SettingsHighlight extends StatefulWidget {
+  const new({required this.target, required this.child, super.key});
+  final String? target;
+  final Widget child;
+
+  /// How long the tint stays, the fade at its end included.
+  static const shown = Duration(milliseconds: 3000);
+
+  @override
+  State<SettingsHighlight> createState() => _SettingsHighlightState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("target", target));
+  }
+}
+
+class _SettingsHighlightState extends State<SettingsHighlight>
+    with SingleTickerProviderStateMixin {
+  late final _clock = AnimationController(
+    vsync: this,
+    duration: SettingsHighlight.shown,
+    // Reduced motion changes how the tint leaves, not how long it stays.
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  // Full for most of the time on show, then a fade out.
+  late final _fade = ReverseAnimation(
+    CurvedAnimation(
+      parent: _clock,
+      curve: const Interval(0.8, 1, curve: Curves.easeInOut),
+    ),
+  );
+  // With reduced motion the tint leaves in one step.
+  late final _step = ReverseAnimation(
+    CurvedAnimation(parent: _clock, curve: const Threshold(1)),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.target != null) _clock.forward();
+  }
+
+  @override
+  void didUpdateWidget(SettingsHighlight old) {
+    super.didUpdateWidget(old);
+    if (widget.target != old.target && widget.target != null) {
+      _clock.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => _HighlightScope(
+    target: widget.target,
+    tint: MediaQuery.disableAnimationsOf(c) ? _step : _fade,
+    child: widget.child,
+  );
+}
+
+class _HighlightScope extends InheritedWidget {
+  const new({
+    required this.target,
+    required this.tint,
+    required super.child,
+  });
+  final String? target;
+  final Animation<double> tint;
+
+  @override
+  bool updateShouldNotify(_HighlightScope old) =>
+      target != old.target || tint != old.tint;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("target", target))
+      ..add(DiagnosticsProperty<Animation<double>>("tint", tint));
+  }
+}
+
+/// Scrolls the page just far enough to show the highlighted row, once, and
+/// only while the highlight is still on show.
+class _BringIntoView extends StatefulWidget {
+  const new({
+    required this.still,
+    required this.tint,
+    required this.child,
+  });
+  final bool still;
+  final Animation<double> tint;
+  final Widget child;
+
+  @override
+  State<_BringIntoView> createState() => _BringIntoViewState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("still", value: still, ifTrue: "still"))
+      ..add(DiagnosticsProperty<Animation<double>>("tint", tint));
+  }
+}
+
+class _BringIntoViewState extends State<_BringIntoView> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tint.value == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        duration: widget.still
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+        curve: Curves.easeInOutCubicEmphasized,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext c) => widget.child;
 }
 
 /// A row of a [SettingsGroup] that is only there while [show] is true. The
