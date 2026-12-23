@@ -21,6 +21,7 @@ import "../../../components/photo.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
+import "contact_backdrop.dart";
 
 enum ContactMediaKind { avatar, banner }
 
@@ -249,11 +250,12 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         ? Duration.zero
         : const Duration(milliseconds: 280);
 
-    return Scaffold(
-      backgroundColor: cs.surfaceContainerLowest,
+    final page = Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: cs.surface.withValues(alpha: 0),
         elevation: 0,
+        scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
         leadingWidth: _editing ? 88 : 56,
         leading: _editing
@@ -335,6 +337,11 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
           ),
         ),
       ),
+    );
+    return ContactBackdrop(
+      session: widget.session,
+      contact: p,
+      child: page,
     );
   }
 

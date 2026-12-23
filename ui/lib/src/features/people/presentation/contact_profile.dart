@@ -35,6 +35,7 @@ import "../../settings/presentation/route_settings_page.dart";
 import "../application/address_book.dart";
 import "../application/people.dart";
 import "../domain/people_book.dart";
+import "contact_backdrop.dart";
 import "contact_edit_page.dart";
 import "contact_link_page.dart";
 import "contact_media_viewer.dart";
@@ -659,8 +660,6 @@ class _ProfileState extends ConsumerState<_Profile> {
         : null;
 
     final topInset = MediaQuery.paddingOf(context).top;
-    final hue = nameHue(p.id);
-
     Widget frostedCircle(Widget child) {
       if (!hasBanner) return child;
       return ClipOval(
@@ -674,83 +673,10 @@ class _ProfileState extends ConsumerState<_Profile> {
       );
     }
 
-    return Scaffold(
+    final page = Scaffold(
+      backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          // Top ambient radial gradient (when no custom banner is set).
-          if (!hasBanner)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 240 + topInset,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, -0.82),
-                      radius: 1.05,
-                      colors: [
-                        hue.withValues(alpha: 0.22),
-                        cs.surface.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-          // Full-bleed banner with gentle parallax & fade on scroll.
-          if (hasBanner)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 256 + topInset,
-              child: AnimatedBuilder(
-                animation: _scroll,
-                builder: (context, child) {
-                  final y = _scroll.hasClients
-                      ? _scroll.offset.clamp(0.0, 260.0)
-                      : 0.0;
-                  final opacity = (1.0 - y / 150.0).clamp(0.0, 1.0);
-                  return Opacity(
-                    opacity: opacity,
-                    child: Transform.translate(
-                      offset: Offset(0, -y * 0.45),
-                      child: child,
-                    ),
-                  );
-                },
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.memory(
-                      bannerBytes,
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.34, 0.66, 0.88, 1.0],
-                          colors: [
-                            cs.surface.withValues(alpha: 0.48),
-                            cs.surface.withValues(alpha: 0.14),
-                            cs.surface.withValues(alpha: 0.52),
-                            cs.surface.withValues(alpha: 0.92),
-                            cs.surface,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
           // Main scrollable content.
           Align(
             alignment: Alignment.topCenter,
@@ -1357,6 +1283,11 @@ class _ProfileState extends ConsumerState<_Profile> {
             ),
         ],
       ),
+    );
+    return ContactBackdrop(
+      session: widget.session,
+      contact: p,
+      child: page,
     );
   }
 }

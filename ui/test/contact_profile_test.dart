@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_backdrop.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_edit_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_media_viewer.dart";
@@ -375,6 +376,128 @@ void main() {
       check(maya.routes.map((r) => r.roomId).toSet())
           .deepEquals({"!imsg", "!ig"});
       check(book.handles(maya.id)).contains("tel:+15550001111");
+    },
+  );
+
+  testWidgets(
+    "one background scrolls with the contact page and carries to the screens opened from it",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 360));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+
+      final session = _FixtureSession([
+        _room("!imsg", "Maya Linden", handles: const ["tel:+15552348910"]),
+        _room(
+          "!ig",
+          "Maya H",
+          network: "instagram",
+          handles: const ["@maya"],
+          lastMessage: "Check out this photo",
+        ),
+      ]);
+
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                final book = ref.watch(addressBookProvider(session));
+                final maya = book.cards
+                    .where((c) => c.name == "Maya Linden")
+                    .firstOrNull;
+                if (maya == null) return const SizedBox.shrink();
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () =>
+                          openContactProfile(context, session, maya),
+                      child: const Text("Open profile"),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("Open profile"));
+      await t.pumpAndSettle();
+
+      // The picture a screen paints behind itself, and the colour under it.
+      Finder pictureOf(Type page) => find.descendant(
+        of: find.byType(page),
+        matching: find.byKey(ContactBackdrop.pictureKey),
+      );
+      Decoration paintOf(Type page) => t
+          .widget<DecoratedBox>(
+            find.descendant(
+              of: pictureOf(page),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .decoration;
+      void transparentScaffold(Type page) {
+        final scaffold = t.widget<Scaffold>(
+          find.descendant(
+            of: find.byType(page),
+            matching: find.byType(Scaffold),
+          ),
+        );
+        check(scaffold.backgroundColor).equals(Colors.transparent);
+      }
+
+      // On the contact page it moves with the page, one for one.
+      final picture = find.byKey(ContactBackdrop.pictureKey);
+      check(picture).findsOne();
+      final name = find.text("Maya Linden");
+      final pictureTop = t.getTopLeft(picture).dy;
+      final nameTop = t.getTopLeft(name).dy;
+      check(pictureTop).equals(0);
+      await t.drag(find.text("Networks"), const Offset(0, -90));
+      await t.pump();
+      final moved = t.getTopLeft(name).dy - nameTop;
+      check(moved).isLessThan(-40);
+      check(t.getTopLeft(picture).dy - pictureTop).equals(moved);
+      await t.drag(find.text("Networks"), const Offset(0, 400));
+      await t.pumpAndSettle();
+      check(t.getTopLeft(picture).dy).equals(0);
+
+      final contactPaint = t
+          .widget<DecoratedBox>(
+            find.descendant(
+              of: picture,
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .decoration;
+
+      // The photo viewer keeps it.
+      await t.tap(find.byType(Avatar).first);
+      await t.pumpAndSettle();
+      check(paintOf(ContactMediaViewer)).equals(contactPaint);
+      transparentScaffold(ContactMediaViewer);
+      await t.tap(find.byTooltip("Close"));
+      await t.pumpAndSettle();
+
+      // So does the details editor.
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Edit details"));
+      await t.pumpAndSettle();
+      check(paintOf(ContactEditPage)).equals(contactPaint);
+      transparentScaffold(ContactEditPage);
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+
+      // And the networks page.
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Manage networks"));
+      await t.pumpAndSettle();
+      check(paintOf(ContactLinkPage)).equals(contactPaint);
+      transparentScaffold(ContactLinkPage);
     },
   );
 

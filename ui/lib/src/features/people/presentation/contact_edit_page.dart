@@ -16,6 +16,7 @@ import "../../../components/avatar.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "../domain/people_book.dart";
+import "contact_backdrop.dart";
 import "contact_media_viewer.dart";
 
 const _phoneLabels = ["mobile", "home", "work"];
@@ -224,8 +225,11 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
     final hasBanner = book.banner(id) != null;
     final saved = book.store.saved(id);
 
-    return Scaffold(
+    final page = Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
+        backgroundColor: cs.surface.withValues(alpha: 0),
+        scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
         leadingWidth: 92,
         leading: Padding(
@@ -397,6 +401,11 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
           ),
         ),
       ),
+    );
+    return ContactBackdrop(
+      session: widget.session,
+      contact: p,
+      child: page,
     );
   }
 }

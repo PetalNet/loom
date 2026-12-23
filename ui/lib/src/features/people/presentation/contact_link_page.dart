@@ -27,6 +27,7 @@ import "../../settings/application/control.dart";
 import "../application/address_book.dart";
 import "../domain/group_people.dart";
 import "../domain/people_book.dart";
+import "contact_backdrop.dart";
 
 /// Full-screen Networks / Linking flow ("+ Link" & "Manage networks").
 ///
@@ -359,8 +360,11 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       _ => "Save",
     };
 
-    return Scaffold(
+    final page = Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
+        backgroundColor: cs.surface.withValues(alpha: 0),
+        scrolledUnderElevation: 0,
         title: Text(
           "Networks for ${p.name}",
           style: type(17, FontWeight.w600, cs.onSurface),
@@ -736,6 +740,11 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           ],
         ),
       ),
+    );
+    return ContactBackdrop(
+      session: widget.session,
+      contact: p,
+      child: page,
     );
   }
 }
