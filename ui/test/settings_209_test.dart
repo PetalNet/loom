@@ -169,7 +169,28 @@ void main() {
       await _tap(t, "Chat accounts");
       check(find.text("Discord · work").evaluate()).isNotEmpty();
       check(find.text("Discord · personal").evaluate()).isNotEmpty();
-      check(find.text("Unassigned chats").evaluate()).isNotEmpty();
+      // Every entry on the page is the one shared tile (#416).
+      check(
+        find.widgetWithText(SettingsRow, "Discord · work").evaluate(),
+      ).isNotEmpty();
+      check(
+        find.widgetWithText(SettingsRow, "Snapchat").evaluate(),
+      ).isNotEmpty();
+      check(
+        find
+            .ancestor(
+              of: find.text("Discord · work"),
+              matching: find.byType(SettingsGroup),
+            )
+            .evaluate(),
+      ).isNotEmpty();
+      // The leftover chats say what they are and what to do about them.
+      check(find.text("Unassigned chats").evaluate()).isEmpty();
+      check(find.text("Chats with no account").evaluate()).isNotEmpty();
+      check(find.text("1 chat · Choose an account").evaluate()).isNotEmpty();
+      check(
+        find.textContaining("can’t tell which login").evaluate(),
+      ).isNotEmpty();
       await _tap(t, "Discord · work");
       check(find.text("Edit name and icon").evaluate()).isNotEmpty();
       check(find.text("Discord · personal").evaluate()).isEmpty();

@@ -46,6 +46,15 @@ String originalAccount(String scope, Network n) {
   }
 }
 
+/// Chats Loom cannot place under one login: their bridge did not report
+/// which login they came through, or it now reports a different one from
+/// the account picked by hand. They are not a network of their own.
+const noAccountTitle = "Chats with no account";
+const noAccountNote =
+    "Loom can’t tell which login these chats came through, so no account’s "
+    "settings reach them. They still send and receive as usual. Choose an "
+    "account to give them its settings.";
+
 String _count(int n) => n == 1 ? "1 chat" : "$n chats";
 
 Widget _badge(
@@ -98,14 +107,14 @@ class ChatAccounts extends ConsumerWidget {
         (unresolved[networkOf(room.network)] ??= []).add(room);
       }
     }
-    final colors = Theme.of(c).colorScheme;
     final counts = <String, int>{};
     for (final room in rooms) {
       if (p.account(room.id) case final id?) {
         counts.update(id, (count) => count + 1, ifAbsent: () => 1);
       }
     }
-    Widget accountCard(String id, Network n) {
+    // One tile for every entry on this page: the shared settings row.
+    Widget accountRow(String id, Network n) {
       final original = originalAccount(id, n);
       final custom = p.local("name", id) as String?;
       final apple = id == localApple;
@@ -114,56 +123,11 @@ class ChatAccounts extends ConsumerWidget {
           : n == Network.matrix
           ? session.userId()
           : _count(counts[id] ?? 0);
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-        child: Material(
-          color: colors.surfaceContainer,
-          borderRadius: BorderRadius.circular(22),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => c.openPage<void>(_AccountPage(session, n, id)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              child: Row(
-                spacing: 14,
-                children: [
-                  AccountMark(
-                    session: session,
-                    network: n,
-                    scope: id,
-                    size: 42,
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 3,
-                      children: [
-                        Text(
-                          custom ?? (apple ? n.label : original),
-                          style: type(16, FontWeight.w600, colors.onSurface),
-                        ),
-                        Text(
-                          custom != null && !apple
-                              ? "$original · $detail"
-                              : detail,
-                          style: type(
-                            14,
-                            FontWeight.w400,
-                            colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Symbols.chevron_right_rounded,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      return SettingsRow(
+        custom ?? (apple ? n.label : original),
+        detail: custom != null && !apple ? "$original · $detail" : detail,
+        leading: AccountMark(session: session, network: n, scope: id, size: 36),
+        onTap: () => c.openPage<void>(_AccountPage(session, n, id)),
       );
     }
 
@@ -173,38 +137,25 @@ class ChatAccounts extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            const SizedBox(height: 16),
-            for (final entry in accounts.entries)
-              accountCard(entry.key, entry.value),
-            if (unresolved.isNotEmpty)
-              SettingsGroup("Unassigned chats", [
+            SettingsGroup(null, [
+              for (final entry in accounts.entries)
+                accountRow(entry.key, entry.value),
+            ]),
+            if (unresolved.isNotEmpty) ...[
+              SettingsGroup(noAccountTitle, [
                 for (final group in unresolved.entries)
                   SettingsRow(
                     group.key.label,
                     leading: Mark(group.key, size: 36),
-                    detail: "${_count(group.value.length)} · Review account",
+                    detail: "${_count(group.value.length)} · Choose an account",
                     onTap: () => c.openPage<void>(_Assign(session, group.key)),
                   ),
               ]),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 10,
-                children: [
-                  Icon(
-                    Symbols.info_rounded,
-                    color: colors.onSurfaceVariant,
-                    size: 19,
-                  ),
-                  Expanded(
-                    child: Text(
-                      "Assignments change preferences on this device only. Messages keep their original destination.",
-                      style: type(14, FontWeight.w400, colors.onSurfaceVariant),
-                    ),
-                  ),
-                ],
-              ),
+              const SettingsNote(Symbols.help_rounded, noAccountNote),
+            ],
+            const SettingsNote(
+              Symbols.info_rounded,
+              "Assignments change preferences on this device only. Messages keep their original destination.",
             ),
           ],
         ),
@@ -265,7 +216,7 @@ class _Assign extends HookConsumerWidget {
       final label = fresh
           ? text.text.trim()
           : clear
-          ? "Use detected account or leave unassigned"
+          ? "Use detected account or leave with no account"
           : p.value("name", originalAccount(target, network), scope: target);
       final chosen = rooms.where((r) => selected.value.contains(r.id)).toList();
       if (chosen.isEmpty) return;
@@ -388,7 +339,7 @@ class _Assign extends HookConsumerWidget {
                           ? "Account evidence changed. Clear the manual assignment to use the detected login."
                           : p.account(r.id) != null
                           ? p.label(r.id, network.label)
-                          : "Unassigned",
+                          : "No account yet",
                     ),
                     value: selected.value.contains(r.id),
                     onChanged: conflict && destination.value != "clear"
