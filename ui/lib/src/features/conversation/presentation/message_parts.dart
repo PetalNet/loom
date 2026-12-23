@@ -1199,22 +1199,16 @@ class DeliveryLine extends StatelessWidget {
         builder: (c) => SafeArea(
           child: ListView(
             shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 8),
             children: [
-              ListTile(
-                title: Text(
-                  readers.length == 1
-                      ? "Seen by 1 person"
-                      : "Seen by ${readers.length} people",
-                  style: Theme.of(c).textTheme.titleMedium,
-                ),
-                trailing: IconButton(
-                  onPressed: () => Navigator.pop(c),
-                  tooltip: "Close",
-                  icon: const Icon(Symbols.close_rounded),
-                ),
+              LoomDialogHeader(
+                title: readers.length == 1
+                    ? "Seen by 1 person"
+                    : "Seen by ${readers.length} people",
               ),
               for (final r in readers)
                 ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                   leading: face(r.userId, 36),
                   title: Text(names(r.userId)),
                   subtitle: r.ts == null

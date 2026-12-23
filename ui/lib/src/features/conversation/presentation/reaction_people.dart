@@ -198,7 +198,7 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ListTile(
+            LoomDialogHeader(
               leading: activeEmoji == null
                   ? Icon(Symbols.mood_rounded, color: cs.primary)
                   : Text(
@@ -208,41 +208,26 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
                         fontSize: 26,
                       ),
                     ),
-              title: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.onToggle != null && activeKey != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: FilledButton.tonal(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        onPressed: () {
-                          final key = activeKey;
-                          Navigator.pop(context);
-                          unawaited(widget.onToggle!(key));
-                        },
-                        child: Text(mineOnTab ? "Remove" : "React"),
+              title: title,
+              action: widget.onToggle != null && activeKey != null
+                  ? FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
-                    ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    tooltip: "Close",
-                    icon: const Icon(Symbols.close_rounded),
-                  ),
-                ],
-              ),
+                      onPressed: () {
+                        final key = activeKey;
+                        Navigator.pop(context);
+                        unawaited(widget.onToggle!(key));
+                      },
+                      child: Text(mineOnTab ? "Remove" : "React"),
+                    )
+                  : null,
             ),
             if (multiEmoji)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                 child: Row(
                   spacing: 6,
                   children: [
@@ -266,6 +251,7 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
             Flexible(
               child: ListView.builder(
                 shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 16),
                 itemCount: entries.length,
                 itemBuilder: (c, i) {
                   final entry = entries[i];
@@ -277,6 +263,7 @@ class _ReactionsDialogState extends ConsumerState<_ReactionsDialog> {
                       (nameCounts[name] ?? 0) > 1 &&
                       name != id;
                   return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                     leading: _ReactorAvatar(
                       session: widget.source?.session,
                       id: id,
