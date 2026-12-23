@@ -22,8 +22,6 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
-import "../../../components/ago.dart" show clock;
-import "../../../components/loom_dialog.dart";
 import "../../../components/preview_label.dart";
 import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
@@ -1181,13 +1179,14 @@ class _ThreadPainter extends CustomPainter {
 /// The line under your message, per msgstates2: "Sending…" with a clock while
 /// in flight; "Tap to retry" in the error colour when it failed; otherwise
 /// "Seen by Janet" under the last of your messages each reader read, like
-/// Beeper's (Parker 12-08): two names, then a count; tap for the full list.
+/// Beeper's (Parker 12-08): two names, then a count; tap for the full list,
+/// which is the caller's shared people sheet ([onSeenBy]).
 class DeliveryLine extends StatelessWidget {
   const new({
     required this.event,
     required this.readers,
     required this.names,
-    required this.face,
+    this.onSeenBy,
     super.key,
   });
   final Event event;
@@ -1197,8 +1196,8 @@ class DeliveryLine extends StatelessWidget {
   final List<ReadReceipt> readers;
   final String Function(String userId) names;
 
-  /// A reader's photo at a size, falling back to their initial.
-  final Widget Function(String userId, double size) face;
+  /// Opens the list of everyone who has seen this message.
+  final VoidCallback? onSeenBy;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -1207,9 +1206,7 @@ class DeliveryLine extends StatelessWidget {
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(IterableProperty<ReadReceipt>("readers", readers))
       ..add(ObjectFlagProperty<String Function(String)>.has("names", names))
-      ..add(
-        ObjectFlagProperty<Widget Function(String, double)>.has("face", face),
-      );
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onSeenBy", onSeenBy));
   }
 
   @override
@@ -1268,33 +1265,7 @@ class DeliveryLine extends StatelessWidget {
       _ => "${who.take(3).join(", ")} & ${who.length - 3} others",
     };
     return GestureDetector(
-      onTap: () => showLoomDialog<void>(
-        context: c,
-        builder: (c) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.only(bottom: 8),
-            children: [
-              LoomDialogHeader(
-                title: readers.length == 1
-                    ? "Seen by 1 person"
-                    : "Seen by ${readers.length} people",
-              ),
-              for (final r in readers)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                  leading: face(r.userId, 36),
-                  title: Text(names(r.userId)),
-                  subtitle: r.ts == null
-                      ? null
-                      : Text(
-                          "Read ${clock(DateTime.fromMillisecondsSinceEpoch(r.ts!.toInt()))}",
-                        ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      onTap: onSeenBy,
       child: Semantics(
         label: "Read by ${who.join(", ")}",
         child: _row([

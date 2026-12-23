@@ -1,0 +1,485 @@
+import "dart:async";
+
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        IterableProperty,
+        ObjectFlagProperty,
+        StringProperty;
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "../../../components/loom_dialog.dart";
+import "../../../components/photo.dart";
+import "../../conversation/application/members.dart";
+import "../../conversation/domain/sender_label.dart";
+import "../../session/domain/session.dart";
+import "../application/address_book.dart";
+import "../domain/app_profile.dart";
+import "contact_profile.dart";
+
+/// One person in a [showPeopleSheet] list. `note` is a second line, such as
+/// when they read a message.
+typedef SheetPerson = ({String userId, String? note});
+
+/// A named set of people. With more than one group the sheet shows a tab for
+/// each (the reactions on a message); `label` is that tab's emoji.
+typedef PeopleGroup = ({String key, String label, List<SheetPerson> people});
+
+/// What a caller already knows about a person, used until (or instead of) the
+/// room's member list.
+typedef KnownPerson = ({String name, String? avatar});
+
+/// A control at the end of a person's row, such as a menu; null for none.
+typedef PersonTrailing = Widget? Function(
+  BuildContext context,
+  String userId,
+  String name,
+);
+
+/// Called with a tapped person in place of opening their profile.
+typedef OpenPerson = void Function(
+  BuildContext context,
+  String userId,
+  String name,
+);
+
+/// The one list of people in a chat: who reacted, who has seen a message,
+/// who is in the room ([PeopleSheet]). Only the [title] and the rows differ.
+///
+/// Every row, your own included, is a real person: their name and photo, and
+/// a tap opens their profile whether or not they are a saved contact. The
+/// sheet changes nothing itself.
+Future<void> showPeopleSheet(
+  BuildContext context, {
+  required String title,
+  required List<PeopleGroup> groups,
+  LoomSession? session,
+  String? room,
+  String? initialGroup,
+  Map<String, KnownPerson> known = const {},
+  OpenPerson? onOpen,
+}) => showLoomDialog<void>(
+  context: context,
+  builder: (_) => PeopleSheet(
+    title: title,
+    groups: groups,
+    session: session,
+    room: room,
+    initialGroup: groups.any((g) => g.key == initialGroup)
+        ? initialGroup
+        : groups.firstOrNull?.key,
+    known: known,
+    onOpen: onOpen,
+  ),
+);
+
+/// The sheet itself, for a caller whose list changes while it is open (a
+/// room's people); everything else goes through [showPeopleSheet].
+class PeopleSheet extends ConsumerStatefulWidget {
+  const new({
+    required this.title,
+    required this.groups,
+    required this.session,
+    required this.room,
+    this.initialGroup,
+    this.known = const {},
+    this.onOpen,
+    this.leading,
+    this.trailing,
+    this.failed = const {},
+    super.key,
+  });
+
+  final String title;
+  final List<PeopleGroup> groups;
+
+  /// Shown before the title in place of a single group's emoji.
+  final Widget? leading;
+
+  /// A control at the end of each row, such as a menu.
+  final PersonTrailing? trailing;
+
+  /// People whose note reports something that went wrong.
+  final Set<String> failed;
+
+  /// Whose chats these are: loads photos and opens profiles.
+  final LoomSession? session;
+
+  /// The room to read member names and photos from, when it has a roster.
+  final String? room;
+  final String? initialGroup;
+  final Map<String, KnownPerson> known;
+  final OpenPerson? onOpen;
+
+  @override
+  ConsumerState<PeopleSheet> createState() => _PeopleSheetState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("title", title))
+      ..add(IterableProperty<PeopleGroup>("groups", groups))
+      ..add(DiagnosticsProperty<LoomSession?>("session", session))
+      ..add(StringProperty("room", room))
+      ..add(StringProperty("initialGroup", initialGroup))
+      ..add(DiagnosticsProperty<Map<String, KnownPerson>>("known", known))
+      ..add(ObjectFlagProperty<OpenPerson?>.has("onOpen", onOpen))
+      ..add(ObjectFlagProperty<PersonTrailing?>.has("trailing", trailing))
+      ..add(IterableProperty<String>("failed", failed));
+  }
+}
+
+typedef _Row = ({String group, String label, SheetPerson person});
+
+class _PeopleSheetState extends ConsumerState<PeopleSheet> {
+  /// Null is the "All" tab, which only exists with several groups.
+  late String? _tab = widget.initialGroup;
+
+  /// Each person once per group, in the order given.
+  static List<SheetPerson> _unique(PeopleGroup g) {
+    final seen = <String>{};
+    return [
+      for (final p in g.people)
+        if (p.userId.trim().isNotEmpty && seen.add(p.userId)) p,
+    ];
+  }
+
+  List<_Row> _rows() => [
+    for (final g in widget.groups)
+      if (_tab == null || g.key == _tab)
+        for (final p in _unique(g)) (group: g.key, label: g.label, person: p),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final session = widget.session;
+    final room = widget.room;
+    final members = session == null || room == null
+        ? null
+        : ref.watch(shownMembersProvider((session, room)));
+    final profiles = session == null
+        ? Profiles.none
+        : ref.watch(profilesProvider(session));
+    final byId = {
+      if (members != null)
+        for (final m in members) m.userId: m,
+    };
+
+    String nameOf(String id) {
+      for (final raw in [
+        byId[id]?.name,
+        profiles[id]?.name,
+        widget.known[id]?.name,
+      ]) {
+        final name = raw?.trim() ?? "";
+        if (name.isNotEmpty) return name;
+      }
+      final formatted = formatSenderId(id);
+      return formatted.isEmpty ? id : formatted;
+    }
+
+    String? avatarOf(String id) =>
+        byId[id]?.avatar ?? profiles[id]?.avatar ?? widget.known[id]?.avatar;
+
+    final rows = _rows();
+    // A raw ID only appears when two different people share a name.
+    final sameName = <String, Set<String>>{};
+    for (final r in rows) {
+      (sameName[nameOf(r.person.userId)] ??= {}).add(r.person.userId);
+    }
+    final tabs = widget.groups.length > 1;
+    final all = widget.groups.fold<int>(0, (n, g) => n + _unique(g).length);
+    final open = widget.onOpen;
+
+    void openPerson(String id) {
+      final name = nameOf(id);
+      if (open != null) return open(context, id, name);
+      if (session == null) return;
+      unawaited(
+        openAccountProfile(
+          context,
+          session,
+          userId: id,
+          name: name,
+          avatar: avatarOf(id),
+        ),
+      );
+    }
+
+    final single = !tabs ? widget.groups.firstOrNull?.label ?? "" : "";
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 480),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // The shared header: Material's 24 dialog inset, with Close.
+            LoomDialogHeader(
+              leading:
+                  widget.leading ??
+                  (single.isEmpty
+                      ? null
+                      : Text(
+                          single,
+                          style: const TextStyle(
+                            fontFamily: emojiFamily,
+                            fontSize: 22,
+                            height: 1.1,
+                          ),
+                        )),
+              title: widget.title,
+              action: rows.length > 1 && !tabs
+                  ? Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: Text(
+                        "${rows.length}",
+                        style: type(
+                          15,
+                          FontWeight.w500,
+                          cs.onSurfaceVariant,
+                        ).merge(figures),
+                      ),
+                    )
+                  : null,
+            ),
+            if (tabs)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    _TabChip(
+                      label: "All $all",
+                      selected: _tab == null,
+                      onTap: () => setState(() => _tab = null),
+                    ),
+                    for (final g in widget.groups)
+                      _TabChip(
+                        emoji: g.label,
+                        label: "${_unique(g).length}",
+                        selected: _tab == g.key,
+                        onTap: () => setState(() => _tab = g.key),
+                      ),
+                  ],
+                ),
+              ),
+            Flexible(
+              child: rows.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                      child: Text(
+                        "No names available",
+                        style: type(14, FontWeight.w400, cs.onSurfaceVariant),
+                      ),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(bottom: 16),
+                      itemCount: rows.length,
+                      itemBuilder: (c, i) {
+                        final row = rows[i];
+                        final id = row.person.userId;
+                        final name = nameOf(id);
+                        final shared =
+                            (sameName[name]?.length ?? 0) > 1 && name != id;
+                        final second = row.person.note ?? (shared ? id : null);
+                        final end = widget.trailing?.call(c, id, name);
+                        return ListTile(
+                          key: ValueKey("${row.group}/$id"),
+                          // A control at the end brings its own space.
+                          contentPadding: EdgeInsetsDirectional.only(
+                            start: 24,
+                            end: end == null ? 24 : 12,
+                          ),
+                          minVerticalPadding: 10,
+                          leading: _PersonPhoto(
+                            session: session,
+                            id: id,
+                            name: name,
+                            avatar: avatarOf(id),
+                            own: id == session?.userId(),
+                          ),
+                          title: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: second == null
+                              ? null
+                              : Text(
+                                  second,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: widget.failed.contains(id)
+                                      ? TextStyle(color: cs.error)
+                                      : null,
+                                ),
+                          trailing:
+                              end ??
+                              (tabs && _tab == null
+                                  ? Text(
+                                      row.label,
+                                      style: const TextStyle(
+                                        fontFamily: emojiFamily,
+                                        fontSize: 20,
+                                      ),
+                                    )
+                                  : null),
+                          onTap: open == null && session == null
+                              ? null
+                              : () => openPerson(id),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TabChip extends StatelessWidget {
+  const new({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.emoji,
+  });
+
+  final String? emoji;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext c) {
+    final cs = Theme.of(c).colorScheme;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? cs.secondaryContainer : cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                if (emoji != null)
+                  Text(
+                    emoji!,
+                    style: const TextStyle(
+                      fontFamily: emojiFamily,
+                      fontSize: 15,
+                    ),
+                  ),
+                // One weight for both states, so choosing a tab never
+                // changes a chip's width.
+                Text(
+                  label,
+                  style: type(
+                    13,
+                    FontWeight.w600,
+                    selected ? cs.onSecondaryContainer : cs.onSurfaceVariant,
+                  ).merge(figures),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("emoji", emoji))
+      ..add(StringProperty("label", label))
+      ..add(DiagnosticsProperty<bool>("selected", selected))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}
+
+class _PersonPhoto extends StatelessWidget {
+  const new({
+    required this.session,
+    required this.id,
+    required this.name,
+    required this.avatar,
+    required this.own,
+  });
+
+  final LoomSession? session;
+  final String id;
+  final String name;
+  final String? avatar;
+
+  /// Your own row: without a room photo it shows your account's.
+  final bool own;
+
+  static const _size = 40.0;
+
+  @override
+  Widget build(BuildContext c) {
+    final clean = name.replaceFirst("@", "").trim();
+    final letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
+    final fallback = Container(
+      width: _size,
+      height: _size,
+      decoration: BoxDecoration(color: nameHue(id), shape: BoxShape.circle),
+      alignment: Alignment.center,
+      child: Text(
+        letter,
+        style: const TextStyle(
+          fontFamily: textFamily,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: Color(0xff111318),
+        ),
+      ),
+    );
+    final session = this.session;
+    if (session == null) return fallback;
+    final source = avatar;
+    if (source == null || source.isEmpty) {
+      return own ? AccountPhoto(session: session, size: _size) : fallback;
+    }
+    return SizedBox.square(
+      dimension: _size,
+      child: ClipOval(
+        child: MatrixPhoto(
+          session: session,
+          source: source,
+          size: _size,
+          fallback: fallback,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession?>("session", session))
+      ..add(StringProperty("id", id))
+      ..add(StringProperty("name", name))
+      ..add(StringProperty("avatar", avatar))
+      ..add(DiagnosticsProperty<bool>("own", own));
+  }
+}

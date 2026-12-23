@@ -3566,7 +3566,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                       entries: pills,
                       own: own,
                       onInspect: (k) => unawaited(_whoReacted(c, m, k)),
-                      onToggle: (k) => unawaited(toggleTapback(m, k)),
+                      onToggle: _reacts(m)
+                          ? (k) => unawaited(toggleTapback(m, k))
+                          : null,
                     ),
                   ),
               if (below.retry case final bad?)
@@ -3604,11 +3606,22 @@ class _ConversationState extends ConsumerState<Conversation> {
                         e,
                     readers: [for (final x in r.readers) x.receipt],
                     names: (id) => names[id]?.name ?? id,
-                    face: (id, size) => _SenderFace(
-                      session: widget.session,
-                      name: names[id]?.name ?? id,
-                      avatar: names[id]?.avatar,
-                      size: size,
+                    onSeenBy: () => unawaited(
+                      showSeenBy(
+                        c,
+                        readers: [for (final x in r.readers) x.receipt.userId],
+                        readAt: (id) => switch (names[id]?.receipt.ts) {
+                          null => null,
+                          final ts =>
+                            "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
+                        },
+                        session: widget.session,
+                        room: _chat(e.roomId).members ? e.roomId : null,
+                        known: {
+                          for (final x in r.readers)
+                            x.receipt.userId: (name: x.name, avatar: x.avatar),
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -3898,30 +3911,23 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> _whoReacted(BuildContext c, Event e, String key) {
-    final senders = e.reactions[key] ?? const <String>[];
     final ids = {for (final v in e.reactions.values) ...v};
     final list = ref.read(
       timelineListProvider(widget.session, widget.person.id),
     );
     return showReactionPeople(
       c,
-      emoji: tapbacks[key] ?? key,
-      senders: senders,
-      self: widget.session.userId(),
-      source: !_chat(e.roomId).members
-          ? null
-          : (session: widget.session, room: e.roomId),
-      allReactions: e.reactions,
-      initialKey: key,
-      myKeys: {...e.myReactions.keys, ...e.tapbacks.keys},
+      reactions: e.reactions,
       labelOf: (k) => tapbacks[k] ?? k,
-      onToggle: _reacts(e) ? (k) => toggleTapback(e, k) : null,
-      names: {
+      initialKey: key,
+      session: widget.session,
+      room: _chat(e.roomId).members ? e.roomId : null,
+      known: {
         for (final row in list)
           if (row.roomId == e.roomId &&
               ids.contains(row.sender) &&
               row.senderName != null)
-            row.sender!: row.senderName!,
+            row.sender!: (name: row.senderName!, avatar: row.senderAvatar),
       },
     );
   }
@@ -5124,7 +5130,7 @@ class _ReactionPills extends ConsumerWidget {
   final List<TapbackEntry> entries;
   final bool own;
   final ValueChanged<String> onInspect;
-  final ValueChanged<String> onToggle;
+  final ValueChanged<String>? onToggle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -5194,7 +5200,9 @@ class _ReactionPills extends ConsumerWidget {
       ..add(
         ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
       )
-      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onToggle", onToggle));
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle),
+      );
   }
 }
 

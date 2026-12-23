@@ -60,7 +60,6 @@ void main() {
             event: events([_upload(state)]).single,
             readers: const [],
             names: (id) => id,
-            face: (_, _) => const SizedBox(),
           ),
         ),
       ),

@@ -1,0 +1,209 @@
+import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:material_ui/material_ui.dart";
+
+Widget _host(Future<void> Function(BuildContext c) open) => ProviderScope(
+  child: MaterialApp(
+    home: Scaffold(
+      body: Builder(
+        builder: (c) =>
+            TextButton(onPressed: () => open(c), child: const Text("View")),
+      ),
+    ),
+  ),
+);
+
+TapbackEntry _entry({required bool mine}) => (
+  key: "❤️",
+  count: 1,
+  first: "@ines:example.org",
+  senders: const IListConst(["@ines:example.org"]),
+  mine: mine,
+  step: null,
+);
+
+void main() {
+  testWidgets(
+    "the reactions list names you like anyone else, has no remove control, "
+    "and every row opens that person",
+    (t) async {
+      final opened = <String>[];
+      await t.pumpWidget(
+        _host(
+          (c) => showReactionPeople(
+            c,
+            reactions: const {
+              "❤️": ["@me:example.org", "@a:example.org", "@b:example.org"],
+              "👍": ["@b:example.org", "@b:example.org", ""],
+            },
+            labelOf: (k) => k,
+            initialKey: "❤️",
+            known: const {
+              "@me:example.org": (name: "Rowan Vale", avatar: null),
+              "@a:example.org": (name: "Sam", avatar: null),
+              "@b:example.org": (name: "Sam", avatar: null),
+            },
+            onOpen: (_, id, _) => opened.add(id),
+          ),
+        ),
+      );
+      await t.tap(find.text("View"));
+      await t.pumpAndSettle();
+
+      check(find.text("Reactions")).findsOne();
+      check(find.text("You")).findsNothing();
+      check(find.text("Remove")).findsNothing();
+      check(find.text("React")).findsNothing();
+      check(find.byTooltip("Close")).findsOne();
+      // Two different people called Sam are told apart by their IDs.
+      check(find.text("Sam")).findsExactly(2);
+      check(find.text("@a:example.org")).findsOne();
+      check(find.text("@b:example.org")).findsOne();
+
+      await t.tap(find.text("Rowan Vale"));
+      await t.tap(find.text("@a:example.org"));
+      check(opened).deepEquals(["@me:example.org", "@a:example.org"]);
+
+      // The other emoji's tab lists its one person once.
+      await t.tap(find.text("👍"));
+      await t.pumpAndSettle();
+      check(find.text("Sam")).findsOne();
+      check(find.text("Rowan Vale")).findsNothing();
+      // "All" marks each row with its emoji.
+      await t.tap(find.text("All 4"));
+      await t.pumpAndSettle();
+      check(find.text("Sam")).findsExactly(3);
+    },
+  );
+
+  testWidgets("Seen by is the same sheet with another title, and its rows "
+      "open people too", (t) async {
+    final opened = <String>[];
+    await t.pumpWidget(
+      _host(
+        (c) => showSeenBy(
+          c,
+          readers: const ["@ines:example.org", "@teo:example.org"],
+          readAt: (id) => id.startsWith("@ines") ? "Read 14:02" : null,
+          known: const {
+            "@ines:example.org": (name: "Ines Okafor", avatar: null),
+          },
+          onOpen: (_, id, name) => opened.add("$id $name"),
+        ),
+      ),
+    );
+    await t.tap(find.text("View"));
+    await t.pumpAndSettle();
+    check(find.text("Seen by")).findsOne();
+    check(find.text("2")).findsOne();
+    check(find.text("Read 14:02")).findsOne();
+    check(find.byTooltip("Close")).findsOne();
+    await t.tap(find.text("Ines Okafor"));
+    // No name known: the readable part of the ID, never the raw ID.
+    await t.tap(find.text("teo"));
+    check(
+      opened,
+    ).deepEquals(["@ines:example.org Ines Okafor", "@teo:example.org teo"]);
+  });
+
+  testWidgets(
+    "a person who is not a saved contact still opens a profile, yourself "
+    "included",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final session = MockLoom();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => TextButton(
+                  onPressed: () => showSeenBy(
+                    c,
+                    readers: ["@nobody-saved:example.org", session.userId()],
+                    session: session,
+                    known: {
+                      "@nobody-saved:example.org": (
+                        name: "Ines Okafor",
+                        avatar: null,
+                      ),
+                      session.userId(): (name: "Rowan Vale", avatar: null),
+                    },
+                  ),
+                  child: const Text("View"),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("View"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Ines Okafor"));
+      await t.pumpAndSettle();
+      // The profile page, over the sheet: their name and their account.
+      check(find.text("@nobody-saved:example.org")).findsOne();
+      check(find.text("Matrix")).findsAny();
+      check(find.text("Seen by").hitTestable()).findsNothing();
+
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.tap(find.text("Rowan Vale"));
+      await t.pumpAndSettle();
+      check(find.text(session.userId())).findsOne();
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets("a tap on a reaction toggles it; holding it lists who reacted", (
+    t,
+  ) async {
+    final log = <String>[];
+    Future<void> render({required bool mine, bool canToggle = true}) =>
+        t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Tapbacks(
+                  entries: [_entry(mine: mine)],
+                  own: false,
+                  label: (k) => k,
+                  onToggle: canToggle ? (k) => log.add("toggle $k") : null,
+                  onInspect: (k) => log.add("who $k"),
+                ),
+              ),
+            ),
+          ),
+        );
+    await render(mine: false);
+    final pill = find.byType(AnimatedContainer);
+    final before = t.getRect(pill);
+    await t.tap(pill);
+    check(log).deepEquals(["toggle ❤️"]);
+    await t.longPress(pill);
+    check(log).deepEquals(["toggle ❤️", "who ❤️"]);
+
+    // Becoming yours tints the pill in place: same size, same position.
+    await render(mine: true);
+    await t.pumpAndSettle();
+    check(t.getRect(pill)).equals(before);
+
+    // Where you cannot react, a tap does nothing; holding still lists.
+    log.clear();
+    await render(mine: false, canToggle: false);
+    await t.tap(pill);
+    check(log).isEmpty();
+    await t.longPress(pill);
+    check(log).deepEquals(["who ❤️"]);
+  });
+}

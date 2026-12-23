@@ -56,6 +56,42 @@ Future<void> openContactProfile(
   await context.openPage<void>(_Profile(session, contact));
 }
 
+/// Opens the profile of the account [userId], as tapped in a list of people
+/// (reactions, "Seen by"): their contact card when Loom knows whose account
+/// it is, and otherwise a profile of the account itself, so a person who is
+/// not a saved contact still opens (#401).
+Future<void> openAccountProfile(
+  BuildContext context,
+  LoomSession session, {
+  required String userId,
+  required String name,
+  String? avatar,
+}) async {
+  final scope = ProviderScope.containerOf(context, listen: false);
+  final owner = scope.read(profilesProvider(session))[userId]?.contactId;
+  final card = owner == null
+      ? null
+      : scope
+            .read(addressBookProvider(session))
+            .cards
+            .where((c) => c.id == owner)
+            .firstOrNull;
+  await context.openPage<void>(
+    card != null
+        ? _Profile(session, card)
+        : _Profile(
+            session,
+            (
+              id: userId,
+              name: name,
+              routes: const [],
+              kind: Kind.chats,
+            ),
+            account: (userId: userId, avatar: avatar),
+          ),
+  );
+}
+
 enum _TopAction {
   editDetails,
   editBanner,
@@ -85,9 +121,13 @@ typedef _ChannelCard = ({
 });
 
 class _Profile extends ConsumerStatefulWidget {
-  const new(this.session, this.initial);
+  const new(this.session, this.initial, {this.account});
   final LoomSession session;
   final Contact initial;
+
+  /// Set when the page shows an account that is on no contact card: its ID
+  /// stands in for the handles and its room photo for the picture.
+  final ({String userId, String? avatar})? account;
 
   @override
   ConsumerState<_Profile> createState() => _ProfileState();
@@ -97,7 +137,13 @@ class _Profile extends ConsumerStatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("initial", initial));
+      ..add(DiagnosticsProperty<Contact>("initial", initial))
+      ..add(
+        DiagnosticsProperty<({String userId, String? avatar})?>(
+          "account",
+          account,
+        ),
+      );
   }
 }
 
@@ -291,7 +337,10 @@ class _ProfileState extends ConsumerState<_Profile> {
       handleOrder.add(hKey);
       handleDisplay[hKey] = display;
       handleRaw[hKey] = extra;
-      final prefix = extra.contains(":")
+      // A Matrix ID is "@name:server", not a "scheme:value" handle.
+      final prefix = extra.startsWith("@")
+          ? "Matrix"
+          : extra.contains(":")
           ? _titleCase(extra.split(":").first)
           : "Handle";
       handleSub[hKey] = prefix;
@@ -537,7 +586,10 @@ class _ProfileState extends ConsumerState<_Profile> {
         ].lock,
       ),
     );
-    final handles = book.handles(id);
+    final stored = book.handles(id);
+    final handles = stored.isEmpty && widget.account != null
+        ? [widget.account!.userId]
+        : stored;
     final pinned = book.pinIds.contains(id);
     final saved = book.store.saved(id);
     final bannerBytes = book.banner(id);
@@ -748,7 +800,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                                       ),
                                     ],
                                   ),
-                                  child: Avatar(p, size: 86, badges: false),
+                                  child: Avatar(
+                                    p,
+                                    size: 86,
+                                    badges: false,
+                                    photoSource: widget.account?.avatar,
+                                  ),
                                 ),
                               ),
                             ),

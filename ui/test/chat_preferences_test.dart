@@ -8,7 +8,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/emoji_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
-import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -129,38 +128,6 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Favorite  👍")).findsOne();
       await t.pumpWidget(const SizedBox.shrink());
-    },
-  );
-  testWidgets(
-    "reaction viewer deduplicates IDs and shows matching names with identifiers",
-    (t) async {
-      await t.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: Scaffold(
-              body: Builder(
-                builder: (c) => TextButton(
-                  onPressed: () => showReactionPeople(
-                    c,
-                    emoji: "❤️",
-                    senders: const ["me", "@a", "@b", "@b", ""],
-                    self: "me",
-                    names: const {"@a": "Sam", "@b": "Sam"},
-                  ),
-                  child: const Text("View"),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await t.tap(find.text("View"));
-      await t.pumpAndSettle();
-      check(find.text("3 reactions")).findsOne();
-      check(find.text("You")).findsOne();
-      check(find.text("Sam")).findsExactly(2);
-      check(find.text("@a")).findsOne();
-      check(find.text("@b")).findsOne();
     },
   );
   test("local shortcuts only accept the six native reactions", () {

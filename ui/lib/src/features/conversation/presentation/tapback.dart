@@ -62,8 +62,9 @@ Color tapbackFill(ColorScheme cs, TapbackEntry t) {
 /// Compact M3 tonal reaction pills tucked under a bubble: emoji, overlapping
 /// circular avatars of up to three reactors, and count when > 1.
 ///
-/// Tap opens the full Reactions dialog; long-press / secondary-click toggles
-/// your own reaction.
+/// A tap toggles your own reaction and nothing else; a long press or a
+/// secondary click lists who reacted (#401). Without [onToggle] (a chat you
+/// cannot react in) a tap does nothing.
 class Tapbacks extends StatelessWidget {
   const new({
     required this.entries,
@@ -79,7 +80,7 @@ class Tapbacks extends StatelessWidget {
   /// On your message: right-aligned under the bubble.
   final bool own;
   final String Function(String key) label;
-  final ValueChanged<String> onToggle;
+  final ValueChanged<String>? onToggle;
   final ValueChanged<String> onInspect;
   final Widget Function(String userId, double size)? avatar;
 
@@ -95,7 +96,7 @@ class Tapbacks extends StatelessWidget {
           label: label(t.key),
           avatar: avatar,
           onInspect: () => onInspect(t.key),
-          onToggle: () => onToggle(t.key),
+          onToggle: onToggle == null ? null : () => onToggle!(t.key),
         ),
     ],
   );
@@ -110,7 +111,7 @@ class Tapbacks extends StatelessWidget {
       ..add(
         ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
       )
-      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onToggle", onToggle))
+      ..add(ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle))
       ..add(
         ObjectFlagProperty<Widget Function(String, double)?>.has(
           "avatar",
@@ -132,7 +133,7 @@ class _ReactionPill extends StatelessWidget {
   final TapbackEntry entry;
   final String label;
   final VoidCallback onInspect;
-  final VoidCallback onToggle;
+  final VoidCallback? onToggle;
   final Widget Function(String userId, double size)? avatar;
 
   static const _faceSize = 18.0;
@@ -155,34 +156,47 @@ class _ReactionPill extends StatelessWidget {
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
+      // A hold on touch only: a held mouse button is not a long press.
       child: TouchHold(
         onHold: onInspect,
         child: GestureDetector(
-          onTap: onInspect,
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggle,
           onSecondaryTap: onInspect,
           child: Semantics(
             button: true,
-            onTapHint: "Show who reacted",
+            onTapHint: onToggle == null
+                ? null
+                : mine
+                ? "Remove your reaction"
+                : "React",
             onLongPressHint: "Show who reacted",
             label:
                 "$label ${entry.count}${mine ? ", yours, ${s ?? "sent"}" : ""}",
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
+              duration: c.motion,
               height: 28,
-              padding: EdgeInsets.only(
-                left: 8,
-                right: faces.isEmpty && entry.count <= 1 ? 8 : 7,
+              // The emoji's glyph carries its own side bearing; a face is a
+              // hard circle, so it sits concentric with the pill's round end,
+              // and a trailing count gets the room a digit needs.
+              padding: EdgeInsetsDirectional.only(
+                start: 8,
+                end: entry.count > 1
+                    ? 9
+                    : faces.isEmpty
+                    ? 8
+                    : 4,
               ),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(14),
-                border: mine
-                    ? Border.all(
-                        color: (failed ? cs.error : cs.primary).withValues(
-                          alpha: 0.45,
-                        ),
-                      )
-                    : null,
+                // Always a 1 dp border, clear until the reaction is yours, so
+                // toggling tints the pill without resizing or shifting it.
+                border: Border.all(
+                  color: mine
+                      ? (failed ? cs.error : cs.primary).withValues(alpha: 0.45)
+                      : cs.primary.withValues(alpha: 0),
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -248,7 +262,7 @@ class _ReactionPill extends StatelessWidget {
       ..add(DiagnosticsProperty<TapbackEntry>("entry", entry))
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onInspect", onInspect))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onToggle", onToggle))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onToggle", onToggle))
       ..add(
         ObjectFlagProperty<Widget Function(String, double)?>.has(
           "avatar",
