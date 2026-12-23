@@ -467,6 +467,9 @@ pub struct LoomClient {
     /// and by this device's own changes.
     pub(crate) ignored: tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
     pub(crate) ignored_loaded: tokio::sync::OnceCell<()>,
+    /// One ignore-list change at a time: each sends the whole list, so two
+    /// at once would each leave the other's change out.
+    pub(crate) ignore_lock: tokio::sync::Mutex<()>,
     /// Events whose bridge failure this process already re-sent, so a second
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
@@ -707,6 +710,7 @@ impl LoomClient {
             hidden: tokio::sync::watch::channel(Default::default()).0,
             ignored: tokio::sync::watch::channel(Default::default()).0,
             ignored_loaded: Default::default(),
+            ignore_lock: Default::default(),
             incoming_verification: incoming,
             verification_peers: peers,
             contact_store: Mutex::new(None),
@@ -1097,6 +1101,8 @@ impl LoomClient {
         let client = self.client.clone();
         let mut changes = self.changes.subscribe();
         let mut notable = client.room_info_notable_update_receiver();
+        self.load_ignored().await;
+        let mut ignored = self.ignored.subscribe();
         let fill = self.fill.clone();
         let sync_from = self.sync_from.clone();
         self.spawn_subscription(stop, async move {
@@ -1149,6 +1155,8 @@ impl LoomClient {
                 }
                 let latest = client.latest_events().await;
                 let accounts = bridge_accounts(&client).await;
+                // An ignored person's message never names a row (#252).
+                let muted = ignored.borrow_and_update().clone();
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
@@ -1161,7 +1169,7 @@ impl LoomClient {
                     let cached = previous.remove(&id);
                     let listening = cached.as_ref().is_some_and(|(_, active)| *active);
                     let cached = cached.filter(|_| !all && !touched.contains(&id));
-                    let accounts = &accounts;
+                    let (accounts, muted) = (&accounts, &muted);
                     let spaces = &spaces;
                     async move {
                         let listening = listening
@@ -1173,7 +1181,7 @@ impl LoomClient {
                             };
                         let row = match cached {
                             Some((row, _)) => row,
-                            None => summarize_in(&room, accounts, spaces).await,
+                            None => summarize_in(&room, accounts, spaces, muted).await,
                         };
                         (id, row, listening)
                     }
@@ -1238,6 +1246,11 @@ impl LoomClient {
                             }
                             Err(RecvError::Lagged(_)) => stale.all = true,
                             Err(RecvError::Closed) => return,
+                        },
+                        // The ignore list changed, here or on another device.
+                        changed = ignored.changed() => match changed {
+                            Ok(()) => stale.all = true,
+                            Err(_) => return,
                         },
                         () = sleep(FULL_REFRESH.saturating_sub(full_at.elapsed())) => stale.all = true,
                     }
@@ -1305,7 +1318,8 @@ impl LoomClient {
         // A latest event timestamp alone is not a preview: rooms whose newest
         // events are state, membership, receipts or unknown types have one and
         // no text.
-        if local_bridge(room.room_id()).is_some() || has_preview(&room).await {
+        let muted = self.ignored.borrow().clone();
+        if local_bridge(room.room_id()).is_some() || has_preview(&room, &muted).await {
             return Ok(());
         }
         {
@@ -1330,7 +1344,11 @@ impl LoomClient {
             let mut seen = cache.events().await.sdk()?;
             seen.reverse(); // cache is oldest first, backward pages newest first
             for _ in 0..3 {
-                if seen.iter().find_map(fallback).is_some() {
+                if seen
+                    .iter()
+                    .find_map(|e| fallback_heard(e, &muted))
+                    .is_some()
+                {
                     break;
                 }
                 let out = cache.pagination().run_backwards_once(20).await.sdk()?;
@@ -1403,14 +1421,16 @@ impl LoomClient {
             f.running = true;
             f.started.get_or_insert_with(Instant::now);
         }
+        self.load_ignored().await;
         loop {
             let mut todo = Vec::new();
+            let muted = self.ignored.borrow().clone();
             for room in self.client.joined_rooms() {
                 // A local bridge's room has no timeline to fetch, but its
                 // members still name it.
                 if !room.is_space()
                     && self.fill.lock().unwrap().can_fetch(room.room_id())
-                    && (local_bridge(room.room_id()).is_none() && !has_preview(&room).await
+                    && (local_bridge(room.room_id()).is_none() && !has_preview(&room, &muted).await
                         || is_alone(&room) && !room.are_members_synced())
                 {
                     todo.push(room.room_id().to_string());
@@ -3191,6 +3211,17 @@ pub struct FillProgress {
     pub timed_out: Vec<String>,
 }
 
+/// The account's ignore list: user IDs whose messages are left out.
+type Muted = std::collections::BTreeSet<String>;
+
+/// [`fallback`], passing over anyone on the ignore list (#252).
+fn fallback_heard(
+    e: &matrix_sdk::deserialized_responses::TimelineEvent,
+    muted: &Muted,
+) -> Option<(Option<String>, String, Option<u64>, Option<u64>)> {
+    fallback(e).filter(|(sender, ..)| sender.as_ref().is_none_or(|s| !muted.contains(s)))
+}
+
 /// Preview of a cached event. Callers scan newest first.
 fn fallback(
     e: &matrix_sdk::deserialized_responses::TimelineEvent,
@@ -3319,8 +3350,10 @@ fn is_state(c: &TimelineItemContent) -> bool {
 }
 
 /// Whether the room list already has a real (non-state) latest event.
-async fn has_preview(room: &matrix_sdk::Room) -> bool {
+async fn has_preview(room: &matrix_sdk::Room, muted: &Muted) -> bool {
     match RoomExt::latest_event(room).await {
+        // An ignored person's message is no preview: look further back.
+        LatestEventValue::Remote { sender, .. } if muted.contains(sender.as_str()) => false,
         LatestEventValue::Remote { content, .. } | LatestEventValue::Local { content, .. } => {
             !is_state(&content)
         }
@@ -3548,13 +3581,27 @@ fn names_its_space(row: &RoomSummary) -> bool {
 
 #[cfg(test)]
 async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
-    summarize_in(room, accounts, &Spaces::read(&room.client()).await).await
+    summarize_without(room, accounts, &Muted::new()).await
 }
 
+/// [`summarize_in`] with the spaces read here.
+#[cfg(test)]
+async fn summarize_without(
+    room: &matrix_sdk::Room,
+    accounts: &serde_json::Value,
+    muted: &Muted,
+) -> RoomSummary {
+    summarize_in(room, accounts, &Spaces::read(&room.client()).await, muted).await
+}
+
+/// A room's row. `muted` is the account's ignore list: the preview, its
+/// sender and its time come from the newest event by anyone else, since the
+/// SDK's latest event still names an ignored person's message (#252).
 async fn summarize_in(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
     spaces: &Spaces,
+    muted: &Muted,
 ) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
@@ -3567,6 +3614,9 @@ async fn summarize_in(
         LatestEventValue::Remote { content, .. } | LatestEventValue::Local { content, .. }
             if is_state(&content) =>
         {
+            (None, None, None)
+        }
+        LatestEventValue::Remote { sender, .. } if muted.contains(sender.as_str()) => {
             (None, None, None)
         }
         LatestEventValue::Remote {
@@ -3609,8 +3659,9 @@ async fn summarize_in(
     if last_message.is_none()
         && let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
-        && let Ok(Some((sender, text, ts, seq))) =
-            cache.rfind_map_event_in_memory_by(fallback).await
+        && let Ok(Some((sender, text, ts, seq))) = cache
+            .rfind_map_event_in_memory_by(|e| fallback_heard(e, muted))
+            .await
     {
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }

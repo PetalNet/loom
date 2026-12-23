@@ -4,6 +4,7 @@ import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
 import "package:loom_ui_shell/src/features/people/application/ignored.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -136,6 +137,70 @@ void main() {
     check(find.text("No one is ignored").evaluate()).length.equals(1);
   });
 
+  testWidgets("a group's people each have Ignore in a Matrix room only", (
+    tester,
+  ) async {
+    final session = MockLoom();
+    Future<void> open({required bool matrix}) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(session),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => TextButton(
+                  onPressed: () => unawaited(
+                    showRoomPeople(
+                      c,
+                      session: session,
+                      room: _room,
+                      matrix: matrix,
+                    ),
+                  ),
+                  child: const Text("Open"),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text("Open"));
+      await tester.pumpAndSettle();
+    }
+
+    final menu = find.byTooltip("More for Theo Ellis");
+    // A bridged room lists its people but offers no Ignore.
+    await open(matrix: false);
+    check(find.text("Theo Ellis").evaluate()).length.equals(1);
+    check(menu.evaluate()).isEmpty();
+    await tester.tap(find.byTooltip("Close"));
+    await tester.pumpAndSettle();
+
+    // Someone who has posted nothing is ignored from the group's people.
+    await open(matrix: true);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    check(find.text("Stop ignoring").evaluate()).isEmpty();
+    await tester.tap(find.text("Ignore on Matrix"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Ignore"));
+    await tester.pumpAndSettle();
+    check(await tester.runAsync(() => session.ignoredUsers().first))
+        .isNotNull()
+        .deepEquals([_theo]);
+    check(find.text("Ignored").evaluate()).length.equals(1);
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    check(find.text("Ignore on Matrix").evaluate()).isEmpty();
+    await tester.tap(find.text("Stop ignoring"));
+    await tester.pumpAndSettle();
+    check(await tester.runAsync(() => session.ignoredUsers().first))
+        .isNotNull()
+        .isEmpty();
+    check(find.text("Ignored").evaluate()).isEmpty();
+  });
+
   test("a contact's Matrix account comes from their direct Matrix chat", () {
     final session = MockLoom();
     final theo = session.book.contacts.firstWhere((c) => c.id == "theo");
@@ -165,7 +230,8 @@ void main() {
     check(
       matrixUserOf(theo, {_room: room(direct: true, user: _theo)}),
     ).equals(_theo);
-    check(matrixUserOf(theo, {_room: room(direct: false, user: _theo)})).isNull();
+    check(matrixUserOf(theo, {_room: room(direct: false, user: _theo)}))
+        .isNull();
     check(matrixUserOf(theo, {_room: room(direct: true)})).isNull();
     check(matrixUserOf(theo, const {})).isNull();
   });

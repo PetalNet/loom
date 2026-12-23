@@ -25,6 +25,7 @@ import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/conversation_page.dart"
     show Conversation;
 import "../../conversation/presentation/message_parts.dart";
+import "../../conversation/presentation/reaction_people.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../media/presentation/shared_media.dart";
 import "../../networks/registry.dart";
@@ -60,6 +61,9 @@ enum _TopAction {
 
   /// Ignore this person's Matrix account, or stop (#252).
   toggleIgnored,
+
+  /// Everyone in a group, each with their own menu (#252).
+  people,
   sharedMedia,
 }
 
@@ -1170,6 +1174,18 @@ class _ProfileState extends ConsumerState<_Profile> {
                               _setIgnored(matrixUser, p.name, on: !isIgnored),
                             );
                           }
+                        case _TopAction.people:
+                          if (newestRoute != null) {
+                            unawaited(
+                              showRoomPeople(
+                                context,
+                                session: widget.session,
+                                room: newestRoute.route.roomId,
+                                matrix:
+                                    newestRoute.route.network == Network.matrix,
+                              ),
+                            );
+                          }
                         case _TopAction.sharedMedia:
                           unawaited(
                             context.openPage<void>(
@@ -1192,6 +1208,17 @@ class _ProfileState extends ConsumerState<_Profile> {
                               ],
                             ),
                           ),
+                          if ((groupMemberCount ?? 0) > 0)
+                            const PopupMenuItem(
+                              value: _TopAction.people,
+                              child: Row(
+                                spacing: 12,
+                                children: [
+                                  Icon(Symbols.group_rounded, size: 19),
+                                  Text("People"),
+                                ],
+                              ),
+                            ),
                           if (p.routes.isNotEmpty) ...[
                             const PopupMenuItem(
                               value: _TopAction.sharedMedia,
