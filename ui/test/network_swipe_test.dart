@@ -2,8 +2,11 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/network_swipe.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/voice_bar.dart";
+import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -268,6 +271,61 @@ void main() {
     await t.pumpAndSettle();
     check(current(t)).equals(target);
   });
+
+  // #389 with #398: a voice note takes over the bar, and a switch would
+  // drop it, so the bar does not swipe while one is recording or staged.
+  for (final (name, set) in <(String, void Function(State, bool))>[
+    ("being recorded", (page, on) => (page as dynamic).recording = on),
+    (
+      "waiting to be sent",
+      (page, on) => (page as dynamic).voice = on
+          ? VoiceDraft(
+              file: XFile.fromData(
+                Uint8List.fromList([1, 2, 3]),
+                path: "voice.m4a",
+                name: "voice.m4a",
+                mimeType: "audio/mp4",
+              ),
+              durationMs: 4000,
+              bars: const [.3, 1, .6],
+            )
+          : null,
+    ),
+  ]) {
+    testWidgets("the bar does not swipe while a voice note is $name", (
+      t,
+    ) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      await open(t);
+      final (target, dir) = other(t);
+      final before = current(t);
+      final bar = find.byType(VoiceBar);
+      final page = t.state(find.byType(Conversation));
+      (page as dynamic).setState(() => set(page, true));
+      await t.pump(const Duration(milliseconds: 500));
+
+      final g = await t.startGesture(t.getCenter(bar));
+      await g.moveBy(Offset(dir * 20, 0));
+      await g.moveBy(Offset(dir * 30, 0));
+      await t.pump();
+      // No second network slides in under the finger.
+      check(shown(t)).deepEquals([1.0]);
+      await g.moveBy(Offset(dir * 150, 0));
+      await g.up();
+      await t.pump(const Duration(milliseconds: 500));
+      check(current(t)).equals(before);
+
+      // With the note gone the same swipe switches again.
+      (page as dynamic).setState(() => set(page, false));
+      await t.pumpAndSettle();
+      await t.drag(bar, Offset(dir * 200, 0));
+      await t.pumpAndSettle();
+      check(current(t)).equals(target);
+    });
+  }
 
   testWidgets("reduced motion swaps the label instead of sliding it", (
     t,
