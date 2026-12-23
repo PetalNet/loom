@@ -170,7 +170,10 @@ async function launch(chrome, profile) {
     },
     on: (listener) => listeners.add(listener),
     async close() {
-      const exited = new Promise((done) => child.once("exit", done));
+      // Chrome's network process can outlive the main one and still write to
+      // the profile. It holds stderr open, so "close" waits for it where
+      // "exit" does not.
+      const exited = new Promise((done) => child.once("close", done));
       socket.close();
       child.kill();
       await exited;
