@@ -24,6 +24,26 @@ void main() {
     check(find.text("Enter your Matrix ID").evaluate()).isEmpty();
   });
 
+  testWidgets("the password can be shown and hidden, even after an error", (
+    t,
+  ) async {
+    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    bool hidden() =>
+        t.widget<EditableText>(find.byType(EditableText).last).obscureText;
+
+    await t.enterText(find.byType(TextField).first, "@eli:example.org");
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(find.text("Enter your password").evaluate()).isNotEmpty();
+    check(hidden()).isTrue();
+    await t.tap(find.byTooltip("Show password"));
+    await t.pumpAndSettle();
+    check(hidden()).isFalse();
+    await t.tap(find.byTooltip("Hide password"));
+    await t.pumpAndSettle();
+    check(hidden()).isTrue();
+  });
+
   testWidgets("only Beeper servers and emails offer the emailed code", (
     t,
   ) async {

@@ -107,6 +107,7 @@ class LoginPage extends HookWidget {
     // Shown on the field it is about.
     final error = useState<({TextEditingController field, String text})?>(null);
     final busy = useState(false);
+    final showPassword = useState(false);
     final verify = beeper.value && request.value != null;
 
     // A full Matrix ID names its homeserver. The field is for a bare username
@@ -246,8 +247,10 @@ class LoginPage extends HookWidget {
             const SizedBox(height: 8),
             TextField(
               controller: controller,
-              obscureText: secret,
+              obscureText: secret && !showPassword.value,
               autocorrect: false,
+              // A shown password must not reach the keyboard's dictionary.
+              enableSuggestions: !secret,
               keyboardType: keyboard,
               inputFormatters: formatters,
               autofillHints: autofill,
@@ -259,7 +262,21 @@ class LoginPage extends HookWidget {
                 hintText: hint,
                 errorText: failed ? error.value?.text : null,
                 errorMaxLines: 3,
-                suffixIcon: failed
+                // The toggle stays on a failed password, to check for typos.
+                suffixIcon: secret
+                    ? IconButton(
+                        tooltip: showPassword.value
+                            ? "Hide password"
+                            : "Show password",
+                        onPressed: () =>
+                            showPassword.value = !showPassword.value,
+                        icon: Icon(
+                          showPassword.value
+                              ? Symbols.visibility_off_rounded
+                              : Symbols.visibility_rounded,
+                        ),
+                      )
+                    : failed
                     ? const Icon(Symbols.error_rounded, fill: 1)
                     : null,
               ),
