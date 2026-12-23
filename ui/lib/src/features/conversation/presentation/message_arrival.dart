@@ -1,0 +1,134 @@
+import "package:flutter/foundation.dart";
+import "package:material_ui/material_ui.dart";
+
+/// How long a new message takes to ease in.
+const arrivalMotion = Duration(milliseconds: 280);
+
+/// More rows than this at once is a catch-up (a sync after a gap), not a
+/// conversation: it shows at once.
+const _arrivalLimit = 3;
+
+/// The rows of [next] that arrived at the newest end since [prev]: what a
+/// chat that is already open eases in (#25).
+///
+/// Nothing arrives into an empty timeline (the first load), and older
+/// history paged in above is not an arrival. A row that only took the place
+/// of one that left the end (a send's local row swapped for the server's)
+/// is not new either.
+Set<K> arrivedKeys<K>(List<K> prev, List<K> next) {
+  if (prev.isEmpty || next.isEmpty) return const {};
+  final now = next.toSet();
+  final anchor = prev.lastIndexWhere(now.contains);
+  if (anchor < 0) return const {};
+  final replaced = prev.length - 1 - anchor;
+  final from = next.lastIndexOf(prev[anchor]) + 1 + replaced;
+  if (from >= next.length || next.length - from > _arrivalLimit) {
+    return const {};
+  }
+  return next.sublist(from).toSet();
+}
+
+/// One arrival, handed to the row that shows it. A row plays it once: the
+/// row scrolled away and built again later, or first built after the frame
+/// the message came in on, appears settled.
+class Arrival {
+  bool _spent = false;
+
+  /// The frame the message came in on is over: a row built from now on is
+  /// history, not an arrival.
+  void expire() => _spent = true;
+}
+
+/// Eases a newly arrived message row in: the row opens from nothing while
+/// its content rises and fades in, so the messages above move up with it as
+/// one motion instead of jumping by a whole row.
+///
+/// Rows without an [arrival] (every row there when the chat opened) are
+/// returned as they are. Reduced motion shows the row at once.
+class MessageArrival extends StatefulWidget {
+  const new({required this.arrival, required this.child, super.key});
+  final Arrival? arrival;
+  final Widget child;
+
+  @override
+  State<MessageArrival> createState() => _MessageArrivalState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      FlagProperty("arrival", value: arrival != null, ifTrue: "arriving"),
+    );
+  }
+}
+
+class _MessageArrivalState extends State<MessageArrival>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _open;
+  late final Animation<double> _size;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    final arrival = widget.arrival;
+    if (arrival == null || arrival._spent) return;
+    arrival._spent = true;
+    final open = _open = AnimationController(
+      vsync: this,
+      duration: arrivalMotion,
+    );
+    // What is above starts from rest, so the row opens slowly, then fast,
+    // then settles; a curve that starts at speed would read as a jump.
+    _size = CurvedAnimation(parent: open, curve: Easing.standard);
+    // The content is opaque by the time most of it is in view, so the
+    // clipped edge it rises out of never shows as a line.
+    _fade = CurvedAnimation(
+      parent: open,
+      curve: const Interval(0, .7, curve: Easing.standardDecelerate),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final open = _open;
+    if (open == null || open.isCompleted) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      open.value = 1;
+    } else if (!open.isAnimating) {
+      open.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _open?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final open = _open;
+    if (open == null) return widget.child;
+    // The same three widgets while opening and once open, so the row under
+    // them keeps its state when the motion ends; settled, they neither clip
+    // nor size, and what a row draws past its edge (reactions, the reply
+    // line) shows again.
+    return AnimatedBuilder(
+      animation: open,
+      builder: (_, child) {
+        final done = open.isCompleted;
+        return ClipRect(
+          clipBehavior: done ? Clip.none : Clip.hardEdge,
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: done ? null : _size.value,
+            child: child,
+          ),
+        );
+      },
+      child: FadeTransition(opacity: _fade, child: widget.child),
+    );
+  }
+}

@@ -93,6 +93,7 @@ import "chat_visuals.dart";
 import "expandable_body.dart";
 import "jump_controls.dart";
 import "location_card.dart";
+import "message_arrival.dart";
 import "message_menu.dart";
 import "message_parts.dart";
 import "message_text.dart";
@@ -165,11 +166,46 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   void _listenTimeline() {
     _timelineSub?.close();
-    _timelineSub = ref.listenManual(_visibleTimeline, (_, next) {
+    _timelineSub = ref.listenManual(_visibleTimeline, (prev, next) {
+      _noteArrivals(prev, next);
       _indexRows(next.unlockView);
       _onTimeline(next.unlockView);
     });
     _indexRows(_timelineSub!.read().unlockView);
+  }
+
+  /// Messages that came in on this frame, which their rows ease in (#25).
+  final _arrivals = <(String, String), Arrival>{};
+
+  void _noteArrivals(IList<Event>? prev, IList<Event> next) {
+    if (prev == null) return;
+    (String, String) key(Event e) => (e.roomId, e.id);
+    final keys = arrivedKeys(
+      prev.map(key).toList(),
+      next.map(key).toList(),
+    );
+    if (keys.isEmpty) return;
+    final rows = ref.read(
+      timelineRowsProvider(
+        widget.session,
+        widget.person.id,
+        room: _shownRoom,
+      ),
+    );
+    final arrived = [
+      for (final k in keys)
+        // A photo joining a stack changes a row already on screen: the
+        // stack shows that itself (#399).
+        if ((rows[k]?.stack?.length ?? 1) < 2) _arrivals[k] = Arrival(),
+    ];
+    // A row not built on the frame its message came in on is below the
+    // fold: scrolled to later, it is already history.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final a in arrived) {
+        a.expire();
+      }
+      _arrivals.removeWhere((_, a) => arrived.contains(a));
+    });
   }
 
   /// Resets what belonged to the previously shown room once the shown room
@@ -2276,7 +2312,10 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       key,
                                     ),
                                   ],
-                                  child: _TimelineRow(room: _shownRoom),
+                                  child: MessageArrival(
+                                    arrival: _arrivals[key],
+                                    child: _TimelineRow(room: _shownRoom),
+                                  ),
                                 );
                               }
 
