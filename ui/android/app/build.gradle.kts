@@ -32,6 +32,9 @@ android {
         versionName = flutter.versionName
     }
 
+    // A list for Google Play, encrypted differently by every build.
+    dependenciesInfo.includeInApk = false
+
     packaging {
         // Voice transcripts use sherpa-onnx's C library; nothing uses this one.
         jniLibs.excludes += "**/libsherpa-onnx-cxx-api.so"
@@ -43,6 +46,8 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // It differs between a clone and a worktree. GIT_SHA has the commit.
+            vcsInfo.include = false
         }
     }
 }

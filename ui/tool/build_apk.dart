@@ -6,6 +6,7 @@
 ///     dart tool/build_apk.dart [target platforms, default android-arm64] [Flutter build flags...]
 library;
 
+import "dart:convert";
 import "dart:io";
 
 Future<void> main(List<String> args) async {
@@ -33,25 +34,48 @@ Future<void> main(List<String> args) async {
   // Bake in which commit this is (#10), shown in Settings › About.
   final head = Process.runSync("git", ["rev-parse", "HEAD"]);
   final sha = head.exitCode == 0 ? (head.stdout as String).trim() : "";
-  final flutter = await Process.start(
+  final environment = {
+    "JAVA_HOME": javaHome,
+    "PATH": "$javaHome/bin:${env["PATH"]}",
+    if ((env["CARGO_BUILD_JOBS"] ?? "").isEmpty) "CARGO_BUILD_JOBS": "2",
+  };
+  Future<int> flutter(List<String> args) async => await (await Process.start(
     "flutter",
-    [
-      "build",
-      "apk",
-      "--release",
-      "--target-platform",
+    args,
+    environment: environment,
+    mode: ProcessStartMode.inheritStdio,
+  )).exitCode;
+
+  exitCode = await flutter(["pub", "get"]);
+  if (exitCode != 0) return;
+  final packages = File("../.dart_tool/package_config.json");
+  final resolved = packages.readAsStringSync();
+  packages.writeAsStringSync(withRegistrant(resolved));
+  try {
+    exitCode = await flutter([
+      ...["build", "apk", "--release", "--target-platform"],
       args.firstOrNull ?? "android-arm64",
       "--dart-define=GIT_SHA=$sha",
       ...args.skip(1),
-    ],
-    environment: {
-      "JAVA_HOME": javaHome,
-      "PATH": "$javaHome/bin:${env["PATH"]}",
-      if ((env["CARGO_BUILD_JOBS"] ?? "").isEmpty) "CARGO_BUILD_JOBS": "2",
-    },
-    mode: ProcessStartMode.inheritStdio,
-  );
-  exitCode = await flutter.exitCode;
+    ]);
+  } finally {
+    packages.writeAsStringSync(resolved);
+  }
+}
+
+/// Adds a package to a package [config] for the plugin registrant that Flutter
+/// generates outside of any. The app holds the registrant's URI, which is
+/// otherwise its path on this machine (flutter/flutter#197894).
+String withRegistrant(String config) {
+  final json = jsonDecode(config) as Map<String, dynamic>;
+  // Flutter would run pub get again, dropping the package, if this said "pub".
+  json["generator"] = "loom";
+  (json["packages"] as List).add({
+    "name": "loom_generated",
+    "rootUri": "../ui/.dart_tool/flutter_build",
+    "languageVersion": "3.14",
+  });
+  return jsonEncode(json);
 }
 
 /// PATH may point at a wrapper, so this asks the JVM rather than resolving
