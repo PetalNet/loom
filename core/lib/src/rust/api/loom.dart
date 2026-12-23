@@ -599,8 +599,9 @@ class RoomSummary {
   /// channel): Channels tab.
   final bool isChannel;
 
-  /// The Discord server or Slack workspace of a channel, or the Matrix
-  /// space of a Matrix room, which stays a chat until sent to Channels.
+  /// The Discord server or Slack workspace of a channel. Also the Matrix
+  /// space of a Matrix room or the community of another network's group,
+  /// which both stay chats until sent to Channels by hand.
   final String? server;
 
   /// A bridge bot's management chat; kept out of Chats.

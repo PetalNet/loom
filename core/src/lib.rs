@@ -2726,6 +2726,10 @@ struct Bridge {
     /// set the guild or workspace as `network` and mark DMs and group DMs as
     /// room_type dm (bridgev2 Slack also gives its DMs the workspace).
     channel: bool,
+    /// The guild or workspace of a channel. On any other network, the
+    /// community a group sits in (a WhatsApp community, an IRC network):
+    /// that group stays a chat, and the name only says where it is listed
+    /// once it is sent to Channels by hand (#42).
     server: Option<String>,
     /// Every other member is a bridge bot: a bridge's management chat.
     bot: bool,
@@ -2743,6 +2747,7 @@ async fn bridge_info(
     let mut dm = false;
     let mut channel = false;
     let mut server = None;
+    let mut community = None;
     let mut direct = None;
     let mut legacy_dm = false;
     let mut legacy_peer = None;
@@ -2777,23 +2782,28 @@ async fn bridge_info(
             legacy_dm |= c["com.beeper.room_type"] == "dm";
             if kind != "com.beeper.bridge" {
                 dm |= c["com.beeper.room_type"] == "dm";
-                if c["protocol"]["id"]
-                    .as_str()
-                    .is_some_and(|p| p.contains("discord") || p.starts_with("slack"))
-                    && c["network"]["id"].as_str().is_some_and(|g| !g.is_empty())
+                if c["network"]["id"].as_str().is_some_and(|g| !g.is_empty())
                     && c["com.beeper.room_type"] != "dm"
                     && !matches!(
                         c["com.beeper.room_type.v2"].as_str(),
                         Some("dm" | "group_dm" | "space")
                     )
                 {
-                    channel = true;
-                    server = server.or_else(|| {
+                    let name = || {
                         c["network"]["displayname"]
                             .as_str()
                             .filter(|n| !n.is_empty())
                             .map(ToOwned::to_owned)
-                    });
+                    };
+                    if c["protocol"]["id"]
+                        .as_str()
+                        .is_some_and(|p| p.contains("discord") || p.starts_with("slack"))
+                    {
+                        channel = true;
+                        server = server.or_else(name);
+                    } else {
+                        community = community.or_else(name);
+                    }
                 }
             }
             if let Some(t) = c["com.beeper.room_type.v2"].as_str() {
@@ -3022,7 +3032,7 @@ async fn bridge_info(
         peer,
         excluded,
         channel: channel && !dm,
-        server: server.filter(|_| channel && !dm),
+        server: if channel { server } else { community }.filter(|_| !dm),
         bot,
         identifiers,
     }
@@ -4520,7 +4530,8 @@ mod tests {
 
     /// Discord guild and Slack workspace channels go to Channels with their
     /// server's name; their DMs and group DMs stay in Chats. bridgev2 Slack
-    /// gives every portal, DMs included, the workspace as `network`.
+    /// gives every portal, DMs included, the workspace as `network`. A
+    /// community group on any other network is never moved for you (#42).
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn server_channels_leave_chats_but_their_dms_stay() {
@@ -4531,7 +4542,8 @@ mod tests {
         let me = client.user_id().unwrap().to_string();
         let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
             "origin_server_ts": 1, "content": {"membership": "join"}});
-        // (room, protocol, server, room_type, room_type.v2, is a channel)
+        // (room, protocol, parent, room_type, room_type.v2, is a channel,
+        // named after its parent)
         let cases = [
             (
                 "discord-channel",
@@ -4539,6 +4551,7 @@ mod tests {
                 Some("Multirotor"),
                 None,
                 None,
+                true,
                 true,
             ),
             (
@@ -4548,6 +4561,7 @@ mod tests {
                 Some("dm"),
                 Some("dm"),
                 false,
+                false,
             ),
             (
                 "discord-group",
@@ -4555,6 +4569,7 @@ mod tests {
                 None,
                 Some("dm"),
                 Some("group_dm"),
+                false,
                 false,
             ),
             (
@@ -4564,6 +4579,7 @@ mod tests {
                 None,
                 Some(""),
                 true,
+                true,
             ),
             (
                 "slack-dm",
@@ -4571,6 +4587,7 @@ mod tests {
                 Some("Petal Lab"),
                 Some("dm"),
                 Some("dm"),
+                false,
                 false,
             ),
             (
@@ -4580,8 +4597,11 @@ mod tests {
                 Some("dm"),
                 Some("group_dm"),
                 false,
+                false,
             ),
-            // WhatsApp community groups also have a parent; they stay chats.
+            // A WhatsApp community's group has a parent too. It stays a
+            // chat, and only carries the community's name for when it is
+            // sent to Channels by hand.
             (
                 "whatsapp-community",
                 "whatsapp",
@@ -4589,10 +4609,21 @@ mod tests {
                 None,
                 Some(""),
                 false,
+                true,
+            ),
+            // A community's own DM-typed room carries no community.
+            (
+                "whatsapp-dm",
+                "whatsapp",
+                Some("Neighbours"),
+                Some("dm"),
+                Some("dm"),
+                false,
+                false,
             ),
         ];
         let mut rooms = serde_json::Map::new();
-        for (id, protocol, guild, kind, kind2, _) in cases {
+        for (id, protocol, guild, kind, kind2, _, _) in cases {
             let mut c = json!({"protocol": {"id": protocol}, "bridgebot": "@bot:loom.test",
                 "channel": {"id": id}});
             if let Some(guild) = guild {
@@ -4614,14 +4645,14 @@ mod tests {
             .mount()
             .await;
         client.sync_once(Default::default()).await.unwrap();
-        for (id, _, guild, _, _, channel) in cases {
+        for (id, _, guild, _, _, channel, named) in cases {
             let room = client
                 .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
                 .unwrap();
             let row = super::summarize(&room, &serde_json::Value::Null).await;
             assert_eq!(
                 (row.is_channel, row.server.as_deref()),
-                (channel, guild.filter(|_| channel)),
+                (channel, guild.filter(|_| named)),
                 "{id}"
             );
         }
