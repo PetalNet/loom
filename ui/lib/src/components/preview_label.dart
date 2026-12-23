@@ -57,6 +57,8 @@ PreviewPresentation previewPresentation(String raw) => switch (raw.trim()) {
     text: "Attachment unavailable",
   ),
   "Location" => (icon: Symbols.location_on_rounded, text: "Location"),
+  "Voice call" => (icon: Symbols.call_rounded, text: "Voice call"),
+  "Video call" => (icon: Symbols.videocam_rounded, text: "Video call"),
   "Unable to decrypt" => (
     icon: Symbols.lock_rounded,
     text: "Unable to decrypt",

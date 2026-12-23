@@ -280,6 +280,8 @@ typedef Event = ({
 
   /// The core's kind: "text", "notice", "emote", "image", "file", "state",
   /// "redacted", "utd" and so on; emotes and notices draw differently (#233).
+  /// A call is "call_voice", "call_video" or "call", and its body is the
+  /// whole line to show (#254).
   String kind,
 
   /// Whether the sender edited it since sending (#234).

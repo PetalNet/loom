@@ -3218,21 +3218,28 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
   }
 
-  /// A quiet line of text for what isn't a message: someone joined, or a
-  /// message that can't be read here.
+  /// A quiet line of text for what isn't a message: someone joined, a call
+  /// (#254), or a message that can't be read here.
   Widget _notice(BuildContext c, Event e, Widget? divider) {
     final text = Text(e.body, style: type(13, FontWeight.w400, c.muted));
+    final icon = switch (e.kind) {
+      "utd" => Symbols.lock_rounded,
+      "call_video" => Symbols.videocam_rounded,
+      // "call" is one whose events don't say voice or video.
+      "call_voice" || "call" => Symbols.call_rounded,
+      _ => null,
+    };
     return Column(
       children: [
         ?divider,
         Padding(
           padding: const EdgeInsets.all(8),
-          child: e.kind == "utd"
+          child: icon != null
               ? Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 6,
                   children: [
-                    Icon(Symbols.lock_rounded, size: 15, color: c.muted),
+                    Icon(icon, size: 15, color: c.muted),
                     Flexible(child: text),
                   ],
                 )

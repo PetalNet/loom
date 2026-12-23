@@ -11,10 +11,12 @@ pub mod account;
 pub mod actions;
 pub mod beeper;
 pub mod bridged;
+pub mod calls;
 mod contacts;
 
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
+use calls::Calls;
 
 use std::{
     collections::HashMap,
@@ -256,7 +258,9 @@ pub struct TimelineEntry {
     pub ts: u64,
     pub is_own: bool,
     /// "text", "notice", "emote", "image", "video", "audio", "file",
-    /// "sticker", "utd" (unable to decrypt), "redacted", "state", "other".
+    /// "sticker", "utd" (unable to decrypt), "redacted", "state", "other",
+    /// or a call, whose `body` is its whole line: "call_voice", "call_video"
+    /// or "call" (the events do not say which).
     pub kind: String,
     /// None for remote events; "sending", "failed" or "sent" for local echoes.
     /// "failed" is final until `Retry` (same transaction ID) or `Cancel`.
@@ -1444,10 +1448,12 @@ impl LoomClient {
         let me_str = me.as_ref().map(|m| m.to_string()).unwrap_or_default();
         let bridged = Bridged::new(&me_str, &bots, &events)
             .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
+        // Answers and hangups are not timeline items either.
+        let calls = Calls::new(&events);
         if !on_items(
             items
                 .iter()
-                .filter_map(|i| entry(i, me.as_deref(), &bridged))
+                .filter_map(|i| entry(i, me.as_deref(), &bridged, &calls))
                 .filter(&visible)
                 .collect(),
         ) {
@@ -1512,10 +1518,11 @@ impl LoomClient {
                 let events = cache.0.events().await.unwrap_or_default();
                 let bridged = Bridged::new(&me_str, &bots, &events)
                     .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
+                let calls = Calls::new(&events);
                 if !on_items(
                     items
                         .iter()
-                        .filter_map(|i| entry(i, me.as_deref(), &bridged))
+                        .filter_map(|i| entry(i, me.as_deref(), &bridged, &calls))
                         .filter(&visible)
                         .collect(),
                 ) {
@@ -1923,8 +1930,83 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
         TimelineItemContent::OtherState(s) => {
             ("state".into(), format!("{:?}", s.content().event_type()))
         }
+        // The room list's words for a call; `call_text` writes the line.
+        TimelineItemContent::CallInvite => {
+            let media = calls::Media::Unknown;
+            (media.kind().into(), media.title().into())
+        }
+        TimelineItemContent::RtcNotification { .. } => {
+            let media = rtc_media(c);
+            (media.kind().into(), media.title().into())
+        }
         _ => ("other".into(), "(unsupported event)".into()),
     }
+}
+
+/// Voice or video, from a MatrixRTC ring's intent or, without one, from what
+/// the people in the running call agree on.
+fn rtc_media(c: &TimelineItemContent) -> calls::Media {
+    use matrix_sdk::CallIntentConsensus as Consensus;
+    let TimelineItemContent::RtcNotification {
+        call_intent,
+        active_call_info,
+        ..
+    } = c
+    else {
+        return calls::Media::Unknown;
+    };
+    let running = active_call_info
+        .as_ref()
+        .and_then(|a| match &a.call_intent {
+            Consensus::Full(i) | Consensus::Partial { intent: i, .. } => Some(i),
+            Consensus::None => None,
+        });
+    calls::Media::of_intent(call_intent.as_ref().or(running).map(|i| i.as_str()))
+}
+
+/// A call's entry kind and timeline line (#254), or None when the item is
+/// not a call.
+fn call_text(
+    ev: &matrix_sdk_ui::timeline::EventTimelineItem,
+    me: Option<&matrix_sdk::ruma::UserId>,
+    calls: &Calls,
+) -> Option<(String, String)> {
+    use calls::{Media, Outcome};
+    let (media, outcome) = match ev.content() {
+        TimelineItemContent::CallInvite => {
+            // A local echo has no JSON yet: it reads as a call just started.
+            let invite = ev
+                .original_json()
+                .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+                .unwrap_or_default();
+            (
+                Media::of_invite(&invite["content"]),
+                calls.outcome(&invite, me.map(|m| m.as_str()).unwrap_or_default()),
+            )
+        }
+        c @ TimelineItemContent::RtcNotification {
+            declined_by,
+            active_call_info,
+            ..
+        } => {
+            let outcome = if active_call_info.is_some() {
+                Outcome::Ongoing
+            } else if ev.is_own() && !declined_by.is_empty() {
+                Outcome::Declined { by_me: false }
+            } else if me.is_some_and(|me| declined_by.iter().any(|u| u == me)) {
+                Outcome::Declined { by_me: true }
+            } else {
+                Outcome::Started
+            };
+            (rtc_media(c), outcome)
+        }
+        _ => return None,
+    };
+    let who = profile_name(ev.sender_profile()).unwrap_or_else(|| ev.sender().to_string());
+    Some((
+        media.kind().into(),
+        calls::line(media, &outcome, ev.is_own(), &who),
+    ))
 }
 
 /// Drops a rich reply's plain-text fallback: the leading quoted lines and
@@ -2192,9 +2274,10 @@ fn entry(
     item: &Arc<TimelineItem>,
     me: Option<&matrix_sdk::ruma::UserId>,
     bridged: &Bridged,
+    calls: &Calls,
 ) -> Option<TimelineEntry> {
     let ev = item.as_event()?;
-    let (kind, body) = content_text(ev.content());
+    let (kind, body) = call_text(ev, me, calls).unwrap_or_else(|| content_text(ev.content()));
     let send_state = ev.send_state().map(send_label);
     let event_id = ev.event_id().map(ToString::to_string).unwrap_or_default();
     let mut reaction_states = HashMap::new();
@@ -2778,12 +2861,12 @@ fn fallback(
             c["m.relates_to"]["key"].as_str().unwrap_or_default()
         ),
         "m.room.redaction" => "Message deleted".into(),
-        t if t.starts_with("m.call.")
-            || t.ends_with("call.notify")
-            || t == "m.rtc.notification" =>
-        {
-            "Call".into()
-        }
+        // The same words as the timeline's call lines (#254).
+        "m.call.invite" => calls::Media::of_invite(c).title().into(),
+        "m.rtc.notification" => calls::Media::of_intent(c["m.call.intent"].as_str())
+            .title()
+            .into(),
+        t if t.starts_with("m.call.") || t.ends_with("call.notify") => "Call".into(),
         // State and membership never name a row (Beeper skips them).
         _ => return None,
     };
@@ -5352,6 +5435,155 @@ mod tests {
             panic!("not text")
         };
         assert_eq!(t.body, "**hi** [a site](https://x.org)");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// #254: calls are lines in the timeline, voice told from video, with
+    /// how each went read from the answers and hangups after it.
+    async fn calls_are_timeline_lines_that_tell_voice_from_video() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let noor = "@noor:loom.test";
+        let member = |user: &str, name: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+            "event_id": format!("$join{name}"), "origin_server_ts": 1,
+            "content": {"membership": "join", "displayname": name}})
+        };
+        let call = |kind: &str, id: &str, sender: &str, ts: u64, sdp: Option<&str>| {
+            let mut content = json!({"call_id": id, "version": "1", "party_id": "p"});
+            if let Some(sdp) = sdp {
+                content["lifetime"] = json!(60_000);
+                content["offer"] = json!({"type": "offer", "sdp": sdp});
+            }
+            if kind == "m.call.answer" {
+                content["answer"] = json!({"type": "answer", "sdp": "v=0\r\n"});
+            }
+            if kind == "m.call.hangup" {
+                content["reason"] = json!("user_hangup");
+            }
+            json!({"type": kind, "sender": sender, "event_id": format!("${id}{kind}"),
+                "origin_server_ts": ts, "content": content})
+        };
+        let voice = Some("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
+        let video =
+            Some("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n");
+        let ring = |id: &str, ts: u64, intent: Option<&str>| {
+            let mut content = json!({"sender_ts": ts, "lifetime": 30_000,
+                "notification_type": "ring", "m.mentions": {"room": true},
+                "m.relates_to": {"rel_type": "m.reference", "event_id": "$rtcmember"}});
+            if let Some(intent) = intent {
+                content["m.call.intent"] = json!(intent);
+            }
+            json!({"type": "m.rtc.notification", "sender": noor, "event_id": id,
+                "origin_server_ts": ts, "content": content})
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {"!calls:loom.test": {
+                "state": {"events": [member(&me, "Me"), member(noor, "Noor")]},
+                "timeline": {"events": [
+                    // Answered and hung up 4 min 12 sec later.
+                    call("m.call.invite", "a", noor, 1_000, video),
+                    call("m.call.answer", "a", &me, 5_000, None),
+                    call("m.call.hangup", "a", noor, 257_000, None),
+                    // Rang out.
+                    call("m.call.invite", "b", noor, 300_000, voice),
+                    call("m.call.hangup", "b", noor, 360_000, None),
+                    // This account's call, turned down.
+                    call("m.call.invite", "c", &me, 400_000, voice),
+                    call("m.call.reject", "c", noor, 404_000, None),
+                    // Nothing after it.
+                    call("m.call.invite", "d", noor, 500_000, video),
+                    ring("$ring1", 600_000, Some("audio")),
+                    ring("$ring2", 700_000, None),
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let stop = super::SubscriptionStop::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline_until("!calls:loom.test", stop.clone(), move |items| {
+            tx.send(items).is_ok()
+        })
+        .await
+        .unwrap();
+        let want = vec![
+            (
+                "call_video".to_owned(),
+                "Video call ended · 4 min 12 sec".to_owned(),
+            ),
+            ("call_voice".to_owned(), "Missed voice call".to_owned()),
+            ("call_voice".to_owned(), "Voice call declined".to_owned()),
+            (
+                "call_video".to_owned(),
+                "Noor started a video call".to_owned(),
+            ),
+            (
+                "call_voice".to_owned(),
+                "Noor started a voice call".to_owned(),
+            ),
+            ("call".to_owned(), "Noor started a call".to_owned()),
+        ];
+        let mut got = Vec::new();
+        // Names arrive a snapshot after the events do.
+        while let Ok(Some(items)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            got = items
+                .into_iter()
+                .filter(|e| e.kind.starts_with("call"))
+                .map(|e| (e.kind, e.body))
+                .collect();
+            if got == want {
+                break;
+            }
+        }
+        stop.cancel();
+        loom.stop().await;
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn fallback_says_whether_a_call_is_voice_or_video() {
+        let call = |kind: &str, content: serde_json::Value| {
+            let e = ev(
+                serde_json::json!({"type": kind, "sender": "@g:x", "event_id": "$c",
+                "origin_server_ts": 1, "content": content}),
+            );
+            super::fallback(&e).unwrap().1
+        };
+        let offer =
+            |sdp: &str| serde_json::json!({"call_id": "c", "offer": {"type": "offer", "sdp": sdp}});
+        assert_eq!(
+            call("m.call.invite", offer("v=0\r\nm=audio 9 RTP 0\r\n")),
+            "Voice call"
+        );
+        assert_eq!(
+            call(
+                "m.call.invite",
+                offer("v=0\r\nm=audio 9 RTP 0\r\nm=video 9 RTP 96\r\n")
+            ),
+            "Video call"
+        );
+        assert_eq!(
+            call(
+                "m.rtc.notification",
+                serde_json::json!({"m.call.intent": "video"})
+            ),
+            "Video call"
+        );
+        assert_eq!(call("m.rtc.notification", serde_json::json!({})), "Call");
+        assert_eq!(
+            call("m.call.hangup", serde_json::json!({"call_id": "c"})),
+            "Call"
+        );
     }
 
     #[test]
