@@ -190,11 +190,66 @@ class Control extends ChangeNotifier {
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
     final id = room.bridgeAccount;
-    _rooms[room.id] = id != null
+    final before = _rooms[room.id];
+    final scope = _rooms[room.id] = id != null
         ? "account:$n:$id"
         : n == "matrix"
         ? "account:matrix:home"
         : "";
+    if (id != null &&
+        before != null &&
+        before != scope &&
+        before.startsWith("account:") &&
+        before.endsWith(":$id")) {
+      _renameAccount(before, scope);
+    }
+    _followAccount(room.id);
+  }
+
+  /// A chat assigned by hand to an account that was renamed (see
+  /// [_renameAccount]) follows it to the new name.
+  void _followAccount(String id) {
+    final n = _services[id];
+    final manual = assigned(id);
+    if (n == null ||
+        manual == null ||
+        !manual.startsWith("account:") ||
+        manual.startsWith("account:$n:") ||
+        _values.containsKey(manual) ||
+        _rooms.containsValue(manual)) {
+      return;
+    }
+    final moved = "account:$n:${manual.split(":").skip(2).join(":")}";
+    if (_values.containsKey(moved) || _rooms.containsValue(moved)) {
+      _values[roomScope(id)]!["assignment"] = moved;
+      _moved = true;
+      _save(roomScope(id));
+    }
+  }
+
+  /// Loom learned which network a bridge is (a "Bridge" became Zalo, say),
+  /// which renames its account's scope. The name, icon and settings chosen
+  /// for the account move with it; anything already saved under the new
+  /// name wins.
+  void _renameAccount(String from, String to) {
+    final old = _values.remove(from);
+    if (old == null) return;
+    _values[to] = {...old, ...?_values[to]};
+    _moved = true;
+    _save(to);
+    _save(from);
+  }
+
+  /// A rename since the last redraw.
+  bool _moved = false;
+
+  void _save(String scope) {
+    final items = _values[scope];
+    unawaited(
+      items == null || items.isEmpty
+          ? store?.remove(_key(scope))
+          : store?.setString(_key(scope), jsonEncode(items)),
+    );
   }
 
   void updateRooms(Iterable<RoomSummary> rooms) {
@@ -212,6 +267,8 @@ class Control extends ChangeNotifier {
         changed = true;
       }
     }
+    // Whichever order the chats came in.
+    if (changed) rooms.map((r) => r.id).forEach(_followAccount);
     if (changed) {
       unawaited(
         store?.setString(
@@ -222,7 +279,9 @@ class Control extends ChangeNotifier {
         ),
       );
     }
-    if (redraw) {
+    if (_moved) inboxRevision++;
+    if (redraw || _moved) {
+      _moved = false;
       appearanceRevision++;
       notifyListeners();
     }

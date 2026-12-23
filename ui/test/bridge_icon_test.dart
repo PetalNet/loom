@@ -1,3 +1,5 @@
+import "dart:convert";
+
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -17,8 +19,9 @@ RoomSummary _room(
   String? name,
   String? icon,
   String? account,
+  String? id,
 }) => RoomSummary(
-  id: "!$network:server",
+  id: id ?? "!$network:server",
   name: "Sam",
   unread: BigInt.zero,
   faces: const [],
@@ -83,6 +86,57 @@ void main() {
     await p.set("iconData", null, scope: account);
     check(p.icon("!pager:server")).isNull();
   });
+
+  test(
+    "an account keeps its name and icon when Loom learns its network",
+    () async {
+      // Saved by a version that knew Zalo only as a "Bridge".
+      final prefix =
+          "loom.controls.${base64Url.encode(utf8.encode("@me:test"))}.";
+      SharedPreferences.setMockInitialValues({
+        "${prefix}registry": jsonEncode({
+          "!zalo:server": ["bridge", "account:bridge:1"],
+          "!aunt:server": ["bridge", ""],
+          "!mystery:server": ["bridge", "account:bridge:2"],
+        }),
+        "${prefix}account:bridge:1": jsonEncode({
+          "name": "Family",
+          "iconData": "emoji:🌿",
+        }),
+        "${prefix}account:bridge:2": jsonEncode({"name": "Work"}),
+        "${prefix}room:!aunt:server": jsonEncode({
+          "assignment": "account:bridge:1",
+        }),
+      });
+      final p = await Control.load("@me:test");
+      p.updateRooms([
+        _room("zalo", id: "!aunt:server"),
+        _room("zalo", account: "1"),
+        _room("mystery", account: "2"),
+      ]);
+      check(p.account("!zalo:server")).equals("account:zalo:1");
+      check(p.label("!zalo:server", Network.zalo.label)).equals("Family");
+      check(p.mark("!zalo:server")).equals("emoji:🌿");
+      // The chat assigned to it by hand follows.
+      check(p.account("!aunt:server")).equals("account:zalo:1");
+      check(p.label("!aunt:server", Network.zalo.label)).equals("Family");
+      // A bridge Loom still can't name is left alone.
+      check(p.account("!mystery:server")).equals("account:bridge:2");
+      check(p.savedAccounts).unorderedEquals([
+        "account:zalo:1",
+        "account:bridge:2",
+      ]);
+
+      // And it is saved that way.
+      final again = await Control.load("@me:test");
+      again.updateRooms([_room("zalo", account: "1")]);
+      check(again.label("!zalo:server", Network.zalo.label)).equals("Family");
+      check(again.savedAccounts).unorderedEquals([
+        "account:zalo:1",
+        "account:bridge:2",
+      ]);
+    },
+  );
 
   testWidgets(
     "the badge shows the bridge's icon, and the generic mark until it "
