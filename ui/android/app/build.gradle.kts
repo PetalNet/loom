@@ -30,6 +30,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["label"] = "Loom"
+        // tool/build_apk.dart --test-app: installs beside the real Loom, with
+        // its own data, since only main's builds have the release signature.
+        if (providers.gradleProperty("loomTestApp").isPresent) {
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["label"] = "Loom Test"
+        }
     }
 
     // A list for Google Play, encrypted differently by every build.

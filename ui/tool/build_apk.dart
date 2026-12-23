@@ -4,12 +4,17 @@
 /// defaults to 2 so the Rust core's release build fits on shared runners.
 ///
 ///     dart tool/build_apk.dart [target platforms, default android-arm64] [Flutter build flags...]
+///
+/// Add --test-app for "Loom Test", which installs beside the real Loom with its
+/// own data and sign-in.
 library;
 
 import "dart:convert";
 import "dart:io";
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> arguments) async {
+  final testApp = arguments.contains("--test-app");
+  final args = [...arguments]..remove("--test-app");
   Directory.current = Directory.fromUri(Platform.script.resolve(".."));
   final env = Platform.environment;
 
@@ -38,6 +43,8 @@ Future<void> main(List<String> args) async {
     "JAVA_HOME": javaHome,
     "PATH": "$javaHome/bin:${env["PATH"]}",
     if ((env["CARGO_BUILD_JOBS"] ?? "").isEmpty) "CARGO_BUILD_JOBS": "2",
+    // Gradle reads this as its property loomTestApp.
+    if (testApp) "ORG_GRADLE_PROJECT_loomTestApp": "true",
   };
   Future<int> flutter(List<String> args) async => await (await Process.start(
     "flutter",
@@ -56,6 +63,7 @@ Future<void> main(List<String> args) async {
       ...["build", "apk", "--release", "--target-platform"],
       args.firstOrNull ?? "android-arm64",
       "--dart-define=GIT_SHA=$sha",
+      if (testApp) "--dart-define=LOOM_TEST_APP=true",
       ...args.skip(1),
     ]);
   } finally {
