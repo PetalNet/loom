@@ -38,6 +38,24 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  /// Sends the chat called [name] to Channels by its hold menu, and comes
+  /// back to the Channels tab.
+  Future<void> send(WidgetTester t, String name) async {
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
+    final chat = find.text(name).first;
+    await t.ensureVisible(chat);
+    await t.pumpAndSettle();
+    await t.longPress(chat);
+    await t.pumpAndSettle();
+    await t.tap(find.text("More"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Move to Channels"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+  }
+
   String room(MockLoom session, String id) =>
       session.book.contacts.firstWhere((p) => p.id == id).routes.first.roomId;
   Finder key(String name) => find.byKey(ValueKey(name));
@@ -87,31 +105,85 @@ void main() {
       t,
       MockLoom(spaces: const {"!remy-chat:example.org": "Garden Club"}),
     );
-    // Being in a space moves nothing: the room is still a chat.
-    check(find.byTooltip("Garden Club")).findsNothing();
+    // Being in a space moves nothing: the room is still a chat, so All
+    // does not list it. Its space has a tile to browse it from (#248).
+    check(key("server Garden Club")).findsNothing();
     check(key("card remy")).findsNothing();
-    await t.tap(find.byTooltip("Chats"));
+    await t.tap(find.byTooltip("Garden Club"));
     await t.pumpAndSettle();
-    final chat = find.text("Remy Diaz").first;
-    await t.ensureVisible(chat);
-    await t.pumpAndSettle();
-    await t.longPress(chat);
-    await t.pumpAndSettle();
-    await t.tap(find.text("More"));
-    await t.pumpAndSettle();
-    await t.tap(find.text("Move to Channels"));
-    await t.pumpAndSettle();
+    check(find.textContaining("1 chat · ")).findsOne();
+    check(find.text("Still in Chats")).findsOne();
+    check(key("waiting remy")).findsOne();
+    check(key("card remy")).findsNothing();
 
     // Sent by hand, it sits under its space, not in Communities.
-    await t.tap(find.byTooltip("Channels"));
-    await t.pumpAndSettle();
+    await send(t, "Remy Diaz");
+    check(key("server Garden Club")).findsOne();
     await t.tap(find.byTooltip("Garden Club"));
     await t.pumpAndSettle();
     check(find.textContaining("1 channel · ")).findsOne();
     check(key("card remy")).findsOne();
+    check(find.text("Still in Chats")).findsNothing();
     await t.tap(find.byTooltip("Communities"));
     await t.pumpAndSettle();
     check(key("card remy")).findsNothing();
+  });
+
+  testWidgets("a whole space goes to Channels in one press", (t) async {
+    await channels(
+      t,
+      MockLoom(
+        spaces: const {
+          "!remy-chat:example.org": "Garden Club",
+          "!nora-chat:example.org": "Garden Club",
+        },
+      ),
+    );
+    await t.tap(find.byTooltip("Garden Club"));
+    await t.pumpAndSettle();
+    check(find.textContaining("2 chats · ")).findsOne();
+    check(key("waiting remy")).findsOne();
+    check(key("waiting nora")).findsOne();
+
+    await t.tap(find.text("Move all to Channels"));
+    await t.pumpAndSettle();
+    check(find.text("Still in Chats")).findsNothing();
+    check(key("card remy")).findsOne();
+    check(key("card nora")).findsOne();
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
+    check(find.text("Remy Diaz")).findsNothing();
+    check(find.text("Nora James")).findsNothing();
+  });
+
+  testWidgets("a space and a server of one name stay two groups", (t) async {
+    await channels(
+      t,
+      MockLoom(spaces: const {"!remy-chat:example.org": "Field Notes"}),
+    );
+    await send(t, "Remy Diaz");
+    check(find.byTooltip("Field Notes")).findsExactly(2);
+    final discord = key("server discord/Field Notes");
+    final space = key("server chat/Field Notes");
+    check(
+      find.descendant(of: discord, matching: find.text("3 channels · Discord")),
+    ).findsOne();
+    check(
+      find.descendant(of: space, matching: find.textContaining("1 channel · ")),
+    ).findsOne();
+    check(
+      find.descendant(of: space, matching: key("card remy")),
+    ).findsOne();
+    check(
+      find.descendant(of: discord, matching: key("card remy")),
+    ).findsNothing();
+
+    // Each tile filters to its own.
+    await t.tap(find.byTooltip("Field Notes").last);
+    await t.pumpAndSettle();
+    final one = find.textContaining("1 channel · ").evaluate().isNotEmpty;
+    check(key("card remy").evaluate().isNotEmpty).equals(one);
+    check(key("card gear").evaluate().isNotEmpty).equals(!one);
   });
 
   testWidgets("a server card folds, and stays folded on this device", (

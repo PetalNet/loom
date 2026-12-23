@@ -848,6 +848,15 @@ class AddressBook extends ChangeNotifier {
     await commit();
   }
 
+  /// Lists every one of [ids] under Channels: a whole space or community
+  /// sent over at once, still only ever by hand.
+  Future<void> setChannels(Iterable<String> ids) async {
+    for (final id in ids) {
+      store.put("channel/$id", true);
+    }
+    await commit();
+  }
+
   Future<void> move(String id, int newIndex) async {
     store.move(id, newIndex);
     await commit();

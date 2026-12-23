@@ -5,20 +5,38 @@ part of "inbox_page.dart";
 /// moved group from a bridged community under that community.
 const _communities = "Communities";
 
-/// A server or workspace with its channels, newest first. `server` is false
-/// for [_communities], whose channels each keep their own avatar.
+/// A server, workspace, space or community with its channels, newest first.
+/// `server` is false for [_communities], whose channels each keep their own
+/// avatar.
+///
+/// `waiting` are its chats that are still in Chats: a Matrix space's rooms
+/// and a bridged community's groups are never moved for you, so the space
+/// lists them here to browse, and to send over by hand (#248, #42).
+///
+/// `id` tells groups apart: the network with the name, since a Matrix space
+/// and a Discord server may share a name. It is the bare name while only one
+/// group has it, which is also what the fold preference was first stored
+/// under.
 typedef _Group = ({
+  String id,
   String name,
   bool server,
   List<ThreadRow> rows,
+  List<ThreadRow> waiting,
   Endpoint route,
   int unread,
   bool quiet,
 });
 
-/// "3 channels · Discord". Communities spans networks, so it names none.
+/// "3 channels · Discord". Communities spans networks, so it names none. A
+/// space with nothing sent to Channels yet counts its chats instead.
 String _detail(_Group g, String label) {
-  final count = g.rows.length == 1 ? "1 channel" : "${g.rows.length} channels";
+  final count = switch ((g.rows.length, g.waiting.length)) {
+    (0, 1) => "1 chat",
+    (0, final n) => "$n chats",
+    (1, _) => "1 channel",
+    (final n, _) => "$n channels",
+  };
   return g.server ? "$count · $label" : count;
 }
 
@@ -32,17 +50,23 @@ class _ChannelsView extends HookConsumerWidget {
   const new({
     required this.session,
     required this.rows,
+    required this.waiting,
     required this.rooms,
     required this.pins,
     required this.selectedId,
     required this.row,
     required this.onOpen,
     required this.onPinMenu,
+    required this.onMoveAll,
   });
   final LoomSession session;
 
   /// Every channel in the inbox, pinned ones included.
   final List<ThreadRow> rows;
+
+  /// Chats in a Matrix space or a bridged community that are still in
+  /// Chats, to list under that space.
+  final List<ThreadRow> waiting;
   final Map<String, RoomSummary> rooms;
   final List<({ThreadRow row, Contact contact})> pins;
 
@@ -61,44 +85,83 @@ class _ChannelsView extends HookConsumerWidget {
   /// Opens the hold menu for a pinned chip at [BuildContext].
   final void Function(BuildContext, ThreadRow) onPinMenu;
 
+  /// Sends every one of these chats to Channels.
+  final ValueChanged<List<ThreadRow>> onMoveAll;
+
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     // Null is All. A server that has gone falls back to it below.
     final picked = useState<String?>(null);
 
-    final byName = <String, List<ThreadRow>>{};
-    for (final r in rows) {
-      (byName[rooms[r.latest.roomId]?.server ?? _communities] ??= []).add(r);
+    Endpoint routeOf(ThreadRow r) => r.contact.routes.firstWhere(
+      (e) => e.roomId == r.latest.roomId,
+      orElse: () => r.contact.routes.first,
+    );
+    // Null is Communities. A server is its network and its name, so a
+    // Matrix space and a Discord server of one name stay two groups.
+    final sorted =
+        <
+          (Network, String)?,
+          ({List<ThreadRow> rows, List<ThreadRow> waiting})
+        >{};
+    for (final (list, moved) in [(rows, true), (waiting, false)]) {
+      for (final r in list) {
+        final server = rooms[r.latest.roomId]?.server;
+        // A chat without a server has nowhere to wait.
+        if (server == null && !moved) continue;
+        final g =
+            sorted[server == null ? null : (routeOf(r).network, server)] ??= (
+              rows: [],
+              waiting: [],
+            );
+        (moved ? g.rows : g.waiting).add(r);
+      }
     }
+    final named = <String, int>{_communities: 1};
+    for (final key in sorted.keys) {
+      if (key case (_, final name)) named[name] = (named[name] ?? 0) + 1;
+    }
+    int newest(ThreadRow a, ThreadRow b) =>
+        b.latest.time.compareTo(a.latest.time);
     final groups = <_Group>[
-      for (final MapEntry(:key, :value) in byName.entries)
+      for (final MapEntry(:key, :value) in sorted.entries)
         (
-          name: key,
-          server: key != _communities,
-          rows: value..sort((a, b) => b.latest.time.compareTo(a.latest.time)),
-          route: value.first.contact.routes.firstWhere(
-            (e) => e.roomId == value.first.latest.roomId,
-            orElse: () => value.first.contact.routes.first,
-          ),
-          unread: value
+          id: switch (key) {
+            null => _communities,
+            (_, final name) when named[name] == 1 => name,
+            (final network, final name) => "${network.name}/$name",
+          },
+          name: key?.$2 ?? _communities,
+          server: key != null,
+          rows: value.rows..sort(newest),
+          waiting: value.waiting..sort(newest),
+          route: routeOf((value.rows.firstOrNull ?? value.waiting.first)),
+          unread: value.rows
               .where((r) => !r.muted)
               .fold(0, (sum, r) => sum + r.unread),
-          quiet: value.every((r) => r.muted),
+          quiet: value.rows.every((r) => r.muted),
         ),
     ];
-    // Servers with something unread lead, then the most recently active;
-    // Communities is always last.
+    // Servers with something unread lead, then the most recently active,
+    // then spaces with nothing in Channels yet; Communities is always last.
     int rank(_Group g) => !g.server
+        ? 3
+        : g.rows.isEmpty
         ? 2
         : g.unread > 0
         ? 0
         : 1;
+    DateTime latest(_Group g) =>
+        (g.rows.firstOrNull ?? g.waiting.first).latest.time;
     groups.sort((a, b) {
       final by = rank(a) - rank(b);
-      return by != 0
-          ? by
-          : b.rows.first.latest.time.compareTo(a.rows.first.latest.time);
+      return by != 0 ? by : latest(b).compareTo(latest(a));
     });
+    // All lists what is in Channels: a space still waiting has only a tile.
+    final listed = [
+      for (final (i, g) in groups.indexed)
+        if (g.rows.isNotEmpty) i,
+    ];
     final (:labels, :folds) = ref.watch(
       controlProvider(session).select(
         (p) => (
@@ -108,12 +171,12 @@ class _ChannelsView extends HookConsumerWidget {
           ].lock,
           // A server whose channels are all muted starts folded.
           folds: [
-            for (final g in groups) p.value("channels.fold/${g.name}", g.quiet),
+            for (final g in groups) p.value("channels.fold/${g.id}", g.quiet),
           ].lock,
         ),
       ),
     );
-    final at = groups.indexWhere((g) => g.name == picked.value);
+    final at = groups.indexWhere((g) => g.id == picked.value);
     final active = [
       for (final r in rows)
         if (r.unread > 0 && !r.muted) r,
@@ -157,9 +220,9 @@ class _ChannelsView extends HookConsumerWidget {
                   _StripTile(
                     name: g.name,
                     network: g.server ? g.route.network : null,
-                    selected: g.name == picked.value,
+                    selected: g.id == picked.value,
                     unread: g.unread,
-                    onTap: () => picked.value = g.name,
+                    onTap: () => picked.value = g.id,
                   ),
               ],
             ),
@@ -225,6 +288,33 @@ class _ChannelsView extends HookConsumerWidget {
               ),
             ),
           ],
+          // Never moved for you: the space's chats that are still in Chats,
+          // to open from here or to send over together.
+          if (groups[at].waiting.isNotEmpty) ...[
+            const SliverToBoxAdapter(child: Section("Still in Chats")),
+            SliverToBoxAdapter(
+              child: card([
+                const SizedBox(height: 6),
+                for (final r in groups[at].waiting)
+                  row(r, prefix: "waiting ", compact: true),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+                    child: TextButton.icon(
+                      onPressed: () => onMoveAll(groups[at].waiting),
+                      icon: const Icon(Symbols.tag_rounded, size: 18),
+                      label: Text(
+                        groups[at].waiting.length == 1
+                            ? "Move to Channels"
+                            : "Move all to Channels",
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ],
         ] else ...[
           if (pins.isNotEmpty)
             SliverToBoxAdapter(
@@ -259,10 +349,21 @@ class _ChannelsView extends HookConsumerWidget {
               ),
             ),
           ],
-          const SliverToBoxAdapter(child: Section("Servers & communities")),
+          if (listed.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyState(
+                Symbols.tag_rounded,
+                "No channels yet",
+                "Pick a space above to see its chats and move them here.",
+              ),
+            )
+          else
+            const SliverToBoxAdapter(child: Section("Servers & communities")),
           SliverList.builder(
-            itemCount: groups.length,
-            itemBuilder: (c, i) {
+            itemCount: listed.length,
+            itemBuilder: (c, at) {
+              final i = listed[at];
               final g = groups[i];
               final folded = folds[i];
               final body = card([
@@ -273,7 +374,7 @@ class _ChannelsView extends HookConsumerWidget {
                     onTap: () => unawaited(
                       ref
                           .read(controlProvider(session))
-                          .set("channels.fold/${g.name}", !folded),
+                          .set("channels.fold/${g.id}", !folded),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
@@ -317,7 +418,7 @@ class _ChannelsView extends HookConsumerWidget {
                 ),
               ]);
               return Padding(
-                key: ValueKey("server ${g.name}"),
+                key: ValueKey("server ${g.id}"),
                 padding: const EdgeInsets.only(bottom: 8),
                 child: g.quiet ? Opacity(opacity: .56, child: body) : body,
               );
@@ -334,6 +435,13 @@ class _ChannelsView extends HookConsumerWidget {
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<ThreadRow>("rows", rows))
+      ..add(IterableProperty<ThreadRow>("waiting", waiting))
+      ..add(
+        ObjectFlagProperty<ValueChanged<List<ThreadRow>>>.has(
+          "onMoveAll",
+          onMoveAll,
+        ),
+      )
       ..add(DiagnosticsProperty<Map<String, RoomSummary>>("rooms", rooms))
       ..add(IterableProperty<({ThreadRow row, Contact contact})>("pins", pins))
       ..add(StringProperty("selectedId", selectedId))

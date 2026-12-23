@@ -314,6 +314,17 @@ class Inbox extends HookConsumerWidget {
         (fullByRoom[row.latest.roomId] ?? row).contact.id: row,
     };
     final channelsTab = !searching && filter == "Channels";
+    // A Matrix space's rooms and a bridged community's groups stay in Chats
+    // until they are sent to Channels by hand. Channels lists them under
+    // their space so it can be browsed, and sent over in one go (#248).
+    final waiting = [
+      if (channelsTab)
+        for (final r in data)
+          if (r.folder == Folder.inbox &&
+              r.contact.kind == Kind.chats &&
+              rooms[r.latest.roomId]?.server != null)
+            r,
+    ];
     // Pins belong to contacts of either kind, so Chats and Channels each
     // lead with their own; the Archive, Low and Bridges folders list theirs
     // as rows.
@@ -1174,7 +1185,9 @@ class Inbox extends HookConsumerWidget {
                                         child: HistoryProgress(session),
                                       ),
                                     if (visible.isEmpty &&
-                                        (channelsTab || pins.isEmpty))
+                                        (channelsTab
+                                            ? waiting.isEmpty
+                                            : pins.isEmpty))
                                       SliverFillRemaining(
                                         hasScrollBody: false,
                                         child: s.hasError
@@ -1209,10 +1222,31 @@ class Inbox extends HookConsumerWidget {
                                                 "Start one with +, or connect a network in Settings.",
                                               ),
                                       ),
-                                    if (channelsTab && visible.isNotEmpty)
+                                    if (channelsTab &&
+                                        (visible.isNotEmpty ||
+                                            waiting.isNotEmpty))
                                       _ChannelsView(
                                         session: session,
                                         rows: visible,
+                                        waiting: waiting,
+                                        onMoveAll: (rows) => unawaited(
+                                          book
+                                              .setChannels({
+                                                for (final r in rows)
+                                                  (fullByRoom[r
+                                                              .latest
+                                                              .roomId] ??
+                                                          r)
+                                                      .contact
+                                                      .id,
+                                              })
+                                              .catchError((Object _) {
+                                                if (c.mounted) {
+                                                  failed.value =
+                                                      rows.first.contact.id;
+                                                }
+                                              }),
+                                        ),
                                         rooms: rooms,
                                         pins: [
                                           for (final id in ids)
