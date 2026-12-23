@@ -166,7 +166,7 @@ void main() {
           navigatorKey: nav,
           home: HookBuilder(
             builder: (c) {
-              useIMessageAlerts(control, preview: false);
+              useIMessageAlerts(control, local: true);
               useVisibleIMessage(c, local, peer);
               return const SizedBox();
             },

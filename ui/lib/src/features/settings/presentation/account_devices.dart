@@ -341,9 +341,9 @@ class _Devices extends ConsumerState<AccountDevices> {
     final login = _session;
     final router = GoRouter.maybeOf(context);
     final nav = Navigator.of(context);
-    // An account without a server or anything stored for it on this device
-    // (the offline preview's) has nothing to review or clear: it only ends.
-    if (login is! LiveSession) {
+    // An account with nothing stored for it on this device (the offline
+    // preview's) has nothing to review or clear: it only ends.
+    if (!login.storesOnDevice) {
       owner.signedOut(login);
       if (nav.mounted) nav.popUntil((route) => route.isFirst);
       router?.go("/");

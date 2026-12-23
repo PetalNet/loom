@@ -971,12 +971,14 @@ class MockLoom implements LoomSession, EventAnnotations {
   @override
   Future<RecoverySetup> setupRecovery({String? password}) async =>
       throw UnsupportedError("Recovery is unavailable in preview.");
-  // The preview has no other devices, no pushes, no history to recover, no
-  // sync to hold back and nothing to notify about.
+  // The preview has no other devices, no pushes, nothing kept on the device,
+  // no history to recover, no sync to hold back and nothing to notify about.
   @override
   DeviceVerification? get verification => null;
   @override
   bool get receivesPushes => false;
+  @override
+  bool get storesOnDevice => false;
   @override
   Future<List<int>?> historyProgress() async => null;
   @override

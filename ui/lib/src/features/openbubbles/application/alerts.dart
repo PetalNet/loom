@@ -171,9 +171,11 @@ class _Visibility {
   }
 }
 
-void useIMessageAlerts(Control control, {required bool preview}) {
+/// Keeps the device's iMessage alerts in step with [control]. [local] is
+/// whether this device runs its own iMessage account (`localIMessageProvider`).
+void useIMessageAlerts(Control control, {required bool local}) {
   useEffect(() {
-    if (!pushSupported || preview) return null;
+    if (!pushSupported || !local) return null;
     _visibility.attach();
     void sync() => unawaited(_sync(control));
     final resume = AppLifecycleListener(onResume: sync);
@@ -202,7 +204,7 @@ void useIMessageAlerts(Control control, {required bool preview}) {
       resume.dispose();
       _visibility.detach();
     };
-  }, [control, preview]);
+  }, [control, local]);
 }
 
 void useVisibleIMessage(BuildContext context, String sender, String? peer) {

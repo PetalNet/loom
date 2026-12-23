@@ -26,7 +26,6 @@ import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
-import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
@@ -94,8 +93,7 @@ class ChatAccounts extends ConsumerWidget {
     final rooms = ref.watch(roomMapProvider(session)).values;
     final accounts = <String, Network>{
       "account:matrix:home": Network.matrix,
-      if (localAndroid && !ref.watch(offlinePreviewProvider))
-        localApple: Network.imessage,
+      if (ref.watch(localIMessageProvider)) localApple: Network.imessage,
       for (final scope in p.savedAccounts) scope: ?p.scopeNetwork(scope),
       for (final room in rooms)
         // A bridge bot's chat sits in the Matrix account whatever it bridges.

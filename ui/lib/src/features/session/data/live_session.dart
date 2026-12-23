@@ -277,6 +277,9 @@ class LiveSession
   bool get receivesPushes => true;
 
   @override
+  bool get storesOnDevice => true;
+
+  @override
   Future<List<int>?> historyProgress() async =>
       await resolved?.historyProgress();
 

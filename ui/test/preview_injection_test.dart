@@ -1,6 +1,9 @@
+import "dart:io";
+
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -60,5 +63,42 @@ void main() {
 
   test("the fixture account takes no pushes", () {
     check(MockLoom().receivesPushes).isFalse();
+  });
+
+  test("the fixture account keeps nothing on the device", () {
+    check(MockLoom().storesOnDevice).isFalse();
+  });
+
+  testWidgets("the preview has no iMessage account of the device's own", (
+    t,
+  ) async {
+    final session = MockLoom();
+    final scope = ProviderContainer(overrides: previewOverrides(session));
+    addTearDown(scope.dispose);
+    check(scope.read(localIMessageProvider)).isFalse();
+    final plain = ProviderContainer();
+    addTearDown(plain.dispose);
+    check(plain.read(localIMessageProvider)).equals(localAndroid);
+  });
+
+  test("no screen asks whether it is the offline preview", () {
+    final hits = <String>[];
+    for (final file in Directory("lib").listSync(recursive: true)) {
+      if (file is! File || !file.path.endsWith(".dart")) continue;
+      final path = file.path.replaceAll(r"\", "/");
+      if (!path.contains("/presentation/") &&
+          !path.contains("/app/") &&
+          !path.contains("/components/")) {
+        continue;
+      }
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].trimLeft().startsWith("//")) continue;
+        if (lines[i].contains("offlinePreviewProvider")) {
+          hits.add("$path:${i + 1}: ${lines[i]}");
+        }
+      }
+    }
+    check(because: hits.join("\n"), hits).isEmpty();
   });
 }

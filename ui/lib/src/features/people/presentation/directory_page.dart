@@ -13,12 +13,11 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/section.dart";
-import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/presentation/open_settings.dart";
 import "../application/address_book.dart";
-import "../application/people.dart";
+import "../application/directory.dart";
 import "contact_profile.dart";
 
 class DirectoryPage extends HookConsumerWidget {
@@ -39,26 +38,18 @@ class DirectoryPage extends HookConsumerWidget {
     final query = useState("");
     final needle = query.value.trim().toLowerCase();
     final book = ref.watch(addressBookProvider(session));
-    final preview = ref.watch(offlinePreviewProvider);
-    final all = preview
-        ? ref.watch(contactsProvider(session)).toList()
-        : book.cards;
-    final direct = book.rooms.where((r) => r.isDirect).map((r) => r.id).toSet();
-    final groups = <String, List<Contact>>{"Contacts": [], "From chats": []};
-    for (final p in all) {
-      if (p.kind != Kind.chats) continue;
-      if (!preview && p.routes.any((r) => !direct.contains(r.roomId))) continue;
-      if (needle.isNotEmpty &&
-          ![
-            p.name,
-            ...book.handles(p.id),
-            ...p.routes.map((r) => r.handle),
-          ].any((v) => v.toLowerCase().contains(needle))) {
-        continue;
-      }
-      groups[preview || book.store.saved(p.id) ? "Contacts" : "From chats"]!
-          .add(p);
-    }
+    final people = ref.watch(directoryProvider(session));
+    bool matches(Contact p) =>
+        needle.isEmpty ||
+        [
+          p.name,
+          ...book.handles(p.id),
+          ...p.routes.map((r) => r.handle),
+        ].any((v) => v.toLowerCase().contains(needle));
+    final groups = <String, List<Contact>>{
+      "Contacts": people.contacts.where(matches).toList(),
+      "From chats": people.fromChats.where(matches).toList(),
+    };
     final rows = <Object>[];
     for (final entry in groups.entries) {
       final matches = entry.value;
@@ -89,7 +80,8 @@ class DirectoryPage extends HookConsumerWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
-          if (title == "New chat" && !preview)
+          // Without contact pages, Contacts would be New chat again.
+          if (title == "New chat" && people.profiles)
             IconButton(
               tooltip: "Contacts",
               icon: const Icon(Symbols.contacts_rounded),
@@ -138,7 +130,7 @@ class DirectoryPage extends HookConsumerWidget {
                     return Section(item, detail: "${groups[item]!.length}");
                   }
                   final p = item as Contact;
-                  final saved = preview || book.store.saved(p.id);
+                  final saved = people.contacts.contains(p);
                   final detail = p.routes.isEmpty
                       ? book.handles(p.id).firstOrNull
                       : p.routes
@@ -166,7 +158,7 @@ class DirectoryPage extends HookConsumerWidget {
                         : const Icon(Symbols.chevron_right_rounded),
                     onTap: () async {
                       FocusScope.of(c).unfocus();
-                      if (preview ||
+                      if (!people.profiles ||
                           title == "New chat" && p.routes.isNotEmpty) {
                         onOpen(p);
                       } else {

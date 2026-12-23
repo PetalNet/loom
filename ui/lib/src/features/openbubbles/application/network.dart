@@ -20,6 +20,11 @@ export "../../networks/reaction_catalog.dart" show tapbacks;
 bool get localAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+/// Whether this device runs its own iMessage account beside the login: on
+/// Android. Whatever has no engine on the device (the offline preview)
+/// overrides it off, and nothing else asks why.
+final localIMessageProvider = Provider<bool>((_) => localAndroid);
+
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
   final network = OpenBubblesNetwork();
   ref.onDispose(network.dispose);

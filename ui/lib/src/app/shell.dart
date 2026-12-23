@@ -11,8 +11,9 @@ import "../features/conversation/presentation/conversation_page.dart";
 import "../features/inbox/application/inbox_rows.dart";
 import "../features/inbox/presentation/inbox_page.dart";
 import "../features/openbubbles/application/alerts.dart";
+import "../features/openbubbles/application/network.dart"
+    show localIMessageProvider;
 import "../features/people/application/people.dart";
-import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
 import "../features/settings/application/preferences.dart";
@@ -59,7 +60,7 @@ class Shell extends HookConsumerWidget {
     // window on every unrelated preference write.
     useIMessageAlerts(
       ref.watch(controlProvider(session).select((c) => c)),
-      preview: ref.watch(offlinePreviewProvider),
+      local: ref.watch(localIMessageProvider),
     );
     final width = useState<double>(384);
     final sidebarNav = useMemoized(GlobalKey<NavigatorState>.new);

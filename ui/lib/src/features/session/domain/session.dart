@@ -75,6 +75,11 @@ abstract interface class LoomSession {
   /// registers this device for them. False for the offline preview.
   bool get receivesPushes;
 
+  /// Whether this account keeps anything on this device (its cache, keys
+  /// and unsent attachments) that sign-out has to review and clear. False
+  /// for the offline preview.
+  bool get storesOnDevice;
+
   /// Chats decrypted so far while history recovers, as `[done, total]`, or
   /// null when nothing is recovering.
   Future<List<int>?> historyProgress();

@@ -76,7 +76,6 @@ import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
-import "../../session/application/account.dart";
 import "../../session/data/saved_identity.dart"
     if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
 import "../../session/domain/session.dart";
@@ -757,7 +756,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       (_, _) => _syncVisibleRoom(),
     );
     _persistMedia =
-        !ref.read(offlinePreviewProvider) &&
+        widget.session.storesOnDevice &&
         (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
     restoreDraft();
     unawaited(_restoreMedia());
