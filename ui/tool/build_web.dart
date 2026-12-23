@@ -8,6 +8,9 @@ import "dart:io";
 
 import "package:crypto/crypto.dart";
 
+import "../../app/hook/remap_paths.dart";
+import "build_web_core.dart" show wasmToolchain;
+
 const stem = "rust_lib_loom_spike";
 const pair = ["$stem.js", "${stem}_bg.wasm"];
 
@@ -47,8 +50,8 @@ Future<void> build(String stage) async {
   // first parents, as the Android release does. Source maps ride along under
   // the versioned path, so a console stack from the live site maps back to
   // Dart; browsers fetch them only for devtools.
-  final commit = git(["rev-parse", "HEAD"]);
-  final n = git(["rev-list", "--first-parent", "--count", "HEAD"]);
+  final commit = read("git", ["rev-parse", "HEAD"]);
+  final n = read("git", ["rev-list", "--first-parent", "--count", "HEAD"]);
   // The renderer comes from this site, not gstatic: the service worker already
   // precaches it, and a cold start needs no second connection (#13).
   await run("flutter", [
@@ -60,6 +63,8 @@ Future<void> build(String stage) async {
   // Flutter also copies any old local web/pkg. Never ship that accidental pair.
   final shipped = Directory("$site/pkg");
   if (shipped.existsSync()) shipped.deleteSync(recursive: true);
+  // Flutter's own note of its last build, by a hash of this machine's paths.
+  File("$site/.last_build_id").deleteSync();
   copyPair(pkg, "$site/pkg/$revision");
   File("$site/core_worker.js").renameSync("$site/pkg/$revision/core_worker.js");
 
@@ -73,6 +78,9 @@ Future<void> build(String stage) async {
   ]..sort((a, b) => a.$1.compareTo(b.$1));
   checkPreviewDropped(main.map((entry) => entry.$2));
   dropUnusedFonts();
+  for (final (name, file) in main) {
+    if (name.endsWith(".map")) fixSources(file);
+  }
 
   final app = digest(main);
   Directory("$site/app/$app").createSync(recursive: true);
@@ -108,12 +116,16 @@ Future<void> build(String stage) async {
   // Say what this build is (#10): its commit, the same one baked in as
   // GIT_SHA, and the digests the bootstrap loads. Like the bootstrap it sits at
   // the root, which the site serves no-cache; open tabs poll it for updates.
-  final now = DateTime.now().toUtc().toIso8601String();
+  // Its time is the commit's, so building a commit again gives the same file.
+  final time = DateTime.fromMillisecondsSinceEpoch(
+    int.parse(read("git", ["log", "-1", "--format=%ct"])) * 1000,
+    isUtc: true,
+  ).toIso8601String();
   final version = jsonEncode({
     "commit": commit,
     "app": app,
     "core": revision,
-    "built": "${now.split(".").first}Z",
+    "built": "${time.split(".").first}Z",
   });
   File("$site/version.json").writeAsStringSync("$version\n");
   writeServiceWorker(commit, [
@@ -159,14 +171,24 @@ Future<String> corePackage(String stage) async {
     final value? when value.isNotEmpty => value,
     _ => fallback,
   };
+  final toolchain = setting("LOOM_WASM_TOOLCHAIN", wasmToolchain());
+  final flags = [
+    "-C target-feature=+bulk-memory,+mutable-globals",
+    ...remapPaths(
+      repository: Directory.current.parent.path,
+      toolchain: read("rustup", [
+        ...["run", toolchain, "rustc", "--print", "sysroot"],
+      ]),
+    ),
+  ];
   await run(
     "flutter_rust_bridge_codegen",
     [
       ...["build-web", "--release", "--output", stage],
       "--wasm-pack-rustup-toolchain",
-      setting("LOOM_WASM_TOOLCHAIN", "nightly"),
+      toolchain,
       "--wasm-pack-rustflags",
-      "-C target-feature=+bulk-memory,+mutable-globals",
+      flags.join(" "),
     ],
     // app/ is a pub workspace member: its packages resolve from the root
     // pubspec.lock and .dart_tool.
@@ -226,6 +248,35 @@ void checkPreviewDropped(Iterable<File> compiled) {
       );
     }
   }
+}
+
+/// Names the sources in a Dart source [map] by where they are in this
+/// repository, the pub cache or the Flutter SDK. The compilers name them by
+/// this machine's paths, which would change the app's digest.
+void fixSources(File map) {
+  final config = jsonDecode(
+    File("../.dart_tool/package_config.json").readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final roots = {
+    Directory.current.parent.uri.toString(): "loom:///",
+    "${config["pubCache"]}/": "pub-cache:///",
+    "${config["flutterRoot"]}/": "flutter:///",
+  };
+  // dart2js writes paths relative to its output, .dart_tool/flutter_build/*/.
+  // Flutter names that directory by a hash that covers this machine's paths.
+  final output = Directory.current.uri.resolve(".dart_tool/flutter_build/_/");
+  final hashed = RegExp(r"(?<=/\.dart_tool/flutter_build/)[0-9a-f]+(?=/)");
+  final json = jsonDecode(map.readAsStringSync()) as Map<String, dynamic>;
+  json["sources"] = [
+    for (final source in (json["sources"] as List).cast<String>())
+      roots.entries.fold(
+        output.resolve(source).toString().replaceFirst(hashed, "_"),
+        (path, root) => path.startsWith(root.key)
+            ? path.replaceFirst(root.key, root.value)
+            : path,
+      ),
+  ];
+  map.writeAsStringSync(jsonEncode(json));
 }
 
 List<Map<String, dynamic>> readFonts() => (jsonDecode(
@@ -316,10 +367,11 @@ void replaceIn(String path, Map<String, String> replacements) {
   file.writeAsStringSync(text);
 }
 
-String git(List<String> args) {
-  final result = Process.runSync("git", args);
+/// What a command prints.
+String read(String executable, List<String> args) {
+  final result = Process.runSync(executable, args);
   if (result.exitCode != 0) {
-    throw BuildFailure("git ${args.join(" ")}: ${result.stderr}");
+    throw BuildFailure("$executable ${args.join(" ")}: ${result.stderr}");
   }
   return (result.stdout as String).trim();
 }

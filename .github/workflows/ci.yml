@@ -65,7 +65,7 @@ jobs:
           printf '%s\n' "$changed"
           # The core, the bridge, the Android shell, its plugin package, the
           # resolved plugins, the APK script and this workflow.
-          if grep -qE '^(core/|app/|ui/android/|ui/packages/|pubspec\.lock$|ui/tool/build_apk\.dart$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+          if grep -qE '^(core/|app/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.dart$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"
@@ -92,13 +92,13 @@ jobs:
 
       # The licences screen lists the core's Rust crates (#113) from
       # ui/assets/licenses/rust.json, which tool/rust_licenses.dart writes from
-      # app/rust's lockfile. Fail when a dependency change left it stale.
+      # the Cargo lockfile. Fail when a dependency change left it stale.
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: cargo-registry-${{ hashFiles('app/rust/Cargo.lock') }}
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-
 
       - name: Check the Rust licence list is current
@@ -154,9 +154,9 @@ jobs:
             ~/.cargo/git/db
             ~/.cargo/git/checkouts
             .dart_tool/hooks_runner
-          key: core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'app/rust/Cargo.lock', 'pubspec.lock') }}-${{ hashFiles('core/**', 'app/rust/**', 'app/hook/**') }}
+          key: core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'app/rust/**', 'app/hook/**') }}
           restore-keys: |
-            core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'app/rust/Cargo.lock', 'pubspec.lock') }}-
+            core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-
             core-native-
 
       - name: Test the UI
@@ -199,13 +199,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .rust-target
-          key: rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'app/rust/Cargo.lock') }}-${{ hashFiles('core/**', 'app/rust/**') }}
+          key: rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'app/rust/**') }}
           restore-keys: |
-            rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'app/rust/Cargo.lock') }}-
+            rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'Cargo.lock') }}-
             rust-check-
 
-      # Neither crate is a Cargo workspace, so the vendored ruma crates
-      # under core/vendor are never checked.
+      # Neither the workspace nor core includes the vendored crates under
+      # core/vendor, so they are never checked.
       - name: Check formatting
         run: |
           (cd core && cargo fmt --check)
@@ -245,6 +245,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # The version is the first-parent count at this SHA.
 
       - uses: actions/cache@v4
         with:
@@ -264,7 +265,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .core-pkg
-          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.13.1-frb-2.13.0-${{ hashFiles('core/**', 'app/rust/**', 'ui/tool/build_web.dart') }}
+          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.13.1-frb-2.13.0-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'app/rust/**', 'app/hook/remap_paths.dart', 'ui/tool/build_web.dart') }}
 
       - name: Prepare Rust for wasm
         if: steps.core-pkg.outputs.cache-hit != 'true'
@@ -296,10 +297,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            app/rust/target
-          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('app/rust/Cargo.lock') }}-${{ hashFiles('core/**', 'app/rust/**', 'ui/tool/build_web.dart') }}
+            target
+          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'core/**', 'app/rust/**', 'app/hook/remap_paths.dart', 'ui/tool/build_web.dart') }}
           restore-keys: |
-            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('app/rust/Cargo.lock') }}-
+            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
             core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-
 
       - name: Build the web release
@@ -416,7 +417,7 @@ jobs:
             ~/.pub-cache
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: android-deps-${{ hashFiles('pubspec.lock', 'app/rust/Cargo.lock') }}
+          key: android-deps-${{ hashFiles('pubspec.lock', 'Cargo.lock') }}
           restore-keys: android-deps-
 
       - name: Prepare Flutter, the Android SDK and Rust

@@ -19,6 +19,8 @@ Future<void> main() async {
     final inputs = [
       ...sources(Directory("core")),
       ...sources(Directory("app/rust")),
+      File("Cargo.toml"),
+      File("Cargo.lock"),
       File(ci),
       File("ui/tool/build_web_core.dart"),
     ];
@@ -33,10 +35,6 @@ Future<void> main() async {
   // What flutter_rust_bridge_codegen build-web runs in build_web.dart, tuned
   // for rebuild time over download size: parallel codegen units and no
   // wasm-opt, which takes longer than the compile.
-  final toolchain = RegExp(
-    r"^ *LOOM_WASM_TOOLCHAIN: (.*)$",
-    multiLine: true,
-  ).firstMatch(File(ci).readAsStringSync())!.group(1)!;
   final wasmPack = await Process.start(
     "wasm-pack",
     [
@@ -46,7 +44,7 @@ Future<void> main() async {
       ...["app/rust", "--", "--locked", "-Z", "build-std=std,panic_abort"],
     ],
     environment: {
-      "RUSTUP_TOOLCHAIN": toolchain,
+      "RUSTUP_TOOLCHAIN": wasmToolchain(),
       "RUSTFLAGS": "-C target-feature=+bulk-memory,+mutable-globals",
       "CARGO_PROFILE_RELEASE_LTO": "false",
       "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
@@ -59,6 +57,17 @@ Future<void> main() async {
     ..createSync()
     ..setLastModifiedSync(started);
 }
+
+/// The nightly that CI pins for the core's wasm.
+String wasmToolchain() =>
+    RegExp(
+          r"^ *LOOM_WASM_TOOLCHAIN: (.*)$",
+          multiLine: true,
+        )
+        .firstMatch(
+          File.fromUri(Platform.script.resolve("../../$ci")).readAsStringSync(),
+        )!
+        .group(1)!;
 
 /// The files under [directory], without Cargo's build output.
 Iterable<File> sources(Directory directory) sync* {

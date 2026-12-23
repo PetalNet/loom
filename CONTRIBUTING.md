@@ -76,6 +76,11 @@ matched pair):
 cd ui && dart tool/build_web.dart
 ```
 
+Both scripts produce the same files from any checkout of a commit, given the
+tool versions above. `.github/workflows/reproducible.yml` checks this by
+building everything twice. Two things still depend on the machine: the `.zst`
+files on its zstd version, and an APK's signature on its key.
+
 Locally built APKs use the debug signing key and are for sideloading only.
 On machines with several NDKs installed, set `ANDROID_NDK_HOME` to the pinned
 version.

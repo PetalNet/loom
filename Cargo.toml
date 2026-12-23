@@ -1,0 +1,23 @@
+# Cargo hashes the absolute path of a crate outside its workspace into the
+# build. The root has to be above both app/rust and the core it depends on for
+# builds in two checkouts to match. Cargo reads profiles and patches only from
+# here. core and preview keep lockfiles of their own.
+[workspace]
+members = ["app/rust"]
+exclude = ["core", "preview"]
+resolver = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+# Same Beeper /sync fix as core/Cargo.toml.
+[patch.crates-io]
+ruma-client-api = { path = "core/vendor/ruma-client-api" }
+# Bridges mint event IDs whose part after ":" is not a server name; see
+# core/vendor/ruma-identifiers-validation/src/event_id.rs.
+ruma-identifiers-validation = { path = "core/vendor/ruma-identifiers-validation" }
+# Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
+# core/vendor/matrix-sdk-indexeddb/src.
+matrix-sdk-indexeddb = { path = "core/vendor/matrix-sdk-indexeddb" }
