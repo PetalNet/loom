@@ -9,6 +9,9 @@ name: CI
 #            and attests its provenance. A deployment should take a main
 #            run's build only once web, analyze and test passed and the
 #            attestation names that run (#292).
+#   load-report  on main, times the web job's build cold and warm in headless
+#            Chrome and counts its requests (#13, #11); the report is on the
+#            run's summary and in the load-report artifact
 #   pages    on main, once web, analyze and test passed, publishes the same
 #            loom-web build to GitHub Pages as a public demo, retargeted to
 #            the repository's /<repo>/ path
@@ -120,8 +123,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the service worker
-        run: node --test tool/test_loom_sw.mjs
+      # The load report drives Chrome over Node's own WebSocket.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test the service worker and the load report
+        run: node --test tool/test_loom_sw.mjs tool/test_load_report.mjs
 
       - uses: actions/cache@v4
         with:
@@ -329,6 +337,42 @@ jobs:
         with:
           subject-name: loom-web.zip
           subject-digest: sha256:${{ steps.upload.outputs.artifact-digest }}
+
+  # Every main build says how fast it loads (#13, #11): cold and warm time to
+  # the first screen and the requests each makes, measured on the exact files
+  # the web job uploaded. The runner has no account, so the loads end on the
+  # sign-in screen, and it draws without a GPU, so read the numbers against
+  # earlier runs rather than a phone. It reports and never fails the run on a
+  # slow load; tool/load_report.mjs measures a live, signed-in site the same way.
+  load-report:
+    needs: web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tool
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: loom-web
+          path: site
+
+      - name: Time cold and warm loads
+        run: node tool/load_report.mjs --site site --runs 5 --json load-report.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: load-report
+          path: load-report.json
+          if-no-files-found: error
+          retention-days: 90
 
   # The public demo. It republishes the web job's attested build rather than
   # building again: only the base href changes, since the site, its service

@@ -123,6 +123,27 @@ to the URL for Loom diagnostics, or `?debugRust=1` for matrix-sdk INFO logs
 (including every sync request). Remove the parameter and reload to return to
 the default.
 
+### Load times of the web build
+
+Every main build reports how fast it loads: the CI run's summary has a "Load
+report" with the cold and warm time to the first screen, the requests each
+load makes and the bytes transferred, and the numbers are kept in the run's
+`load-report` artifact. The budgets are a cold load under 5 s and a warm
+reload of about 0.2 s, never over 0.5 s.
+
+The runner has no account, so its loads end on the sign-in screen. To time a
+signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
+newer, and Chrome):
+
+```bash
+node tool/load_report.mjs --site ui/build/web                     # a local build
+node tool/load_report.mjs --url https://loom.example/ --profile ~/loom-perf
+```
+
+`--profile` keeps Chrome's profile in that folder. Sign in once by opening
+the site in Chrome started with `--user-data-dir` set to the same folder;
+later runs measure that session.
+
 ## Architecture
 
 Matrix state, the crypto store and all send operations live in Rust; the
