@@ -12,7 +12,7 @@ before you submit.
 | [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
-| [`docs/`](docs/) | Design and engineering notes, including the original [architecture spike report](docs/spike-report.md). |
+| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) works, and the original [architecture spike report](docs/spike-report.md). |
 
 ## Building from source
 
