@@ -1,0 +1,342 @@
+/// Packages both halves of the bridge under a URL tied to their exact bytes.
+///
+///     dart tool/build_web.dart
+library;
+
+import "dart:convert";
+import "dart:io";
+
+import "package:crypto/crypto.dart";
+
+const stem = "rust_lib_loom_spike";
+const pair = ["$stem.js", "${stem}_bg.wasm"];
+
+/// The site Flutter builds. Everything here runs from ui/.
+const site = "build/web";
+
+class BuildFailure implements Exception {
+  new(this.message);
+
+  final String message;
+}
+
+Future<void> main() async {
+  Directory.current = Directory.fromUri(Platform.script.resolve(".."));
+  final stage = Directory.systemTemp.createTempSync("loom-web-");
+  try {
+    await build(stage.path);
+  } on BuildFailure catch (failure) {
+    stderr.writeln(failure.message);
+    exitCode = 1;
+  } finally {
+    stage.deleteSync(recursive: true);
+  }
+}
+
+Future<void> build(String stage) async {
+  final pkg = await corePackage(stage);
+  // The worker that runs the core (web/core_worker.js) ships beside it, so its
+  // bytes are part of the hash too.
+  final revision = digest([
+    for (final file in pair) (file, File("$pkg/$file")),
+    ("web/core_worker.js", File("web/core_worker.js")),
+  ]);
+
+  // Bake in which build this is (#10): Settings › About shows it and the app
+  // compares the commit with the deployed /version.json. The version counts
+  // first parents, as the Android release does. Source maps ride along under
+  // the versioned path, so a console stack from the live site maps back to
+  // Dart; browsers fetch them only for devtools.
+  final commit = git(["rev-parse", "HEAD"]);
+  final n = git(["rev-list", "--first-parent", "--count", "HEAD"]);
+  // The renderer comes from this site, not gstatic: the service worker already
+  // precaches it, and a cold start needs no second connection (#13).
+  await run("flutter", [
+    ...["build", "web", "--release", "--wasm", "--source-maps"],
+    ...["--no-web-resources-cdn", "--dart-define=LOOM_CORE_REV=$revision"],
+    ...["--build-name", "0.1.$n", "--build-number", n],
+    "--dart-define=GIT_SHA=$commit",
+  ]);
+  // Flutter also copies any old local web/pkg. Never ship that accidental pair.
+  final shipped = Directory("$site/pkg");
+  if (shipped.existsSync()) shipped.deleteSync(recursive: true);
+  copyPair(pkg, "$site/pkg/$revision");
+  File("$site/core_worker.js").renameSync("$site/pkg/$revision/core_worker.js");
+
+  checkSymbols();
+  // Both renderers must resolve their entrypoint from the same Flutter build.
+  final main = [
+    for (final file in Directory(site).listSync().whereType<File>())
+      if (file.uri.pathSegments.last case final name
+          when name.startsWith("main.dart."))
+        (name, file),
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  checkPreviewDropped(main.map((entry) => entry.$2));
+  dropUnusedFonts();
+
+  final app = digest(main);
+  Directory("$site/app/$app").createSync(recursive: true);
+  for (final (name, file) in main) {
+    file.renameSync("$site/app/$app/$name");
+  }
+  // The renderer can stay cached across Dart releases. Keep its own digest
+  // under app/ so the server and worker both treat it as immutable.
+  final engine = digest([
+    for (final path in filesUnder("canvaskit")) (path, File("$site/$path")),
+  ]);
+  Directory("$site/app/$engine").createSync(recursive: true);
+  Directory("$site/canvaskit").renameSync("$site/app/$engine/canvaskit");
+
+  replaceIn("flutter_bootstrap.js", {
+    'entrypointBaseUrl: "./"':
+        'entrypointBaseUrl: "app/$app/", canvasKitBaseUrl: "app/$engine/canvaskit/"',
+  });
+  // Let the page start compiling the core before Dart asks for it (#13).
+  replaceIn("index.html", {
+    '<meta name="loom-core" content="">':
+        '<meta name="loom-core" content="pkg/$revision/$stem">',
+  });
+  // flutter.js.map describes the standalone loader, not the assembled bootstrap.
+  final bootstrap = File("$site/flutter_bootstrap.js");
+  bootstrap.writeAsStringSync(
+    bootstrap.readAsStringSync().replaceAll(
+      RegExp(r"^//# sourceMappingURL=flutter\.js\.map$\n?", multiLine: true),
+      "",
+    ),
+  );
+
+  // Say what this build is (#10): its commit, the same one baked in as
+  // GIT_SHA, and the digests the bootstrap loads. Like the bootstrap it sits at
+  // the root, which the site serves no-cache; open tabs poll it for updates.
+  final now = DateTime.now().toUtc().toIso8601String();
+  final version = jsonEncode({
+    "commit": commit,
+    "app": app,
+    "core": revision,
+    "built": "${now.split(".").first}Z",
+  });
+  File("$site/version.json").writeAsStringSync("$version\n");
+  writeServiceWorker(commit, [
+    "app/$app",
+    "pkg/$revision",
+    "app/$engine/canvaskit",
+  ]);
+
+  // The wasm the page loads, compressed once at zstd's best level next to each
+  // file, for a server set to serve precompressed files (Caddy's
+  // `file_server { precompressed zstd }`). The core drops from 8.3 MB, as Caddy
+  // compresses it per request, to 5.2 MB (#13). Level 19 keeps zstd's window at
+  // 8 MiB, the most a browser will decode; --ultra levels exceed it.
+  for (final path in [
+    ...filesUnder("pkg/$revision").where((path) => path.endsWith(".wasm")),
+    ...filesUnder("app/$app").where((path) => path.endsWith(".wasm")),
+    "app/$engine/canvaskit/skwasm.wasm",
+  ]) {
+    final file = "$site/$path";
+    await run("zstd", ["-19", "-T0", "-q", "-f", file, "-o", "$file.zst"]);
+  }
+}
+
+/// The directory that holds the core's wasm pair.
+///
+/// LOOM_CORE_PKG names it. CI restores it from cache when nothing the core
+/// builds from has changed, and then nothing here compiles Rust; otherwise the
+/// pair is built and left there for caching.
+Future<String> corePackage(String stage) async {
+  final env = Platform.environment;
+  final pkg = switch (env["LOOM_CORE_PKG"]) {
+    final path? when path.isNotEmpty => path,
+    _ => "$stage/out",
+  };
+  if (pair.every((file) {
+    final built = File("$pkg/$file");
+    return built.existsSync() && built.lengthSync() > 0;
+  })) {
+    stdout.writeln("Reusing the core's wasm from $pkg");
+    return pkg;
+  }
+  String setting(String name, String fallback) => switch (env[name]) {
+    final value? when value.isNotEmpty => value,
+    _ => fallback,
+  };
+  await run(
+    "flutter_rust_bridge_codegen",
+    [
+      ...["build-web", "--release", "--output", stage],
+      "--wasm-pack-rustup-toolchain",
+      setting("LOOM_WASM_TOOLCHAIN", "nightly"),
+      "--wasm-pack-rustflags",
+      "-C target-feature=+bulk-memory,+mutable-globals",
+    ],
+    // app/ is a pub workspace member: its packages resolve from the root
+    // pubspec.lock and .dart_tool.
+    workingDirectory: "../app",
+    // Thin LTO makes the wasm both slower to build and larger to download (on
+    // an M-series Mac: core rebuild 59 s vs 33 s, gzip 10.6 MB vs 9.1 MB after
+    // wasm-opt -O1). One codegen unit stops generic code being compiled once
+    // per unit: 28.7 MB instead of 38.6 MB after -O1, 4.76 MB instead of
+    // 5.23 MB at zstd -19 (#13). Android's .so keeps the release profile in
+    // Cargo.toml.
+    environment: {
+      "CARGO_BUILD_JOBS": setting("CARGO_BUILD_JOBS", "2"),
+      "CARGO_PROFILE_RELEASE_LTO": "false",
+      "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+    },
+  );
+  copyPair("$stage/pkg", pkg);
+  return pkg;
+}
+
+void copyPair(String from, String to) {
+  Directory(to).createSync(recursive: true);
+  for (final file in pair) {
+    File("$from/$file").copySync("$to/$file");
+  }
+}
+
+/// Flutter loads every font in the manifest before main() and the service
+/// worker precaches them all. Loom draws only the Rounded symbols (*_rounded),
+/// and icon tree-shaking skips unused families, so the Outlined and Sharp ones
+/// would ship whole: 19 MB on every cold start (#13).
+void checkSymbols() {
+  final others = [
+    for (final file in Directory("lib").listSync(recursive: true))
+      if (file is File && file.path.endsWith(".dart"))
+        for (final symbol in RegExp(
+          r"Symbols\.[a-z0-9_]+",
+        ).allMatches(file.readAsStringSync()))
+          if (!symbol[0]!.endsWith("_rounded")) "${file.path}: ${symbol[0]}",
+  ];
+  if (others.isNotEmpty) {
+    throw BuildFailure(
+      "${others.join("\n")}\nUse the _rounded symbols; the other families are not shipped",
+    );
+  }
+}
+
+/// The offline preview is for debug builds. Its button and a message from its
+/// fixture account show whether the compiler dropped both.
+void checkPreviewDropped(Iterable<File> compiled) {
+  for (final file in compiled) {
+    final text = latin1.decode(file.readAsBytesSync());
+    if (text.contains("Explore offline preview") ||
+        text.contains("See you by the west doors.")) {
+      throw BuildFailure(
+        "The offline preview was compiled into a release build (${file.path})",
+      );
+    }
+  }
+}
+
+List<Map<String, dynamic>> readFonts() => (jsonDecode(
+  File("$site/assets/FontManifest.json").readAsStringSync(),
+) as List).cast();
+
+Iterable<String> fontAssets(Map<String, dynamic> font) =>
+    (font["fonts"] as List).cast<Map<String, dynamic>>().map(
+      (file) => "assets/${file["asset"]}",
+    );
+
+void dropUnusedFonts() {
+  const unused = {
+    "packages/material_symbols_icons/MaterialSymbolsOutlined",
+    "packages/material_symbols_icons/MaterialSymbolsSharp",
+  };
+  final fonts = readFonts();
+  if (!fonts.map((font) => font["family"]).toSet().containsAll(unused)) {
+    throw BuildFailure("material_symbols_icons renamed its families");
+  }
+  for (final font in fonts.where((f) => unused.contains(f["family"]))) {
+    for (final asset in fontAssets(font)) {
+      File("$site/$asset").deleteSync();
+    }
+  }
+  fonts.removeWhere((font) => unused.contains(font["family"]));
+  File("$site/assets/FontManifest.json").writeAsStringSync(jsonEncode(fonts));
+}
+
+/// Loom's service worker (tool/loom_sw.js): this release's commit and the
+/// files an offline reload needs first. Its own fetches add whatever else the
+/// page loads (assets, splash, other renderers) once seen.
+void writeServiceWorker(String commit, List<String> versioned) {
+  final files = [
+    for (final directory in versioned)
+      ...filesUnder(
+        directory,
+      ).where((path) => path.contains(RegExp(r"\.(js|mjs|wasm)$"))),
+    ...filesUnder("splash", recursive: false),
+    "assets/FontManifest.json",
+    "assets/AssetManifest.bin",
+    "assets/AssetManifest.bin.json",
+    ...readFonts().expand(fontAssets),
+  ];
+  final missing = files.where((path) => !File("$site/$path").existsSync());
+  if (missing.isNotEmpty) {
+    throw BuildFailure("precache files missing: ${missing.join(", ")}");
+  }
+  // Relative to sw.js, so the site also works under a subpath (GitHub Pages).
+  final urls = ["./", "flutter_bootstrap.js", ...files];
+  File("../tool/loom_sw.js").copySync("$site/sw.js");
+  replaceIn("sw.js", {
+    "__LOOM_RELEASE__": commit,
+    "__LOOM_PRECACHE__": const JsonEncoder.withIndent(" ").convert(urls),
+  });
+}
+
+/// The paths of the files in the site's [directory], relative to the site, in
+/// a stable order.
+List<String> filesUnder(String directory, {bool recursive = true}) => [
+  for (final entry in Directory(
+    "$site/$directory",
+  ).listSync(recursive: recursive))
+    if (entry is File) entry.path.substring(site.length + 1),
+]..sort();
+
+/// One SHA-256 over the names and contents of [files]: the digest of what
+/// `sha256sum` prints for them.
+String digest(List<(String, File)> files) => sha256
+    .convert(
+      utf8.encode(
+        files
+            .map((f) => "${sha256.convert(f.$2.readAsBytesSync())}  ${f.$1}\n")
+            .join(),
+      ),
+    )
+    .toString();
+
+/// Replaces each key with its value in one of the site's files, which must
+/// contain them all.
+void replaceIn(String path, Map<String, String> replacements) {
+  final file = File("$site/$path");
+  var text = file.readAsStringSync();
+  for (final MapEntry(key: from, value: to) in replacements.entries) {
+    if (!text.contains(from)) throw BuildFailure("$path lacks $from");
+    text = text.replaceAll(from, to);
+  }
+  file.writeAsStringSync(text);
+}
+
+String git(List<String> args) {
+  final result = Process.runSync("git", args);
+  if (result.exitCode != 0) {
+    throw BuildFailure("git ${args.join(" ")}: ${result.stderr}");
+  }
+  return (result.stdout as String).trim();
+}
+
+Future<void> run(
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+  Map<String, String>? environment,
+}) async {
+  final process = await Process.start(
+    executable,
+    args,
+    workingDirectory: workingDirectory,
+    environment: environment,
+    mode: ProcessStartMode.inheritStdio,
+  );
+  final code = await process.exitCode;
+  if (code != 0) throw BuildFailure("$executable exited with $code");
+}
