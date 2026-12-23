@@ -139,6 +139,103 @@ impl LoomClient {
         }
     }
 
+    pub(crate) const IGNORED: &'static str = "m.ignored_user_list";
+
+    /// Reads the ignore list the store already has. Only the first call
+    /// reads: after it /sync and [`Self::set_ignored`] keep the list, and
+    /// the store lags a change this device has just made.
+    pub(crate) async fn load_ignored(&self) {
+        use matrix_sdk::ruma::events::GlobalAccountDataEventType as T;
+        self.ignored_loaded
+            .get_or_init(|| async {
+                if let Ok(Some(raw)) = self
+                    .client
+                    .account()
+                    .account_data_raw(T::from(Self::IGNORED))
+                    .await
+                    && let Ok(content) = raw.deserialize_as::<serde_json::Value>()
+                {
+                    Self::replace_ignored(&self.ignored, &content);
+                }
+            })
+            .await;
+    }
+
+    /// Takes the server's `m.ignored_user_list` content as the whole list.
+    pub(crate) fn replace_ignored(
+        ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+        content: &serde_json::Value,
+    ) {
+        let users: std::collections::BTreeSet<String> = content["ignored_users"]
+            .as_object()
+            .map(|users| users.keys().cloned().collect())
+            .unwrap_or_default();
+        ignored.send_if_modified(|current| {
+            let changed = *current != users;
+            if changed {
+                *current = users;
+            }
+            changed
+        });
+    }
+
+    /// The Matrix user IDs this account ignores, sorted.
+    pub async fn ignored_users(&self) -> Vec<String> {
+        self.load_ignored().await;
+        self.ignored.borrow().iter().cloned().collect()
+    }
+
+    /// Adds a user to the account's ignore list or takes them off it. Their
+    /// messages leave every open timeline at once and return when they are
+    /// taken off.
+    pub async fn set_ignored(&self, user_id: &str, on: bool) -> Result<()> {
+        let user = matrix_sdk::ruma::UserId::parse(user_id.trim())
+            .map_err(|_| anyhow::anyhow!("Not a Matrix user ID"))?;
+        ensure!(
+            self.client.user_id() != Some(&*user),
+            "You cannot ignore yourself"
+        );
+        self.load_ignored().await;
+        let account = self.client.account();
+        if on {
+            account.ignore_user(&user).await.sdk()?;
+        } else {
+            account.unignore_user(&user).await.sdk()?;
+        }
+        let id = user.to_string();
+        self.ignored.send_if_modified(|list| {
+            if on {
+                list.insert(id)
+            } else {
+                list.remove(&id)
+            }
+        });
+        Ok(())
+    }
+
+    /// Calls `on_change` with the ignore list now and whenever it changes,
+    /// here or on another device, until it returns false.
+    pub async fn subscribe_ignored_until(
+        &self,
+        stop: crate::SubscriptionStop,
+        on_change: impl Fn(Vec<String>) -> bool
+        + matrix_sdk_common::SendOutsideWasm
+        + matrix_sdk_common::SyncOutsideWasm
+        + 'static,
+    ) -> Result<()> {
+        self.load_ignored().await;
+        let mut rx = self.ignored.subscribe();
+        self.spawn_subscription(stop, async move {
+            loop {
+                let list = rx.borrow_and_update().iter().cloned().collect();
+                if !on_change(list) || rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+
     pub async fn logout_here(&self) -> Result<()> {
         self.client.logout().await.sdk()?;
         self.stop().await;
@@ -226,5 +323,91 @@ mod tests {
                 .unwrap(),
             r#"{"stage":"done"}"#
         );
+    }
+
+    #[tokio::test]
+    async fn ignoring_someone_updates_the_account_list_and_empties_their_messages() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use std::time::Duration;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{body_json, method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!lounge:loom.test");
+        let message = |id: &str, sender: &str, body: &str| {
+            json!({"type":"m.room.message","sender":sender,"event_id":id,
+                "origin_server_ts":1_700_000_000_000u64,
+                "content":{"msgtype":"m.text","body":body}})
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch":"one","rooms":{"join":{room.as_str():{"timeline":{"events":[
+                    message("$a", "@pest:loom.test", "buy my coins"),
+                    message("$b", "@friend:loom.test", "lunch?"),
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let _ = tx.send(
+                items
+                    .into_iter()
+                    .filter(|i| i.kind == "text")
+                    .map(|i| i.body)
+                    .collect::<Vec<_>>(),
+            );
+        })
+        .await
+        .unwrap();
+        let mut until = async |want: &[&str]| {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(bodies) = rx.recv().await {
+                    if bodies == want {
+                        return;
+                    }
+                }
+                panic!("timeline stopped");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("never showed {want:?}"));
+        };
+        until(&["buy my coins", "lunch?"]).await;
+
+        assert!(loom.ignored_users().await.is_empty());
+        assert!(loom.set_ignored("pest", true).await.is_err());
+        assert!(loom.set_ignored(&me, true).await.is_err());
+        let put = |body: serde_json::Value| {
+            Mock::given(method("PUT"))
+                .and(path_regex(".*/account_data/m\\.ignored_user_list$"))
+                .and(body_json(body))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .expect(1)
+        };
+        let _ignore = put(json!({"ignored_users":{"@pest:loom.test":{}}}))
+            .mount_as_scoped(server.server())
+            .await;
+        loom.set_ignored("@pest:loom.test", true).await.unwrap();
+        assert_eq!(loom.ignored_users().await, ["@pest:loom.test"]);
+        until(&["lunch?"]).await;
+
+        // Another device's change arrives over /sync and replaces the list.
+        LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users":{"@friend:loom.test":{}}}),
+        );
+        assert_eq!(loom.ignored_users().await, ["@friend:loom.test"]);
+        until(&["buy my coins"]).await;
+        LoomClient::replace_ignored(&loom.ignored, &json!({}));
+        until(&["buy my coins", "lunch?"]).await;
+        loom.stop().await;
     }
 }

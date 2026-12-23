@@ -82,6 +82,12 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
 
+  /// The Matrix user IDs this account ignores (`m.ignored_user_list`),
+  /// sorted: now and on every change, from this device or another.
+  Stream<List<String>> ignoredUsers({
+    required SubscriptionCancellation cancellation,
+  });
+
   /// A pending request from another of this account's devices, or from
   /// someone else.
   Future<String?> incomingVerification();
@@ -178,6 +184,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<void> setFavourite({required String roomId, required bool on_});
 
   Future<void> setGhostPresence({required bool offline});
+
+  /// Ignores a Matrix user or stops ignoring them. Their messages leave
+  /// every chat while they are ignored.
+  Future<void> setIgnored({required String userId, required bool on_});
 
   Future<void> setLowPriority({required String roomId, required bool on_});
 

@@ -46,6 +46,14 @@ abstract class ChatAdapter {
   bool canReply(Event event);
   bool canChange(Event event, {required bool unsend});
   bool canReact(Event event);
+
+  /// The sender is a Matrix account that can go on this account's ignore
+  /// list (#252). A bridged person cannot: the list is Matrix's own.
+  bool canIgnore(Event event, Network service) => false;
+
+  /// Puts the event's sender on the ignore list; only where [canIgnore].
+  Future<void> ignore(Event event) =>
+      throw UnsupportedError("This network has no ignore list");
   List<String>? reactions(Network service);
   bool multipleReactions(Network service);
   Future<void> react(Event event, String emoji);

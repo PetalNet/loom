@@ -384,6 +384,21 @@ class LiveSession
   Future<void> setPeopleLinks(String json) =>
       ready.then((h) => h.setPeopleLinks(json: json));
   @override
+  Stream<List<String>> ignoredUsers() async* {
+    final session = await ready;
+    final stop = await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.ignoredUsers(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
+  Future<void> setIgnored({required String userId, required bool on}) =>
+      ready.then((h) => h.setIgnored(userId: userId, on_: on));
+
+  @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>
       ready.then((h) => h.hideForMe(roomId: roomId, itemId: itemId));
   @override

@@ -128,6 +128,14 @@ abstract interface class LoomSession {
   /// list lives in account data and nothing is sent to the room.
   Future<void> hideForMe({required String roomId, required String itemId});
 
+  /// The Matrix users this account ignores (`m.ignored_user_list`), sorted;
+  /// a new list on every change, from this device or another (#252).
+  Stream<List<String>> ignoredUsers();
+
+  /// Ignores a Matrix user or stops ignoring them. The list follows the
+  /// account, and their messages leave every chat while they are on it.
+  Future<void> setIgnored({required String userId, required bool on});
+
   /// Removes a sent message (redaction) for everyone.
   Future<void> redact({required String roomId, required String itemId});
 

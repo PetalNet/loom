@@ -34,6 +34,7 @@ import "../../settings/application/preferences.dart";
 import "../../settings/presentation/route_settings_page.dart";
 import "../../verification/presentation/verify_person.dart";
 import "../application/address_book.dart";
+import "../application/ignored.dart";
 import "../application/people.dart";
 import "../domain/people_book.dart";
 import "contact_backdrop.dart";
@@ -56,6 +57,9 @@ enum _TopAction {
   manageChannels,
   shareContact,
   toggleSaved,
+
+  /// Ignore this person's Matrix account, or stop (#252).
+  toggleIgnored,
   sharedMedia,
 }
 
@@ -102,6 +106,19 @@ class _ProfileState extends ConsumerState<_Profile> {
     _copyTimer?.cancel();
     _pillTimer?.cancel();
     super.dispose();
+  }
+
+  /// Puts the person's Matrix account on the ignore list after asking, or
+  /// takes it off. The menu row changes once the account's list has.
+  Future<void> _setIgnored(String user, String name, {required bool on}) async {
+    if (on && !await context.confirmIgnore(name)) return;
+    try {
+      await widget.session.setIgnored(userId: user, on: on);
+    } on Object {
+      if (mounted) {
+        _flashPill(on ? "Could not ignore $name" : "$name is still ignored");
+      }
+    }
   }
 
   void _flashPill(String message) {
@@ -540,17 +557,10 @@ class _ProfileState extends ConsumerState<_Profile> {
     final person =
         p.routes.isEmpty || p.routes.every((r) => direct.contains(r.roomId));
     final canUnlink = person && (book.members[id]?.length ?? 0) >= 2;
-    // Only someone on Matrix itself has keys to compare; a bridged person's
-    // account belongs to the bridge.
-    final matrixUser = !person
-        ? null
-        : p.routes
-              .map((route) => rooms[route.roomId])
-              .nonNulls
-              .where((r) => r.network == "matrix" && r.isDirect)
-              .map((r) => r.dmUser)
-              .nonNulls
-              .firstOrNull;
+    // Only someone on Matrix itself has keys to compare, and only their own
+    // Matrix account can go on the ignore list; a bridged person's account
+    // belongs to the bridge.
+    final matrixUser = person ? matrixUserOf(p, rooms) : null;
 
     final channels = _buildChannels(
       p: p,
@@ -648,6 +658,14 @@ class _ProfileState extends ConsumerState<_Profile> {
         ),
       );
     }
+
+    final isIgnored =
+        matrixUser != null &&
+        (ref
+                .watch(ignoredUsersProvider(widget.session))
+                .value
+                ?.contains(matrixUser) ??
+            false);
 
     final commonGroups = person
         ? _commonGroups(p: p, book: book, handles: handles)
@@ -1146,6 +1164,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                             unawaited(book.commit());
                             _flashPill("Saved to Loom");
                           }
+                        case _TopAction.toggleIgnored:
+                          if (matrixUser != null) {
+                            unawaited(
+                              _setIgnored(matrixUser, p.name, on: !isIgnored),
+                            );
+                          }
                         case _TopAction.sharedMedia:
                           unawaited(
                             context.openPage<void>(
@@ -1224,6 +1248,35 @@ class _ProfileState extends ConsumerState<_Profile> {
                           ),
                         ),
                         const PopupMenuDivider(),
+                        if (matrixUser != null && isIgnored)
+                          const PopupMenuItem(
+                            value: _TopAction.toggleIgnored,
+                            child: Row(
+                              spacing: 12,
+                              children: [
+                                Icon(Symbols.undo_rounded, size: 19),
+                                Text("Stop ignoring"),
+                              ],
+                            ),
+                          )
+                        else if (matrixUser != null)
+                          PopupMenuItem(
+                            value: _TopAction.toggleIgnored,
+                            child: Row(
+                              spacing: 12,
+                              children: [
+                                Icon(
+                                  Symbols.block_rounded,
+                                  size: 19,
+                                  color: menuCs.error,
+                                ),
+                                Text(
+                                  "Ignore on Matrix",
+                                  style: TextStyle(color: menuCs.error),
+                                ),
+                              ],
+                            ),
+                          ),
                         if (saved)
                           PopupMenuItem(
                             value: _TopAction.toggleSaved,

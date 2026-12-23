@@ -71,6 +71,7 @@ import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
+import "../../people/application/ignored.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
 import "../../people/presentation/contact_profile.dart";
@@ -1801,6 +1802,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       edit: e.kind != "emote" && adapter.canChange(e, unsend: false),
       delete: adapter.canChange(e, unsend: true),
       hide: !adapter.readOnly,
+      ignore: adapter.canIgnore(e, networkOf(e.roomId)),
       save: _isAudio(e),
       moreReactions: choices == null,
       shortcuts: choices == null
@@ -1822,6 +1824,13 @@ class _ConversationState extends ConsumerState<Conversation> {
             _view.hide((e.roomId, e.id), hidden: false);
             setState(() => error = "Could not delete this message for you.");
           }
+        }
+      case MessageAction.ignore:
+        if (!await context.confirmIgnore(_senderLabel(e))) return;
+        try {
+          await adapter.ignore(e);
+        } on Object {
+          if (mounted) setState(() => error = "Could not ignore this person.");
         }
       case MessageAction.save:
         await download(e.media!);

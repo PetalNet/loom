@@ -836,6 +836,29 @@ impl LoomSession {
         .await
     }
 
+    /// The Matrix user IDs this account ignores (`m.ignored_user_list`),
+    /// sorted: now and on every change, from this device or another.
+    pub async fn ignored_users(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Vec<String>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_ignored_until(stop, move |v| sink.add(v).is_ok())
+                .await
+        })
+        .await
+    }
+
+    /// Ignores a Matrix user or stops ignoring them. Their messages leave
+    /// every chat while they are ignored.
+    pub async fn set_ignored(&self, user_id: String, on: bool) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_ignored(&user_id, on).await }).await
+    }
+
     /// Replaces the account's manual contact links.
     pub async fn set_people_links(&self, json: String) -> Result<()> {
         let c = self.inner.clone();

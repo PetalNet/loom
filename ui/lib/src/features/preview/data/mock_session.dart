@@ -919,6 +919,7 @@ class MockLoom implements LoomSession, EventAnnotations {
             sendState: e.delivery != Delivery.received ? "sent" : null,
           ),
         )
+        .where((t) => t.isOwn || !_ignored.contains(t.sender))
         .toList(),
   );
   @override
@@ -977,6 +978,17 @@ class MockLoom implements LoomSession, EventAnnotations {
   @override
   Future<void> redact({required String roomId, required String itemId}) =>
       edit(roomId: roomId, itemId: itemId, body: "Message removed");
+  final _ignored = <String>{};
+
+  @override
+  Stream<List<String>> ignoredUsers() => _watch(() => _ignored.toList()..sort());
+
+  @override
+  Future<void> setIgnored({required String userId, required bool on}) async {
+    on ? _ignored.add(userId) : _ignored.remove(userId);
+    _updates.add(null);
+  }
+
   @override
   Future<void> hideForMe({
     required String roomId,

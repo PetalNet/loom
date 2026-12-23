@@ -38,6 +38,9 @@ enum MessageAction implements MessageChoice {
 
   /// Hide someone else's message on this account only.
   hide,
+
+  /// Put the sender on the account's ignore list (#252).
+  ignore,
   moreReactions,
 
   /// Hold Copy on a long message: open the full-screen Select text view.
@@ -126,6 +129,9 @@ Future<MessageChoice?> showMessageMenu(
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
   bool hide = true,
+
+  /// The sender can be ignored: a Matrix account other than this one.
+  bool ignore = false,
   bool reply = true,
   bool edit = true,
   bool delete = true,
@@ -144,6 +150,7 @@ Future<MessageChoice?> showMessageMenu(
     own: own,
     from: from,
     hide: hide,
+    ignore: ignore,
     reply: reply,
     edit: edit,
     delete: delete,
@@ -163,6 +170,7 @@ class _MessageMenu extends StatefulWidget {
     required this.own,
     required this.from,
     required this.hide,
+    required this.ignore,
     required this.reply,
     required this.edit,
     required this.delete,
@@ -176,6 +184,7 @@ class _MessageMenu extends StatefulWidget {
   final bool own;
   final Rect from;
   final bool hide;
+  final bool ignore;
   final bool reply;
   final bool edit;
   final bool delete;
@@ -197,6 +206,7 @@ class _MessageMenu extends StatefulWidget {
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(IterableProperty<String>("shortcuts", shortcuts))
       ..add(DiagnosticsProperty<bool>("hide", hide))
+      ..add(DiagnosticsProperty<bool>("ignore", ignore))
       ..add(DiagnosticsProperty<bool>("reply", reply))
       ..add(DiagnosticsProperty<bool>("edit", edit))
       ..add(DiagnosticsProperty<bool>("delete", delete))
@@ -281,6 +291,13 @@ class _MessageMenuState extends State<_MessageMenu> {
           Symbols.delete_rounded,
           "Delete for me",
           () => pick(MessageAction.hide),
+          danger: true,
+        ),
+      if (!own && widget.ignore)
+        MenuRow(
+          Symbols.block_rounded,
+          "Ignore this person",
+          () => pick(MessageAction.ignore),
           danger: true,
         ),
       MenuRow(

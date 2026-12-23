@@ -457,6 +457,11 @@ pub struct LoomClient {
     rescued: Arc<Mutex<std::collections::HashSet<String>>>,
     /// "Delete for me": event IDs hidden on this account's devices only.
     pub(crate) hidden: tokio::sync::watch::Sender<std::collections::HashSet<String>>,
+    /// The account's `m.ignored_user_list`: user IDs whose messages are left
+    /// out of every timeline. Read from the store once, then kept by /sync
+    /// and by this device's own changes.
+    pub(crate) ignored: tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+    pub(crate) ignored_loaded: tokio::sync::OnceCell<()>,
     /// Events whose bridge failure this process already re-sent, so a second
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
@@ -695,6 +700,8 @@ impl LoomClient {
             timelines: Mutex::new(HashMap::new()),
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
+            ignored: tokio::sync::watch::channel(Default::default()).0,
+            ignored_loaded: Default::default(),
             incoming_verification: incoming,
             verification_peers: peers,
             contact_store: Mutex::new(None),
@@ -904,6 +911,7 @@ impl LoomClient {
         let client = self.client.clone();
         let changes = self.changes.clone();
         let hidden = self.hidden.clone();
+        let ignored = self.ignored.clone();
         let contacts_updates = self.contacts_updates.clone();
         let mut queue_errors = client.send_queue().subscribe_errors();
         let mut check_queues = true;
@@ -954,6 +962,11 @@ impl LoomClient {
                                     event.get_field::<serde_json::Value>("content")
                             {
                                 Self::merge_hidden(&hidden, &content);
+                            } else if event_type.as_deref() == Some(Self::IGNORED)
+                                && let Ok(Some(content)) =
+                                    event.get_field::<serde_json::Value>("content")
+                            {
+                                Self::replace_ignored(&ignored, &content);
                             } else if event_type.as_deref() == Some(contacts::BOOK) {
                                 contacts_touched = true;
                             }
@@ -1519,10 +1532,16 @@ impl LoomClient {
         self.load_hidden().await;
         let mut hidden_changes = self.hidden.subscribe();
         let hidden = self.hidden.clone();
+        self.load_ignored().await;
+        let mut ignored_changes = self.ignored.subscribe();
+        let ignored = self.ignored.clone();
+        // The SDK leaves an ignored sender's events to the server, which
+        // drops them from later syncs; what is already here goes now.
         let visible = move |e: &TimelineEntry| {
             e.event_id
                 .as_ref()
                 .is_none_or(|id| !hidden.borrow().contains(id))
+                && (e.is_own || !ignored.borrow().contains(&e.sender))
         };
         // MSS events are not timeline items; the room's event cache has them
         // and wakes this task when one arrives.
@@ -1594,6 +1613,7 @@ impl LoomClient {
                             }
                         }
                         result = hidden_changes.changed() => if result.is_err() { return; },
+                        result = ignored_changes.changed() => if result.is_err() { return; },
                         _ = replies.next(), if !replies.is_empty() => continue,
                         () = quiet => break,
                     }

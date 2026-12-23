@@ -19,6 +19,7 @@ import "../../conversation/application/outgoing_typing.dart";
 import "../../conversation/domain/room_events.dart" show roomChangesKey;
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
@@ -32,6 +33,7 @@ import "../application/preferences.dart";
 import "account_devices.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
+import "ignored_people.dart";
 
 typedef _Category = ({
   String id,
@@ -72,6 +74,7 @@ class SettingsPage extends HookConsumerWidget {
     final preview = kDebugMode && ref.watch(offlinePreviewProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     final typing = ref.watch(typingPreferenceProvider);
+    final ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final services = {
       for (final r
@@ -128,7 +131,7 @@ class SettingsPage extends HookConsumerWidget {
         detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
         aliases:
-            "typing indicators share private read receipts invisible ghost",
+            "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
       ),
       (
         id: "appearance",
@@ -171,6 +174,13 @@ class SettingsPage extends HookConsumerWidget {
           detail: "Chats",
           icon: Symbols.favorite_rounded,
           aliases: "favorite double tap tapbacks emoji quick reactions",
+        ),
+        (
+          id: "ignored",
+          title: "Ignored people",
+          detail: "Privacy & security",
+          icon: Symbols.block_rounded,
+          aliases: "ignore block blocked hide mute matrix users",
         ),
         (
           id: "verification",
@@ -378,6 +388,7 @@ class SettingsPage extends HookConsumerWidget {
       "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
       "verification" => VerificationPage(session: session),
+      "ignored" => IgnoredPeople(session: session),
       "swipes" => SwipeSettings(session: session),
       "reactions" => ReactionSettings(session: session),
       "transcripts" when transcripts => const VoiceNoteSettings(),
@@ -467,6 +478,17 @@ class SettingsPage extends HookConsumerWidget {
             detail: "Clear your badge without a public Matrix receipt. Bridges may handle read status separately.",
             value: controls.value("privateReceipts", false),
             onChanged: (v) => controls.set("privateReceipts", v),
+          ),
+        ]),
+        SettingsGroup(null, [
+          SettingsRow(
+            "Ignored people",
+            detail: switch (ignored) {
+              null || 0 => "No one on Matrix is ignored",
+              1 => "1 person on Matrix",
+              final n => "$n people on Matrix",
+            },
+            onTap: () => open("ignored"),
           ),
         ]),
       ]),

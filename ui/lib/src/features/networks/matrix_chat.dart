@@ -74,6 +74,15 @@ final class MatrixChatAdapter extends ChatAdapter {
   @override
   bool canReact(Event event) => true;
   @override
+  bool canIgnore(Event event, Network service) =>
+      service == Network.matrix &&
+      event.delivery == Delivery.received &&
+      event.sender != null &&
+      event.sender != session.userId();
+  @override
+  Future<void> ignore(Event event) =>
+      session.setIgnored(userId: event.sender!, on: true);
+  @override
   List<String>? reactions(Network service) =>
       reactionCatalog(service)?.values.toList();
   @override
