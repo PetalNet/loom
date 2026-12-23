@@ -76,37 +76,6 @@ class Lightbox extends HookWidget {
   final ValueChanged<Event>? onReply;
   final ValueChanged<Event>? onReact;
 
-  static Future<void> open(
-    BuildContext c, {
-    required LoomSession session,
-    required List<Event> items,
-    required Event at,
-    required String Function(Event) sender,
-    required Widget Function(Event) avatar,
-    required Network Function(Event) network,
-    required bool Function(Event) reacts,
-    ValueChanged<Event>? onReply,
-    ValueChanged<Event>? onReact,
-  }) => Navigator.of(c, rootNavigator: true).push(
-    PageRouteBuilder<void>(
-      transitionDuration: c.motion,
-      reverseTransitionDuration: c.motion,
-      pageBuilder: (_, _, _) => Lightbox(
-        session: session,
-        items: items,
-        initial: math.max(0, items.indexWhere((e) => e.id == at.id)),
-        sender: sender,
-        avatar: avatar,
-        network: network,
-        reacts: reacts,
-        onReply: onReply,
-        onReact: onReact,
-      ),
-      transitionsBuilder: (_, a, _, child) =>
-          FadeTransition(opacity: a, child: child),
-    ),
-  );
-
   @override
   Widget build(BuildContext c) {
     final page = useState(initial);

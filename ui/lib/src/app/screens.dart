@@ -2,6 +2,7 @@
 // first-paint module stays small, and each of these arrives as its own
 // module. On every other platform they are part of the app as before.
 import "dart:async";
+import "dart:math" as math;
 
 import "package:material_ui/material_ui.dart";
 
@@ -10,6 +11,7 @@ import "../features/media/presentation/lightbox.dart" deferred as lightbox;
 import "../features/session/domain/session.dart";
 import "../features/settings/presentation/settings_page.dart"
     deferred as settings;
+import "theme.dart";
 
 /// Settings and everything under it: accounts, devices, verification,
 /// licenses.
@@ -35,7 +37,9 @@ Widget settingsPage({required LoomSession session, String? initialPage}) =>
           settings.SettingsPage(session: session, initialPage: initialPage),
     );
 
-/// Opens the photo viewer over [items] at [at]. See `Lightbox.open`.
+/// Opens the photo viewer over [items] at [at]. Its page opens on the tap
+/// whether or not the viewer has downloaded, so a second tap cannot open a
+/// second one and a slow or failed download shows on the page.
 Future<void> openLightbox(
   BuildContext c, {
   required LoomSession session,
@@ -45,27 +49,28 @@ Future<void> openLightbox(
   required Widget Function(Event) avatar,
   required Network Function(Event) network,
   required bool Function(Event) reacts,
-  required ValueChanged<Event> onReply,
-  required ValueChanged<Event> onReact,
-}) async {
-  try {
-    await lightboxLibrary.load();
-  } on Object catch (e) {
-    // The next tap downloads it again.
-    debugPrint("Could not load the photo viewer: $e");
-    return;
-  }
-  if (!c.mounted) return;
-  await lightbox.Lightbox.open(
-    c,
-    session: session,
-    items: items,
-    at: at,
-    sender: sender,
-    avatar: avatar,
-    network: network,
-    reacts: reacts,
-    onReply: onReply,
-    onReact: onReact,
-  );
-}
+  ValueChanged<Event>? onReply,
+  ValueChanged<Event>? onReact,
+}) => Navigator.of(c, rootNavigator: true).push(
+  PageRouteBuilder<void>(
+    transitionDuration: c.motion,
+    reverseTransitionDuration: c.motion,
+    pageBuilder: (_, _, _) => Deferred(
+      library: lightboxLibrary,
+      dark: true,
+      builder: (_) => lightbox.Lightbox(
+        session: session,
+        items: items,
+        initial: math.max(0, items.indexWhere((e) => e.id == at.id)),
+        sender: sender,
+        avatar: avatar,
+        network: network,
+        reacts: reacts,
+        onReply: onReply,
+        onReact: onReact,
+      ),
+    ),
+    transitionsBuilder: (_, a, _, child) =>
+        FadeTransition(opacity: a, child: child),
+  ),
+);

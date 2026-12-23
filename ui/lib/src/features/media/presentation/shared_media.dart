@@ -10,6 +10,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/screens.dart" show openLightbox;
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -22,7 +23,6 @@ import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../people/application/people.dart";
 import "../../people/presentation/contact_backdrop.dart";
 import "../../session/domain/session.dart";
-import "lightbox.dart";
 
 bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
 
@@ -68,7 +68,7 @@ class SharedMediaPage extends ConsumerWidget {
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
     String name(Event e) => group ? eventSenderLabel(e) : person.name;
-    return Lightbox.open(
+    return openLightbox(
       c,
       session: session,
       // The viewer runs oldest first, as the chat does.
