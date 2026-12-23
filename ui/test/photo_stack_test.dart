@@ -11,6 +11,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/message_arrival.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/photo_stack.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/time_reveal.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -484,6 +485,88 @@ void main() {
     ]);
     check(find.byType(PhotoStack).evaluate()).length.equals(1);
     check(find.text("Sending…").evaluate()).length.equals(1);
+  });
+
+  // #399 asked for a way to see when a stack was sent, and #400's sideways
+  // swipe is it: the stack slides over with every other row, and its time,
+  // that of its newest photo, comes in level with it.
+  testWidgets("a sideways swipe shows a stack's time beside it", (t) async {
+    await show(t, [
+      event("hello", 0, photo: false),
+      event("a", 100),
+      event("b", 130),
+      event("c", 150),
+    ]);
+    check(find.byType(PhotoStack).evaluate()).length.equals(1);
+    final width = t.getSize(find.byType(Conversation)).width;
+    // One time for the text and one for the stack: the photos folded into
+    // it have none of their own.
+    final times = find.byKey(TimeSlot.label, skipOffstage: false);
+    check(times.evaluate()).length.equals(2);
+    final stamp = find.descendant(
+      of: find.ancestor(
+        of: find.byType(PhotoStack),
+        matching: find.byType(TimeSlot),
+      ),
+      matching: times,
+    );
+    check(t.widget<Text>(stamp).data).equals("10:02");
+    final rest = (
+      stack: t.getRect(find.byType(PhotoStack)),
+      stamp: t.getRect(stamp),
+      hello: t.getRect(find.text("hello")),
+    );
+    // At rest the time waits past the end edge.
+    check(rest.stamp.left).isGreaterOrEqual(width);
+
+    // The swipe starts on the stack itself.
+    final drag = await t.startGesture(t.getCenter(find.byType(PhotoStack)));
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(-30, 0));
+      await t.pump();
+    }
+    const over = Offset(-TimeReveal.width, 0);
+    check(t.getRect(find.byType(PhotoStack))).equals(rest.stack.shift(over));
+    check(t.getRect(find.text("hello"))).equals(rest.hello.shift(over));
+    final open = t.getRect(stamp);
+    check(open).equals(rest.stamp.shift(over));
+    check(open.left).isGreaterOrEqual(width - TimeReveal.width);
+    check(open.right).isLessOrEqual(width);
+    check(open.center.dy).isCloseTo(rest.stack.center.dy, 1);
+
+    // Letting go puts it all back, and no photo was opened by the swipe.
+    await drag.up();
+    await t.pumpAndSettle();
+    check(t.getRect(find.byType(PhotoStack))).equals(rest.stack);
+    check(t.getRect(stamp)).equals(rest.stamp);
+    check(find.byType(PhotoStack).evaluate()).length.equals(1);
+  });
+
+  testWidgets("a stack you sent says what became of it beside its time", (
+    t,
+  ) async {
+    await show(t, [
+      event("a", 100, own: true, delivery: Delivery.delivered),
+      event("b", 103, own: true, delivery: Delivery.delivered),
+    ]);
+    String? status() => t
+        .widget<TimeSlot>(
+          find.ancestor(
+            of: find.byType(PhotoStack),
+            matching: find.byType(TimeSlot),
+          ),
+        )
+        .status;
+    check(status()).equals("Delivered");
+    // While a photo in it is still going, "Sending…" under the stack says
+    // so, and the time doesn't claim otherwise.
+    arrive(t, [
+      event("a", 100, own: true, delivery: Delivery.queued),
+      event("b", 103, own: true, delivery: Delivery.delivered),
+    ]);
+    await t.pumpAndSettle();
+    check(find.text("Sending…").evaluate()).length.equals(1);
+    check(status()).isNull();
   });
 
   testWidgets("a mouse acts on the photo it is over", (t) async {

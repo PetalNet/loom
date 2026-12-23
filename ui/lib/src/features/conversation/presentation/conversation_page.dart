@@ -3380,8 +3380,17 @@ class _ConversationState extends ConsumerState<Conversation> {
     // edges on either side of it untuck.
     final above = firstInRun ? null : r.above;
     final names = {for (final x in r.readers) x.receipt.userId: x};
-    // Sent, delivered or read, shown with the time (#400).
-    final status = sentStatus(e, r.read);
+    // Sent, delivered or read, shown with the time (#400). A stack with a
+    // photo still on its way, or one that failed, says that under it instead.
+    final status =
+        stack != null &&
+            stack.any(
+              (m) =>
+                  m.delivery == Delivery.queued ||
+                  m.delivery == Delivery.failed,
+            )
+        ? null
+        : sentStatus(e, r.read);
     final corners = bubbleCorners(
       own: own,
       first:
