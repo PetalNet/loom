@@ -620,6 +620,10 @@ class _ConversationState extends ConsumerState<Conversation> {
   final GlobalKey _bar = GlobalKey();
   double? _barTop;
 
+  /// Nothing sits between the timeline and the message bar, so history
+  /// fades through the bar itself (#392).
+  bool get _barOnTop => _barTop != null && _barTop! < 1;
+
   void _measureUnder() {
     final body = _body.currentContext?.findRenderObject() as RenderBox?;
     final area = _timelineArea.currentContext?.findRenderObject() as RenderBox?;
@@ -2459,20 +2463,19 @@ class _ConversationState extends ConsumerState<Conversation> {
                           // History fades through the message bar (#392): the
                           // ramp starts where messages meet the bar and ends
                           // partway down it, and the bar's own glass thins to
-                          // match, so there is no line at the bar's edge. A
-                          // send label above the bar is inside the ramp, which
-                          // then starts just above it, in the gap the newest
-                          // message keeps. The ramp is there always, with no
-                          // threshold to pop in at (#155), and at rest it
-                          // never covers the newest message.
+                          // match, so there is no line at the bar's edge. Only
+                          // the bar is glass: with anything above it (the send
+                          // label, an error, the @ menu), or with no bar,
+                          // history is gone 12 px under the controls' top
+                          // edge, before it could show behind their text. The
+                          // ramp is there always, with no threshold to pop in
+                          // at (#155), and at rest it never covers the newest
+                          // message.
                           ScrollEdgeFade(
-                            extent: _under + math.min(_barTop ?? _edge, _edge),
+                            extent: _under + (_barOnTop ? 0 : _edge),
                             clearance: math.max(
                               0,
-                              _under -
-                                  (_barTop == null
-                                      ? 12
-                                      : _barTop! + barFadeDepth),
+                              _under - (_barOnTop ? barFadeDepth : 12),
                             ),
                             overhang: _under,
                             bottom: true,

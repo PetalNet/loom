@@ -138,19 +138,39 @@ void main() {
       final fade =
           (t.widget<DecoratedBox>(bottom).decoration as BoxDecoration).gradient!
               as LinearGradient;
-      // Nothing is faded above the controls. With the bar on top the ramp
-      // starts at the bar's own edge; a send label above it is inside the
-      // ramp, never over full-strength history.
-      if (person.routes.length == 1) {
-        check(ramp.top).equals(bar.top);
-      } else {
-        check(ramp.top).isLessThan(bar.top);
-      }
       check(fade.colors.last.a).equals(0);
-      // History is gone a fixed way into the bar, before its bottom edge.
       final gone = ramp.bottom - fade.stops!.first * ramp.height;
-      check(gone).isCloseTo(bar.top + barFadeDepth, .01);
-      check(gone).isLessThan(bar.bottom);
+      if (person.routes.length == 1) {
+        // With the bar on top the ramp starts at the bar's own edge, so
+        // nothing is faded above the controls, and history is gone a fixed
+        // way into the bar, before its bottom edge.
+        check(ramp.top).equals(bar.top);
+        check(gone).isCloseTo(bar.top + barFadeDepth, .01);
+        check(gone).isLessThan(bar.bottom);
+      } else {
+        // A send label sits above the bar and has no fill of its own:
+        // history is gone before the label's text, not showing behind it
+        // on its way to the bar.
+        final label = t.getRect(
+          find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == "_SendLabel",
+          ),
+        );
+        check(label.bottom).isLessOrEqual(bar.top);
+        check(ramp.top).isLessThan(label.top);
+        check(gone).isCloseTo(label.top + 12, .01);
+        final text = t.getRect(
+          find
+              .descendant(
+                of: find.byWidgetPredicate(
+                  (w) => w.runtimeType.toString() == "_SendLabel",
+                ),
+                matching: find.byType(RichText),
+              )
+              .first,
+        );
+        check(gone).isLessOrEqual(text.top + 6);
+      }
       check(ramp.bottom).equals(t.getRect(list).bottom);
 
       // The bar is glass over that stretch: blurred, thinned at the top
