@@ -82,7 +82,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
 
-  /// A pending request from another of this account's devices.
+  /// A pending request from another of this account's devices, or from
+  /// someone else.
   Future<String?> incomingVerification();
 
   Future<void> logoutHere();
@@ -125,6 +126,9 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Asks every other device of this account; the first to accept wins.
   Future<String> requestSelfVerification();
+
+  /// Asks someone else to compare emoji, in the direct chat with them.
+  Future<String> requestUserVerification({required String userId});
 
   Future<PushPreview> resolveNotification({
     required String roomId,
@@ -190,6 +194,11 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String deviceName,
   });
 
+  /// Sets encryption up on an account that has none: cross-signing keys,
+  /// a key backup and a new recovery key. `password` answers a server
+  /// that asks for it before taking the keys.
+  Future<RecoverySetup> setupRecovery({String? password});
+
   Stream<String> startSync();
 
   Stream<List<TimelineEntry>> timeline({
@@ -216,6 +225,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<void> updateDisplayName({required String name});
 
   Future<String> userId();
+
+  /// Whether someone else is verified, and whether this device can verify
+  /// them.
+  Future<UserTrust> userTrust({required String userId});
 
   /// ConfirmMatch must come from a person comparing all three numbers, never a timer.
   Future<void> verificationAction({
@@ -277,12 +290,16 @@ class E2eeStatus {
   final bool crossSigningComplete;
   final bool deviceVerified;
 
+  /// False only on an account no client has set up encryption for.
+  final bool hasIdentity;
+
   const E2eeStatus({
     required this.deviceId,
     required this.recovery,
     required this.backup,
     required this.crossSigningComplete,
     required this.deviceVerified,
+    required this.hasIdentity,
   });
 
   @override
@@ -291,7 +308,8 @@ class E2eeStatus {
       recovery.hashCode ^
       backup.hashCode ^
       crossSigningComplete.hashCode ^
-      deviceVerified.hashCode;
+      deviceVerified.hashCode ^
+      hasIdentity.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -302,7 +320,8 @@ class E2eeStatus {
           recovery == other.recovery &&
           backup == other.backup &&
           crossSigningComplete == other.crossSigningComplete &&
-          deviceVerified == other.deviceVerified;
+          deviceVerified == other.deviceVerified &&
+          hasIdentity == other.hasIdentity;
 }
 
 /// A message to notify about in the open app, from `notifications`.
@@ -457,6 +476,43 @@ class ReadReceipt {
           runtimeType == other.runtimeType &&
           userId == other.userId &&
           ts == other.ts;
+}
+
+class RecoverySetup {
+  final RecoverySetupState state;
+
+  /// The new recovery key, when done. Shown once, never stored.
+  final String? recoveryKey;
+
+  const RecoverySetup({
+    required this.state,
+    this.recoveryKey,
+  });
+
+  @override
+  int get hashCode => state.hashCode ^ recoveryKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecoverySetup &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          recoveryKey == other.recoveryKey;
+}
+
+/// How `setup_recovery` ended.
+enum RecoverySetupState {
+  done,
+
+  /// The server wants the account password, or the one given was wrong.
+  passwordNeeded,
+
+  /// The account already has a key backup; its recovery key unlocks it.
+  exists,
+
+  /// The server approves new keys some other way than a password.
+  unsupported,
 }
 
 /// `body` and `sender` are None until the SDK has fetched the replied-to event.
@@ -919,6 +975,29 @@ class Typer {
           avatar == other.avatar;
 }
 
+class UserTrust {
+  final bool verified;
+
+  /// They have cross-signing keys and this device can sign them.
+  final bool canVerify;
+
+  const UserTrust({
+    required this.verified,
+    required this.canVerify,
+  });
+
+  @override
+  int get hashCode => verified.hashCode ^ canVerify.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UserTrust &&
+          runtimeType == other.runtimeType &&
+          verified == other.verified &&
+          canVerify == other.canVerify;
+}
+
 enum VerificationAction {
   acceptRequest,
   start,
@@ -928,6 +1007,9 @@ enum VerificationAction {
 }
 
 class VerificationSnapshot {
+  /// The other person's user ID and name; None between own devices.
+  final String? peer;
+  final String? peerName;
   final String state;
   final Uint16List? decimals;
 
@@ -936,6 +1018,8 @@ class VerificationSnapshot {
   final List<String> emojiNames;
 
   const VerificationSnapshot({
+    this.peer,
+    this.peerName,
     required this.state,
     this.decimals,
     required this.emoji,
@@ -944,13 +1028,20 @@ class VerificationSnapshot {
 
   @override
   int get hashCode =>
-      state.hashCode ^ decimals.hashCode ^ emoji.hashCode ^ emojiNames.hashCode;
+      peer.hashCode ^
+      peerName.hashCode ^
+      state.hashCode ^
+      decimals.hashCode ^
+      emoji.hashCode ^
+      emojiNames.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is VerificationSnapshot &&
           runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          peerName == other.peerName &&
           state == other.state &&
           decimals == other.decimals &&
           emoji == other.emoji &&

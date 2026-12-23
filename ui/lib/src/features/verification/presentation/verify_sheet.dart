@@ -15,27 +15,91 @@ import "../../../components/loom_dialog.dart";
 import "../../../shared/debug.dart";
 import "../../session/domain/session.dart";
 
+/// The round icon, title and one line every verification and recovery step
+/// opens with.
+Widget verifyHeader(
+  ColorScheme cs,
+  IconData icon,
+  String title,
+  String line, {
+  Color? tint,
+}) => Column(
+  children: [
+    Container(
+      width: 88,
+      height: 88,
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, size: 40, color: tint ?? cs.onSurface),
+    ),
+    const SizedBox(height: 16),
+    Text(
+      title,
+      textAlign: TextAlign.center,
+      style: type(22, FontWeight.w500, cs.onSurface),
+    ),
+    const SizedBox(height: 6),
+    Text(
+      line,
+      textAlign: TextAlign.center,
+      style: type(14, FontWeight.w400, cs.onSurfaceVariant),
+    ),
+  ],
+);
+
+/// A full-width action of those steps.
+Widget verifyPill(
+  String label,
+  VoidCallback? onPressed, {
+  bool tonal = false,
+}) => SizedBox(
+  height: 48,
+  child: tonal
+      ? FilledButton.tonal(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(shape: const StadiumBorder()),
+          child: Text(label),
+        )
+      : FilledButton(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(shape: const StadiumBorder()),
+          child: Text(label),
+        ),
+);
+
+/// Someone else to verify: their Matrix user ID and the name to show.
+typedef VerifyPerson = ({String userId, String name});
+
 extension VerificationSheet on BuildContext {
-  /// Verifies this device with another of the account's devices, in a
-  /// dialog: waiting, the seven emoji to compare, then done. The flow is a
-  /// request this device sent (to every device) or one it received.
-  /// Returns true when the device ended up verified.
+  /// Verifies this device with another of the account's devices, or
+  /// [person] in the direct chat with them, in a dialog: waiting, the seven
+  /// emoji to compare, then done. The flow is a request this device sent or
+  /// one it received ([incoming], with the state [first] read for it).
+  /// Returns true when the device or the person ended up verified.
   Future<bool> showVerification(
     DeviceVerification verification, {
     String? incoming,
+    VerificationSnapshot? first,
+    VerifyPerson? person,
   }) async =>
       await showLoomDialog<bool>(
         context: this,
         barrierDismissible: false,
         useRootNavigator: true,
-        builder: (_) =>
-            _VerifySheet(verification: verification, incoming: incoming),
+        builder: (_) => _VerifySheet(
+          verification: verification,
+          incoming: incoming,
+          first: first,
+          person: person,
+        ),
       ) ??
       false;
 }
 
-/// Asks the user about requests from their other devices while Loom is
-/// open; accepting opens the same dialog.
+/// Asks the user about requests from their other devices, and from other
+/// people, while Loom is open; accepting opens the same dialog.
 class IncomingVerification extends HookWidget {
   const new({
     required this.session,
@@ -59,14 +123,19 @@ class IncomingVerification extends HookWidget {
       final t = Timer.periodic(const Duration(seconds: 2), (_) async {
         if (open || !c.mounted) return;
         final String? flow;
+        final VerificationSnapshot? first;
         try {
           flow = await v.incomingVerification();
+          // Who is asking, so the dialog opens on the right words.
+          first = flow == null ? null : await v.verificationState(flowId: flow);
         } on Object {
           return;
         }
-        if (flow == null || !c.mounted || open) return;
+        if (flow == null || first == null || !c.mounted || open) return;
         open = true;
-        if (await c.showVerification(v, incoming: flow) && c.mounted) {
+        final done = await c.showVerification(v, incoming: flow, first: first);
+        // Verifying someone else says nothing about this device.
+        if (done && first.peer == null && c.mounted) {
           await verified.value();
         }
         open = false;
@@ -93,15 +162,22 @@ class IncomingVerification extends HookWidget {
 }
 
 class _VerifySheet extends HookWidget {
-  const new({required this.verification, this.incoming});
+  const new({
+    required this.verification,
+    this.incoming,
+    this.first,
+    this.person,
+  });
   final DeviceVerification verification;
   final String? incoming;
+  final VerificationSnapshot? first;
+  final VerifyPerson? person;
 
   @override
   Widget build(BuildContext c) {
     final v = verification;
     final flow = useState<String?>(incoming);
-    final snap = useState<VerificationSnapshot?>(null);
+    final snap = useState<VerificationSnapshot?>(first);
     final error = useState<String?>(null);
     final busy = useState(false);
     // Only steps that need no judgement advance by themselves; the match
@@ -131,7 +207,12 @@ class _VerifySheet extends HookWidget {
         if (polling) return;
         polling = true;
         try {
-          final id = flow.value ?? await v.requestSelfVerification();
+          final id =
+              flow.value ??
+              await switch (person) {
+                final p? => v.requestUserVerification(userId: p.userId),
+                null => v.requestSelfVerification(),
+              };
           if (!live) return;
           flow.value = id;
           final next = await v.verificationState(flowId: id);
@@ -148,9 +229,16 @@ class _VerifySheet extends HookWidget {
         } on Object catch (e) {
           trace("verification: $e");
           if (live) {
-            error.value = e.toString().contains("no cross-signing")
-                ? "Set up encryption on another device first."
-                : "Couldn't reach your other devices.";
+            final unset = e.toString().contains("no cross-signing");
+            error.value = switch (person) {
+              final p? when unset =>
+                "${p.name} hasn't set up encryption, so there is nothing "
+                    "to compare yet.",
+              final p? => "Couldn't ask ${p.name}. Check your connection.",
+              null when unset =>
+                "Set up recovery first, in Settings › Device verification.",
+              null => "Couldn't reach your other devices.",
+            };
           }
         } finally {
           polling = false;
@@ -170,8 +258,11 @@ class _VerifySheet extends HookWidget {
       };
       // One polling loop for the dialog's life: it reads flow, snap and error
       // through their notifiers on each tick, and v never changes.
-      // ignore_keys: act, error.value, flow.value, snap.value, v
+      // ignore_keys: act, error.value, flow.value, person, snap.value, v
     }, const []);
+
+    // The other person, when this is not between the account's own devices.
+    final who = person?.name ?? snap.value?.peerName ?? snap.value?.peer;
 
     final cs = Theme.of(c).colorScheme;
     final state = snap.value?.state;
@@ -179,47 +270,8 @@ class _VerifySheet extends HookWidget {
     final names = snap.value?.emojiNames ?? const [];
 
     Widget header(IconData icon, String title, String line, {Color? tint}) =>
-        Column(
-          children: [
-            Container(
-              width: 88,
-              height: 88,
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHigh,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 40, color: tint ?? cs.onSurface),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: type(22, FontWeight.w500, cs.onSurface),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              line,
-              textAlign: TextAlign.center,
-              style: type(14, FontWeight.w400, cs.onSurfaceVariant),
-            ),
-          ],
-        );
-
-    Widget pill(String label, VoidCallback? onPressed, {bool tonal = false}) =>
-        SizedBox(
-          height: 48,
-          child: tonal
-              ? FilledButton.tonal(
-                  onPressed: onPressed,
-                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                  child: Text(label),
-                )
-              : FilledButton(
-                  onPressed: onPressed,
-                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                  child: Text(label),
-                ),
-        );
+        verifyHeader(cs, icon, title, line, tint: tint);
+    const pill = verifyPill;
 
     final List<Widget> body;
     if (error.value case final message?) {
@@ -231,8 +283,11 @@ class _VerifySheet extends HookWidget {
       body = [
         header(
           Symbols.verified_user_rounded,
-          "Device verified",
-          "This session can now read your encrypted chats.",
+          who == null ? "Device verified" : "$who is verified",
+          who == null
+              ? "This session can now read your encrypted chats."
+              : "You compared emoji, so you know these messages are "
+                    "really theirs.",
           tint: cs.primary,
         ),
         pill("Done", () => Navigator.pop(c, true)),
@@ -249,10 +304,13 @@ class _VerifySheet extends HookWidget {
     } else if (state == "incoming") {
       body = [
         header(
-          Symbols.devices_rounded,
-          "Verify this session?",
-          "Another of your devices asked to verify. Accept only if you "
-              "started it.",
+          who == null ? Symbols.devices_rounded : Symbols.person_check_rounded,
+          who == null ? "Verify this session?" : "Verify $who?",
+          who == null
+              ? "Another of your devices asked to verify. Accept only if you "
+                    "started it."
+              : "$who asked to compare emoji with you. Do it in person or "
+                    "on a call, so you know it's them.",
         ),
         pill(
           "Accept",
@@ -274,8 +332,10 @@ class _VerifySheet extends HookWidget {
         header(
           Symbols.compare_arrows_rounded,
           "Compare emoji",
-          "Check that the other device shows the same emoji, in the same "
-              "order.",
+          who == null
+              ? "Check that the other device shows the same emoji, in the "
+                    "same order."
+              : "Check that $who sees the same emoji, in the same order.",
         ),
         Container(
           padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
@@ -325,18 +385,31 @@ class _VerifySheet extends HookWidget {
       final (step, label) = switch (state) {
         "ready" => (2, "Starting the emoji compare"),
         "sas" => (3, "Exchanging keys"),
+        _ when who != null => (1, "Waiting for $who to accept"),
         _ => (1, "Waiting for a device to accept"),
       };
       final waiting = state == "ready" || state == "sas";
       body = [
-        header(
-          Symbols.devices_rounded,
-          waiting ? "Waiting for the other device" : "Check your other devices",
-          waiting
-              ? "Keep both devices open. The emoji appear here in a moment."
-              : "Accept the request on any device where you're signed in. "
-                    "The first one to accept is used.",
-        ),
+        if (who == null)
+          header(
+            Symbols.devices_rounded,
+            waiting
+                ? "Waiting for the other device"
+                : "Check your other devices",
+            waiting
+                ? "Keep both devices open. The emoji appear here in a moment."
+                : "Accept the request on any device where you're signed in. "
+                      "The first one to accept is used.",
+          )
+        else
+          header(
+            Symbols.person_check_rounded,
+            "Waiting for $who",
+            waiting
+                ? "Keep this open. The emoji appear here in a moment."
+                : "The request is in your chat with $who. Ask them to "
+                      "accept it there.",
+          ),
         Column(
           spacing: 8,
           children: [
@@ -368,7 +441,7 @@ class _VerifySheet extends HookWidget {
     return SafeArea(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -388,6 +461,8 @@ class _VerifySheet extends HookWidget {
       ..add(
         DiagnosticsProperty<DeviceVerification>("verification", verification),
       )
-      ..add(StringProperty("incoming", incoming));
+      ..add(StringProperty("incoming", incoming))
+      ..add(DiagnosticsProperty<VerificationSnapshot?>("first", first))
+      ..add(DiagnosticsProperty<VerifyPerson?>("person", person));
   }
 }

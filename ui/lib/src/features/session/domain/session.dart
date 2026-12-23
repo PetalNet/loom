@@ -59,6 +59,11 @@ abstract interface class LoomSession {
     required String body,
   });
   Future<void> recover({required String recoveryKey});
+
+  /// Turns encryption on for an account no client has set it up for and
+  /// returns the new recovery key (#257). [password] answers a server that
+  /// asks for the account password first.
+  Future<RecoverySetup> setupRecovery({String? password});
   Future<E2eeStatus> e2EeStatus();
 
   /// Verifying this device against the account's other devices, or null
@@ -408,11 +413,18 @@ String plain(String body) => !body.contains("&")
           .replaceAll("&amp;", "&");
 
 /// Optional event relations not exposed by the spike DTO. Keys are room + event.
-/// The emoji comparison with another device of this account (#48).
+/// The emoji comparison with another device of this account (#48), or with
+/// someone else in the direct chat with them (#257).
 abstract interface class DeviceVerification {
-  /// A request another device sent, if one is waiting.
+  /// A request another device or another person sent, if one is waiting.
   Future<String?> incomingVerification();
   Future<String> requestSelfVerification();
+
+  /// Asks [userId] to compare emoji; the request goes to the chat with them.
+  Future<String> requestUserVerification({required String userId});
+
+  /// Whether [userId] is verified, and whether this device can verify them.
+  Future<UserTrust> userTrust({required String userId});
   Future<VerificationSnapshot> verificationState({required String flowId});
 
   /// ConfirmMatch must come from a person comparing all three numbers, never

@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 826861935;
+  int get rustContentHash => -737097816;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -179,6 +179,11 @@ abstract class RustLibApi extends BaseApi {
     required LoomSession that,
   });
 
+  Future<String> crateApiLoomLoomSessionRequestUserVerification({
+    required LoomSession that,
+    required String userId,
+  });
+
   Future<PushPreview> crateApiLoomLoomSessionResolveNotification({
     required LoomSession that,
     required String roomId,
@@ -271,6 +276,11 @@ abstract class RustLibApi extends BaseApi {
     required String deviceName,
   });
 
+  Future<RecoverySetup> crateApiLoomLoomSessionSetupRecovery({
+    required LoomSession that,
+    String? password,
+  });
+
   Stream<String> crateApiLoomLoomSessionStartSync({required LoomSession that});
 
   Stream<List<TimelineEntry>> crateApiLoomLoomSessionTimeline({
@@ -307,6 +317,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<String> crateApiLoomLoomSessionUserId({required LoomSession that});
+
+  Future<UserTrust> crateApiLoomLoomSessionUserTrust({
+    required LoomSession that,
+    required String userId,
+  });
 
   Future<void> crateApiLoomLoomSessionVerificationAction({
     required LoomSession that,
@@ -1203,6 +1218,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String> crateApiLoomLoomSessionRequestUserVerification({
+    required LoomSession that,
+    required String userId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiLoomLoomSessionRequestUserVerificationConstMeta,
+        argValues: [that, userId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLoomLoomSessionRequestUserVerificationConstMeta =>
+      const TaskConstMeta(
+        debugName: "LoomSession_request_user_verification",
+        argNames: ["that", "userId"],
+      );
+
+  @override
   Future<PushPreview> crateApiLoomLoomSessionResolveNotification({
     required LoomSession that,
     required String roomId,
@@ -1221,7 +1274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1265,7 +1318,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1309,7 +1362,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 24,
+              funcId: 25,
               port: port_,
             );
           },
@@ -1353,7 +1406,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1405,7 +1458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1465,7 +1518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1505,7 +1558,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1545,7 +1598,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1585,7 +1638,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1623,7 +1676,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1663,7 +1716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1703,7 +1756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1741,7 +1794,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1785,7 +1838,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1807,6 +1860,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<RecoverySetup> crateApiLoomLoomSessionSetupRecovery({
+    required LoomSession that,
+    String? password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 37,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_recovery_setup,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiLoomLoomSessionSetupRecoveryConstMeta,
+        argValues: [that, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLoomLoomSessionSetupRecoveryConstMeta =>
+      const TaskConstMeta(
+        debugName: "LoomSession_setup_recovery",
+        argNames: ["that", "password"],
+      );
+
+  @override
   Stream<String> crateApiLoomLoomSessionStartSync({required LoomSession that}) {
     final sink = RustStreamSink<String>();
     unawaited(
@@ -1822,7 +1913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 36,
+              funcId: 38,
               port: port_,
             );
           },
@@ -1870,7 +1961,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 37,
+              funcId: 39,
               port: port_,
             );
           },
@@ -1914,7 +2005,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1955,7 +2046,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 39,
+              funcId: 41,
               port: port_,
             );
           },
@@ -1995,7 +2086,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 42,
             port: port_,
           );
         },
@@ -2033,7 +2124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 43,
             port: port_,
           );
         },
@@ -2071,7 +2162,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 44,
             port: port_,
           );
         },
@@ -2105,7 +2196,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 45,
             port: port_,
           );
         },
@@ -2127,6 +2218,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<UserTrust> crateApiLoomLoomSessionUserTrust({
+    required LoomSession that,
+    required String userId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLoomSession(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 46,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_user_trust,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiLoomLoomSessionUserTrustConstMeta,
+        argValues: [that, userId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLoomLoomSessionUserTrustConstMeta =>
+      const TaskConstMeta(
+        debugName: "LoomSession_user_trust",
+        argNames: ["that", "userId"],
+      );
+
+  @override
   Future<void> crateApiLoomLoomSessionVerificationAction({
     required LoomSession that,
     required String flowId,
@@ -2145,7 +2274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 47,
             port: port_,
           );
         },
@@ -2183,7 +2312,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 48,
             port: port_,
           );
         },
@@ -2221,7 +2350,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 49,
             port: port_,
           );
         },
@@ -2257,7 +2386,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 50,
             port: port_,
           );
         },
@@ -2287,7 +2416,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 51,
             port: port_,
           );
         },
@@ -2324,7 +2453,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 52,
             port: port_,
           );
         },
@@ -2355,7 +2484,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2395,7 +2524,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2426,7 +2555,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2461,7 +2590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2490,7 +2619,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2530,7 +2659,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 58,
             port: port_,
           );
         },
@@ -2565,7 +2694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2857,14 +2986,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   E2eeStatus dco_decode_e_2_ee_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return E2eeStatus(
       deviceId: dco_decode_String(arr[0]),
       recovery: dco_decode_String(arr[1]),
       backup: dco_decode_String(arr[2]),
       crossSigningComplete: dco_decode_bool(arr[3]),
       deviceVerified: dco_decode_bool(arr[4]),
+      hasIdentity: dco_decode_bool(arr[5]),
     );
   }
 
@@ -3171,6 +3301,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RecoverySetup dco_decode_recovery_setup(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return RecoverySetup(
+      state: dco_decode_recovery_setup_state(arr[0]),
+      recoveryKey: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  RecoverySetupState dco_decode_recovery_setup_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RecoverySetupState.values[raw as int];
+  }
+
+  @protected
   ReplyQuote dco_decode_reply_quote(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3363,6 +3511,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UserTrust dco_decode_user_trust(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return UserTrust(
+      verified: dco_decode_bool(arr[0]),
+      canVerify: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
   BigInt dco_decode_usize(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeU64(raw);
@@ -3378,13 +3538,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   VerificationSnapshot dco_decode_verification_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return VerificationSnapshot(
-      state: dco_decode_String(arr[0]),
-      decimals: dco_decode_opt_list_prim_u_16_strict(arr[1]),
-      emoji: dco_decode_list_String(arr[2]),
-      emojiNames: dco_decode_list_String(arr[3]),
+      peer: dco_decode_opt_String(arr[0]),
+      peerName: dco_decode_opt_String(arr[1]),
+      state: dco_decode_String(arr[2]),
+      decimals: dco_decode_opt_list_prim_u_16_strict(arr[3]),
+      emoji: dco_decode_list_String(arr[4]),
+      emojiNames: dco_decode_list_String(arr[5]),
     );
   }
 
@@ -3666,12 +3828,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_backup = sse_decode_String(deserializer);
     var var_crossSigningComplete = sse_decode_bool(deserializer);
     var var_deviceVerified = sse_decode_bool(deserializer);
+    var var_hasIdentity = sse_decode_bool(deserializer);
     return E2eeStatus(
       deviceId: var_deviceId,
       recovery: var_recovery,
       backup: var_backup,
       crossSigningComplete: var_crossSigningComplete,
       deviceVerified: var_deviceVerified,
+      hasIdentity: var_hasIdentity,
     );
   }
 
@@ -4078,6 +4242,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RecoverySetup sse_decode_recovery_setup(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_recovery_setup_state(deserializer);
+    var var_recoveryKey = sse_decode_opt_String(deserializer);
+    return RecoverySetup(state: var_state, recoveryKey: var_recoveryKey);
+  }
+
+  @protected
+  RecoverySetupState sse_decode_recovery_setup_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RecoverySetupState.values[inner];
+  }
+
+  @protected
   ReplyQuote sse_decode_reply_quote(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_eventId = sse_decode_String(deserializer);
@@ -4319,6 +4500,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UserTrust sse_decode_user_trust(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_verified = sse_decode_bool(deserializer);
+    var var_canVerify = sse_decode_bool(deserializer);
+    return UserTrust(verified: var_verified, canVerify: var_canVerify);
+  }
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
@@ -4338,11 +4527,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_peer = sse_decode_opt_String(deserializer);
+    var var_peerName = sse_decode_opt_String(deserializer);
     var var_state = sse_decode_String(deserializer);
     var var_decimals = sse_decode_opt_list_prim_u_16_strict(deserializer);
     var var_emoji = sse_decode_list_String(deserializer);
     var var_emojiNames = sse_decode_list_String(deserializer);
     return VerificationSnapshot(
+      peer: var_peer,
+      peerName: var_peerName,
       state: var_state,
       decimals: var_decimals,
       emoji: var_emoji,
@@ -4708,6 +4901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.backup, serializer);
     sse_encode_bool(self.crossSigningComplete, serializer);
     sse_encode_bool(self.deviceVerified, serializer);
+    sse_encode_bool(self.hasIdentity, serializer);
   }
 
   @protected
@@ -5084,6 +5278,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_recovery_setup(RecoverySetup self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_recovery_setup_state(self.state, serializer);
+    sse_encode_opt_String(self.recoveryKey, serializer);
+  }
+
+  @protected
+  void sse_encode_recovery_setup_state(
+    RecoverySetupState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_reply_quote(ReplyQuote self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.eventId, serializer);
@@ -5245,6 +5455,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_user_trust(UserTrust self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.verified, serializer);
+    sse_encode_bool(self.canVerify, serializer);
+  }
+
+  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
@@ -5265,6 +5482,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.peer, serializer);
+    sse_encode_opt_String(self.peerName, serializer);
     sse_encode_String(self.state, serializer);
     sse_encode_opt_list_prim_u_16_strict(self.decimals, serializer);
     sse_encode_list_String(self.emoji, serializer);
@@ -5334,7 +5553,8 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
         that: this,
       );
 
-  /// A pending request from another of this account's devices.
+  /// A pending request from another of this account's devices, or from
+  /// someone else.
   Future<String?> incomingVerification() =>
       RustLib.instance.api.crateApiLoomLoomSessionIncomingVerification(
         that: this,
@@ -5423,6 +5643,13 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   Future<String> requestSelfVerification() =>
       RustLib.instance.api.crateApiLoomLoomSessionRequestSelfVerification(
         that: this,
+      );
+
+  /// Asks someone else to compare emoji, in the direct chat with them.
+  Future<String> requestUserVerification({required String userId}) =>
+      RustLib.instance.api.crateApiLoomLoomSessionRequestUserVerification(
+        that: this,
+        userId: userId,
       );
 
   Future<PushPreview> resolveNotification({
@@ -5553,6 +5780,14 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     deviceName: deviceName,
   );
 
+  /// Sets encryption up on an account that has none: cross-signing keys,
+  /// a key backup and a new recovery key. `password` answers a server
+  /// that asks for it before taking the keys.
+  Future<RecoverySetup> setupRecovery({String? password}) => RustLib
+      .instance
+      .api
+      .crateApiLoomLoomSessionSetupRecovery(that: this, password: password);
+
   Stream<String> startSync() =>
       RustLib.instance.api.crateApiLoomLoomSessionStartSync(
         that: this,
@@ -5597,6 +5832,11 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   Future<String> userId() => RustLib.instance.api.crateApiLoomLoomSessionUserId(
     that: this,
   );
+
+  /// Whether someone else is verified, and whether this device can verify
+  /// them.
+  Future<UserTrust> userTrust({required String userId}) => RustLib.instance.api
+      .crateApiLoomLoomSessionUserTrust(that: this, userId: userId);
 
   /// ConfirmMatch must come from a person comparing all three numbers, never a timer.
   Future<void> verificationAction({

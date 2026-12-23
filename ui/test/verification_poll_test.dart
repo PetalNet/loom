@@ -27,6 +27,14 @@ class _DelayedVerification implements DeviceVerification {
   Future<String?> incomingVerification() async => null;
 
   @override
+  Future<String> requestUserVerification({required String userId}) =>
+      throw StateError("Unexpected request");
+
+  @override
+  Future<UserTrust> userTrust({required String userId}) =>
+      throw StateError("Unexpected lookup");
+
+  @override
   Future<void> verificationAction({
     required String flowId,
     required VerificationAction action,

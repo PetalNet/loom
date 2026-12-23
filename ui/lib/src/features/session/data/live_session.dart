@@ -265,6 +265,9 @@ class LiveSession
   Future<void> recover({required String recoveryKey}) =>
       ready.then((h) => h.recover(recoveryKey: recoveryKey));
   @override
+  Future<RecoverySetup> setupRecovery({String? password}) =>
+      ready.then((h) => h.setupRecovery(password: password));
+  @override
   Future<E2eeStatus> e2EeStatus() => ready.then((h) => h.e2EeStatus());
 
   @override
@@ -281,6 +284,14 @@ class LiveSession
   @override
   Future<String> requestSelfVerification() =>
       ready.then((h) => h.requestSelfVerification());
+
+  @override
+  Future<String> requestUserVerification({required String userId}) =>
+      ready.then((h) => h.requestUserVerification(userId: userId));
+
+  @override
+  Future<UserTrust> userTrust({required String userId}) =>
+      ready.then((h) => h.userTrust(userId: userId));
 
   @override
   Future<VerificationSnapshot> verificationState({required String flowId}) =>

@@ -15,6 +15,7 @@ import "../../../components/knot/knot.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../session/domain/session.dart";
+import "recovery_setup.dart";
 import "verify_sheet.dart";
 
 /// Shows [child] once this device is verified or the user skipped; until
@@ -101,7 +102,12 @@ class VerifyGate extends HookConsumerWidget {
           ? child
           : !status.hasData
           ? const Splash()
-          : _VerifyStep(session: s, verification: verification, onDone: finish),
+          : _VerifyStep(
+              session: s,
+              verification: verification,
+              fresh: status.data?.hasIdentity == false,
+              onDone: finish,
+            ),
     );
   }
 
@@ -116,10 +122,15 @@ class _VerifyStep extends HookWidget {
   const new({
     required this.session,
     required this.verification,
+    required this.fresh,
     required this.onDone,
   });
   final LoomSession session;
   final DeviceVerification verification;
+
+  /// Nobody has set encryption up for this account: there is no other
+  /// device to ask and no recovery key to enter, only one to make (#257).
+  final bool fresh;
   final Future<void> Function() onDone;
 
   @override
@@ -172,70 +183,95 @@ class _VerifyStep extends HookWidget {
                 const Center(child: Knot(size: 72)),
                 const SizedBox(height: 20),
                 Text(
-                  "Unlock your messages",
+                  fresh ? "Protect your messages" : "Unlock your messages",
                   textAlign: TextAlign.center,
                   style: type(24, FontWeight.w500, cs.onSurface),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
                   child: Text(
-                    "Confirm it's you so Loom can read your encrypted chats.",
+                    fresh
+                        ? "Set up recovery so your encrypted chats come with "
+                              "you to a new device."
+                        : "Confirm it's you so Loom can read your encrypted "
+                              "chats.",
                     textAlign: TextAlign.center,
                     style: type(14, FontWeight.w400, cs.onSurfaceVariant),
                   ),
                 ),
-                SettingsGroup("Verify with another device", [
-                  pad([
-                    FilledButton(
-                      style: stadium,
-                      onPressed: busy.value
-                          ? null
-                          : () async {
-                              if (await c.showVerification(verification) &&
-                                  c.mounted) {
-                                await onDone();
-                              }
-                            },
-                      child: const Text("Verify with another device"),
-                    ),
-                    Text(
-                      "Open Beeper or Loom on a device where you're signed in "
-                      "and accept the request there. No device IDs needed.",
-                      style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-                    ),
-                  ]),
-                ]),
-                SettingsGroup("Or use your recovery key", [
-                  if (!useKey.value)
-                    SettingsRow(
-                      "Use recovery key",
-                      detail: "The key you saved when you set up Beeper",
-                      onTap: () => useKey.value = true,
-                    )
-                  else
+                if (fresh)
+                  SettingsGroup("Recovery", [
                     pad([
-                      TextField(
-                        controller: keyField,
-                        style: figures,
-                        enabled: !busy.value,
-                        autofocus: true,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        onSubmitted: (_) => recover(),
-                        decoration: InputDecoration(
-                          hintText: "Recovery key",
-                          errorText: error.value,
-                          fillColor: cs.surfaceContainerHighest,
-                        ),
-                      ),
                       FilledButton(
                         style: stadium,
-                        onPressed: busy.value ? null : recover,
-                        child: Text(busy.value ? "Unlocking…" : "Unlock"),
+                        onPressed: () async {
+                          if (await c.showRecoverySetup(session) && c.mounted) {
+                            await onDone();
+                          }
+                        },
+                        child: const Text("Set up recovery"),
+                      ),
+                      Text(
+                        "Loom makes a recovery key for this account and "
+                        "shows it once, for you to save.",
+                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
                       ),
                     ]),
-                ]),
+                  ]),
+                if (!fresh)
+                  SettingsGroup("Verify with another device", [
+                    pad([
+                      FilledButton(
+                        style: stadium,
+                        onPressed: busy.value
+                            ? null
+                            : () async {
+                                if (await c.showVerification(verification) &&
+                                    c.mounted) {
+                                  await onDone();
+                                }
+                              },
+                        child: const Text("Verify with another device"),
+                      ),
+                      Text(
+                        "Open Beeper or Loom on a device where you're signed in "
+                        "and accept the request there. No device IDs needed.",
+                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+                      ),
+                    ]),
+                  ]),
+                if (!fresh)
+                  SettingsGroup("Or use your recovery key", [
+                    if (!useKey.value)
+                      SettingsRow(
+                        "Use recovery key",
+                        detail: "The key you saved when you set up Beeper",
+                        onTap: () => useKey.value = true,
+                      )
+                    else
+                      pad([
+                        TextField(
+                          controller: keyField,
+                          style: figures,
+                          enabled: !busy.value,
+                          autofocus: true,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          onSubmitted: (_) => recover(),
+                          decoration: InputDecoration(
+                            hintText: "Recovery key",
+                            errorText: error.value,
+                            fillColor: cs.surfaceContainerHighest,
+                          ),
+                        ),
+                        FilledButton(
+                          style: stadium,
+                          onPressed: busy.value ? null : recover,
+                          child: Text(busy.value ? "Unlocking…" : "Unlock"),
+                        ),
+                      ]),
+                  ]),
                 const SizedBox(height: 16),
                 Center(
                   child: TextButton(
@@ -267,6 +303,7 @@ class _VerifyStep extends HookWidget {
       ..add(
         DiagnosticsProperty<DeviceVerification>("verification", verification),
       )
+      ..add(DiagnosticsProperty<bool>("fresh", fresh))
       ..add(ObjectFlagProperty<Future<void> Function()>.has("onDone", onDone));
   }
 }

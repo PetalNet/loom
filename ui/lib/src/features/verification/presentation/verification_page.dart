@@ -10,6 +10,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/settings_rows.dart";
 import "../../session/domain/session.dart";
+import "recovery_setup.dart";
 import "verify_sheet.dart";
 
 class VerificationPage extends StatefulWidget {
@@ -46,7 +47,9 @@ class _VerificationState extends State<VerificationPage> {
       await widget.session.recover(recoveryKey: keyField.text.trim());
       if (mounted) {
         keyField.clear();
-        setState(() => status = widget.session.e2EeStatus());
+        setState(() {
+          status = widget.session.e2EeStatus();
+        });
       }
     } on Object {
       if (mounted) {
@@ -69,8 +72,9 @@ class _VerificationState extends State<VerificationPage> {
           if (s.hasError) {
             return Center(
               child: TextButton(
-                onPressed: () =>
-                    setState(() => status = widget.session.e2EeStatus()),
+                onPressed: () => setState(() {
+                  status = widget.session.e2EeStatus();
+                }),
                 child: const Text("Status unavailable. Retry"),
               ),
             );
@@ -81,6 +85,14 @@ class _VerificationState extends State<VerificationPage> {
           final data = s.requireData;
           final verification = widget.session.verification;
           final live = verification != null;
+          // Nobody has set encryption up for this account, so there is no
+          // other device to ask and no recovery key to enter: only making
+          // one can work. A verified device whose account has keys but no
+          // recovery can add it too.
+          final fresh = !data.hasIdentity;
+          final noRecovery = fresh || data.recovery == "Disabled";
+          final canSetUp =
+              fresh || (data.recovery == "Disabled" && data.deviceVerified);
           final cs = Theme.of(c).colorScheme;
           // Fields inside a tonal card sit one tone up from it.
           InputDecoration field(String hint, {String? errorText}) =>
@@ -122,18 +134,23 @@ class _VerificationState extends State<VerificationPage> {
               ),
               const SizedBox(height: 16),
               Text(
-                live
-                    ? (data.deviceVerified
+                !live
+                    ? "Preview device"
+                    : fresh
+                    ? "Encryption isn't set up"
+                    : (data.deviceVerified
                           ? "Device verified"
-                          : "Device not verified")
-                    : "Preview device",
+                          : "Device not verified"),
                 textAlign: TextAlign.center,
                 style: type(24, FontWeight.w500, cs.onSurface),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
                 child: Text(
-                  data.deviceVerified
+                  live && fresh
+                      ? "Set up recovery to keep your encrypted chats when "
+                            "you change devices, and to verify people."
+                      : data.deviceVerified
                       ? "Your other sessions trust this one, so it can read "
                             "encrypted chats."
                       : "Verify this session to read your encrypted chats.",
@@ -150,8 +167,8 @@ class _VerificationState extends State<VerificationPage> {
                   detail: data.crossSigningComplete ? "Ready" : "Not set up",
                 ),
               ]),
-              if (live) ...[
-                SettingsGroup("Verify this device", [
+              if (live && canSetUp)
+                SettingsGroup("Recovery", [
                   body([
                     FilledButton(
                       style: FilledButton.styleFrom(
@@ -161,41 +178,70 @@ class _VerificationState extends State<VerificationPage> {
                       onPressed: busy
                           ? null
                           : () async {
-                              if (await c.showVerification(
-                                    verification,
-                                  ) &&
+                              if (await c.showRecoverySetup(widget.session) &&
                                   mounted) {
-                                setState(
-                                  () => status = widget.session.e2EeStatus(),
-                                );
+                                setState(() {
+                                  status = widget.session.e2EeStatus();
+                                });
                               }
                             },
-                      child: const Text("Verify with another device"),
+                      child: const Text("Set up recovery"),
                     ),
                     Text(
-                      "Sends a request to every device where you're signed "
-                      "in. Accept it on any one of them.",
+                      "Makes a recovery key for this account. You'll need "
+                      "it to read your encrypted chats on a new device.",
                       style: type(13, FontWeight.w400, cs.onSurfaceVariant),
                     ),
                   ]),
                 ]),
-                SettingsGroup("Or use your recovery key", [
-                  body([
-                    TextField(
-                      controller: keyField,
-                      style: figures,
-                      enabled: !busy,
-                      obscureText: true,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: field("Recovery key", errorText: error),
-                    ),
-                    FilledButton(
-                      onPressed: busy ? null : recover,
-                      child: Text(busy ? "Recovering…" : "Recover keys"),
-                    ),
+              if (live) ...[
+                if (!fresh)
+                  SettingsGroup("Verify this device", [
+                    body([
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          minimumSize: const Size(0, 48),
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                if (await c.showVerification(
+                                      verification,
+                                    ) &&
+                                    mounted) {
+                                  setState(() {
+                                    status = widget.session.e2EeStatus();
+                                  });
+                                }
+                              },
+                        child: const Text("Verify with another device"),
+                      ),
+                      Text(
+                        "Sends a request to every device where you're signed "
+                        "in. Accept it on any one of them.",
+                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+                      ),
+                    ]),
                   ]),
-                ]),
+                if (!noRecovery)
+                  SettingsGroup("Or use your recovery key", [
+                    body([
+                      TextField(
+                        controller: keyField,
+                        style: figures,
+                        enabled: !busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: field("Recovery key", errorText: error),
+                      ),
+                      FilledButton(
+                        onPressed: busy ? null : recover,
+                        child: Text(busy ? "Recovering…" : "Recover keys"),
+                      ),
+                    ]),
+                  ]),
               ] else
                 const EmptyState(
                   Symbols.cloud_off_rounded,

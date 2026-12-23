@@ -1,0 +1,360 @@
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/onboarding.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/verification_page.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/verify_person.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/verify_sheet.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+const _emoji = ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"];
+const _names = ["Dog", "Cat", "Lion", "Horse", "Unicorn", "Pig", "Elephant"];
+
+/// An account nobody has set encryption up for, and one other person.
+class _Account extends Fake implements LoomSession, DeviceVerification {
+  new({this.asksPassword = false});
+  final bool asksPassword;
+  bool setUp = false;
+  final passwords = <String?>[];
+  final asked = <String>[];
+  final trust = <String, UserTrust>{};
+  String state = "requested";
+
+  @override
+  DeviceVerification get verification => this;
+  @override
+  String userId() => "@tester:loom.test";
+  @override
+  Future<E2eeStatus> e2EeStatus() async => E2eeStatus(
+    deviceId: "FRESH",
+    recovery: setUp ? "Enabled" : "Disabled",
+    backup: setUp ? "Enabled" : "Unknown",
+    crossSigningComplete: setUp,
+    deviceVerified: setUp,
+    hasIdentity: setUp,
+  );
+  @override
+  Future<RecoverySetup> setupRecovery({String? password}) async {
+    passwords.add(password);
+    if (asksPassword && password != "correct horse") {
+      return const RecoverySetup(state: RecoverySetupState.passwordNeeded);
+    }
+    setUp = true;
+    return const RecoverySetup(
+      state: RecoverySetupState.done,
+      recoveryKey: "EsTc 1234 abcd 5678",
+    );
+  }
+
+  String? incoming;
+  @override
+  Future<String?> incomingVerification() async => incoming;
+  @override
+  Future<UserTrust> userTrust({required String userId}) async =>
+      trust[userId] ?? const UserTrust(verified: false, canVerify: false);
+  @override
+  Future<String> requestUserVerification({required String userId}) async {
+    asked.add(userId);
+    return "flow";
+  }
+
+  @override
+  Future<VerificationSnapshot> verificationState({
+    required String flowId,
+  }) async => VerificationSnapshot(
+    peer: asked.lastOrNull ?? "@mira:loom.test",
+    peerName: "Mira Okafor",
+    state: state,
+    emoji: state == "sas" ? _emoji : const [],
+    emojiNames: state == "sas" ? _names : const [],
+  );
+  @override
+  Future<void> verificationAction({
+    required String flowId,
+    required VerificationAction action,
+  }) async {
+    if (action == VerificationAction.acceptRequest) state = "sas";
+    if (action == VerificationAction.confirmMatch) {
+      state = "done";
+      trust[asked.lastOrNull ?? "@mira:loom.test"] = const UserTrust(
+        verified: true,
+        canVerify: true,
+      );
+    }
+  }
+}
+
+class _Chats extends MockLoom {
+  new(this._rooms, this.account);
+  final List<RoomSummary> _rooms;
+  final _Account account;
+  @override
+  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
+  @override
+  DeviceVerification? get verification => account;
+}
+
+RoomSummary _dm(String id, String name, String network, {String? dmUser}) =>
+    RoomSummary(
+      faces: const [],
+      reactions: true,
+      id: id,
+      name: name,
+      unread: BigInt.zero,
+      previewSettled: true,
+      lastRead: false,
+      encrypted: true,
+      network: network,
+      dmIdentifiers: const [],
+      dmUser: dmUser,
+      isDirect: true,
+      markedUnread: false,
+      invite: false,
+      isSpace: false,
+      isChannel: false,
+      isBridgeBot: false,
+      favourite: false,
+      lowPriority: false,
+      muted: false,
+      archived: false,
+      lastTs: BigInt.from(1766500000000),
+      lastMessage: "See you there",
+    );
+
+void main() {
+  testWidgets("a fresh account sets up recovery and is shown its key once", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    String? copied;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == "Clipboard.setData") {
+          copied = (call.arguments as Map)["text"] as String;
+        }
+        return null;
+      },
+    );
+    final account = _Account(asksPassword: true);
+    await t.pumpWidget(MaterialApp(home: VerificationPage(session: account)));
+    await t.pumpAndSettle();
+
+    // Nothing that needs another device or an existing key is offered.
+    check(find.text("Encryption isn't set up")).findsOne();
+    check(find.text("Verify with another device")).findsNothing();
+    check(find.text("Recover keys")).findsNothing();
+
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Create recovery key"));
+    await t.pumpAndSettle();
+    check(find.text("Confirm it's you")).findsOne();
+    await t.enterText(find.byType(TextField), "wrong");
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    check(find.text("That password didn't work.")).findsOne();
+    await t.enterText(find.byType(TextField), "correct horse");
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    check(account.passwords).deepEquals([null, "wrong", "correct horse"]);
+
+    check(find.text("Save your recovery key")).findsOne();
+    check(find.text("EsTc 1234 abcd 5678")).findsOne();
+    await t.tap(find.text("Copy key"));
+    await t.pumpAndSettle();
+    check(copied).equals("EsTc 1234 abcd 5678");
+    check(find.text("Copied")).findsOne();
+    check(find.byType(SnackBar)).findsNothing();
+    await t.tap(find.text("I saved it"));
+    await t.pumpAndSettle();
+
+    // The page now describes a set-up account, with no second setup.
+    check(find.text("Device verified")).findsOne();
+    check(find.text("Set up recovery")).findsNothing();
+    check(find.text("EsTc 1234 abcd 5678")).findsNothing();
+  });
+
+  testWidgets("sign-in on a fresh account offers setup, not unlocking", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          home: VerifyGate(session: _Account(), child: const Text("inbox")),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text("Protect your messages")).findsOne();
+    check(find.text("Verify with another device")).findsNothing();
+    check(find.text("Use recovery key")).findsNothing();
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Create recovery key"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("I saved it"));
+    await t.pumpAndSettle();
+    check(find.text("inbox")).findsOne();
+  });
+
+  testWidgets("someone with keys is verified by comparing emoji", (t) async {
+    final account = _Account()
+      ..trust["@mira:loom.test"] = const UserTrust(
+        verified: false,
+        canVerify: true,
+      );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              VerifyPersonCard(
+                session: account,
+                person: (userId: "@mira:loom.test", name: "Mira Okafor"),
+              ),
+              // No keys to compare: nothing to show.
+              VerifyPersonCard(
+                session: account,
+                person: (userId: "@odo:loom.test", name: "Odo Vance"),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text("Verify Odo Vance")).findsNothing();
+    await t.tap(find.text("Verify Mira Okafor"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    check(account.asked).deepEquals(["@mira:loom.test"]);
+    check(find.text("Waiting for Mira Okafor")).findsOne();
+
+    account.state = "sas";
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    check(
+      find.text(
+        "Check that Mira Okafor sees the same emoji, in the same order.",
+      ),
+    ).findsOne();
+    await t.tap(find.text("They match"));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    check(find.text("Mira Okafor is verified")).findsOne();
+    await t.tap(find.text("Done"));
+    await t.pumpAndSettle();
+    check(find.text("Verified")).findsOne();
+    check(find.text("Verify Mira Okafor")).findsNothing();
+  });
+
+  testWidgets("a person's request opens the same compare, named for them", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    var deviceVerified = 0;
+    final account = _Account()
+      ..incoming = "flow"
+      ..state = "incoming";
+    await t.pumpWidget(
+      MaterialApp(
+        home: IncomingVerification(
+          session: account,
+          onVerified: () async => deviceVerified++,
+          child: const Scaffold(body: Text("inbox")),
+        ),
+      ),
+    );
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    check(find.text("Verify Mira Okafor?")).findsOne();
+    account.incoming = null;
+    await t.tap(find.text("Accept"));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    await t.tap(find.text("They match"));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    check(find.text("Mira Okafor is verified")).findsOne();
+    await t.tap(find.text("Done"));
+    await t.pumpAndSettle();
+    // Verifying someone else is not this device being verified.
+    check(deviceVerified).equals(0);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("the contact page offers it for Matrix people only", (t) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final account = _Account()
+      ..trust["@mira:loom.test"] = const UserTrust(
+        verified: false,
+        canVerify: true,
+      )
+      ..trust["@signal_77:loom.test"] = const UserTrust(
+        verified: false,
+        canVerify: true,
+      );
+    final session = _Chats([
+      _dm("!m", "Mira Okafor", "matrix", dmUser: "@mira:loom.test"),
+      _dm("!s", "Odo Vance", "signal", dmUser: "@signal_77:loom.test"),
+    ], account);
+    Future<void> open(String name) async {
+      await t.pumpWidget(
+        ProviderScope(
+          key: ValueKey(name),
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                final card = ref
+                    .watch(addressBookProvider(session))
+                    .cards
+                    .where((c) => c.name == name)
+                    .firstOrNull;
+                if (card == null) return const SizedBox.shrink();
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () =>
+                          openContactProfile(context, session, card),
+                      child: const Text("Open profile"),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text("Open profile"));
+      await t.pumpAndSettle();
+    }
+
+    await open("Mira Okafor");
+    check(find.text("Verify Mira Okafor")).findsOne();
+    await open("Odo Vance");
+    check(find.text("Networks")).findsOne();
+    check(find.text("Verify Odo Vance")).findsNothing();
+  });
+}

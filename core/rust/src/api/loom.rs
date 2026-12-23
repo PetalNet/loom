@@ -193,6 +193,8 @@ pub struct E2eeStatus {
     pub backup: String,
     pub cross_signing_complete: bool,
     pub device_verified: bool,
+    /// False only on an account no client has set up encryption for.
+    pub has_identity: bool,
 }
 
 /// Runs `fut` on the core runtime (matrix-sdk needs tokio).
@@ -886,7 +888,8 @@ impl LoomSession {
         on_rt(async move { c.request_self_verification().await }).await
     }
 
-    /// A pending request from another of this account's devices.
+    /// A pending request from another of this account's devices, or from
+    /// someone else.
     pub async fn incoming_verification(&self) -> Result<Option<String>> {
         let c = self.inner.clone();
         Ok(on_rt(async move { Ok::<_, anyhow::Error>(c.incoming_verification().await) }).await?)
@@ -894,8 +897,17 @@ impl LoomSession {
 
     pub async fn verification_state(&self, flow_id: String) -> Result<VerificationSnapshot> {
         let c = self.inner.clone();
-        let (state, numbers, emoji) = on_rt(async move { c.sas_state(&flow_id).await }).await?;
+        let ((state, numbers, emoji), peer) = on_rt(async move {
+            anyhow::Ok((
+                c.sas_state(&flow_id).await?,
+                c.verification_peer(&flow_id).await,
+            ))
+        })
+        .await?;
+        let (peer, peer_name) = peer.unzip();
         Ok(VerificationSnapshot {
+            peer,
+            peer_name,
             state: state.into(),
             decimals: numbers.map(|(a, b, c)| vec![a, b, c]),
             emoji: emoji.iter().map(|(s, _)| s.clone()).collect(),
@@ -926,6 +938,47 @@ impl LoomSession {
         on_rt(async move { c.recover(&recovery_key).await }).await
     }
 
+    /// Sets encryption up on an account that has none: cross-signing keys,
+    /// a key backup and a new recovery key. `password` answers a server
+    /// that asks for it before taking the keys.
+    pub async fn setup_recovery(&self, password: Option<String>) -> Result<RecoverySetup> {
+        use loom_core::RecoverySetup as R;
+        let c = self.inner.clone();
+        on_rt(async move {
+            let (state, recovery_key) = match c.setup_recovery(password.as_deref()).await? {
+                R::Done(key) => (RecoverySetupState::Done, Some(key)),
+                R::PasswordNeeded => (RecoverySetupState::PasswordNeeded, None),
+                R::Exists => (RecoverySetupState::Exists, None),
+                R::Unsupported => (RecoverySetupState::Unsupported, None),
+            };
+            Ok(RecoverySetup {
+                state,
+                recovery_key,
+            })
+        })
+        .await
+    }
+
+    /// Whether someone else is verified, and whether this device can verify
+    /// them.
+    pub async fn user_trust(&self, user_id: String) -> Result<UserTrust> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let t = c.user_trust(&user_id).await?;
+            Ok(UserTrust {
+                verified: t.verified,
+                can_verify: t.can_verify,
+            })
+        })
+        .await
+    }
+
+    /// Asks someone else to compare emoji, in the direct chat with them.
+    pub async fn request_user_verification(&self, user_id: String) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.request_user_verification(&user_id).await }).await
+    }
+
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {
         let c = self.inner.clone();
         on_rt(async move {
@@ -936,6 +989,7 @@ impl LoomSession {
                 backup: s.backup,
                 cross_signing_complete: s.cross_signing_complete,
                 device_verified: s.device_verified,
+                has_identity: s.has_identity,
             })
         })
         .await
@@ -1034,7 +1088,30 @@ pub enum VerificationAction {
     ConfirmMatch,
     Cancel,
 }
+/// How `setup_recovery` ended.
+pub enum RecoverySetupState {
+    Done,
+    /// The server wants the account password, or the one given was wrong.
+    PasswordNeeded,
+    /// The account already has a key backup; its recovery key unlocks it.
+    Exists,
+    /// The server approves new keys some other way than a password.
+    Unsupported,
+}
+pub struct RecoverySetup {
+    pub state: RecoverySetupState,
+    /// The new recovery key, when done. Shown once, never stored.
+    pub recovery_key: Option<String>,
+}
+pub struct UserTrust {
+    pub verified: bool,
+    /// They have cross-signing keys and this device can sign them.
+    pub can_verify: bool,
+}
 pub struct VerificationSnapshot {
+    /// The other person's user ID and name; None between own devices.
+    pub peer: Option<String>,
+    pub peer_name: Option<String>,
     pub state: String,
     pub decimals: Option<Vec<u16>>,
     /// The seven SAS emoji and their spec names, once both sides have keys.

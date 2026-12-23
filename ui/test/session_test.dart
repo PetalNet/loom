@@ -454,6 +454,7 @@ void main() {
       backup: "unknown",
       crossSigningComplete: verified,
       deviceVerified: verified,
+      hasIdentity: true,
     );
     await show(_Device()..status.complete(status("first", true)));
     check(find.text("inbox")).findsOne();

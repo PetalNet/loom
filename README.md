@@ -15,7 +15,8 @@ without warning. The web version is unstable. Desktop and iOS are planned.
   pick which network to reply on
 - Ghost Mode: read messages without sending read receipts or typing indicators,
   per chat or everywhere
-- End-to-end encryption, key backup and device verification, through
+- End-to-end encryption, key backup, recovery setup, and device and person
+  verification, through
   [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
 - Replies, edits, reactions, drafts, voice messages
 - Cached inbox that opens before sync finishes

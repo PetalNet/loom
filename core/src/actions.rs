@@ -823,8 +823,8 @@ impl LoomClient {
             .to_owned())
     }
 
-    /// A request from another of this account's devices still waiting for
-    /// an answer here.
+    /// A request from another of this account's devices, or from someone
+    /// else in the chat with them, still waiting for an answer here.
     pub async fn incoming_verification(&self) -> Option<String> {
         let flow = self.incoming_verification.lock().unwrap().clone()?;
         let req = self.verification_request(&flow).await.ok()?;
@@ -848,12 +848,87 @@ impl LoomClient {
             .to_owned())
     }
 
+    /// Whether someone else's identity is verified, and whether this device
+    /// can verify it: they have cross-signing keys, and this device holds
+    /// the key that signs other people (#257).
+    pub async fn user_trust(&self, user_id: &str) -> Result<UserTrust> {
+        let user = <&matrix_sdk::ruma::UserId>::try_from(user_id)?;
+        let enc = self.client.encryption();
+        let identity = match enc.get_user_identity(user).await {
+            Ok(Some(i)) => Some(i),
+            // Not tracked yet (no encrypted chat synced with them).
+            _ => enc.request_user_identity(user).await.ok().flatten(),
+        };
+        let signs = enc
+            .cross_signing_status()
+            .await
+            .is_some_and(|c| c.has_user_signing);
+        Ok(UserTrust {
+            verified: identity.as_ref().is_some_and(|i| i.is_verified()),
+            can_verify: identity.is_some() && signs && self.client.user_id() != Some(user),
+        })
+    }
+
+    /// Asks someone else to compare emoji, in the direct chat with them.
+    /// Returns the flow ID.
+    pub async fn request_user_verification(&self, user_id: &str) -> Result<String> {
+        let user = <&matrix_sdk::ruma::UserId>::try_from(user_id)?;
+        ensure!(self.client.user_id() != Some(user), "that is this account");
+        let enc = self.client.encryption();
+        let identity = match enc.get_user_identity(user).await? {
+            Some(i) => i,
+            None => enc
+                .request_user_identity(user)
+                .await
+                .sdk()?
+                .context("no cross-signing identity")?,
+        };
+        let flow = identity
+            .request_verification_with_methods(vec![VerificationMethod::SasV1])
+            .await
+            .sdk()?
+            .flow_id()
+            .to_owned();
+        self.verification_peers
+            .lock()
+            .unwrap()
+            .insert(flow.clone(), user.to_owned());
+        Ok(flow)
+    }
+
+    /// The other person in a verification and their name; None when the
+    /// flow is between this account's own devices.
+    pub async fn verification_peer(&self, flow_id: &str) -> Option<(String, String)> {
+        let user = self
+            .verification_peers
+            .lock()
+            .unwrap()
+            .get(flow_id)
+            .cloned()?;
+        let member = match self.client.get_dm_room(&user) {
+            Some(room) => room.get_member_no_sync(&user).await.ok().flatten(),
+            None => None,
+        };
+        let name = member.map_or_else(|| user.localpart().to_owned(), |m| m.name().to_owned());
+        Some((user.to_string(), name))
+    }
+
     async fn verification_request(&self, flow_id: &str) -> Result<VerificationRequest> {
+        let peer = self
+            .verification_peers
+            .lock()
+            .unwrap()
+            .get(flow_id)
+            .cloned();
+        let user = match &peer {
+            Some(user) => user,
+            None => self.client.user_id().context("not logged in")?,
+        };
         self.client
             .encryption()
-            .get_verification_request(self.client.user_id().context("not logged in")?, flow_id)
+            .get_verification_request(user, flow_id)
             .await
-            .context("unknown self-verification flow")
+            .context("unknown verification flow")
     }
 
     pub async fn sas_state(
@@ -864,14 +939,27 @@ impl LoomClient {
         // The SDK forgets a request once it ends; the device's trust then
         // says how it ended.
         let Ok(req) = self.verification_request(flow_id).await else {
-            let trusted = self
-                .client
-                .encryption()
-                .get_own_device()
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|d| d.is_cross_signed_by_owner());
+            let enc = self.client.encryption();
+            let peer = self
+                .verification_peers
+                .lock()
+                .unwrap()
+                .get(flow_id)
+                .cloned();
+            let trusted = match peer {
+                Some(user) => enc
+                    .get_user_identity(&user)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|i| i.is_verified()),
+                None => enc
+                    .get_own_device()
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|d| d.is_cross_signed_by_owner()),
+            };
             return Ok((if trusted { "done" } else { "cancelled" }, None, vec![]));
         };
         Ok(match req.state() {
@@ -935,6 +1023,13 @@ impl LoomClient {
         }
         Ok(())
     }
+}
+
+/// Trust in someone else's identity, from `user_trust`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserTrust {
+    pub verified: bool,
+    pub can_verify: bool,
 }
 
 pub enum SasAction {
@@ -1251,5 +1346,85 @@ mod read_tests {
                 super::PushResult::Filtered
             ));
         }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod recovery_tests {
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::json;
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    /// A fresh account with no other client (#257): no cross-signing keys,
+    /// no backup, no secret storage.
+    async fn fresh_account(backup: bool) -> (MatrixMockServer, crate::LoomClient) {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/room_keys/version"))
+            .respond_with(if backup {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+                    "auth_data": {"public_key": "abcdefg", "signatures": {}},
+                    "count": 42, "etag": "anopaquestring", "version": "1",
+                }))
+            } else {
+                ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"}))
+            })
+            .mount(server.server())
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"/_matrix/client/v3/room_keys/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "1"})))
+            .mount(server.server())
+            .await;
+        for verb in ["GET", "PUT"] {
+            Mock::given(method(verb))
+                .and(path_regex(r"/_matrix/client/v3/user/[^/]+/account_data/.+"))
+                .respond_with(if verb == "GET" {
+                    ResponseTemplate::new(404)
+                        .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"}))
+                } else {
+                    ResponseTemplate::new(200).set_body_json(json!({}))
+                })
+                .mount(server.server())
+                .await;
+        }
+        let client = server
+            .client_builder_for_crypto_end_to_end(
+                matrix_sdk::ruma::user_id!("@mira:loom.test"),
+                matrix_sdk::ruma::device_id!("FRESHDEVICE"),
+            )
+            .build()
+            .await;
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        (server, loom)
+    }
+
+    #[tokio::test]
+    async fn a_fresh_account_gets_keys_and_a_recovery_key() {
+        let (_server, loom) = fresh_account(false).await;
+        let before = loom.e2ee_status().await.unwrap();
+        assert!(!before.has_identity && !before.device_verified);
+
+        let crate::RecoverySetup::Done(key) = loom.setup_recovery(None).await.unwrap() else {
+            panic!("setup did not finish");
+        };
+        assert!(!key.trim().is_empty());
+        let after = loom.e2ee_status().await.unwrap();
+        assert!(after.has_identity && after.cross_signing_complete && after.device_verified);
+    }
+
+    #[tokio::test]
+    async fn an_account_with_a_backup_is_sent_to_its_recovery_key() {
+        let (_server, loom) = fresh_account(true).await;
+        assert_eq!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::Exists
+        );
     }
 }

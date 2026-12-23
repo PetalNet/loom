@@ -317,6 +317,23 @@ pub struct E2eeStatus {
     pub backup: String,
     pub cross_signing_complete: bool,
     pub device_verified: bool,
+    /// The account has cross-signing keys on the server. False only on an
+    /// account no client has set up encryption for; true when unknown.
+    pub has_identity: bool,
+}
+
+/// How `setup_recovery` ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecoverySetup {
+    /// Recovery is on; this is the new recovery key, shown once.
+    Done(String),
+    /// The server wants the account password before it takes the keys, or
+    /// the one given was wrong.
+    PasswordNeeded,
+    /// The account already has a key backup: its recovery key unlocks it.
+    Exists,
+    /// The server only approves new keys some other way (a browser).
+    Unsupported,
 }
 
 /// Rows the room list must summarize again: rooms a sync or fill touched,
@@ -446,6 +463,9 @@ pub struct LoomClient {
     /// The newest verification request another of this account's devices
     /// sent us, by flow ID.
     pub(crate) incoming_verification: Arc<Mutex<Option<String>>>,
+    /// The other person in each verification with someone else, by flow ID.
+    /// A flow missing here is between this account's own devices.
+    pub(crate) verification_peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>>,
     /// Chats done and total while history is decrypted from the backup
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,
@@ -610,6 +630,7 @@ impl LoomClient {
         // The SDK otherwise only reports completion, including on resumed sends.
         client.send_queue().enable_upload_progress(true);
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
+        let peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>> = Default::default();
         let contacts_updates = tokio::sync::watch::channel(0u64).0;
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
@@ -619,6 +640,30 @@ impl LoomClient {
                 async move {
                     if c.user_id() == Some(&*ev.sender) {
                         *incoming.lock().unwrap() = Some(ev.content.transaction_id.to_string());
+                    }
+                }
+            });
+        }
+        {
+            // Someone else asks to verify in the chat with them (#257). The
+            // SDK drops requests older than ten minutes, so history does not
+            // prompt.
+            use matrix_sdk::ruma::events::room::message::{
+                MessageType, OriginalSyncRoomMessageEvent,
+            };
+            let (incoming, peers) = (incoming.clone(), peers.clone());
+            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, c: Client| {
+                let (incoming, peers) = (incoming.clone(), peers.clone());
+                async move {
+                    if let MessageType::VerificationRequest(req) = &ev.content.msgtype
+                        && c.user_id() == Some(&*req.to)
+                        && c.user_id() != Some(&*ev.sender)
+                    {
+                        peers
+                            .lock()
+                            .unwrap()
+                            .insert(ev.event_id.to_string(), ev.sender.clone());
+                        *incoming.lock().unwrap() = Some(ev.event_id.to_string());
                     }
                 }
             });
@@ -646,6 +691,7 @@ impl LoomClient {
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
             incoming_verification: incoming,
+            verification_peers: peers,
             contact_store: Mutex::new(None),
             crypto_store,
             contacts_updates,
@@ -1672,11 +1718,70 @@ impl LoomClient {
         *self.history.lock().unwrap()
     }
 
+    /// Turns encryption on for an account nobody has set it up for: makes
+    /// the cross-signing keys (when the account has none), a key backup and
+    /// a recovery key that unlocks both from another device (#257).
+    pub async fn setup_recovery(&self, password: Option<&str>) -> Result<RecoverySetup> {
+        use matrix_sdk::encryption::recovery::RecoveryError;
+        use matrix_sdk::ruma::api::client::uiaa;
+        let enc = self.client.encryption();
+        enc.wait_for_e2ee_initialization_tasks().await;
+        if let Err(e) = enc.bootstrap_cross_signing_if_needed(None).await {
+            let Some(asked) = e.as_uiaa_response() else {
+                return Err(e).sdk();
+            };
+            let takes_password = asked
+                .flows
+                .iter()
+                .any(|f| f.stages == [uiaa::AuthType::Password]);
+            if !takes_password {
+                return Ok(RecoverySetup::Unsupported);
+            }
+            let Some(password) = password else {
+                return Ok(RecoverySetup::PasswordNeeded);
+            };
+            let me = self.client.user_id().context("not logged in")?;
+            let mut auth = uiaa::Password::new(
+                uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(me.to_string())),
+                password.to_owned(),
+            );
+            auth.session = asked.session.clone();
+            if let Err(e) = enc
+                .bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth)))
+                .await
+            {
+                if e.as_uiaa_response().is_some() {
+                    return Ok(RecoverySetup::PasswordNeeded);
+                }
+                return Err(e).sdk();
+            }
+        }
+        let key = match enc.recovery().enable().await {
+            Ok(key) => key,
+            Err(RecoveryError::BackupExistsOnServer) => return Ok(RecoverySetup::Exists),
+            Err(e) => return Err(e).sdk(),
+        };
+        let _ = self.unlock_contacts(&key).await;
+        self.notify_contacts_changed();
+        Ok(RecoverySetup::Done(key))
+    }
+
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {
         let enc = self.client.encryption();
         let cs = enc.cross_signing_status().await;
         let dev = enc.get_own_device().await?;
+        // The store learns of the account's identity on the first key query;
+        // before that, ask the server, so an account set up elsewhere is
+        // never offered a second setup.
+        let has_identity = match self.client.user_id() {
+            Some(me) => match enc.get_user_identity(me).await {
+                Ok(Some(_)) => true,
+                _ => !matches!(enc.request_user_identity(me).await, Ok(None)),
+            },
+            None => true,
+        };
         Ok(E2eeStatus {
+            has_identity,
             device_id: self
                 .client
                 .device_id()

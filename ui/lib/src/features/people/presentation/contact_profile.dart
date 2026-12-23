@@ -32,6 +32,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/route_settings_page.dart";
+import "../../verification/presentation/verify_person.dart";
 import "../application/address_book.dart";
 import "../application/people.dart";
 import "../domain/people_book.dart";
@@ -539,6 +540,17 @@ class _ProfileState extends ConsumerState<_Profile> {
     final person =
         p.routes.isEmpty || p.routes.every((r) => direct.contains(r.roomId));
     final canUnlink = person && (book.members[id]?.length ?? 0) >= 2;
+    // Only someone on Matrix itself has keys to compare; a bridged person's
+    // account belongs to the bridge.
+    final matrixUser = !person
+        ? null
+        : p.routes
+              .map((route) => rooms[route.roomId])
+              .nonNulls
+              .where((r) => r.network == "matrix" && r.isDirect)
+              .map((r) => r.dmUser)
+              .nonNulls
+              .firstOrNull;
 
     final channels = _buildChannels(
       p: p,
@@ -962,6 +974,14 @@ class _ProfileState extends ConsumerState<_Profile> {
                         ),
                       ),
                   ],
+
+                  VerifyPersonCard(
+                    key: ValueKey(matrixUser),
+                    session: widget.session,
+                    person: matrixUser == null
+                        ? null
+                        : (userId: matrixUser, name: p.name),
+                  ),
 
                   // Start a chat on additional connected networks.
                   if (person && targets.isNotEmpty) ...[
