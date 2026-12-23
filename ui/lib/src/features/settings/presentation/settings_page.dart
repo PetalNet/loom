@@ -11,6 +11,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/build_info.dart";
 import "../../../app/theme.dart";
+import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../auth/presentation/login_page.dart";
@@ -277,22 +278,19 @@ class SettingsPage extends HookConsumerWidget {
 
     final menu = Scaffold(
       body: SafeArea(
-        child: CustomScrollView(
+        child: CollapsingTitleScrollView(
+          title: "Settings",
+          // On a phone this list sits under the open pages, so it names
+          // its own way out of Settings.
+          leading: leaves
+              ? BackButton(onPressed: () => Navigator.maybePop(c))
+              : null,
+          actions: [
+            // Not a button: "Account & devices" is the first row below.
+            AccountPhoto(session: session, size: 34),
+            const SizedBox(width: 20),
+          ],
           slivers: [
-            SliverAppBar.medium(
-              title: const Text("Settings"),
-              // On a phone this list sits under the open pages, so it names
-              // its own way out of Settings.
-              automaticallyImplyLeading: false,
-              leading: leaves
-                  ? BackButton(onPressed: () => Navigator.maybePop(c))
-                  : null,
-              actions: [
-                // Not a button: "Account & devices" is the first row below.
-                AccountPhoto(session: session, size: 34),
-                const SizedBox(width: 20),
-              ],
-            ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
               sliver: SliverList.list(
