@@ -26,11 +26,17 @@ class SwipeRow extends HookWidget {
     required this.left,
     required this.right,
     required this.run,
+    this.backdrop,
     this.archived = false,
     this.radius = 16,
     super.key,
   });
   final Widget child;
+
+  /// The row's own fill, if it has one. It stays put under the row and the
+  /// revealed action, inside the one rounded clip, so a filled row that is
+  /// swiped has no rounded edge of its own where the two meet (#425).
+  final Widget? backdrop;
   final SwipeChoice left;
   final SwipeChoice right;
   final ValueChanged<SwipeChoice> run;
@@ -130,6 +136,8 @@ class SwipeRow extends HookWidget {
                 final cs = Theme.of(context).colorScheme;
                 return Stack(
                   children: [
+                    if (backdrop case final fill?)
+                      Positioned.fill(child: IgnorePointer(child: fill)),
                     if (open > 0 && shown != SwipeChoice.none)
                       Positioned(
                         key: const ValueKey("swipe-reveal"),
@@ -186,6 +194,7 @@ class SwipeRow extends HookWidget {
       ..add(EnumProperty<SwipeChoice>("left", left))
       ..add(EnumProperty<SwipeChoice>("right", right))
       ..add(DiagnosticsProperty<bool>("archived", archived))
+      ..add(DiagnosticsProperty<Widget?>("backdrop", backdrop))
       ..add(DoubleProperty("radius", radius))
       ..add(ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("run", run));
   }

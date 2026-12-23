@@ -45,11 +45,12 @@ void main() {
 
       Color? rowColor(String id) {
         final row = find.byKey(ValueKey(id));
-        final material = find.descendant(
+        // The fill sits still under the swipe, not on the sliding row.
+        final fill = find.descendant(
           of: row,
-          matching: find.byType(Material),
+          matching: find.byKey(const ValueKey("row fill")),
         );
-        return t.widget<Material>(material.first).color;
+        return t.widget<ColoredBox>(fill).color;
       }
 
       // Nothing selected yet.
@@ -107,11 +108,11 @@ void main() {
     await t.pumpAndSettle();
 
     final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
-    final rowMaterial = find.descendant(
+    final fill = find.descendant(
       of: find.byKey(ValueKey(recent.id)),
-      matching: find.byType(Material),
+      matching: find.byKey(const ValueKey("row fill")),
     );
-    check(t.widget<Material>(rowMaterial.first).color).equals(hover);
+    check(t.widget<ColoredBox>(fill).color).equals(hover);
   });
 
   testWidgets("narrow 1-panel inbox does not highlight rows as selected", (
@@ -135,11 +136,11 @@ void main() {
     await t.pumpAndSettle();
 
     for (final row in t.widgetList<SwipeRow>(find.byType(SwipeRow))) {
-      final mat = find.descendant(
+      final fill = find.descendant(
         of: find.byWidget(row),
-        matching: find.byType(Material),
+        matching: find.byKey(const ValueKey("row fill")),
       );
-      check(t.widget<Material>(mat.first).color).equals(Colors.transparent);
+      check(t.widget<ColoredBox>(fill).color).equals(Colors.transparent);
     }
   });
 }

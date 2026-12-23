@@ -130,12 +130,30 @@ class Inbox extends HookConsumerWidget {
     // How much of the page is shown, and which side it leaves or enters
     // by. One page is ever on screen: it fades out along the way to the
     // next tab, the tab changes while nothing shows, and the new page fades
-    // in from the other side (M3 shared axis, #386).
+    // in from the other side (M3 shared axis, #386). A finger on the bar
+    // scrubs the same change: the page is gone halfway between two tabs,
+    // and the tab under the marker is the one that shows.
     final reveal = useAnimationController(initialValue: 1);
     final side = useRef<double>(0);
     final tracking = useRef(false);
     // The window to go back to from Search.
     final window = useRef("Chats");
+    // Swaps the page. Only ever called while nothing shows.
+    void change(String name) {
+      ref.read(preferencesProvider.notifier).tick();
+      if (scroll.hasClients) scroll.jumpTo(0);
+      // The ticks belong to the page that is leaving.
+      picked.value = const ISet.empty();
+      if (tab.value == "Search") {
+        query.value = "";
+        accountFilter.value = null;
+        folder.value = "All";
+      } else {
+        window.value = tab.value;
+      }
+      tab.value = name;
+    }
+
     void go(String name) {
       final to = _Toolbar.tabs.indexOf(name);
       final leaving = name != tab.value;
@@ -154,19 +172,8 @@ class Inbox extends HookConsumerWidget {
           if (reveal.value == 1) side.value = to > from ? -1 : 1;
           await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
           if (!c.mounted) return;
-          ref.read(preferencesProvider.notifier).tick();
-          if (scroll.hasClients) scroll.jumpTo(0);
-          // The ticks belong to the page that is leaving.
-          picked.value = const ISet.empty();
-          if (tab.value == "Search") {
-            query.value = "";
-            accountFilter.value = null;
-            folder.value = "All";
-          } else {
-            window.value = tab.value;
-          }
           side.value = to > from ? 1 : -1;
-          tab.value = name;
+          change(name);
         }
         await reveal.animateTo(1, duration: enter, curve: Curves.easeOutCubic);
       }());
@@ -506,23 +513,56 @@ class Inbox extends HookConsumerWidget {
 
     // The ticked chats still listed here, and what the selection bar would
     // do to them: one state for all, so a mixed selection ends up alike.
+    // Only rows on screen count: a search, folder or account filter that
+    // hides a ticked chat also lets go of its tick, so the bar never acts
+    // on a chat that cannot be seen.
     final chosen = picked.value.isEmpty
         ? const <ThreadRow>[]
         : [
-            for (final r in data)
+            for (final r in visible)
               if (picked.value.contains(r.contact.id)) r,
           ];
+    final onScreen = {for (final r in chosen) r.contact.id}.lock;
+    useEffect(() {
+      if (onScreen.length != picked.value.length) picked.value = onScreen;
+      return null;
+    }, [onScreen, picked.value]);
+    // Ghost Mode keeps a chat unread, so read state is not the bar's to
+    // change there; the chat menu hides it the same way.
+    bool canRead(ThreadRow r) => r.contact.routes.any(
+      (route) => !ghost().isRoomProtected(route.roomId),
+    );
+    // Watched, so the bar follows a chat ghosted while it is ticked.
+    final unghosted = chosen.isEmpty
+        ? const ISet<String>.empty()
+        : ref.watch(
+            ghostProvider(session).select(
+              (g) => {
+                for (final r in chosen)
+                  if (r.contact.routes.any(
+                    (route) => !g.isRoomProtected(route.roomId),
+                  ))
+                    r.contact.id,
+              }.lock,
+            ),
+          );
+    final readable = [
+      for (final r in chosen)
+        if (unghosted.contains(r.contact.id)) r,
+    ];
     bool pinnedRow(ThreadRow r) => book.pinIds.contains(
       (fullByRoom[r.latest.roomId] ?? r).contact.id,
     );
     final batch = (
-      read: chosen.any((r) => r.unread > 0),
+      // Null while no ticked chat can change: the bar then has no read
+      // action at all.
+      read: readable.isEmpty ? null : readable.any((r) => r.unread > 0),
       mute: chosen.any((r) => !r.muted),
       pin: chosen.any((r) => !pinnedRow(r)),
       archive: chosen.any((r) => r.folder != Folder.archive),
     );
     Future<void> applyToChosen(ChatAction action, {required bool on}) async {
-      final rows = chosen;
+      final rows = action == ChatAction.read ? readable : chosen;
       picked.value = const ISet.empty();
       String? bad;
       for (final r in rows) {
@@ -555,9 +595,7 @@ class Inbox extends HookConsumerWidget {
                 72,
               ),
         canArchive: true,
-        canRead: r.contact.routes.any(
-          (route) => !ghost().isRoomProtected(route.roomId),
-        ),
+        canRead: canRead(r),
         ghosted: contactGhosted(
           ghost(),
           (fullByRoom[r.latest.roomId] ?? r).contact,
@@ -611,8 +649,13 @@ class Inbox extends HookConsumerWidget {
       bool hash = false,
     }) {
       final fullContact = (fullByRoom[r.latest.roomId] ?? r).contact;
-      // The ghost wash stays put under the swipe, so the revealed action and
-      // the washed row read as one shape (#425).
+      // The ghost wash and the row's own fill stay put under the swipe, so
+      // the revealed action and the filled row read as one shape (#425).
+      final ticked = picked.value.contains(r.contact.id);
+      final selected =
+          selectedPersonId != null &&
+          (r.contact.id == selectedPersonId ||
+              fullContact.id == selectedPersonId);
       return GhostRowEffect(
         key: ValueKey("$prefix${r.contact.id}"),
         session: session,
@@ -622,6 +665,7 @@ class Inbox extends HookConsumerWidget {
           right: rightSwipe,
           archived: r.folder == Folder.archive,
           run: (action) => unawaited(swipe(r, action)),
+          backdrop: _RowFill(selected: selected, ticked: ticked),
           child: _InboxRow(
             session: session,
             contact: r.contact,
@@ -639,13 +683,10 @@ class Inbox extends HookConsumerWidget {
             media: r.latest.media,
             query: query.value,
             failed: failed.value == r.contact.id,
-            selected:
-                selectedPersonId != null &&
-                (r.contact.id == selectedPersonId ||
-                    fullContact.id == selectedPersonId),
+            selected: selected,
             compact: compact,
             hashTile: hash,
-            ticked: picked.value.contains(r.contact.id),
+            ticked: ticked,
             onPick: () => picked.value = picked.value.toggle(r.contact.id),
             onTap: () => pick(r),
             onMenu: (row, lifted) => unawaited(rowMenu(row, r, lifted)),
@@ -677,9 +718,16 @@ class Inbox extends HookConsumerWidget {
                   opacity: reveal,
                   child: AnimatedBuilder(
                     animation: reveal,
-                    builder: (_, page) => Transform.translate(
-                      offset: Offset(side.value * 30 * (1 - reveal.value), 0),
-                      child: page,
+                    // A page that does not show takes no taps either.
+                    builder: (_, page) => IgnorePointer(
+                      ignoring: reveal.value == 0,
+                      child: Transform.translate(
+                        offset: Offset(
+                          side.value * 30 * (1 - reveal.value),
+                          0,
+                        ),
+                        child: page,
+                      ),
                     ),
                     child: Column(
                       children: [
@@ -1273,10 +1321,17 @@ class Inbox extends HookConsumerWidget {
                     onDrag: (tabs) {
                       position.value += tabs;
                       if (!tracking.value) return;
-                      final away =
-                          position.value - _Toolbar.tabs.indexOf(tab.value);
+                      // The tab under the marker shows, so a held finger
+                      // never leaves the screen empty: its page fades out
+                      // toward the halfway point and the next one fades in
+                      // from there.
+                      final near = position.value.round();
+                      final away = position.value - near;
+                      if (_Toolbar.tabs[near] != tab.value) {
+                        change(_Toolbar.tabs[near]);
+                      }
                       if (away != 0) side.value = away > 0 ? -1 : 1;
-                      reveal.value = 1 - away.abs().clamp(0, 1);
+                      reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
                     },
                     onDragEnd: (speed) {
                       tracking.value = false;
@@ -1581,24 +1636,15 @@ class _InboxRow extends HookWidget {
           // badge.
           child: Semantics(
             selected: selected,
+            // The row has no fill of its own: [_RowFill] sits still under
+            // the swipe, so a swiped row never shows a second rounded edge.
             child: Material(
-              color: selected ? Theme.of(c).hoverColor : Colors.transparent,
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(16),
               clipBehavior: Clip.antiAlias,
               child: Builder(
                 builder: (row) => Stack(
                   children: [
-                    // A ticked row is washed, under its own ink.
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          opacity: ticked ? 0.5 : 0,
-                          duration: c.motion,
-                          curve: Curves.easeOutCubic,
-                          child: ColoredBox(color: cs.secondaryContainer),
-                        ),
-                      ),
-                    ),
                     InkWell(
                       borderRadius: BorderRadius.circular(16),
                       onTap: onTap,
@@ -1709,6 +1755,39 @@ class _InboxRow extends HookWidget {
       ..add(
         ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("onAction", onAction),
       );
+  }
+}
+
+/// A chat row's fill: the open chat's highlight in the two-pane layout and
+/// the wash of a ticked row (#423). It is drawn under the swipe, not on the
+/// row that slides, so the row and its revealed action stay one rounded
+/// shape (#425).
+class _RowFill extends StatelessWidget {
+  const new({required this.selected, required this.ticked});
+  final bool selected;
+  final bool ticked;
+
+  @override
+  Widget build(BuildContext c) => ColoredBox(
+    key: const ValueKey("row fill"),
+    color: selected ? Theme.of(c).hoverColor : Colors.transparent,
+    child: AnimatedOpacity(
+      opacity: ticked ? 0.5 : 0,
+      duration: c.motion,
+      curve: Curves.easeOutCubic,
+      child: ColoredBox(
+        color: Theme.of(c).colorScheme.secondaryContainer,
+        child: const SizedBox.expand(),
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(FlagProperty("ticked", value: ticked, ifTrue: "ticked"));
   }
 }
 
@@ -1940,7 +2019,7 @@ class _RowText extends ConsumerWidget {
 
 /// What the selection bar would do to the ticked chats: true where at least
 /// one of them is still unread, unmuted, unpinned or out of the archive.
-typedef _Batch = ({bool read, bool mute, bool pin, bool archive});
+typedef _Batch = ({bool? read, bool mute, bool pin, bool archive});
 
 /// The bottom bar's two faces (#423). While chats are ticked the selection
 /// bar stands where the toolbar was, in the same 52 dp, and the two trade
@@ -2053,14 +2132,15 @@ class _SelectionSwap extends HookWidget {
                             ),
                           ),
                         ),
-                        action(
-                          b.read ? "Mark as read" : "Mark as unread",
-                          b.read
-                              ? Symbols.mark_chat_read_rounded
-                              : Symbols.mark_chat_unread_rounded,
-                          ChatAction.read,
-                          to: b.read,
-                        ),
+                        if (b.read case final read?)
+                          action(
+                            read ? "Mark as read" : "Mark as unread",
+                            read
+                                ? Symbols.mark_chat_read_rounded
+                                : Symbols.mark_chat_unread_rounded,
+                            ChatAction.read,
+                            to: read,
+                          ),
                         action(
                           b.mute ? "Mute" : "Unmute",
                           b.mute

@@ -134,4 +134,63 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Ghost Mode")).findsOne();
   });
+
+  testWidgets("a search that hides a ticked chat lets go of its tick", (
+    t,
+  ) async {
+    await open(t, search: true);
+    final field = find.byType(TextField);
+    await t.enterText(field, "Remy");
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.pumpAndSettle();
+    check(find.text("1 selected")).findsOne();
+
+    await t.enterText(field, "Ash");
+    await t.pumpAndSettle();
+    check(remy).findsNothing();
+    // Nothing ticked is on screen, so there is nothing for the bar to act on.
+    check(bar).findsNothing();
+    await t.tap(ash);
+    await t.pumpAndSettle();
+    check(find.text("1 selected")).findsOne();
+    check(find.text("2 selected")).findsNothing();
+
+    // The hidden chat was let go, not kept for later.
+    await t.tap(find.byTooltip("Clear selection"));
+    await t.enterText(field, "Remy");
+    await t.pumpAndSettle();
+    check(ticked(t, remy)).isFalse();
+    check(bar).findsNothing();
+  });
+
+  testWidgets("the bar has no read action for a Ghost Mode chat", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    final read = find.byWidgetPredicate(
+      (w) =>
+          w is IconButton &&
+          (w.tooltip == "Mark as read" || w.tooltip == "Mark as unread"),
+    );
+    await t.tap(remy);
+    await t.pumpAndSettle();
+    check(read).findsOne();
+
+    // Ghost the ticked chat from its own menu: it now stays unread, so the
+    // bar drops the action instead of offering one that does nothing.
+    await t.tap(remy, buttons: kSecondaryMouseButton);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Ghost Mode"));
+    await t.pumpAndSettle();
+    check(find.text("1 selected")).findsOne();
+    check(read).findsNothing();
+    check(find.byTooltip("Mute")).findsOne();
+
+    // Beside a chat that can change, it is back and leaves the ghost alone.
+    await t.tap(ash);
+    await t.pumpAndSettle();
+    check(find.text("2 selected")).findsOne();
+    check(read).findsOne();
+  });
 }

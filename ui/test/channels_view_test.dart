@@ -251,9 +251,13 @@ void main() {
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
     final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+    // A row's fill sits still under its swipe, not on the sliding row.
     Color? fill(String name) => t
-        .widget<Material>(
-          find.descendant(of: key(name), matching: find.byType(Material)).first,
+        .widget<ColoredBox>(
+          find.descendant(
+            of: key(name),
+            matching: find.byKey(const ValueKey("row fill")),
+          ),
         )
         .color;
     check(fill("card gear")).equals(Colors.transparent);

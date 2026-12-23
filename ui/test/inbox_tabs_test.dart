@@ -82,14 +82,50 @@ void main() {
     await finger.moveBy(const Offset(30, 0));
     await finger.moveBy(const Offset(-8, 0));
     await t.pump();
-    // The page fades as far as the finger has gone, and no further.
-    check(shown(t)).isGreaterThan(0.5);
+    // The page fades as far as the finger has gone, and no further: it is
+    // gone only halfway to the next tab.
+    check(shown(t)).isGreaterThan(0.2);
     check(shown(t)).isLessThan(1);
+    check(channels).findsNothing();
     await t.pump(const Duration(seconds: 1));
     await finger.up();
     await t.pumpAndSettle();
     check(selected(t)).equals("Chats");
     check(channels).findsNothing();
+    check(shown(t)).equals(1);
+  });
+
+  testWidgets("a finger held on the bar shows the tab under the marker", (
+    t,
+  ) async {
+    await open(t);
+    final finger = await t.startGesture(t.getCenter(find.byTooltip("Chats")));
+    // Past the touch slop, then one tab's travel: the marker is on Channels.
+    await finger.moveBy(const Offset(20, 0));
+    await finger.moveBy(const Offset(64, 0));
+    await t.pump();
+    check(channels).findsOne();
+    check(shown(t)).isGreaterThan(0.3);
+    // Holding still changes nothing: the page does not wait for the lift.
+    await t.pump(const Duration(seconds: 1));
+    check(channels).findsOne();
+    check(shown(t)).isGreaterThan(0.3);
+
+    // Back across Chats toward Search: Chats shows on the way, and the
+    // screen is empty only at the halfway point between two tabs.
+    await finger.moveBy(const Offset(-64, 0));
+    await t.pump();
+    check(channels).findsNothing();
+    check(field).findsNothing();
+    check(shown(t)).isGreaterThan(0.3);
+    await finger.moveBy(const Offset(-64, 0));
+    await t.pump();
+    check(field).findsOne();
+    check(shown(t)).isGreaterThan(0.3);
+
+    await finger.up();
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Search");
     check(shown(t)).equals(1);
   });
 

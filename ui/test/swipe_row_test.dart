@@ -93,6 +93,7 @@ void main() {
     ).findsNothing();
 
     // Letting go closes the strip with the row, frame by frame.
+    // (A filled row is covered by the next test.)
     await g.up();
     var frames = 0;
     while (t.binding.hasScheduledFrame && frames < 100) {
@@ -102,5 +103,49 @@ void main() {
     }
     check(frames).isGreaterThan(3);
     check(reveal).findsNothing();
+  });
+
+  testWidgets("a row's fill stays put under the swipe, inside the one clip", (
+    t,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SwipeRow(
+            left: SwipeChoice.archive,
+            right: SwipeChoice.pin,
+            run: (_) {},
+            backdrop: const ColoredBox(
+              key: ValueKey("fill"),
+              color: Color(0xFF336699),
+            ),
+            child: const SizedBox(
+              height: 72,
+              width: double.infinity,
+              child: Text("Maya"),
+            ),
+          ),
+        ),
+      ),
+    );
+    final fill = find.byKey(const ValueKey("fill"));
+    final whole = t.getRect(find.byType(SwipeRow));
+    check(t.getRect(fill)).equals(whole);
+    final home = t.getTopLeft(find.text("Maya")).dx;
+    final g = await t.startGesture(t.getCenter(find.byType(SwipeRow)));
+    for (var i = 0; i < 6; i++) {
+      await g.moveBy(const Offset(10, 0));
+      await t.pump();
+      // The row slides; its fill does not, so no filled edge travels with
+      // the row to meet the action strip.
+      check(t.getRect(fill)).equals(whole);
+    }
+    check(t.getTopLeft(find.text("Maya")).dx).isGreaterThan(home);
+    // The fill is inside the swipe's single rounded clip.
+    check(
+      find.ancestor(of: fill, matching: find.byType(ClipRRect)),
+    ).findsOne();
+    await g.up();
+    await t.pumpAndSettle();
   });
 }
