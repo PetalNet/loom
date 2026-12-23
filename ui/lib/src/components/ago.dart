@@ -58,6 +58,19 @@ String dayLabel(DateTime t, DateTime now, [String? locale]) {
   };
 }
 
+/// A day's header in a photo grid, as a photo library words it: "Today",
+/// "Yesterday", then the weekday and date, with the year only when it is not
+/// this year.
+String photoDayLabel(DateTime t, DateTime now, [String? locale]) {
+  final days = _calendarDays(t, now);
+  return switch (days) {
+    <= 0 => "Today",
+    1 => "Yesterday",
+    _ when t.year == now.year => DateFormat.MMMEd(locale).format(t),
+    _ => DateFormat.yMMMEd(locale).format(t),
+  };
+}
+
 /// [ago] for [time], refreshed with every other label in the same bucket.
 /// Labels off screen are disposed or paused, which stops their ticks.
 class Ago extends ConsumerWidget {

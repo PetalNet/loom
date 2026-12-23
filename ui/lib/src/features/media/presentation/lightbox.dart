@@ -48,8 +48,8 @@ class Lightbox extends HookWidget {
     required this.avatar,
     required this.network,
     required this.reacts,
-    required this.onReply,
-    required this.onReact,
+    this.onReply,
+    this.onReact,
     super.key,
   });
   final LoomSession session;
@@ -69,8 +69,12 @@ class Lightbox extends HookWidget {
 
   /// Whether an event's network takes reactions (#35).
   final bool Function(Event) reacts;
-  final ValueChanged<Event> onReply;
-  final ValueChanged<Event> onReact;
+
+  /// Starts a reply to, or a reaction on, the photo's message. Null where
+  /// there is no composer to take it (the shared media page), which leaves
+  /// the action out.
+  final ValueChanged<Event>? onReply;
+  final ValueChanged<Event>? onReact;
 
   static Future<void> open(
     BuildContext c, {
@@ -81,8 +85,8 @@ class Lightbox extends HookWidget {
     required Widget Function(Event) avatar,
     required Network Function(Event) network,
     required bool Function(Event) reacts,
-    required ValueChanged<Event> onReply,
-    required ValueChanged<Event> onReact,
+    ValueChanged<Event>? onReply,
+    ValueChanged<Event>? onReact,
   }) => Navigator.of(c, rootNavigator: true).push(
     PageRouteBuilder<void>(
       transitionDuration: c.motion,
@@ -360,16 +364,17 @@ class Lightbox extends HookWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 for (final (label, icon, f) in [
-                                  (
-                                    "Reply",
-                                    Symbols.reply_rounded,
-                                    () => act(onReply),
-                                  ),
-                                  if (reacts(e))
+                                  if (onReply case final reply?)
+                                    (
+                                      "Reply",
+                                      Symbols.reply_rounded,
+                                      () => act(reply),
+                                    ),
+                                  if (onReact case final react? when reacts(e))
                                     (
                                       "React",
                                       Symbols.add_reaction_rounded,
-                                      () => act(onReact),
+                                      () => act(react),
                                     ),
                                   if (canShareFiles)
                                     (
@@ -623,8 +628,8 @@ class Lightbox extends HookWidget {
       ..add(ObjectFlagProperty<Widget Function(Event)>.has("avatar", avatar))
       ..add(ObjectFlagProperty<Network Function(Event)>.has("network", network))
       ..add(ObjectFlagProperty<bool Function(Event)>.has("reacts", reacts))
-      ..add(ObjectFlagProperty<ValueChanged<Event>>.has("onReply", onReply))
-      ..add(ObjectFlagProperty<ValueChanged<Event>>.has("onReact", onReact));
+      ..add(ObjectFlagProperty<ValueChanged<Event>?>.has("onReply", onReply))
+      ..add(ObjectFlagProperty<ValueChanged<Event>?>.has("onReact", onReact));
   }
 }
 

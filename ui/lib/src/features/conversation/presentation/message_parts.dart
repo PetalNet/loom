@@ -51,11 +51,17 @@ class MediaView extends HookConsumerWidget {
     this.radius = 12,
     this.audio = false,
     this.own = false,
+    this.grid = false,
     super.key,
   });
   final LoomSession session;
   final MediaInfo media;
   final bool audio;
+
+  /// A cell of a photo grid: the picture is cropped to fill whatever cell it
+  /// is given, with no hairline, and a video shows its length in the corner
+  /// in place of the play mark over its middle.
+  final bool grid;
 
   /// In a sent bubble.
   final bool own;
@@ -81,7 +87,16 @@ class MediaView extends HookConsumerWidget {
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<bool>("audio", audio))
       ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(DiagnosticsProperty<bool>("grid", grid))
       ..add(DoubleProperty("radius", radius));
+  }
+
+  /// A video's length as a grid tile shows it: "1:15", "1:02:03".
+  static String length(Duration d) {
+    final s = (d.inSeconds % 60).toString().padLeft(2, "0");
+    if (d.inHours == 0) return "${d.inMinutes}:$s";
+    final m = (d.inMinutes % 60).toString().padLeft(2, "0");
+    return "${d.inHours}:$m:$s";
   }
 
   bool get _visual =>
@@ -207,73 +222,121 @@ class MediaView extends HookConsumerWidget {
         ),
       );
     }
-    final tile = SizedBox(
-      width: size.width,
-      child: AspectRatio(
-        aspectRatio: size.aspectRatio,
-        child: switch (data) {
-          _ when !_visual => GestureDetector(
-            onTap: () {
-              onTap?.call();
-              onOpen?.call();
-            },
-            child: const ColoredBox(
-              color: Colors.black,
-              child: Center(
-                child: Icon(
-                  Symbols.play_arrow_rounded,
-                  color: Colors.white,
-                  size: 44,
+    final video = (media.mimetype ?? "").startsWith("video/");
+    final fit = grid ? BoxFit.cover : BoxFit.contain;
+    final content = switch (data) {
+      _ when !_visual => GestureDetector(
+        onTap: () {
+          onTap?.call();
+          onOpen?.call();
+        },
+        child: ColoredBox(
+          color: Colors.black,
+          child: grid
+              ? null
+              : const Center(
+                  child: Icon(
+                    Symbols.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 44,
+                  ),
                 ),
-              ),
-            ),
-          ),
-          AsyncData(value: final data) => GestureDetector(
-            onTap: () {
-              onTap?.call();
-              (onOpen ?? () => _open(c))();
-            },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // Videos show their poster with a play mark, and keep the
-                // message menu: the browser's would save the poster.
-                if ((media.mimetype ?? "").startsWith("video/")) ...[
-                  Image.memory(data, fit: BoxFit.contain),
-                  Center(
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
-                        color: Color(0x99000000),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Symbols.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 28,
-                      ),
+        ),
+      ),
+      AsyncData(value: final data) => GestureDetector(
+        onTap: () {
+          onTap?.call();
+          (onOpen ?? () => _open(c))();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Videos show their poster with a play mark, and keep the
+            // message menu: the browser's would save the poster.
+            if (video) ...[
+              Image.memory(data, fit: fit, gaplessPlayback: true),
+              if (!grid)
+                Center(
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: Color(0x99000000),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Symbols.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 28,
                     ),
                   ),
-                ] else
-                  NativeImage(
-                    bytes: data,
-                    child: Image.memory(data, fit: BoxFit.contain),
-                  ),
-              ],
-            ),
-          ),
-          _ when failed => GestureDetector(
-            onTap: retry,
-            child: ColoredBox(
-              color: Theme.of(c).colorScheme.surfaceContainerHigh,
-              child: const Center(child: Icon(Symbols.broken_image_rounded)),
-            ),
-          ),
-          // A tonal block at the final size: no layout jump when it loads.
-          _ => ColoredBox(color: Theme.of(c).colorScheme.surfaceContainerHigh),
-        },
+                ),
+            ] else
+              NativeImage(
+                bytes: data,
+                child: Image.memory(data, fit: fit, gaplessPlayback: true),
+              ),
+          ],
+        ),
       ),
+      _ when failed => GestureDetector(
+        onTap: retry,
+        child: ColoredBox(
+          color: Theme.of(c).colorScheme.surfaceContainerHigh,
+          child: const Center(child: Icon(Symbols.broken_image_rounded)),
+        ),
+      ),
+      // A tonal block at the final size: no layout jump when it loads.
+      _ => ColoredBox(color: Theme.of(c).colorScheme.surfaceContainerHigh),
+    };
+    if (grid) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            content,
+            if (video)
+              Positioned(
+                top: 6,
+                right: 6,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0x99000000),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(7, 2, 3, 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (media.durationMs case final ms?)
+                          Text(
+                            length(Duration(milliseconds: ms.toInt())),
+                            style: type(
+                              11.5,
+                              FontWeight.w600,
+                              Colors.white,
+                            ).merge(figures),
+                          ),
+                        const Icon(
+                          Symbols.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 18,
+                          fill: 1,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    final tile = SizedBox(
+      width: size.width,
+      child: AspectRatio(aspectRatio: size.aspectRatio, child: content),
     );
     // A hairline on the tile's own shape, so a near-black photo in dark mode
     // or a near-white one in light still reads as a photo (Eli 12-08), while

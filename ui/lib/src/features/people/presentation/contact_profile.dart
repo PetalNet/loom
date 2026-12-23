@@ -1685,10 +1685,9 @@ class _ContactBentoGrid extends ConsumerWidget {
     final timeline = previewPhotos == null
         ? ref.watch(mergedConversationProvider(session, person.id))
         : null;
+    // The same photos and videos the shared media page opens on.
     final liveMedia = [
-      for (final e in timeline?.value?.unlockView.reversed ?? const <Event>[])
-        if (e.media case final m? when (m.mimetype ?? "").startsWith("image/"))
-          m,
+      for (final e in sharedMedia(timeline?.value?.unlockView)) e.media!,
     ];
     final mediaCount = previewPhotos?.length ?? liveMedia.length;
 
@@ -1944,7 +1943,12 @@ class _MediaMosaic extends StatelessWidget {
       }
     } else if (index < liveMedia.length) {
       child = IgnorePointer(
-        child: MediaView(session: session, media: liveMedia[index], radius: 0),
+        child: MediaView(
+          session: session,
+          media: liveMedia[index],
+          radius: 0,
+          grid: true,
+        ),
       );
     } else {
       child = ColoredBox(color: cs.surfaceContainerHigh);
