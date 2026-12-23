@@ -141,24 +141,53 @@ impl LoomClient {
 
     pub(crate) const IGNORED: &'static str = "m.ignored_user_list";
 
-    /// Reads the ignore list the store already has. Only the first call
-    /// reads: after it /sync and [`Self::set_ignored`] keep the list, and
-    /// the store lags a change this device has just made.
-    pub(crate) async fn load_ignored(&self) {
+    /// Reads the ignore list the store already has. Only the first read
+    /// that works counts: after it /sync and [`Self::set_ignored`] keep the
+    /// list, and the store lags a change this device has just made. A store
+    /// that cannot be read is an error, never an empty list, and the next
+    /// call reads again.
+    pub(crate) async fn load_ignored(&self) -> Result<()> {
         use matrix_sdk::ruma::events::GlobalAccountDataEventType as T;
         self.ignored_loaded
-            .get_or_init(|| async {
-                if let Ok(Some(raw)) = self
+            .get_or_try_init(|| async {
+                if let Some(raw) = self
                     .client
                     .account()
                     .account_data_raw(T::from(Self::IGNORED))
                     .await
-                    && let Ok(content) = raw.deserialize_as::<serde_json::Value>()
+                    .sdk()?
                 {
+                    let content = raw.deserialize_as::<serde_json::Value>()?;
                     Self::replace_ignored(&self.ignored, &content);
                 }
+                anyhow::Ok(())
             })
-            .await;
+            .await?;
+        Ok(())
+    }
+
+    /// [`Self::load_ignored`] for what only shows the list: a store that
+    /// cannot be read hides nobody yet, which is logged, and nothing is
+    /// sent anywhere.
+    pub(crate) async fn show_ignored(&self) {
+        if let Err(e) = self.load_ignored().await {
+            tracing::warn!("ignore list: {e:#}");
+        }
+    }
+
+    /// Takes the `m.ignored_user_list` a /sync response carries, so every
+    /// sync, the loop's or a push's, keeps the list another device changed.
+    pub(crate) fn sync_ignored(
+        ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+        response: &matrix_sdk::sync::SyncResponse,
+    ) {
+        for event in &response.account_data {
+            if event.get_field::<String>("type").ok().flatten().as_deref() == Some(Self::IGNORED)
+                && let Ok(Some(content)) = event.get_field::<serde_json::Value>("content")
+            {
+                Self::replace_ignored(ignored, &content);
+            }
+        }
     }
 
     /// Takes the server's `m.ignored_user_list` content as the whole list.
@@ -181,7 +210,7 @@ impl LoomClient {
 
     /// The Matrix user IDs this account ignores, sorted.
     pub async fn ignored_users(&self) -> Vec<String> {
-        self.load_ignored().await;
+        self.show_ignored().await;
         self.ignored.borrow().iter().cloned().collect()
     }
 
@@ -196,41 +225,56 @@ impl LoomClient {
             "You cannot ignore yourself"
         );
         use matrix_sdk::ruma::events::GlobalAccountDataEventType as T;
-        self.load_ignored().await;
-        // The SDK's ignore_user builds the list from the store, which only
-        // changes when /sync echoes the last change back: a second change
-        // made before that would send the old list and undo the first. Build
-        // it from this device's own copy, one change at a time.
+        // Each change sends the whole list, so it is built from the server's
+        // own copy, read here, with this one person added or taken off. This
+        // device's copy can be behind (another device changed the list since
+        // the last sync) or missing (nothing synced yet, or a store that
+        // would not read): sending that would take people off the list. The
+        // server already has this device's earlier changes, which the store
+        // only learns of when /sync echoes them. Any failure to read stops
+        // here, before anything is sent.
+        self.load_ignored().await?;
         let _one = self.ignore_lock.lock().await;
-        let id = user.to_string();
-        let mut list = self.ignored.borrow().clone();
-        let changed = if on {
-            list.insert(id)
-        } else {
-            list.remove(&id)
-        };
-        if !changed {
-            return Ok(());
-        }
-        // The raw content, so an ID the server holds that this SDK would
-        // reject is sent back as it came.
-        let users: serde_json::Map<String, serde_json::Value> = list
-            .iter()
-            .map(|u| (u.clone(), serde_json::json!({})))
-            .collect();
-        let content =
-            matrix_sdk::ruma::serde::Raw::new(&serde_json::json!({"ignored_users": users}))?
-                .cast_unchecked();
-        self.client
+        let mut content = match self
+            .client
             .account()
-            .set_account_data_raw(T::from(Self::IGNORED), content)
+            .fetch_account_data(T::from(Self::IGNORED))
             .await
-            .sdk()?;
-        self.ignored.send_if_modified(|current| {
-            let changed = *current != list;
-            *current = list;
-            changed
-        });
+            .sdk()?
+        {
+            Some(raw) => raw.deserialize_as::<serde_json::Value>()?,
+            None => serde_json::json!({}),
+        };
+        // The raw content, so an ID the server holds that this SDK would
+        // reject, and anything else in the event, is sent back as it came.
+        let users = content
+            .as_object_mut()
+            .map(|c| {
+                c.entry("ignored_users")
+                    .or_insert_with(|| serde_json::json!({}))
+            })
+            .and_then(|users| users.as_object_mut())
+            .ok_or_else(|| anyhow::anyhow!("The server's ignore list could not be read"))?;
+        let id = user.to_string();
+        let changed = if !on {
+            users.remove(&id).is_some()
+        } else if users.contains_key(&id) {
+            false
+        } else {
+            users.insert(id, serde_json::json!({}));
+            true
+        };
+        if changed {
+            self.client
+                .account()
+                .set_account_data_raw(
+                    T::from(Self::IGNORED),
+                    matrix_sdk::ruma::serde::Raw::new(&content)?.cast_unchecked(),
+                )
+                .await
+                .sdk()?;
+        }
+        Self::replace_ignored(&self.ignored, &content);
         Ok(())
     }
 
@@ -244,7 +288,7 @@ impl LoomClient {
         + matrix_sdk_common::SyncOutsideWasm
         + 'static,
     ) -> Result<()> {
-        self.load_ignored().await;
+        self.show_ignored().await;
         let mut rx = self.ignored.subscribe();
         self.spawn_subscription(stop, async move {
             loop {
@@ -346,14 +390,50 @@ mod tests {
         );
     }
 
+    /// A homeserver's `m.ignored_user_list`: what a GET returns (not found
+    /// while there is none), replaced by each PUT, and every PUT's body.
+    type Served =
+        std::sync::Arc<std::sync::Mutex<(Option<serde_json::Value>, Vec<serde_json::Value>)>>;
+
+    async fn serve_ignored(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        list: Option<serde_json::Value>,
+    ) -> Served {
+        use wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let served = Served::new((list, Vec::new()).into());
+        let path = ".*/account_data/m\\.ignored_user_list$";
+        let read = served.clone();
+        Mock::given(method("GET"))
+            .and(path_regex(path))
+            .respond_with(move |_: &Request| match &read.lock().unwrap().0 {
+                Some(list) => ResponseTemplate::new(200).set_body_json(list),
+                None => ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "Not found"})),
+            })
+            .mount(server.server())
+            .await;
+        let write = served.clone();
+        Mock::given(method("PUT"))
+            .and(path_regex(path))
+            .respond_with(move |request: &Request| {
+                let body: serde_json::Value = request.body_json().unwrap();
+                let mut served = write.lock().unwrap();
+                served.0 = Some(body.clone());
+                served.1.push(body);
+                ResponseTemplate::new(200).set_body_json(json!({}))
+            })
+            .mount(server.server())
+            .await;
+        served
+    }
+
     #[tokio::test]
     async fn ignoring_someone_updates_the_account_list_and_empties_their_messages() {
         use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
         use std::time::Duration;
-        use wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{body_json, method, path_regex},
-        };
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let me = client.user_id().unwrap().to_string();
@@ -406,17 +486,12 @@ mod tests {
         assert!(loom.ignored_users().await.is_empty());
         assert!(loom.set_ignored("pest", true).await.is_err());
         assert!(loom.set_ignored(&me, true).await.is_err());
-        let put = |body: serde_json::Value| {
-            Mock::given(method("PUT"))
-                .and(path_regex(".*/account_data/m\\.ignored_user_list$"))
-                .and(body_json(body))
-                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-                .expect(1)
-        };
-        let _ignore = put(json!({"ignored_users":{"@pest:loom.test":{}}}))
-            .mount_as_scoped(server.server())
-            .await;
+        let served = serve_ignored(&server, None).await;
         loom.set_ignored("@pest:loom.test", true).await.unwrap();
+        assert_eq!(
+            served.lock().unwrap().1,
+            [json!({"ignored_users":{"@pest:loom.test":{}}})]
+        );
         assert_eq!(loom.ignored_users().await, ["@pest:loom.test"]);
         until(&["lunch?"]).await;
 
@@ -437,51 +512,170 @@ mod tests {
     /// change made before that must still carry the first (#252).
     async fn ignore_changes_made_before_a_sync_all_stick() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
-        use wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{body_json, method, path_regex},
-        };
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = LoomClient::new(client, std::env::temp_dir());
-        let put = |body: serde_json::Value| {
-            Mock::given(method("PUT"))
-                .and(path_regex(".*/account_data/m\\.ignored_user_list$"))
-                .and(body_json(body))
-                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-                .expect(1)
-        };
         let (pest, bore) = ("@pest:loom.test", "@bore:loom.test");
         // No sync runs in this test: the store never hears of any change.
-        let _first = put(json!({"ignored_users": {pest: {}}}))
-            .mount_as_scoped(server.server())
-            .await;
-        let _both = put(json!({"ignored_users": {pest: {}, bore: {}}}))
-            .mount_as_scoped(server.server())
-            .await;
+        let served = serve_ignored(&server, None).await;
         loom.set_ignored(pest, true).await.unwrap();
         loom.set_ignored(bore, true).await.unwrap();
         assert_eq!(loom.ignored_users().await, [bore, pest]);
         // Ignoring someone already on the list sends nothing.
         loom.set_ignored(pest, true).await.unwrap();
-        drop((_first, _both));
+        assert_eq!(
+            served.lock().unwrap().1,
+            [
+                json!({"ignored_users": {pest: {}}}),
+                json!({"ignored_users": {pest: {}, bore: {}}})
+            ]
+        );
 
         // Two taps on "Stop ignoring" at once: one goes first, whichever it
         // is, and the other sends what is left.
-        let _one_left = Mock::given(method("PUT"))
-            .and(path_regex(".*/account_data/m\\.ignored_user_list$"))
-            .and(wiremock::matchers::body_string_contains(":loom.test"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-            .expect(1)
-            .mount_as_scoped(server.server())
-            .await;
-        let _none = put(json!({"ignored_users": {}}))
-            .mount_as_scoped(server.server())
-            .await;
         let (a, b) = tokio::join!(loom.set_ignored(pest, false), loom.set_ignored(bore, false));
         a.unwrap();
         b.unwrap();
         assert!(loom.ignored_users().await.is_empty());
+        let sent = served.lock().unwrap().1.clone();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[2]["ignored_users"].as_object().unwrap().len(), 1);
+        assert_eq!(sent[3], json!({"ignored_users": {}}));
+    }
+
+    #[tokio::test]
+    /// Each change sends the whole list. One built from a list that could
+    /// not be read would take everyone off it, so nothing is sent (#252).
+    async fn an_ignore_list_that_cannot_be_read_is_not_overwritten() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let path = ".*/account_data/m\\.ignored_user_list$";
+        let pest = "@pest:loom.test";
+        for unreadable in [
+            // The server is down.
+            ResponseTemplate::new(500)
+                .set_body_json(json!({"errcode": "M_UNKNOWN", "error": "Try again"})),
+            // An answer that is no account data at all.
+            ResponseTemplate::new(404).set_body_string("no such page"),
+            ResponseTemplate::new(200).set_body_string("<html>sign in</html>"),
+            // A list this client cannot add a person to.
+            ResponseTemplate::new(200).set_body_json(json!({"ignored_users": ["@old:loom.test"]})),
+        ] {
+            let _read = Mock::given(method("GET"))
+                .and(path_regex(path))
+                .respond_with(unreadable)
+                .expect(2)
+                .mount_as_scoped(server.server())
+                .await;
+            let _never = Mock::given(method("PUT"))
+                .and(path_regex(path))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .expect(0)
+                .mount_as_scoped(server.server())
+                .await;
+            assert!(loom.set_ignored(pest, true).await.is_err());
+            assert!(loom.set_ignored(pest, false).await.is_err());
+            assert!(loom.ignored_users().await.is_empty());
+        }
+        // Once it reads, the change goes through with the list intact.
+        let served = serve_ignored(
+            &server,
+            Some(json!({"ignored_users": {"@old:loom.test": {}}})),
+        )
+        .await;
+        loom.set_ignored(pest, true).await.unwrap();
+        assert_eq!(
+            served.lock().unwrap().1,
+            [json!({"ignored_users": {"@old:loom.test": {}, pest: {}}})]
+        );
+    }
+
+    #[tokio::test]
+    /// Another device changes the list and no sync has told this one yet, or
+    /// this one has never synced: adding or removing one person here keeps
+    /// everything the server has (#252).
+    async fn a_change_on_another_device_survives_a_change_here() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let (pest, bore, old, late) = (
+            "@pest:loom.test",
+            "@bore:loom.test",
+            "@old:loom.test",
+            "@late:loom.test",
+        );
+        // Signed in a moment ago: the store has no list, the server has one.
+        let served = serve_ignored(
+            &server,
+            Some(json!({"ignored_users": {old: {"since": 1}}, "org.example.note": "kept"})),
+        )
+        .await;
+        assert!(loom.ignored_users().await.is_empty());
+        loom.set_ignored(pest, true).await.unwrap();
+        assert_eq!(
+            served.lock().unwrap().0,
+            Some(
+                json!({"ignored_users": {old: {"since": 1}, pest: {}}, "org.example.note": "kept"})
+            )
+        );
+        assert_eq!(loom.ignored_users().await, [old, pest]);
+
+        // Another device ignores one more person and stops ignoring one.
+        served.lock().unwrap().0 = Some(json!({"ignored_users": {pest: {}, late: {}}}));
+        loom.set_ignored(bore, true).await.unwrap();
+        assert_eq!(
+            served.lock().unwrap().0,
+            Some(json!({"ignored_users": {pest: {}, late: {}, bore: {}}}))
+        );
+        assert_eq!(loom.ignored_users().await, [bore, late, pest]);
+
+        served.lock().unwrap().0 =
+            Some(json!({"ignored_users": {pest: {}, late: {}, bore: {}, old: {}}}));
+        loom.set_ignored(pest, false).await.unwrap();
+        assert_eq!(
+            served.lock().unwrap().0,
+            Some(json!({"ignored_users": {late: {}, bore: {}, old: {}}}))
+        );
+
+        // A change that is already made sends nothing, and still shows what
+        // the server has.
+        served.lock().unwrap().0 = Some(json!({"ignored_users": {bore: {}}}));
+        let sent = served.lock().unwrap().1.len();
+        loom.set_ignored(bore, true).await.unwrap();
+        loom.set_ignored(pest, false).await.unwrap();
+        assert_eq!(served.lock().unwrap().1.len(), sent);
+        assert_eq!(loom.ignored_users().await, [bore]);
+    }
+
+    #[tokio::test]
+    /// A push's short sync takes the response the sync loop will never see:
+    /// an ignore list another device changed is kept from it too (#252).
+    async fn a_push_sync_takes_the_ignore_list_another_device_changed() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        assert!(loom.ignored_users().await.is_empty());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "one", "account_data": {"events": [
+                    {"type": "m.ignored_user_list",
+                        "content": {"ignored_users": {"@pest:loom.test": {}}}},
+                ]}}),
+            )
+            .mount()
+            .await;
+        loom.catch_up().await.unwrap();
+        assert_eq!(loom.ignored_users().await, ["@pest:loom.test"]);
     }
 
     #[tokio::test]

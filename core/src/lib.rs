@@ -963,6 +963,7 @@ impl LoomClient {
                                 let _ = changes.send(s);
                             }
                         }
+                        Self::sync_ignored(&ignored, &res);
                         let mut contacts_touched = false;
                         for event in &res.account_data {
                             let event_type = event.get_field::<String>("type").ok().flatten();
@@ -971,11 +972,6 @@ impl LoomClient {
                                     event.get_field::<serde_json::Value>("content")
                             {
                                 Self::merge_hidden(&hidden, &content);
-                            } else if event_type.as_deref() == Some(Self::IGNORED)
-                                && let Ok(Some(content)) =
-                                    event.get_field::<serde_json::Value>("content")
-                            {
-                                Self::replace_ignored(&ignored, &content);
                             } else if event_type.as_deref() == Some(contacts::BOOK) {
                                 contacts_touched = true;
                             }
@@ -1041,7 +1037,7 @@ impl LoomClient {
         };
         // A headless push must not hold the shared lock indefinitely
         // when the user opens Loom during an outage.
-        matrix_sdk_common::timeout::timeout(
+        let response = matrix_sdk_common::timeout::timeout(
             sync_once(
                 &self.client,
                 &self.sync_from,
@@ -1052,6 +1048,9 @@ impl LoomClient {
         .await
         .context("push sync timed out")?
         .sdk()?;
+        // The loop never sees this response, and the next sync starts after
+        // it: an ignore list another device changed is taken here or missed.
+        Self::sync_ignored(&self.ignored, &response);
         Ok(())
     }
 
@@ -1101,7 +1100,7 @@ impl LoomClient {
         let client = self.client.clone();
         let mut changes = self.changes.subscribe();
         let mut notable = client.room_info_notable_update_receiver();
-        self.load_ignored().await;
+        self.show_ignored().await;
         let mut ignored = self.ignored.subscribe();
         let fill = self.fill.clone();
         let sync_from = self.sync_from.clone();
@@ -1421,7 +1420,7 @@ impl LoomClient {
             f.running = true;
             f.started.get_or_insert_with(Instant::now);
         }
-        self.load_ignored().await;
+        self.show_ignored().await;
         loop {
             let mut todo = Vec::new();
             let muted = self.ignored.borrow().clone();
@@ -1557,7 +1556,7 @@ impl LoomClient {
         self.load_hidden().await;
         let mut hidden_changes = self.hidden.subscribe();
         let hidden = self.hidden.clone();
-        self.load_ignored().await;
+        self.show_ignored().await;
         let mut ignored_changes = self.ignored.subscribe();
         let ignored = self.ignored.clone();
         // The SDK leaves an ignored sender's events to the server, which
@@ -2764,18 +2763,26 @@ async fn raw_state(room: &matrix_sdk::Room, kind: &str) -> Vec<serde_json::Value
         .collect()
 }
 
+/// The bridge bot a bridge state event names, when its sender vouches for
+/// it. Anyone allowed to send state can write the event, so its `bridgebot`
+/// counts only when the sender lives on the same server: mautrix sends
+/// m.bridge as the bot or, in DMs, as the ghost, and both live on the
+/// bridge's server. A member elsewhere can't name a bot.
+fn bridge_bot(event: &serde_json::Value) -> Option<&str> {
+    fn server(user: &str) -> Option<&str> {
+        user.split_once(':').map(|(_, server)| server)
+    }
+    let bot = event["content"]["bridgebot"].as_str()?;
+    (server(bot).is_some() && server(bot) == event["sender"].as_str().and_then(server))
+        .then_some(bot)
+}
+
 /// The bridge bots allowed to report delivery status in this room.
 pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::HashSet<String> {
     let mut bots = std::collections::HashSet::new();
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         for e in raw_state(room, kind).await {
-            // mautrix sends m.bridge as the bot or, in DMs, as the ghost; both
-            // live on the bridge's server. A member elsewhere can't name a bot.
-            let server = |u: &str| u.split_once(':').map(|(_, s)| s.to_owned());
-            if let Some(b) = e["content"]["bridgebot"].as_str()
-                && server(b).is_some()
-                && server(b) == e["sender"].as_str().and_then(server)
-            {
+            if let Some(b) = bridge_bot(&e) {
                 bots.insert(b.to_owned());
             }
         }
@@ -2833,6 +2840,8 @@ async fn bridge_info(
     // roster isn't scanned (#102).
     let mut bot_network = None;
     let mut host = None;
+    // The bot `host` was read from.
+    let mut host_bot = None;
     let mut owners = std::collections::BTreeSet::new();
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         for e in raw_state(room, kind).await {
@@ -2918,13 +2927,15 @@ async fn bridge_info(
                     .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
                     .map(str::to_owned);
             }
-            host = host.or_else(|| {
-                bridge_host(
-                    c["com.beeper.bridge_name"].as_str(),
-                    c["bridgebot"].as_str(),
-                    account,
-                )
-            });
+            // Who runs the bridge is said only by an event its sender
+            // vouches for, as for [`bridge_bots`]: the name and the account
+            // it claims are this account's own, which anyone could name.
+            if host.is_none()
+                && let Some(bot) = bridge_bot(&e)
+            {
+                host = bridge_host(c["com.beeper.bridge_name"].as_str(), Some(bot), account);
+                host_bot = host.map(|_| bot.to_owned());
+            }
             if let Some(bot) = c["bridgebot"].as_str() {
                 excluded.insert(bot.to_owned());
                 let Some((local, server)) = bot.split_once(':') else {
@@ -3070,7 +3081,11 @@ async fn bridge_info(
     let complete = own_join && others + 1 == joined && room.invited_members_count() == 0;
     if let Some(user) = manager.filter(|_| bot) {
         bot_network = bot_network.or_else(|| bot_protocol(&user));
-        host = host.or_else(|| bridge_host(None, Some(&user), None));
+        // The bot that is in the room, whose ID its server vouches for,
+        // over a bridge event that names a different one.
+        if host_bot.as_deref() != Some(user.as_str()) {
+            host = bridge_host(None, Some(&user), None);
+        }
     }
     let peer = if let Some(user) = &legacy_peer {
         peers.iter().find(|p| p.user_id.as_str() == user).cloned()
@@ -3140,31 +3155,32 @@ fn bot_protocol(user: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// Who runs a bridge. Beeper names a self-hosted bridge `sh-<network>` (its
-/// bot is `@sh-<network>bot`) and an on-device one `local-<network>`; its
-/// cloud bridges have neither prefix and live on Beeper's bridge server.
-/// `account` is the bridge's entry in `com.beeper.bridge_state`. A bridge on
-/// any other homeserver says nothing about its host.
+/// Who runs a bridge, for a bridge on Beeper: only there do these names mean
+/// anything, so a bot on any other homeserver, or no bot, says nothing,
+/// whatever the bridge is called. Beeper names a self-hosted bridge
+/// `sh-<network>` (its bot is `@sh-<network>bot`) and an on-device one
+/// `local-<network>`; its cloud bridges have neither prefix and live on
+/// Beeper's bridge server. `account` is the bridge's entry in
+/// `com.beeper.bridge_state`. `bot` must come from [`bridge_bot`] or a
+/// member of the room: with `name`, it is all the caller can vouch for.
 fn bridge_host(
     name: Option<&str>,
     bot: Option<&str>,
     account: Option<&serde_json::Value>,
 ) -> Option<&'static str> {
-    let (local, server): (Option<&str>, Option<&str>) = bot
-        .and_then(|b| b.strip_prefix('@'))
-        .and_then(|b| b.split_once(':'))
-        .unzip();
-    let starts = |prefix: &str| {
-        name.is_some_and(|n| n.starts_with(prefix)) || local.is_some_and(|l| l.starts_with(prefix))
-    };
-    if starts("local-") || server.is_some_and(|s| s.ends_with(".localhost")) {
+    let (local, server) = bot?.strip_prefix('@')?.split_once(':')?;
+    let on_device = server.ends_with(".localhost");
+    if !on_device && !matches!(server, "beeper.local" | "beeper.com") {
+        return None;
+    }
+    let starts =
+        |prefix: &str| name.is_some_and(|n| n.starts_with(prefix)) || local.starts_with(prefix);
+    if starts("local-") || on_device {
         Some("local")
     } else if starts("sh-") || account.is_some_and(|a| a["bridgeState"]["isSelfHosted"] == true) {
         Some("self")
-    } else if account.is_some() || matches!(server, Some("beeper.local" | "beeper.com")) {
-        Some("beeper")
     } else {
-        None
+        Some("beeper")
     }
 }
 
@@ -5179,7 +5195,10 @@ mod tests {
             ),
             Some("self")
         );
-        assert_eq!(host(Some("mine"), None, Some(&own)), Some("self"));
+        assert_eq!(
+            host(Some("mine"), Some("@minebot:beeper.local"), Some(&own)),
+            Some("self")
+        );
         assert_eq!(
             host(None, Some("@sh-discordbot:beeper.local"), None),
             Some("self")
@@ -5188,7 +5207,10 @@ mod tests {
             host(None, Some("@whatsappbot:beeper.local"), None),
             Some("beeper")
         );
-        assert_eq!(host(Some("local-gvoice"), None, None), Some("local"));
+        assert_eq!(
+            host(Some("local-gvoice"), Some("@gvoicebot:beeper.local"), None),
+            Some("local")
+        );
         assert_eq!(
             host(
                 None,
@@ -5199,6 +5221,21 @@ mod tests {
         );
         // A bridge on someone's own homeserver doesn't say.
         assert_eq!(host(None, Some("@whatsappbot:mx.test"), None), None);
+        // Nor do Beeper's names for a bridge there, or with no bot at all.
+        assert_eq!(
+            host(
+                Some("sh-whatsapp"),
+                Some("@sh-whatsappbot:mx.test"),
+                Some(&own)
+            ),
+            None
+        );
+        assert_eq!(
+            host(Some("whatsapp"), Some("@whatsappbot:mx.test"), Some(&cloud)),
+            None
+        );
+        assert_eq!(host(Some("local-gvoice"), None, None), None);
+        assert_eq!(host(Some("mine"), None, Some(&own)), None);
         assert_eq!(host(None, None, None), None);
         assert_eq!(
             super::bot_protocol("@sh-gmessagesbot:beeper.local").as_deref(),
@@ -5275,6 +5312,125 @@ mod tests {
         let portal = row("!portal:loom.test").await;
         assert!(!portal.is_bridge_bot);
         assert_eq!(portal.bridge_host.as_deref(), Some("self"));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// Anyone who may send state in a room can write a bridge event. It says
+    /// who runs the bridge only when its sender lives on the server of the
+    /// bot it names, and that server is one of Beeper's (#43).
+    async fn a_bridge_event_from_elsewhere_does_not_say_who_runs_the_bridge() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let member = |user: &str, bot: bool| {
+            json!({
+                "type": "m.room.member", "state_key": user, "sender": user, "origin_server_ts": 1,
+                "event_id": format!("$member{user}"), "content": {"membership": "join", "com.beeper.bridge.is_bridge_bot": bot}
+            })
+        };
+        // This account's own bridges, which a room's claimed name looks up.
+        let accounts = json!({"bridges": {
+            "gmessages": {"bridgeState": {"bridgeType": "gmessages"}},
+            "sh-gmessages": {"bridgeState": {"bridgeType": "gmessages", "isSelfHosted": true}},
+        }});
+        // (room, sender, claimed bridge name, claimed bot, host)
+        let cases = [
+            // Someone on another server names Beeper's bot and this
+            // account's own bridges.
+            (
+                "!cloud:evil.test",
+                "@mallory:evil.test",
+                "gmessages",
+                "@gmessagesbot:beeper.local",
+                None,
+            ),
+            (
+                "!own:evil.test",
+                "@mallory:evil.test",
+                "sh-gmessages",
+                "@sh-gmessagesbot:beeper.local",
+                None,
+            ),
+            // Or a bot of their own with Beeper's names for a bridge.
+            (
+                "!named:evil.test",
+                "@mallory:evil.test",
+                "gmessages",
+                "@gmessagesbot:evil.test",
+                None,
+            ),
+            (
+                "!prefixed:evil.test",
+                "@mallory:evil.test",
+                "sh-gmessages",
+                "@sh-gmessagesbot:evil.test",
+                None,
+            ),
+            (
+                "!device:evil.test",
+                "@mallory:evil.test",
+                "local-gmessages",
+                "@local-gmessagesbot:evil.test",
+                None,
+            ),
+            // The bridge's own events still say.
+            (
+                "!real:beeper.local",
+                "@gmessagesbot:beeper.local",
+                "gmessages",
+                "@gmessagesbot:beeper.local",
+                Some("beeper"),
+            ),
+            (
+                "!ghost:beeper.local",
+                "@sh-gmessages_22:beeper.local",
+                "sh-gmessages",
+                "@sh-gmessagesbot:beeper.local",
+                Some("self"),
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, sender, name, bot, _) in cases {
+            rooms[room] = json!({"summary": {"m.joined_member_count": 2}, "state": {"events": [
+                member(&me, false), member(sender, false),
+                {"type": "m.bridge", "state_key": "x", "sender": sender, "origin_server_ts": 1,
+                    "event_id": format!("$portal{room}"), "content": {"protocol": {"id": "gmessages"},
+                    "com.beeper.bridge_name": name, "bridgebot": bot, "com.beeper.room_type.v2": "dm"}}]}});
+        }
+        // A management chat: the bot that is in the room says, not a bridge
+        // event left by a different bot.
+        rooms["!manage:beeper.local"] = json!({"summary": {"m.joined_member_count": 2}, "state": {"events": [
+            member(&me, false), member("@gmessagesbot:beeper.local", true),
+            {"type": "m.bridge", "state_key": "x", "sender": "@sh-gmessagesbot:beeper.local", "origin_server_ts": 1,
+                "event_id": "$left", "content": {"protocol": {"id": "gmessages"},
+                "com.beeper.bridge_name": "sh-gmessages", "bridgebot": "@sh-gmessagesbot:beeper.local"}}]}});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, sender, _, bot, host) in cases {
+            let room = client.get_room(&RoomId::parse(id).unwrap()).unwrap();
+            let row = super::summarize(&room, &accounts).await;
+            assert_eq!(row.bridge_host.as_deref(), host, "{id}");
+            // The same check decides whose delivery reports count.
+            let same_server = sender.split_once(':').unwrap().1 == bot.split_once(':').unwrap().1;
+            assert_eq!(
+                super::bridge_bots(&room).await.contains(bot),
+                same_server,
+                "{id}"
+            );
+        }
+        let manage = client
+            .get_room(&RoomId::parse("!manage:beeper.local").unwrap())
+            .unwrap();
+        let row = super::summarize(&manage, &accounts).await;
+        assert!(row.is_bridge_bot);
+        assert_eq!(row.bridge_host.as_deref(), Some("beeper"));
     }
 
     #[cfg(not(target_family = "wasm"))]
