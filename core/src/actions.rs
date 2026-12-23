@@ -3,7 +3,7 @@ use crate::LoomClient;
 use crate::SdkResult;
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
-    encryption::verification::{VerificationRequest, VerificationRequestState},
+    encryption::verification::{SasState, VerificationRequest, VerificationRequestState},
     room::edit::EditedContent,
     ruma::{
         EventId, RoomId,
@@ -824,12 +824,12 @@ impl LoomClient {
             .get_user_identity(me)
             .await?
             .context("no cross-signing identity")?;
-        Ok(identity
+        let req = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
-            .sdk()?
-            .flow_id()
-            .to_owned())
+            .sdk()?;
+        self.follow_verification(&req);
+        Ok(req.flow_id().to_owned())
     }
 
     /// A request from another of this account's devices, or from someone
@@ -849,12 +849,12 @@ impl LoomClient {
             .get_device(me, device_id.into())
             .await?
             .context("unknown device")?;
-        Ok(dev
+        let req = dev
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
-            .sdk()?
-            .flow_id()
-            .to_owned())
+            .sdk()?;
+        self.follow_verification(&req);
+        Ok(req.flow_id().to_owned())
     }
 
     /// Whether someone else's identity is verified, and whether this device
@@ -889,21 +889,24 @@ impl LoomClient {
                 .sdk()?
                 .context("no cross-signing identity")?,
         };
-        let flow = identity
+        let req = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
-            .sdk()?
-            .flow_id()
-            .to_owned();
+            .sdk()?;
+        let flow = req.flow_id().to_owned();
         self.verification_peers
             .lock()
             .unwrap()
             .insert(flow.clone(), user.to_owned());
+        self.follow_verification(&req);
         Ok(flow)
     }
 
     /// The other person in a verification and their name; None when the
-    /// flow is between this account's own devices.
+    /// flow is between this account's own devices. Anyone can take any
+    /// display name, and the same localpart on another server, so the name
+    /// is only ever shown beside the whole user ID, and is that ID for
+    /// someone who has set none.
     pub async fn verification_peer(&self, flow_id: &str) -> Option<(String, String)> {
         let user = self
             .verification_peers
@@ -915,8 +918,46 @@ impl LoomClient {
             Some(room) => room.get_member_no_sync(&user).await.ok().flatten(),
             None => None,
         };
-        let name = member.map_or_else(|| user.localpart().to_owned(), |m| m.name().to_owned());
+        let name = member
+            .as_ref()
+            .and_then(|m| m.display_name())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| user.to_string(), str::to_owned);
         Some((user.to_string(), name))
+    }
+
+    /// Follows a flow to its end and keeps how it ended. Every flow this
+    /// device learns of passes through here.
+    fn follow_verification(&self, req: &VerificationRequest) {
+        let flow = req.flow_id().to_owned();
+        {
+            let mut ends = self.verification_ends.lock().unwrap();
+            if ends.contains_key(&flow) {
+                return;
+            }
+            ends.insert(flow.clone(), None);
+        }
+        let (req, ends) = (req.clone(), self.verification_ends.clone());
+        self.spawn(async move {
+            if let Some(done) = flow_end(&req).await {
+                ends.lock()
+                    .unwrap()
+                    .entry(flow)
+                    .or_default()
+                    .get_or_insert(done);
+            }
+        });
+    }
+
+    /// Keeps how a flow ended, when it has: the first end stands.
+    fn note_end(&self, flow_id: &str, done: Option<bool>) {
+        if let Some(done) = done {
+            let mut ends = self.verification_ends.lock().unwrap();
+            ends.entry(flow_id.to_owned())
+                .or_default()
+                .get_or_insert(done);
+        }
     }
 
     async fn verification_request(&self, flow_id: &str) -> Result<VerificationRequest> {
@@ -930,11 +971,14 @@ impl LoomClient {
             Some(user) => user,
             None => self.client.user_id().context("not logged in")?,
         };
-        self.client
+        let req = self
+            .client
             .encryption()
             .get_verification_request(user, flow_id)
             .await
-            .context("unknown verification flow")
+            .context("unknown verification flow")?;
+        self.follow_verification(&req);
+        Ok(req)
     }
 
     pub async fn sas_state(
@@ -942,32 +986,16 @@ impl LoomClient {
         flow_id: &str,
     ) -> Result<(&'static str, Option<(u16, u16, u16)>, Vec<(String, String)>)> {
         use VerificationRequestState::*;
-        // The SDK forgets a request once it ends; the device's trust then
-        // says how it ended.
+        // The SDK forgets a request on the sync after it ends. Only an end
+        // this device saw says how: trust in the person or the device may
+        // be older than the flow, so it is never read as the flow's success,
+        // and a flow that ended unseen is one that did not verify anyone.
         let Ok(req) = self.verification_request(flow_id).await else {
-            let enc = self.client.encryption();
-            let peer = self
-                .verification_peers
-                .lock()
-                .unwrap()
-                .get(flow_id)
-                .cloned();
-            let trusted = match peer {
-                Some(user) => enc
-                    .get_user_identity(&user)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|i| i.is_verified()),
-                None => enc
-                    .get_own_device()
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|d| d.is_cross_signed_by_owner()),
-            };
-            return Ok((if trusted { "done" } else { "cancelled" }, None, vec![]));
+            let ends = self.verification_ends.lock().unwrap();
+            let done = ends.get(flow_id) == Some(&Some(true));
+            return Ok((if done { "done" } else { "cancelled" }, None, vec![]));
         };
+        self.note_end(flow_id, ended(&req.state()));
         Ok(match req.state() {
             Created { .. } => ("requested", None, vec![]),
             Requested { .. } => ("incoming", None, vec![]),
@@ -1027,7 +1055,66 @@ impl LoomClient {
                 }
             }
         }
+        self.note_end(flow_id, ended(&req.state()));
         Ok(())
+    }
+}
+
+/// How a flow ended, if `state` is an end: true when the compare succeeded.
+fn ended(state: &VerificationRequestState) -> Option<bool> {
+    use VerificationRequestState::*;
+    match state {
+        Done => Some(true),
+        Cancelled(_) => Some(false),
+        Transitioned { verification } => {
+            let sas = verification.clone().sas()?;
+            if sas.is_done() {
+                Some(true)
+            } else {
+                sas.is_cancelled().then_some(false)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Waits for a flow to end: true when the compare succeeded. None when the
+/// SDK drops the flow without ending it.
+async fn flow_end(req: &VerificationRequest) -> Option<bool> {
+    use futures_util::StreamExt;
+    let changes = req.changes();
+    futures_util::pin_mut!(changes);
+    let mut state = req.state();
+    loop {
+        if let Some(done) = ended(&state) {
+            return Some(done);
+        }
+        let VerificationRequestState::Transitioned { verification } = &state else {
+            state = changes.next().await?;
+            continue;
+        };
+        let Some(sas) = verification.clone().sas() else {
+            state = changes.next().await?;
+            continue;
+        };
+        // The compare and the request end apart; the first end stands.
+        let compare = sas.changes();
+        futures_util::pin_mut!(compare);
+        loop {
+            if let Some(done) = ended(&req.state()) {
+                return Some(done);
+            }
+            tokio::select! {
+                step = compare.next() => match step? {
+                    SasState::Done { .. } => return Some(true),
+                    SasState::Cancelled(_) => return Some(false),
+                    _ => {}
+                },
+                next = changes.next() => {
+                    next?;
+                }
+            }
+        }
     }
 }
 
@@ -1465,6 +1552,126 @@ mod recovery_tests {
         assert!(after.has_identity && after.cross_signing_complete && after.device_verified);
     }
 
+    const PASSWORD: &str = "correct horse battery";
+    const UPLOAD: &str = "/keys/device_signing/upload";
+
+    /// The server takes new signing keys only with what `passes` accepts,
+    /// and answers anything else 401 with `stage` to complete.
+    async fn asks_before_taking_keys(
+        server: &MatrixMockServer,
+        stage: &'static str,
+        passes: fn(&serde_json::Value) -> bool,
+    ) {
+        Mock::given(method("POST"))
+            .and(path_regex(UPLOAD))
+            .and(move |req: &wiremock::Request| {
+                !passes(&req.body_json().unwrap_or(serde_json::Value::Null))
+            })
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "flows": [{"stages": [stage]}], "params": {}, "session": "uiaa-1",
+            })))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+    }
+
+    fn right_password(body: &serde_json::Value) -> bool {
+        body["auth"]
+            == json!({
+                "type": "m.login.password", "session": "uiaa-1", "password": PASSWORD,
+                "identifier": {"type": "m.id.user", "user": "@mira:loom.test"},
+            })
+    }
+
+    /// The bodies of the signing-key uploads the server was sent.
+    async fn uploads(server: &MatrixMockServer) -> Vec<serde_json::Value> {
+        let all = server.server().received_requests().await.unwrap();
+        all.iter()
+            .filter(|r| r.url.path().ends_with(UPLOAD))
+            .map(|r| r.body_json().unwrap())
+            .collect()
+    }
+
+    async fn assert_not_set_up(loom: &crate::LoomClient) {
+        let s = loom.e2ee_status().await.unwrap();
+        assert!(!s.has_identity && !s.cross_signing_complete && !s.device_verified);
+        assert_eq!(s.recovery, "Disabled");
+        assert!(!crate::signs_people(&loom.client).await);
+    }
+
+    #[tokio::test]
+    async fn keys_the_server_refused_are_never_reported_set_up() {
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.password", right_password).await;
+        use crate::RecoverySetup::{Done, PasswordNeeded};
+
+        assert_eq!(loom.setup_recovery(None).await.unwrap(), PasswordNeeded);
+        assert_not_set_up(&loom).await;
+        // Asked again (after a restart, say) the keys made the first time
+        // are still not on the server, so nothing is finished.
+        assert_eq!(loom.setup_recovery(None).await.unwrap(), PasswordNeeded);
+        assert_eq!(
+            loom.setup_recovery(Some("wrong")).await.unwrap(),
+            PasswordNeeded
+        );
+        assert_not_set_up(&loom).await;
+        assert!(!uploads(&server).await.iter().any(right_password));
+
+        let Done(key) = loom.setup_recovery(Some(PASSWORD)).await.unwrap() else {
+            panic!("setup did not finish");
+        };
+        assert!(!key.trim().is_empty());
+        // The password went with the keys, once, in the session the server
+        // opened for that attempt.
+        let sent = uploads(&server).await;
+        assert_eq!(sent.iter().filter(|b| right_password(b)).count(), 1);
+        assert!(right_password(sent.last().unwrap()));
+        let after = loom.e2ee_status().await.unwrap();
+        assert!(after.has_identity && after.cross_signing_complete && after.device_verified);
+        assert!(crate::signs_people(&loom.client).await);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_approves_keys_elsewhere_stays_not_set_up() {
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.sso", |_| false).await;
+        use crate::RecoverySetup::Unsupported;
+        for password in [None, Some(PASSWORD), None] {
+            assert_eq!(loom.setup_recovery(password).await.unwrap(), Unsupported);
+            assert_not_set_up(&loom).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_left_unsent_by_an_older_build_are_sent_before_finishing() {
+        // Keys in the store that the server never took, with nothing
+        // recording that: what a refused upload used to leave behind.
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.password", right_password).await;
+        let enc = loom.client.encryption();
+        assert!(enc.bootstrap_cross_signing(None).await.is_err());
+        let me = loom.client.user_id().unwrap();
+        assert!(enc.get_user_identity(me).await.unwrap().is_some());
+
+        assert_eq!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::PasswordNeeded
+        );
+        assert_not_set_up(&loom).await;
+        assert!(matches!(
+            loom.setup_recovery(Some(PASSWORD)).await.unwrap(),
+            crate::RecoverySetup::Done(_)
+        ));
+        assert_eq!(
+            uploads(&server)
+                .await
+                .iter()
+                .filter(|b| right_password(b))
+                .count(),
+            1
+        );
+    }
+
     #[tokio::test]
     async fn an_account_with_a_backup_is_sent_to_its_recovery_key() {
         let (_server, loom) = fresh_account(true).await;
@@ -1537,12 +1744,35 @@ mod person_verification_tests {
         loom: &crate::LoomClient,
         timeline: serde_json::Value,
     ) {
+        sync_dm_to(server, loom, "s1", timeline).await;
+    }
+
+    /// The same, as the sync that ends at `batch`: the SDK skips a response
+    /// that ends where the last one did.
+    async fn sync_dm_to(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        batch: &str,
+        timeline: serde_json::Value,
+    ) {
+        sync_chat(server, &loom.client, batch, timeline).await;
+    }
+
+    /// The chat as either of them gets it.
+    async fn sync_chat(
+        server: &MatrixMockServer,
+        client: &matrix_sdk::Client,
+        batch: &str,
+        timeline: serde_json::Value,
+    ) {
         let _sync = server
             .mock_sync()
             .respond_with_code_and_json(
                 200,
                 json!({
-                    "next_batch": "s1",
+                    "next_batch": batch,
+                    // Enough one-time keys, so no sync stops to make more.
+                    "device_one_time_keys_count": {"signed_curve25519": 50},
                     "account_data": {"events": [
                         {"type": "m.direct", "content": {"@dev:loom.test": [DM]}},
                     ]},
@@ -1554,7 +1784,114 @@ mod person_verification_tests {
             )
             .mount_as_scoped()
             .await;
-        loom.client.sync_once(Default::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+    }
+
+    /// Delivers what each of them sent to the chat to the other, sync after
+    /// sync, until neither has more to send. `seen` counts the requests the
+    /// server has had; the first event sent is the flow's, `$flow`.
+    async fn deliver(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        dev: &matrix_sdk::Client,
+        seen: &mut usize,
+    ) {
+        let hers = format!("Bearer {}", loom.client.access_token().unwrap());
+        let mut quiet = 0;
+        while quiet < 2 {
+            let all = server.server().received_requests().await.unwrap();
+            let (mut for_her, mut for_him) = (vec![], vec![]);
+            for (n, sent) in all.iter().enumerate().skip(*seen) {
+                let path: Vec<&str> = sent.url.path().split('/').collect();
+                if sent.method.as_str() != "PUT" || path.len() < 3 || path[path.len() - 3] != "send"
+                {
+                    continue;
+                }
+                let from_her = sent.headers["authorization"].to_str().unwrap() == hers;
+                let first = sent.url.path().contains("m.room.message");
+                let event = json!({
+                    "type": path[path.len() - 2], "room_id": DM,
+                    "sender": if from_her { "@mira:loom.test" } else { "@dev:loom.test" },
+                    "event_id": if first { "$flow".to_owned() } else { format!("$sent{n}") },
+                    "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+                    "content": sent.body_json::<serde_json::Value>().unwrap(),
+                });
+                if from_her { &mut for_him } else { &mut for_her }.push(event);
+            }
+            quiet = if for_her.is_empty() && for_him.is_empty() {
+                quiet + 1
+            } else {
+                0
+            };
+            *seen = all.len();
+            // Each sync also sends what the SDK queued in answer to the last.
+            sync_chat(server, &loom.client, &format!("h{seen}"), json!(for_her)).await;
+            sync_chat(server, dev, &format!("d{seen}"), json!(for_him)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_compare_that_succeeded_reads_done_after_the_sdk_forgets_it() {
+        use matrix_sdk::encryption::verification::VerificationRequestState as State;
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        let mira = loom.client.user_id().unwrap();
+        let his = dev.encryption();
+        his.request_user_identity(mira).await.unwrap();
+        sync_dm(&server, &loom, json!([])).await;
+        sync_chat(&server, &dev, "d0", json!([])).await;
+        sends_as(&server, "$flow").await;
+        // The mock server counts one one-time key per device, so every sync
+        // here would stop to make fifty more. Their device keys are up
+        // already.
+        Mock::given(method("POST"))
+            .and(path_regex(r"/keys/upload"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"one_time_key_counts": {"signed_curve25519": 50}})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        let mut seen = server.server().received_requests().await.unwrap().len();
+
+        let flow = loom
+            .request_user_verification("@dev:loom.test")
+            .await
+            .unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+        let asked = his.get_verification_request(mira, &flow).await.unwrap();
+        asked.accept().await.unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "ready");
+        loom.advance_sas(&flow, super::SasAction::Start)
+            .await
+            .unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+        let State::Transitioned { verification } = asked.state() else {
+            panic!("Dev has no compare: {:?}", asked.state());
+        };
+        let sas = verification.sas().unwrap();
+        sas.accept().await.unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+
+        let (state, _, emoji) = loom.sas_state(&flow).await.unwrap();
+        assert_eq!((state, emoji.len()), ("sas", 7));
+        assert!(!loom.user_trust("@dev:loom.test").await.unwrap().verified);
+        loom.advance_sas(&flow, super::SasAction::ConfirmMatch)
+            .await
+            .unwrap();
+        sas.confirm().await.unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+
+        // Ended and forgotten, it still reads as the success it was.
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+        assert!(enc.get_verification_request(dev_id, &flow).await.is_none());
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "done");
+        enc.request_user_identity(dev_id).await.unwrap();
+        assert!(loom.user_trust("@dev:loom.test").await.unwrap().verified);
     }
 
     /// The chat is unencrypted, both are in it, and the server names the
@@ -1623,6 +1960,97 @@ mod person_verification_tests {
             .unwrap();
         assert_eq!(loom.incoming_verification().await, None);
         assert_eq!(loom.sas_state("$ask").await.unwrap().0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_flow_that_ended_unseen_never_reads_as_done() {
+        // Mira's device is verified and she has verified Dev already, so
+        // trust alone would call any forgotten flow a success.
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        let enc = loom.client.encryption();
+        let his = enc
+            .get_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap();
+        assert!(loom.user_trust("@dev:loom.test").await.unwrap().verified);
+        assert!(loom.e2ee_status().await.unwrap().device_verified);
+
+        // Dev asks again and Mira declines; the SDK forgets the request on
+        // the next sync.
+        sync_dm(&server, &loom, request("$ask")).await;
+        assert_eq!(loom.sas_state("$ask").await.unwrap().0, "incoming");
+        sends_as(&server, "$cancel").await;
+        loom.advance_sas("$ask", super::SasAction::Cancel)
+            .await
+            .unwrap();
+        sync_dm_to(&server, &loom, "s2", json!([])).await;
+        assert!(
+            enc.get_verification_request(dev.user_id().unwrap(), "$ask")
+                .await
+                .is_none()
+        );
+        assert_eq!(loom.sas_state("$ask").await.unwrap().0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_flow_this_device_never_saw_is_not_a_verified_device() {
+        let (_server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        assert!(loom.e2ee_status().await.unwrap().device_verified);
+        assert_eq!(loom.sas_state("$never").await.unwrap().0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_request_from_someone_in_a_shared_room_does_not_prompt() {
+        // Dev and Mira share a room that is not her chat with him.
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        let _sync = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "s1",
+                    "rooms": {"join": {DM: {
+                        "state": {"events": [member("@mira:loom.test"), member("@dev:loom.test")]},
+                        "timeline": {"events": request("$ask")},
+                    }}},
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        loom.client.sync_once(Default::default()).await.unwrap();
+        // The SDK has the request; Loom does not prompt for it.
+        let enc = loom.client.encryption();
+        assert!(
+            enc.get_verification_request(dev.user_id().unwrap(), "$ask")
+                .await
+                .is_some()
+        );
+        assert_eq!(loom.incoming_verification().await, None);
+        assert!(loom.verification_peer("$ask").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn someone_without_a_name_is_shown_by_their_whole_id() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let _dev = dev_with_keys(&server, &loom).await;
+        sync_dm(&server, &loom, request("$ask")).await;
+        // No display name: the server part is never dropped, so the same
+        // name on another server cannot pass for him.
+        assert_eq!(
+            loom.verification_peer("$ask").await.unwrap(),
+            ("@dev:loom.test".to_owned(), "@dev:loom.test".to_owned())
+        );
     }
 
     #[tokio::test]

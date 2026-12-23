@@ -16,13 +16,15 @@ import "../../../shared/debug.dart";
 import "../../session/domain/session.dart";
 
 /// The round icon, title and one line every verification and recovery step
-/// opens with.
+/// opens with. [userId] is the person the step is about: their whole Matrix
+/// ID, under the title that names them.
 Widget verifyHeader(
   ColorScheme cs,
   IconData icon,
   String title,
   String line, {
   Color? tint,
+  String? userId,
 }) => Column(
   children: [
     Container(
@@ -40,6 +42,14 @@ Widget verifyHeader(
       textAlign: TextAlign.center,
       style: type(22, FontWeight.w500, cs.onSurface),
     ),
+    if (userId != null) ...[
+      const SizedBox(height: 4),
+      Text(
+        userId,
+        textAlign: TextAlign.center,
+        style: type(13, FontWeight.w500, cs.onSurfaceVariant),
+      ),
+    ],
     const SizedBox(height: 6),
     Text(
       line,
@@ -263,6 +273,12 @@ class _VerifySheet extends HookWidget {
 
     // The other person, when this is not between the account's own devices.
     final who = person?.name ?? snap.value?.peerName ?? snap.value?.peer;
+    // A name is anyone's to take, so every step about them also shows who
+    // they are: the whole Matrix ID, unless that is already the name.
+    final whoId = switch (person?.userId ?? snap.value?.peer) {
+      final id? when id != who => id,
+      _ => null,
+    };
 
     final cs = Theme.of(c).colorScheme;
     final state = snap.value?.state;
@@ -270,7 +286,7 @@ class _VerifySheet extends HookWidget {
     final names = snap.value?.emojiNames ?? const [];
 
     Widget header(IconData icon, String title, String line, {Color? tint}) =>
-        verifyHeader(cs, icon, title, line, tint: tint);
+        verifyHeader(cs, icon, title, line, tint: tint, userId: whoId);
     const pill = verifyPill;
 
     final List<Widget> body;

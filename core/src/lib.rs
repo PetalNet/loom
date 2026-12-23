@@ -482,6 +482,10 @@ pub struct LoomClient {
     /// The other person in each verification with someone else, by flow ID.
     /// A flow missing here is between this account's own devices.
     pub(crate) verification_peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>>,
+    /// How each verification this device followed ended, by flow ID: true
+    /// when the compare succeeded, None while it runs. The SDK forgets a
+    /// flow on the sync after it ends.
+    pub(crate) verification_ends: Arc<Mutex<HashMap<String, Option<bool>>>>,
     /// Chats done and total while history is decrypted from the backup
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,
@@ -664,27 +668,35 @@ impl LoomClient {
             // Someone else asks to verify in the chat with them (#257). The
             // SDK drops requests older than ten minutes, so history does not
             // prompt. A device that cannot sign people does not prompt
-            // either: the compare would end without verifying them.
+            // either: the compare would end without verifying them. Nor
+            // does a request from any other room: sharing a group with
+            // someone must not let them put a prompt on screen.
             use matrix_sdk::ruma::events::room::message::{
                 MessageType, OriginalSyncRoomMessageEvent,
             };
             let (incoming, peers) = (incoming.clone(), peers.clone());
-            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, c: Client| {
-                let (incoming, peers) = (incoming.clone(), peers.clone());
-                async move {
-                    if let MessageType::VerificationRequest(req) = &ev.content.msgtype
-                        && c.user_id() == Some(&*req.to)
-                        && c.user_id() != Some(&*ev.sender)
-                        && signs_people(&c).await
-                    {
-                        peers
-                            .lock()
-                            .unwrap()
-                            .insert(ev.event_id.to_string(), ev.sender.clone());
-                        *incoming.lock().unwrap() = Some(ev.event_id.to_string());
+            let on_request =
+                move |ev: OriginalSyncRoomMessageEvent, room: matrix_sdk::Room, c: Client| {
+                    let (incoming, peers) = (incoming.clone(), peers.clone());
+                    async move {
+                        if let MessageType::VerificationRequest(req) = &ev.content.msgtype
+                            && c.user_id() == Some(&*req.to)
+                            && c.user_id() != Some(&*ev.sender)
+                            && room
+                                .direct_targets()
+                                .iter()
+                                .any(|t| t.as_user_id() == Some(&*ev.sender))
+                            && signs_people(&c).await
+                        {
+                            peers
+                                .lock()
+                                .unwrap()
+                                .insert(ev.event_id.to_string(), ev.sender.clone());
+                            *incoming.lock().unwrap() = Some(ev.event_id.to_string());
+                        }
                     }
-                }
-            });
+                };
+            client.add_event_handler(on_request);
         }
         {
             use matrix_sdk::ruma::events::secret::send::ToDeviceSecretSendEvent;
@@ -713,6 +725,7 @@ impl LoomClient {
             ignore_lock: Default::default(),
             incoming_verification: incoming,
             verification_peers: peers,
+            verification_ends: Default::default(),
             contact_store: Mutex::new(None),
             crypto_store,
             contacts_updates,
@@ -1770,6 +1783,8 @@ impl LoomClient {
             .recover(&key)
             .await
             .sdk()?;
+        // The account's keys are now the ones its recovery key unlocked.
+        let _ = set_keys_unsent(&self.client, false).await;
         let _ = self.unlock_contacts(&key).await;
         self.notify_contacts_changed();
         // Events that failed to decrypt before now never ask the backup again.
@@ -1818,34 +1833,59 @@ impl LoomClient {
         {
             return Ok(RecoverySetup::Exists);
         }
-        if let Err(e) = enc.bootstrap_cross_signing_if_needed(None).await {
-            let Some(asked) = e.as_uiaa_response() else {
-                return Err(e).sdk();
-            };
-            let takes_password = asked
-                .flows
-                .iter()
-                .any(|f| f.stages == [uiaa::AuthType::Password]);
-            if !takes_password {
-                return Ok(RecoverySetup::Unsupported);
+        // The SDK stores new keys before it uploads them, so keys in the
+        // store say nothing about the server. Ask it, and send what it does
+        // not have: keys a refused or interrupted upload left behind, or
+        // new ones.
+        let unsent = keys_unsent(&self.client).await;
+        match self.server_master_key().await? {
+            Some(_) if !unsent => {}
+            Some(theirs) if self.own_master_key().await.as_deref() == Some(&*theirs) => {
+                // The upload landed and the app stopped before noting it.
+                set_keys_unsent(&self.client, false).await?;
             }
-            let Some(password) = password else {
-                return Ok(RecoverySetup::PasswordNeeded);
-            };
-            let me = self.client.user_id().context("not logged in")?;
-            let mut auth = uiaa::Password::new(
-                uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(me.to_string())),
-                password.to_owned(),
-            );
-            auth.session = asked.session.clone();
-            if let Err(e) = enc
-                .bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth)))
-                .await
-            {
-                if e.as_uiaa_response().is_some() {
-                    return Ok(RecoverySetup::PasswordNeeded);
+            Some(_) => {
+                // Another app set the account up since; its keys stand.
+                set_keys_unsent(&self.client, false).await?;
+                return Ok(RecoverySetup::Exists);
+            }
+            None => {
+                set_keys_unsent(&self.client, true).await?;
+                // Unauthenticated first: the server takes the keys, or
+                // opens the session a password has to be sent in.
+                if let Err(e) = enc.bootstrap_cross_signing(None).await {
+                    let Some(asked) = e.as_uiaa_response() else {
+                        return Err(e).sdk();
+                    };
+                    let takes_password = asked
+                        .flows
+                        .iter()
+                        .any(|f| f.stages == [uiaa::AuthType::Password]);
+                    if !takes_password {
+                        return Ok(RecoverySetup::Unsupported);
+                    }
+                    let Some(password) = password else {
+                        return Ok(RecoverySetup::PasswordNeeded);
+                    };
+                    let me = self.client.user_id().context("not logged in")?;
+                    let mut auth = uiaa::Password::new(
+                        uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(
+                            me.to_string(),
+                        )),
+                        password.to_owned(),
+                    );
+                    auth.session = asked.session.clone();
+                    if let Err(e) = enc
+                        .bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth)))
+                        .await
+                    {
+                        if e.as_uiaa_response().is_some() {
+                            return Ok(RecoverySetup::PasswordNeeded);
+                        }
+                        return Err(e).sdk();
+                    }
                 }
-                return Err(e).sdk();
+                set_keys_unsent(&self.client, false).await?;
             }
         }
         let key = match enc.recovery().enable().await {
@@ -1856,6 +1896,40 @@ impl LoomClient {
         let _ = self.unlock_contacts(&key).await;
         self.notify_contacts_changed();
         Ok(RecoverySetup::Done(key))
+    }
+
+    /// The account's cross-signing master key as the server has it, asked
+    /// without touching the store; None on an account with no keys.
+    async fn server_master_key(&self) -> Result<Option<String>> {
+        use matrix_sdk::ruma::api::client::keys::get_keys;
+        let me = self.client.user_id().context("not logged in")?;
+        let mut req = get_keys::v3::Request::new();
+        req.device_keys.insert(me.to_owned(), vec![]);
+        let res = self.client.send(req).await.sdk()?;
+        // A key that cannot be read is still a key, and matches none.
+        Ok(res.master_keys.get(me).map(|key| {
+            serde_json::from_str::<serde_json::Value>(key.json().get())
+                .ok()
+                .and_then(|v| {
+                    v["keys"]
+                        .as_object()?
+                        .values()
+                        .next()?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default()
+        }))
+    }
+
+    /// The master key this device holds the private half of.
+    async fn own_master_key(&self) -> Option<String> {
+        let enc = self.client.encryption();
+        if !enc.cross_signing_status().await?.has_master {
+            return None;
+        }
+        let identity = enc.get_user_identity(self.client.user_id()?).await;
+        Some(identity.ok()??.master_key().get_first_key()?.to_base64())
     }
 
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {
@@ -1872,8 +1946,11 @@ impl LoomClient {
             },
             None => true,
         };
+        // Keys the server has not taken are no keys: the account is still
+        // one to set up, on this run and after a restart.
+        let sent = !keys_unsent(&self.client).await;
         Ok(E2eeStatus {
-            has_identity,
+            has_identity: has_identity && sent,
             device_id: self
                 .client
                 .device_id()
@@ -1881,14 +1958,14 @@ impl LoomClient {
                 .unwrap_or_default(),
             recovery: format!("{:?}", enc.recovery().state()),
             backup: format!("{:?}", enc.backups().state()),
-            cross_signing_complete: cs.map(|c| c.is_complete()).unwrap_or(false),
+            cross_signing_complete: sent && cs.map(|c| c.is_complete()).unwrap_or(false),
             // The SDK always trusts its own device locally, so
             // `Device::is_verified` is true for every fresh session. Ask
             // whether our identity cross-signed it (after recovery or
             // interactive verification), from the store, as the SDK does:
             // its `verification_state()` is still Unknown until a startup
             // task runs, and the unlock step asks before the first sync.
-            device_verified: dev.is_some_and(|d| d.is_cross_signed_by_owner()),
+            device_verified: sent && dev.is_some_and(|d| d.is_cross_signed_by_owner()),
         })
     }
 
@@ -2106,11 +2183,39 @@ pub(crate) fn timeline_event_filter(
 /// Whether this device holds the key that signs other people. Without it a
 /// compare with someone ends "done" and verifies nobody (#257).
 pub(crate) async fn signs_people(client: &Client) -> bool {
-    client
-        .encryption()
-        .cross_signing_status()
-        .await
-        .is_some_and(|c| c.has_user_signing)
+    !keys_unsent(client).await
+        && client
+            .encryption()
+            .cross_signing_status()
+            .await
+            .is_some_and(|c| c.has_user_signing)
+}
+
+/// Kept in the SDK's state store while this device holds cross-signing keys
+/// the server has not taken (#257): the SDK stores new keys before it
+/// uploads them, and a server may refuse the upload.
+const KEYS_UNSENT: &[u8] = b"loom.cross_signing_unsent";
+
+/// Whether this device's cross-signing keys are waiting for the server. A
+/// store that cannot say counts as waiting.
+pub(crate) async fn keys_unsent(client: &Client) -> bool {
+    !matches!(
+        client.state_store().get_custom_value(KEYS_UNSENT).await,
+        Ok(None)
+    )
+}
+
+async fn set_keys_unsent(client: &Client, unsent: bool) -> Result<()> {
+    let store = client.state_store();
+    if unsent {
+        store
+            .set_custom_value_no_read(KEYS_UNSENT, vec![1])
+            .await
+            .sdk()?;
+    } else {
+        store.remove_custom_value(KEYS_UNSENT).await.sdk()?;
+    }
+    Ok(())
 }
 
 fn content_text(c: &TimelineItemContent) -> (String, String) {

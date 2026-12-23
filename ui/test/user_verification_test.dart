@@ -38,6 +38,9 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
   final trust = <String, UserTrust>{};
   String state = "requested";
 
+  /// The name the other person goes by; null when they have set none.
+  String? peerName = "Mira Okafor";
+
   @override
   DeviceVerification get verification => this;
   @override
@@ -85,7 +88,7 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
     required String flowId,
   }) async => VerificationSnapshot(
     peer: asked.lastOrNull ?? "@mira:loom.test",
-    peerName: "Mira Okafor",
+    peerName: peerName ?? asked.lastOrNull ?? "@mira:loom.test",
     state: state,
     emoji: state == "sas" ? _emoji : const [],
     emojiNames: state == "sas" ? _names : const [],
@@ -337,6 +340,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
     check(account.asked).deepEquals(["@mira:loom.test"]);
     check(find.text("Waiting for Mira Okafor")).findsOne();
+    check(find.text("@mira:loom.test")).findsOne();
 
     account.state = "sas";
     await t.pump(const Duration(seconds: 1));
@@ -346,10 +350,12 @@ void main() {
         "Check that Mira Okafor sees the same emoji, in the same order.",
       ),
     ).findsOne();
+    check(find.text("@mira:loom.test")).findsOne();
     await t.tap(find.text("They match"));
     await t.pump(const Duration(seconds: 1));
     await t.pump();
     check(find.text("Mira Okafor is verified")).findsOne();
+    check(find.text("@mira:loom.test")).findsOne();
     await t.tap(find.text("Done"));
     await t.pumpAndSettle();
     check(find.text("Verified")).findsOne();
@@ -377,19 +383,54 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
+    // A name is anyone's to take: who is asking is on screen at every
+    // step, as their whole Matrix ID.
     check(find.text("Verify Mira Okafor?")).findsOne();
+    check(find.text("@mira:loom.test")).findsOne();
     account.incoming = null;
     await t.tap(find.text("Accept"));
     await t.pump(const Duration(seconds: 1));
     await t.pump();
+    check(find.text("@mira:loom.test")).findsOne();
     await t.tap(find.text("They match"));
     await t.pump(const Duration(seconds: 1));
     await t.pump();
     check(find.text("Mira Okafor is verified")).findsOne();
+    check(find.text("@mira:loom.test")).findsOne();
     await t.tap(find.text("Done"));
     await t.pumpAndSettle();
     // Verifying someone else is not this device being verified.
     check(deviceVerified).equals(0);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("someone with no name is asked about by their whole ID", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final account = _Account()
+      ..incoming = "flow"
+      ..state = "incoming"
+      ..peerName = null;
+    await t.pumpWidget(
+      MaterialApp(
+        home: IncomingVerification(
+          session: account,
+          onVerified: () async {},
+          child: const Scaffold(body: Text("inbox")),
+        ),
+      ),
+    );
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    // Named by the ID, which is then not repeated under itself.
+    check(find.text("Verify @mira:loom.test?")).findsOne();
+    check(find.text("@mira:loom.test")).findsNothing();
+    account.incoming = null;
+    await t.tap(find.text("Decline"));
+    await t.pumpAndSettle();
     await t.pumpWidget(const SizedBox());
   });
 
