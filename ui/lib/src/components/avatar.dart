@@ -150,6 +150,38 @@ class Avatar extends ConsumerWidget {
       );
     }
 
+    final squared = p.kind == Kind.channels;
+    final tile = Container(
+      width: size,
+      height: size,
+      // A visible tonal fill on both the sidebar and the pane
+      // (review 12-03), so the badge sits on something.
+      color: Theme.of(c).colorScheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: savedPhoto != null
+          ? Image.memory(
+              savedPhoto,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _initial(p, size, icon),
+            )
+          : photo == null && source != null && session != null
+          ? MatrixPhoto(
+              session: session,
+              source: source,
+              size: size,
+              fallback: _initial(p, size, icon),
+            )
+          : photo != null
+          ? Image.asset(
+              "assets/avatars/$photo.jpg",
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+            )
+          : _initial(p, size, icon),
+    );
     final bg = Theme.of(c).scaffoldBackgroundColor;
     return SizedBox(
       width: size,
@@ -157,42 +189,17 @@ class Avatar extends ConsumerWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (faces.length >= 2 && session != null)
+          // A channel is a place, not a person: a rounded square, and never
+          // its members' faces (#436).
+          if (faces.length >= 2 && session != null && !squared)
             _FaceStack(session: session, faces: faces, size: size)
+          else if (squared)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(channelRadius(size)),
+              child: tile,
+            )
           else
-            ClipOval(
-              child: Container(
-                width: size,
-                height: size,
-                // A visible tonal circle on both the sidebar and the pane
-                // (review 12-03), so the badge sits on something.
-                color: Theme.of(c).colorScheme.surfaceContainerHighest,
-                alignment: Alignment.center,
-                child: savedPhoto != null
-                    ? Image.memory(
-                        savedPhoto,
-                        width: size,
-                        height: size,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => _initial(p, size, icon),
-                      )
-                    : photo == null && source != null && session != null
-                    ? MatrixPhoto(
-                        session: session,
-                        source: source,
-                        size: size,
-                        fallback: _initial(p, size, icon),
-                      )
-                    : photo != null
-                    ? Image.asset(
-                        "assets/avatars/$photo.jpg",
-                        width: size,
-                        height: size,
-                        fit: BoxFit.cover,
-                      )
-                    : _initial(p, size, icon),
-              ),
-            ),
+            ClipOval(child: tile),
           if (badges && nets.isNotEmpty)
             Positioned(
               bottom: 0,
@@ -347,6 +354,10 @@ class _FaceStack extends ConsumerWidget {
       ..add(DoubleProperty("size", size));
   }
 }
+
+/// A channel avatar's corner radius: 14 dp at row sizes, in step with the
+/// size below and above them (#436).
+double channelRadius(double size) => size >= 40 && size <= 48 ? 14 : size * .3;
 
 /// The first letters of up to [count] words of [name]. Null for a number-only
 /// contact, which gets a person, not "+" (review 12-03).

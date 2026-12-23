@@ -9,6 +9,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        DoubleProperty,
         EnumProperty,
         FlagProperty,
         IntProperty,
@@ -31,6 +32,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/history_progress.dart";
 import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
+import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
@@ -57,6 +59,8 @@ import "../application/room_reads.dart";
 import "chat_menu.dart";
 import "pin_drag.dart";
 import "swipe_row.dart";
+
+part "channels_view.dart";
 
 /// A pin's short label: a person's first name, but a whole group name
 /// ("diddyblud, 26096" must not become "diddyblud,").
@@ -225,6 +229,7 @@ class Inbox extends HookConsumerWidget {
       for (final row in visible)
         (fullByRoom[row.latest.roomId] ?? row).contact.id: row,
     };
+    final channelsTab = !search && filter.value == "Channels";
     // Pins belong to contacts of either kind, so Chats and Channels each
     // lead with their own; the Archive, Low and Bridges folders list theirs
     // as rows.
@@ -251,7 +256,8 @@ class Inbox extends HookConsumerWidget {
           if (entry.value.pinned) entry.key,
     };
     final pins = ids.take(expanded || dragging.value ? ids.length : 6).toList();
-    if (showPins) {
+    // A pinned channel also stays listed in its server's card (#436).
+    if (showPins && !channelsTab) {
       visible.removeWhere(
         (r) => ids.contains((fullByRoom[r.latest.roomId] ?? r).contact.id),
       );
@@ -266,43 +272,6 @@ class Inbox extends HookConsumerWidget {
       );
     }
 
-    // Channels sit under their server or workspace, else their network
-    // (#103, #42): the most recently active group first, each in recency
-    // order. Maps the row index that starts a group to its heading.
-    final headers = <int, String>{};
-    if (!search && filter.value == "Channels") {
-      // A copy: the selector reruns after [visible] is regrouped below.
-      final channels = [...visible];
-      final routes = [
-        for (final r in channels)
-          r.contact.routes.firstWhere(
-            (e) => e.roomId == r.latest.roomId,
-            orElse: () => r.contact.routes.first,
-          ),
-      ];
-      // A heading falls back to the chat name only without a server.
-      final names = ref.watch(
-        controlProvider(session).select(
-          (p) => [
-            for (final (i, r) in channels.indexed)
-              rooms[r.latest.roomId]?.server ??
-                  p.label(routes[i].roomId, routes[i].network.label),
-          ].lock,
-        ),
-      );
-      final groups = <String, List<ThreadRow>>{};
-      for (final (i, r) in channels.indexed) {
-        (groups[names[i]] ??= []).add(r);
-      }
-      visible
-        ..clear()
-        ..addAll(groups.values.expand((g) => g));
-      var at = 0;
-      for (final MapEntry(:key, :value) in groups.entries) {
-        headers[at] = key;
-        at += value.length;
-      }
-    }
     // Rooms whose rows prefix their preview with the server name.
     final shown = [...visible];
     final servers = ref.watch(
@@ -390,31 +359,26 @@ class Inbox extends HookConsumerWidget {
           await markRoomRead(ref, session, id);
         }
 
-        final ok = await applyRoomAction(
-          r,
-          (id) {
-            final adapter = registry.forRoom(id);
-            return switch (picked) {
-              ChatAction.pin => throw StateError("Pins belong to contacts"),
-              ChatAction.mute => adapter.setMuted(id, !r.muted),
-              ChatAction.low => adapter.setLowPriority(
-                id,
-                r.folder != Folder.low,
-              ),
-              ChatAction.archive => adapter.setArchived(
-                id,
-                r.folder != Folder.archive,
-              ),
-              ChatAction.read =>
-                r.unread > 0 ? read(id) : adapter.markUnread(id),
-              ChatAction.combine ||
-              ChatAction.split ||
-              ChatAction.moveChannel ||
-              ChatAction.ghost => Future<void>.value(),
-            };
-          },
-          markUnread: markUnread,
-        );
+        final ok = await applyRoomAction(r, (id) {
+          final adapter = registry.forRoom(id);
+          return switch (picked) {
+            ChatAction.pin => throw StateError("Pins belong to contacts"),
+            ChatAction.mute => adapter.setMuted(id, !r.muted),
+            ChatAction.low => adapter.setLowPriority(
+              id,
+              r.folder != Folder.low,
+            ),
+            ChatAction.archive => adapter.setArchived(
+              id,
+              r.folder != Folder.archive,
+            ),
+            ChatAction.read => r.unread > 0 ? read(id) : adapter.markUnread(id),
+            ChatAction.combine ||
+            ChatAction.split ||
+            ChatAction.moveChannel ||
+            ChatAction.ghost => Future<void>.value(),
+          };
+        }, markUnread: markUnread);
         if (ok &&
             picked == ChatAction.archive &&
             r.folder != Folder.archive &&
@@ -495,6 +459,81 @@ class Inbox extends HookConsumerWidget {
       );
       if (picked == null || !c.mounted) return;
       await applyChatAction(r, picked);
+    }
+
+    // A pin lifts as a full-width row, from a grid tile or a channel chip.
+    Widget liftedPin(ThreadRow r, Contact person) => Padding(
+      padding: const EdgeInsets.only(left: 16, right: 24),
+      child: Row(
+        spacing: 16,
+        children: [
+          Avatar(person, size: 40),
+          Expanded(
+            child: _RowText(
+              session: session,
+              roomId: r.latest.roomId,
+              contact: person,
+              time: r.latest.time,
+              preview: _preview(r, rooms),
+              unread: r.unread,
+              delivery: r.latest.delivery,
+              failed: failed.value == person.id,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    // One chat row with its swipe, ghost wash, hover actions and hold menu.
+    // Channels draws a channel under Active now and again in its server's
+    // card (#436), so [prefix] keeps the two keys apart.
+    Widget tile(
+      ThreadRow r, {
+      String prefix = "",
+      String? tag,
+      bool compact = false,
+      bool hash = false,
+    }) {
+      final fullContact = (fullByRoom[r.latest.roomId] ?? r).contact;
+      return SwipeRow(
+        key: ValueKey("$prefix${r.contact.id}"),
+        left: leftSwipe,
+        right: rightSwipe,
+        archived: r.folder == Folder.archive,
+        run: (action) => unawaited(swipe(r, action)),
+        child: GhostRowEffect(
+          session: session,
+          contact: fullContact,
+          child: _InboxRow(
+            session: session,
+            contact: r.contact,
+            roomId: r.latest.roomId,
+            time: r.latest.time,
+            delivery: r.latest.delivery,
+            unread: r.unread,
+            preview: _preview(r, rooms).whenData(
+              (body) => tag == null
+                  ? body
+                  : body.isEmpty
+                  ? tag
+                  : "$tag · $body",
+            ),
+            media: r.latest.media,
+            query: query.value,
+            failed: failed.value == r.contact.id,
+            selected:
+                selectedPersonId != null &&
+                (r.contact.id == selectedPersonId ||
+                    fullContact.id == selectedPersonId),
+            compact: compact,
+            hashTile: hash,
+            onTap: () => pick(r),
+            onMenu: (row, lifted) => unawaited(rowMenu(row, r, lifted)),
+            actions: hoverActions,
+            onAction: (a) => unawaited(swipe(r, a)),
+          ),
+        ),
+      );
     }
 
     return Scaffold(
@@ -623,7 +662,7 @@ class Inbox extends HookConsumerWidget {
                         ),
                       ),
                     ),
-                  if (pins.isNotEmpty) ...[
+                  if (pins.isNotEmpty && !channelsTab) ...[
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
                       sliver: SliverGrid.builder(
@@ -667,30 +706,7 @@ class Inbox extends HookConsumerWidget {
                               );
                               return;
                             }
-                            final lifted = Padding(
-                              padding: const EdgeInsets.only(
-                                left: 16,
-                                right: 24,
-                              ),
-                              child: Row(
-                                spacing: 16,
-                                children: [
-                                  Avatar(person, size: 40),
-                                  Expanded(
-                                    child: _RowText(
-                                      session: session,
-                                      roomId: r.latest.roomId,
-                                      contact: person,
-                                      time: r.latest.time,
-                                      preview: _preview(r, rooms),
-                                      unread: unread,
-                                      delivery: r.latest.delivery,
-                                      failed: failed.value == id,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
+                            final lifted = liftedPin(r, person);
                             unawaited(
                               rowMenu(c, filtered!, lifted, row: false),
                             );
@@ -846,8 +862,7 @@ class Inbox extends HookConsumerWidget {
                           ),
                         ),
                       ),
-                    // Channels start with their server's heading instead.
-                    if (visible.isNotEmpty && headers.isEmpty)
+                    if (visible.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -861,7 +876,7 @@ class Inbox extends HookConsumerWidget {
                   const SliverToBoxAdapter(child: SizedBox(height: 12)),
                   if (!search)
                     SliverToBoxAdapter(child: HistoryProgress(session)),
-                  if (visible.isEmpty && pins.isEmpty)
+                  if (visible.isEmpty && (channelsTab || pins.isEmpty))
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: s.hasError
@@ -884,71 +899,63 @@ class Inbox extends HookConsumerWidget {
                               "Nothing archived",
                               "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
                             )
+                          : channelsTab
+                          ? const EmptyState(
+                              Symbols.tag_rounded,
+                              "No channels yet",
+                              "Server channels show up here. Long-press a chat and pick Move to Channels to add one by hand.",
+                            )
                           : const EmptyState(
                               Symbols.chat_rounded,
                               "No chats yet",
                               "Start one with +, or connect a network in Settings.",
                             ),
                     ),
-                  SliverList.builder(
-                    itemCount: visible.length,
-                    itemBuilder: (c, i) {
-                      final r = visible[i];
-                      final unread = r.unread;
-                      final server = servers.contains(r.latest.roomId)
-                          ? rooms[r.latest.roomId]?.server
-                          : null;
-                      final fullContact =
-                          (fullByRoom[r.latest.roomId] ?? r).contact;
-                      final row = SwipeRow(
-                        key: ValueKey(r.contact.id),
-                        left: leftSwipe,
-                        right: rightSwipe,
-                        archived: r.folder == Folder.archive,
-                        run: (action) => unawaited(swipe(r, action)),
-                        child: GhostRowEffect(
-                          session: session,
-                          contact: fullContact,
-                          child: _InboxRow(
-                            session: session,
-                            contact: r.contact,
-                            roomId: r.latest.roomId,
-                            time: r.latest.time,
-                            delivery: r.latest.delivery,
-                            unread: unread,
-                            preview: _preview(r, rooms).whenData(
-                              (body) => server == null
-                                  ? body
-                                  : body.isEmpty
-                                  ? server
-                                  : "$server · $body",
+                  if (channelsTab && visible.isNotEmpty)
+                    _ChannelsView(
+                      session: session,
+                      rows: visible,
+                      rooms: rooms,
+                      pins: [
+                        for (final id in ids)
+                          if (byContact[id] case final row?)
+                            (
+                              row: row,
+                              contact: (fullByRoom[row.latest.roomId] ?? row)
+                                  .contact,
                             ),
-                            media: r.latest.media,
-                            query: query.value,
-                            failed: failed.value == r.contact.id,
-                            selected:
-                                selectedPersonId != null &&
-                                (r.contact.id == selectedPersonId ||
-                                    fullContact.id == selectedPersonId),
-                            onTap: () => pick(r),
-                            onMenu: (row, lifted) =>
-                                unawaited(rowMenu(row, r, lifted)),
-                            actions: hoverActions,
-                            onAction: (a) => unawaited(swipe(r, a)),
+                      ],
+                      selectedId: selectedPersonId,
+                      row: tile,
+                      onOpen: pick,
+                      onPinMenu: (at, row) => unawaited(
+                        rowMenu(
+                          at,
+                          row,
+                          liftedPin(
+                            fullByRoom[row.latest.roomId] ?? row,
+                            (fullByRoom[row.latest.roomId] ?? row).contact,
                           ),
+                          row: false,
                         ),
-                      );
-                      final header = headers[i];
-                      return header == null
-                          ? row
-                          : Column(
-                              key: ValueKey("group $header"),
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [Section(header), row],
-                            );
-                    },
-                  ),
+                      ),
+                    )
+                  else if (!channelsTab)
+                    SliverList.builder(
+                      itemCount: visible.length,
+                      itemBuilder: (c, i) {
+                        final r = visible[i];
+                        // Search says which server a channel is in; elsewhere
+                        // that is the room's own preference.
+                        final tagged =
+                            servers.contains(r.latest.roomId) ||
+                            search && r.contact.kind == Kind.channels;
+                        return tile(
+                          r,
+                          tag: tagged ? rooms[r.latest.roomId]?.server : null,
+                        );
+                      },
+                    ),
                   SliverToBoxAdapter(
                     child: SizedBox(height: search ? 16 : 112),
                   ),
@@ -1080,6 +1087,8 @@ class _InboxRow extends HookWidget {
     required this.onAction,
     this.media,
     this.selected = false,
+    this.compact = false,
+    this.hashTile = false,
     super.key,
   });
   final LoomSession session;
@@ -1093,6 +1102,14 @@ class _InboxRow extends HookWidget {
   final String query;
   final bool failed;
   final bool selected;
+
+  /// A row in a Channels card (#436): 56 dp with a 36 dp leading and no
+  /// hero, since the same channel may also be listed under Active now.
+  final bool compact;
+
+  /// In a compact row, lead with a tonal # tile in place of the avatar:
+  /// the card's header already shows whose channel it is.
+  final bool hashTile;
   final VoidCallback onTap;
 
   /// Opens the row menu from [BuildContext] with the lifted row.
@@ -1107,18 +1124,40 @@ class _InboxRow extends HookWidget {
     final pressed = useState(false);
     final hovered = useState(false);
 
+    final cs = Theme.of(c).colorScheme;
     Widget content({required bool hero}) => Padding(
-      padding: const EdgeInsets.only(left: 16, right: 24),
+      padding: compact
+          ? const EdgeInsets.only(left: 12, right: 16)
+          : const EdgeInsets.only(left: 16, right: 24),
       child: Row(
         children: [
-          HeroMode(
-            enabled: hero,
-            child: Hero(
-              tag: contact.id,
-              child: Avatar(contact, size: 40, active: roomId),
+          if (compact && hashTile)
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: unread > 0
+                    ? cs.secondaryContainer
+                    : cs.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Symbols.tag_rounded,
+                size: 20,
+                color: unread > 0 ? cs.primary : cs.onSurfaceVariant,
+              ),
+            )
+          else if (compact)
+            Avatar(contact, size: 36, active: roomId)
+          else
+            HeroMode(
+              enabled: hero,
+              child: Hero(
+                tag: contact.id,
+                child: Avatar(contact, size: 40, active: roomId),
+              ),
             ),
-          ),
-          const SizedBox(width: 16),
+          SizedBox(width: compact ? 12 : 16),
           Expanded(
             child: _RowText(
               session: session,
@@ -1137,7 +1176,6 @@ class _InboxRow extends HookWidget {
         ],
       ),
     );
-    final cs = Theme.of(c).colorScheme;
     return MouseRegion(
       onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
       onExit: (_) => hovered.value = false,
@@ -1172,7 +1210,10 @@ class _InboxRow extends HookWidget {
                       onSecondaryTap: onMenu == null
                           ? null
                           : () => onMenu!(row, content(hero: false)),
-                      child: SizedBox(height: 72, child: content(hero: true)),
+                      child: SizedBox(
+                        height: compact ? 56 : 72,
+                        child: content(hero: true),
+                      ),
                     ),
                     // A mouse gets the swipe actions and the menu as buttons
                     // over the row's time and badge, since it cannot swipe.
@@ -1243,6 +1284,8 @@ class _InboxRow extends HookWidget {
       ..add(StringProperty("query", query))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
+      ..add(FlagProperty("hashTile", value: hashTile, ifTrue: "hashTile"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
         ObjectFlagProperty<void Function(BuildContext, Widget)>.has(
@@ -1504,9 +1547,8 @@ class _Toolbar extends StatelessWidget {
     const shadow = [
       BoxShadow(color: Color(0x99000000), blurRadius: 8, offset: Offset(0, 2)),
     ];
-    final label = DefaultTextStyle.of(
-      c,
-    ).style.merge(type(14, FontWeight.w600, cs.onSecondaryContainer));
+    final label = DefaultTextStyle.of(c).style
+        .merge(type(14, FontWeight.w600, cs.onSecondaryContainer));
     final painter = TextPainter(
       text: TextSpan(text: selected, style: label),
       textDirection: Directionality.of(c),

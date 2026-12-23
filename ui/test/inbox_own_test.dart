@@ -88,14 +88,21 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    Finder pinned(String name) =>
+    Finder grid(String name) =>
         find.descendant(of: find.byType(SliverGrid), matching: find.text(name));
-    check(pinned("Theo")).findsOne();
-    check(pinned("Darkroom")).findsNothing();
+    // Channels pins are one line of chips, not a grid (#436).
+    Finder chip(String name) => find.descendant(
+      of: find.byKey(const ValueKey("channel pins")),
+      matching: find.text(name),
+    );
+    check(grid("Theo")).findsOne();
+    check(grid("Darkroom")).findsNothing();
+    check(chip("Darkroom")).findsNothing();
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
-    check(pinned("Theo")).findsNothing();
-    check(pinned("Darkroom")).findsOne();
+    check(find.byType(SliverGrid)).findsNothing();
+    check(find.text("Theo")).findsNothing();
+    check(chip("Darkroom")).findsOne();
   });
 
   testWidgets("a mouse gets a row's actions and menu on hover", (
@@ -153,48 +160,43 @@ void main() {
     check(shown).contains(420);
   });
 
-  testWidgets("channels sit under their server, else their network", (t) async {
+  testWidgets("channels sit in their server's card, else in Communities", (
+    t,
+  ) async {
     t.view.physicalSize = const Size(420, 2400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final session = MockLoom();
-    // Pinned channels lead the tab in its pin grid instead.
-    for (final p in session.book.contacts) {
-      if (p.kind == Kind.channels) {
-        await session.setFavourite(roomId: p.routes.first.roomId, on: false);
-      }
-    }
     await t.pumpWidget(
       ProviderScope(
-        overrides: [...previewOverrides(session)],
+        overrides: [...previewOverrides(MockLoom())],
         child: const LoomApp(),
       ),
     );
     await t.pumpAndSettle();
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
-    double y(String text) => t.getTopLeft(find.text(text).first).dy;
-    // Recency alone puts Screenings (Google Chat) between the two Matrix
-    // rooms and Edit suite above the Google Chat ones.
+    double y(String key) => t.getTopLeft(find.byKey(ValueKey(key))).dy;
+    // The server with unread channels leads, then the quiet one, then the
+    // channels without a server; each card is in recency order, so
+    // Screenings (Google Chat) sits between the two Matrix rooms.
     final order = [
-      "Field Notes",
-      "Studio radio",
-      "Darkroom",
-      "Gear swap",
-      "Matrix",
-      "Weekend walks",
-      "Listening room",
-      "Google Chat",
-      "Screenings",
-      "Cutting Room",
-      "Edit suite",
+      "server Field Notes",
+      "card studio",
+      "card darkroom",
+      "card gear",
+      "server Cutting Room",
+      "card edits",
+      "server Communities",
+      "card weekenders",
+      "card screenings",
+      "card listening",
     ];
     for (final (a, b) in [
       for (var i = 1; i < order.length; i++) (order[i - 1], order[i]),
     ]) {
-      check(y(a), because: "$a above $b").isLessThan(y(b));
+      check(y(a), because: "$a above $b").isLessOrEqual(y(b));
     }
-    check(find.text("Field Notes")).findsOne();
+    check(y("card studio")).isLessThan(y("card darkroom"));
   });
 
   testWidgets("an empty chat loads with a skeleton, then shows nothing", (
