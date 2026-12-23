@@ -162,6 +162,10 @@ pub struct RoomSummary {
     /// JSON `media_bytes` takes.
     pub bridge_icon: Option<String>,
     pub bridge_account: Option<String>,
+    /// Who runs the bridge, when the room says: "beeper" (Beeper's cloud),
+    /// "self" (a self-hosted bridge on a Beeper account) or "local" (an
+    /// on-device bridge). Two bridges to one network differ only here (#43).
+    pub bridge_host: Option<String>,
     /// The bridged person's handles (`tel:+1555…`, `mailto:…`) from the DM
     /// ghost's `com.beeper.bridge.identifiers`; empty for groups and Matrix.
     pub dm_identifiers: Vec<String>,
@@ -2763,6 +2767,7 @@ pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::Ha
 /// whether the bridge calls the room a DM, and the DM ghost's handles.
 struct Bridge {
     account: Option<String>,
+    host: Option<&'static str>,
     network: String,
     /// `protocol.displayname` and `protocol.avatar_url`.
     label: Option<String>,
@@ -2807,6 +2812,7 @@ async fn bridge_info(
     // the last resort when the portal gives only an account UUID and the
     // roster isn't scanned (#102).
     let mut bot_network = None;
+    let mut host = None;
     let mut owners = std::collections::BTreeSet::new();
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         for e in raw_state(room, kind).await {
@@ -2892,6 +2898,13 @@ async fn bridge_info(
                     .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
                     .map(str::to_owned);
             }
+            host = host.or_else(|| {
+                bridge_host(
+                    c["com.beeper.bridge_name"].as_str(),
+                    c["bridgebot"].as_str(),
+                    account,
+                )
+            });
             if let Some(bot) = c["bridgebot"].as_str() {
                 excluded.insert(bot.to_owned());
                 let Some((local, server)) = bot.split_once(':') else {
@@ -2955,6 +2968,9 @@ async fn bridge_info(
     let mut identifiers = Vec::new();
     let mut peers = Vec::new();
     let (mut others, mut bots) = (0, 0);
+    // A management chat has no portal state: its bot alone says which
+    // bridge it is and who runs it.
+    let mut manager = None;
     let mut own_join = false;
     let joined = room.joined_members_count();
     // Server/management classification keeps its original bounded scan.
@@ -2981,6 +2997,7 @@ async fn bridge_info(
             if c["com.beeper.bridge.is_bridge_bot"] == true {
                 bots += 1;
                 excluded.insert(user.to_owned());
+                manager.get_or_insert_with(|| user.to_owned());
                 continue;
             }
             let Some((local, server)) = user.split_once(':') else {
@@ -3031,6 +3048,10 @@ async fn bridge_info(
         && others + 1 == joined
         && room.invited_members_count() == 0;
     let complete = own_join && others + 1 == joined && room.invited_members_count() == 0;
+    if let Some(user) = manager.filter(|_| bot) {
+        bot_network = bot_network.or_else(|| bot_protocol(&user));
+        host = host.or_else(|| bridge_host(None, Some(&user), None));
+    }
     let peer = if let Some(user) = &legacy_peer {
         peers.iter().find(|p| p.user_id.as_str() == user).cloned()
     } else if peers.len() == 1 && complete {
@@ -3071,6 +3092,7 @@ async fn bridge_info(
         } else {
             None
         },
+        host,
         network: network
             .or(bot_network)
             .unwrap_or_else(|| if bridged { "bridge" } else { "matrix" }.to_owned()),
@@ -3084,6 +3106,45 @@ async fn bridge_info(
         server: if channel { server } else { community }.filter(|_| !dm),
         bot,
         identifiers,
+    }
+}
+
+/// The network a bridge bot's user ID names: `@sh-gmessagesbot:beeper.local`
+/// and `@gmessagesbot:beeper.local` are both `gmessages`.
+fn bot_protocol(user: &str) -> Option<String> {
+    let (local, _) = user.split_once(':')?;
+    let name = local
+        .strip_suffix("bot")?
+        .trim_start_matches('@')
+        .trim_start_matches("sh-");
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Who runs a bridge. Beeper names a self-hosted bridge `sh-<network>` (its
+/// bot is `@sh-<network>bot`) and an on-device one `local-<network>`; its
+/// cloud bridges have neither prefix and live on Beeper's bridge server.
+/// `account` is the bridge's entry in `com.beeper.bridge_state`. A bridge on
+/// any other homeserver says nothing about its host.
+fn bridge_host(
+    name: Option<&str>,
+    bot: Option<&str>,
+    account: Option<&serde_json::Value>,
+) -> Option<&'static str> {
+    let (local, server): (Option<&str>, Option<&str>) = bot
+        .and_then(|b| b.strip_prefix('@'))
+        .and_then(|b| b.split_once(':'))
+        .unzip();
+    let starts = |prefix: &str| {
+        name.is_some_and(|n| n.starts_with(prefix)) || local.is_some_and(|l| l.starts_with(prefix))
+    };
+    if starts("local-") || server.is_some_and(|s| s.ends_with(".localhost")) {
+        Some("local")
+    } else if starts("sh-") || account.is_some_and(|a| a["bridgeState"]["isSelfHosted"] == true) {
+        Some("self")
+    } else if account.is_some() || matches!(server, Some("beeper.local" | "beeper.com")) {
+        Some("beeper")
+    } else {
+        None
     }
 }
 
@@ -3621,6 +3682,12 @@ async fn summarize_in(
         bridge_name: bridge.label,
         bridge_icon: bridge.icon.and_then(|u| avatar_source(&u)),
         bridge_account: bridge.account,
+        bridge_host: if local_bridge.is_some() {
+            Some("local")
+        } else {
+            bridge.host
+        }
+        .map(ToOwned::to_owned),
         dm_identifiers,
         dm_user,
         member_count: u32::try_from(room.joined_members_count())
@@ -5036,6 +5103,95 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_bridge_says_who_runs_it() {
+        use serde_json::json;
+        let host = super::bridge_host;
+        let cloud = json!({"bridgeState": {"bridgeType": "gmessages"}});
+        let own = json!({"bridgeState": {"bridgeType": "gmessages", "isSelfHosted": true}});
+        // Beeper's cloud bridge and a self-hosted one for the same network.
+        assert_eq!(
+            host(Some("gmessages"), Some("@gmessagesbot:beeper.local"), Some(&cloud)),
+            Some("beeper")
+        );
+        assert_eq!(
+            host(Some("sh-gmessages"), Some("@sh-gmessagesbot:beeper.local"), None),
+            Some("self")
+        );
+        assert_eq!(host(Some("mine"), None, Some(&own)), Some("self"));
+        assert_eq!(host(None, Some("@sh-discordbot:beeper.local"), None), Some("self"));
+        assert_eq!(host(None, Some("@whatsappbot:beeper.local"), None), Some("beeper"));
+        assert_eq!(host(Some("local-gvoice"), None, None), Some("local"));
+        assert_eq!(
+            host(None, Some("@gvoicebot:ba_ab12.local-gvoice.localhost"), None),
+            Some("local")
+        );
+        // A bridge on someone's own homeserver doesn't say.
+        assert_eq!(host(None, Some("@whatsappbot:mx.test"), None), None);
+        assert_eq!(host(None, None, None), None);
+        assert_eq!(
+            super::bot_protocol("@sh-gmessagesbot:beeper.local").as_deref(),
+            Some("gmessages")
+        );
+        assert_eq!(super::bot_protocol("@bot:mx.test"), None);
+        assert_eq!(super::bot_protocol("@ines:mx.test"), None);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// A management chat has no portal state: the bot's ID gives the network
+    /// and who runs the bridge, so two bridges to one network differ (#43).
+    async fn a_management_chat_takes_its_network_and_host_from_the_bot() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let member = |user: &str, bot: bool| {
+            json!({
+                "type": "m.room.member", "state_key": user, "sender": user, "origin_server_ts": 1,
+                "event_id": format!("$member{user}"), "content": {"membership": "join", "com.beeper.bridge.is_bridge_bot": bot}
+            })
+        };
+        let cases = [
+            ("!cloud:loom.test", "@gmessagesbot:beeper.local", "gmessages", Some("beeper")),
+            ("!own:loom.test", "@sh-gmessagesbot:beeper.local", "gmessages", Some("self")),
+            ("!plain:loom.test", "@signalbot:mx.test", "signal", None),
+        ];
+        let mut rooms = json!({});
+        for (room, bot, _, _) in cases {
+            rooms[room] = json!({"summary": {"m.joined_member_count": 2},
+                "state": {"events": [member(&me, false), member(bot, true)]}});
+        }
+        // A portal: the same hosts, read from its bridge state.
+        rooms["!portal:loom.test"] = json!({"summary": {"m.joined_member_count": 3}, "state": {"events": [
+            member(&me, false), member("@sh-gmessagesbot:beeper.local", true), member("@sh-gmessages_22:beeper.local", false),
+            {"type": "m.bridge", "state_key": "x", "sender": "@sh-gmessagesbot:beeper.local", "origin_server_ts": 1,
+                "event_id": "$portal", "content": {"protocol": {"id": "gmessages"}, "com.beeper.bridge_name": "sh-gmessages",
+                "bridgebot": "@sh-gmessagesbot:beeper.local", "com.beeper.room_type.v2": "dm"}}]}});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let row = async |id: &str| {
+            super::summarize(
+                &client.get_room(&RoomId::parse(id).unwrap()).unwrap(),
+                &json!({}),
+            )
+            .await
+        };
+        for (room, _, network, host) in cases {
+            let r = row(room).await;
+            assert!(r.is_bridge_bot, "{room}");
+            assert_eq!((r.network.as_str(), r.bridge_host.as_deref()), (network, host), "{room}");
+        }
+        let portal = row("!portal:loom.test").await;
+        assert!(!portal.is_bridge_bot);
+        assert_eq!(portal.bridge_host.as_deref(), Some("self"));
     }
 
     #[cfg(not(target_family = "wasm"))]

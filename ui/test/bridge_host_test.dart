@@ -1,0 +1,124 @@
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+RoomSummary _room(
+  String id,
+  String network, {
+  String? host,
+  String? account,
+  String name = "Sam",
+  bool bot = false,
+}) => RoomSummary(
+  id: id,
+  name: name,
+  unread: BigInt.zero,
+  faces: const [],
+  reactions: true,
+  previewSettled: true,
+  lastRead: false,
+  encrypted: true,
+  network: network,
+  bridgeAccount: account,
+  bridgeHost: host,
+  dmIdentifiers: const [],
+  isDirect: true,
+  markedUnread: false,
+  invite: false,
+  isSpace: false,
+  isChannel: false,
+  isBridgeBot: bot,
+  favourite: false,
+  lowPriority: false,
+  muted: false,
+  archived: false,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  // #43: a Beeper cloud bridge and a self-hosted one both said
+  // "Google Messages".
+  test("two bridges to one network say who runs each", () async {
+    final p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("!a:x", "gmessages", host: "beeper", account: '["gmessages","1"]'),
+      _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
+      _room("!c:x", "whatsapp", host: "beeper", account: '["whatsapp","2"]'),
+      _room("!d:x", "matrix"),
+    ]);
+    final label = Network.messages.label;
+    check(p.label("!a:x", label)).equals("Google Messages · Beeper");
+    check(p.label("!b:x", label)).equals("Google Messages · Self-hosted");
+    check(p.scopeName(p.account("!a:x")!, Network.messages))
+        .equals("Google Messages · Beeper");
+    check(p.scopeName(p.account("!b:x")!, Network.messages))
+        .equals("Google Messages · Self-hosted");
+    // One bridge needs no explaining.
+    check(p.label("!c:x", Network.whatsapp.label)).equals("WhatsApp");
+    check(p.scopeName(p.account("!c:x")!, Network.whatsapp)).equals("WhatsApp");
+    check(p.label("!d:x", Network.matrix.label)).equals("Matrix");
+
+    // A name chosen for the account still wins.
+    await p.set("name", "Work phone", scope: p.account("!b:x"));
+    check(p.label("!b:x", label)).equals("Work phone");
+    check(p.scopeName(p.account("!b:x")!, Network.messages))
+        .equals("Work phone");
+  });
+
+  test("the plain name returns when only one bridge is left", () async {
+    final p = await Control.load("@me:test");
+    var redraws = 0;
+    p.addListener(() => redraws++);
+    final cloud = _room("!a:x", "gmessages", host: "beeper");
+    p.updateRooms([cloud, _room("!b:x", "gmessages", host: "local")]);
+    check(p.label("!b:x", "Google Messages"))
+        .equals("Google Messages · On-device");
+    check(redraws).equals(1);
+    p.updateRooms([cloud, _room("!b:x", "whatsapp", host: "local")]);
+    check(p.label("!a:x", "Google Messages")).equals("Google Messages");
+    check(redraws).equals(2);
+    // A management chat alone doesn't make its network look shared.
+    p.updateRooms([_room("!e:x", "gmessages", host: "self", bot: true)]);
+    check(p.label("!a:x", "Google Messages")).equals("Google Messages");
+  });
+
+  test("a bridge bot's chat is named for the network it bridges", () {
+    List<String> names(List<RoomSummary> rooms) => [
+      for (final c in PeopleBook([], {}, {}, fromRooms: true).directory(rooms))
+        c.name,
+    ];
+    check(
+      names([
+        _room("!a:x", "whatsapp", name: "WhatsApp bridge bot", bot: true),
+        _room("!b:x", "gmessages", name: "sh-gmessagesbot", bot: true),
+        // Loom can't name this one, so the bot's name stays.
+        _room("!c:x", "mystery", name: "Mystery bridge bot", bot: true),
+        _room("!d:x", "matrix", name: "Helper bot", bot: true),
+        _room("!e:x", "whatsapp", host: "beeper"),
+      ]),
+    ).deepEquals([
+      "WhatsApp bridge",
+      "Google Messages bridge",
+      "Mystery bridge bot",
+      "Helper bot",
+      "Sam",
+    ]);
+    // Two bridges for one network: each chat says whose it is.
+    check(
+      names([
+        _room("!a:x", "gmessages", host: "beeper", bot: true),
+        _room("!b:x", "gmessages", host: "self", bot: true),
+        _room("!c:x", "signal", host: "self", bot: true),
+      ]),
+    ).deepEquals([
+      "Google Messages bridge · Beeper",
+      "Google Messages bridge · Self-hosted",
+      "Signal bridge",
+    ]);
+  });
+}

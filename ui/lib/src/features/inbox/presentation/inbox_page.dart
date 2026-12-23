@@ -266,7 +266,7 @@ class Inbox extends HookConsumerWidget {
             (
               scope: key,
               network: value,
-              name: p.value("name", value.label, scope: key),
+              name: p.scopeName(key, value),
             ),
         ].lock;
       }),

@@ -623,6 +623,10 @@ class RoomSummary {
   final String? bridgeIcon;
   final String? bridgeAccount;
 
+  /// Who runs the bridge: "beeper", "self" (self-hosted) or "local"
+  /// (on-device); None when the room doesn't say.
+  final String? bridgeHost;
+
   /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
   final List<String> dmIdentifiers;
 
@@ -690,6 +694,7 @@ class RoomSummary {
     this.bridgeName,
     this.bridgeIcon,
     this.bridgeAccount,
+    this.bridgeHost,
     required this.dmIdentifiers,
     this.dmUser,
     this.memberCount,
@@ -726,6 +731,7 @@ class RoomSummary {
       bridgeName.hashCode ^
       bridgeIcon.hashCode ^
       bridgeAccount.hashCode ^
+      bridgeHost.hashCode ^
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
       memberCount.hashCode ^
@@ -764,6 +770,7 @@ class RoomSummary {
           bridgeName == other.bridgeName &&
           bridgeIcon == other.bridgeIcon &&
           bridgeAccount == other.bridgeAccount &&
+          bridgeHost == other.bridgeHost &&
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&
           memberCount == other.memberCount &&

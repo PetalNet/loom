@@ -29,7 +29,7 @@
 
 use crate::api::loom::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -4396,6 +4396,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_bridgeName = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeIcon = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeAccount = <Option<String>>::sse_decode(deserializer);
+        let mut var_bridgeHost = <Option<String>>::sse_decode(deserializer);
         let mut var_dmIdentifiers = <Vec<String>>::sse_decode(deserializer);
         let mut var_dmUser = <Option<String>>::sse_decode(deserializer);
         let mut var_memberCount = <Option<u32>>::sse_decode(deserializer);
@@ -4429,6 +4430,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
             bridge_name: var_bridgeName,
             bridge_icon: var_bridgeIcon,
             bridge_account: var_bridgeAccount,
+            bridge_host: var_bridgeHost,
             dm_identifiers: var_dmIdentifiers,
             dm_user: var_dmUser,
             member_count: var_memberCount,
@@ -5290,6 +5292,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.bridge_name.into_into_dart().into_dart(),
             self.bridge_icon.into_into_dart().into_dart(),
             self.bridge_account.into_into_dart().into_dart(),
+            self.bridge_host.into_into_dart().into_dart(),
             self.dm_identifiers.into_into_dart().into_dart(),
             self.dm_user.into_into_dart().into_dart(),
             self.member_count.into_into_dart().into_dart(),
@@ -6120,6 +6123,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <Option<String>>::sse_encode(self.bridge_name, serializer);
         <Option<String>>::sse_encode(self.bridge_icon, serializer);
         <Option<String>>::sse_encode(self.bridge_account, serializer);
+        <Option<String>>::sse_encode(self.bridge_host, serializer);
         <Vec<String>>::sse_encode(self.dm_identifiers, serializer);
         <Option<String>>::sse_encode(self.dm_user, serializer);
         <Option<u32>>::sse_encode(self.member_count, serializer);
@@ -6341,7 +6345,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -6408,7 +6412,7 @@ mod web {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

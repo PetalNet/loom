@@ -144,6 +144,10 @@ class Control extends ChangeNotifier {
   final _rooms = <String, String>{};
   final _services = <String, String>{};
   final _bridges = <String, ({String? name, String? icon})>{};
+  final _hosts = <String, String>{};
+
+  /// Networks more than one bridge reaches (#43), by [Network] name.
+  var _shared = const <String>{};
   final attempts = <String, ({DateTime at, String result})>{};
   DateTime? lastSync;
   bool _invalid = false;
@@ -189,6 +193,12 @@ class Control extends ChangeNotifier {
     final n = networkOf(room.network).name;
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
+    switch (room.bridgeHost) {
+      case final host? when !room.isBridgeBot:
+        _hosts[room.id] = host;
+      case _:
+        _hosts.remove(room.id);
+    }
     final id = room.bridgeAccount;
     final before = _rooms[room.id];
     final scope = _rooms[room.id] = id != null
@@ -279,6 +289,20 @@ class Control extends ChangeNotifier {
         ),
       );
     }
+    final hosts = <String, Set<String>>{};
+    for (final MapEntry(:key, :value) in _hosts.entries) {
+      if (_services[key] case final service?) {
+        (hosts[service] ??= {}).add(value);
+      }
+    }
+    final shared = {
+      for (final MapEntry(:key, :value) in hosts.entries)
+        if (value.length > 1) key,
+    };
+    if (!setEquals(shared, _shared)) {
+      _shared = shared;
+      redraw = true;
+    }
     if (_moved) inboxRevision++;
     if (redraw || _moved) {
       _moved = false;
@@ -286,6 +310,28 @@ class Control extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// [label] for a room, with who runs its bridge when another bridge
+  /// reaches the same network: two "Google Messages" would look alike (#43).
+  String _hosted(String id, String label) =>
+      _shared.contains(_services[id]) ? hostedLabel(label, _hosts[id]) : label;
+
+  /// An account's name: the one chosen for it, else its network, with who
+  /// runs the bridge when two bridges reach that network.
+  String scopeName(String scope, Network network) => value(
+    "name",
+    hostedLabel(network.label, scopeHost(scope, network)),
+    scope: scope,
+  );
+
+  /// Who runs an account's bridge, only when two bridges reach [network].
+  String? scopeHost(String scope, Network network) =>
+      _shared.contains(network.name)
+      ? _hosts.keys
+            .where((id) => account(id) == scope)
+            .map((id) => _hosts[id])
+            .firstOrNull
+      : null;
 
   bool knows(String id) => _rooms.containsKey(id);
   String? service(String id) => _services[id];
@@ -380,7 +426,7 @@ class Control extends ChangeNotifier {
     "name",
     fallback == Network.bridge.label
         ? _bridges[id]?.name ?? fallback
-        : fallback,
+        : _hosted(id, fallback),
     scope: roomScope(id),
   );
   String? icon(String id) => local("iconData", account(id)) as String?;

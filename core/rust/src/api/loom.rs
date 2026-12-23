@@ -31,6 +31,9 @@ pub struct RoomSummary {
     pub bridge_name: Option<String>,
     pub bridge_icon: Option<String>,
     pub bridge_account: Option<String>,
+    /// Who runs the bridge: "beeper", "self" (self-hosted) or "local"
+    /// (on-device); None when the room doesn't say.
+    pub bridge_host: Option<String>,
     /// The bridged DM person's handles: `tel:+1…`, `mailto:…`, `instagram:…`.
     pub dm_identifiers: Vec<String>,
     /// The other person's user ID in a DM, when there is exactly one.
@@ -475,6 +478,7 @@ impl LoomSession {
                             bridge_name: r.bridge_name,
                             bridge_icon: r.bridge_icon,
                             bridge_account: r.bridge_account,
+                            bridge_host: r.bridge_host,
                             dm_identifiers: r.dm_identifiers,
                             dm_user: r.dm_user,
                             member_count: r.member_count,

@@ -115,7 +115,10 @@ class ChatAccounts extends ConsumerWidget {
     }
     // One tile for every entry on this page: the shared settings row.
     Widget accountRow(String id, Network n) {
-      final original = originalAccount(id, n);
+      final original = [
+        originalAccount(id, n),
+        ?hostLabel(p.scopeHost(id, n)),
+      ].join(" · ");
       final custom = p.local("name", id) as String?;
       final apple = id == localApple;
       final detail = apple
@@ -279,7 +282,7 @@ class _Assign extends HookConsumerWidget {
                               DropdownMenuItem(
                                 value: id,
                                 child: Text(
-                                  "${p.value("name", network.label, scope: id)} · ${originalAccount(id, network)}",
+                                  "${p.scopeName(id, network)} · ${originalAccount(id, network)}",
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -424,7 +427,7 @@ class _AccountPage extends HookConsumerWidget {
     }
 
     final colors = Theme.of(c).colorScheme;
-    final title = p.value("name", network.label, scope: scope);
+    final title = p.scopeName(scope, network);
     final original = originalAccount(scope, network);
     final matrix = network == Network.matrix;
     final bridged = !apple && !matrix;

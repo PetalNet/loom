@@ -3473,8 +3473,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 32)
-      throw Exception('unexpected arr length: expect 32 but see ${arr.length}');
+    if (arr.length != 33)
+      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -3489,25 +3489,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeName: dco_decode_opt_String(arr[10]),
       bridgeIcon: dco_decode_opt_String(arr[11]),
       bridgeAccount: dco_decode_opt_String(arr[12]),
-      dmIdentifiers: dco_decode_list_String(arr[13]),
-      dmUser: dco_decode_opt_String(arr[14]),
-      memberCount: dco_decode_opt_box_autoadd_u_32(arr[15]),
-      isDirect: dco_decode_bool(arr[16]),
-      markedUnread: dco_decode_bool(arr[17]),
-      invite: dco_decode_bool(arr[18]),
-      isSpace: dco_decode_bool(arr[19]),
-      isChannel: dco_decode_bool(arr[20]),
-      server: dco_decode_opt_String(arr[21]),
-      isBridgeBot: dco_decode_bool(arr[22]),
-      favourite: dco_decode_bool(arr[23]),
-      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[24]),
-      lowPriority: dco_decode_bool(arr[25]),
-      muted: dco_decode_bool(arr[26]),
-      archived: dco_decode_bool(arr[27]),
-      localBridge: dco_decode_opt_String(arr[28]),
-      avatar: dco_decode_opt_String(arr[29]),
-      faces: dco_decode_list_typer(arr[30]),
-      reactions: dco_decode_bool(arr[31]),
+      bridgeHost: dco_decode_opt_String(arr[13]),
+      dmIdentifiers: dco_decode_list_String(arr[14]),
+      dmUser: dco_decode_opt_String(arr[15]),
+      memberCount: dco_decode_opt_box_autoadd_u_32(arr[16]),
+      isDirect: dco_decode_bool(arr[17]),
+      markedUnread: dco_decode_bool(arr[18]),
+      invite: dco_decode_bool(arr[19]),
+      isSpace: dco_decode_bool(arr[20]),
+      isChannel: dco_decode_bool(arr[21]),
+      server: dco_decode_opt_String(arr[22]),
+      isBridgeBot: dco_decode_bool(arr[23]),
+      favourite: dco_decode_bool(arr[24]),
+      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[25]),
+      lowPriority: dco_decode_bool(arr[26]),
+      muted: dco_decode_bool(arr[27]),
+      archived: dco_decode_bool(arr[28]),
+      localBridge: dco_decode_opt_String(arr[29]),
+      avatar: dco_decode_opt_String(arr[30]),
+      faces: dco_decode_list_typer(arr[31]),
+      reactions: dco_decode_bool(arr[32]),
     );
   }
 
@@ -4471,6 +4472,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bridgeName = sse_decode_opt_String(deserializer);
     var var_bridgeIcon = sse_decode_opt_String(deserializer);
     var var_bridgeAccount = sse_decode_opt_String(deserializer);
+    var var_bridgeHost = sse_decode_opt_String(deserializer);
     var var_dmIdentifiers = sse_decode_list_String(deserializer);
     var var_dmUser = sse_decode_opt_String(deserializer);
     var var_memberCount = sse_decode_opt_box_autoadd_u_32(deserializer);
@@ -4504,6 +4506,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeName: var_bridgeName,
       bridgeIcon: var_bridgeIcon,
       bridgeAccount: var_bridgeAccount,
+      bridgeHost: var_bridgeHost,
       dmIdentifiers: var_dmIdentifiers,
       dmUser: var_dmUser,
       memberCount: var_memberCount,
@@ -5550,6 +5553,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.bridgeName, serializer);
     sse_encode_opt_String(self.bridgeIcon, serializer);
     sse_encode_opt_String(self.bridgeAccount, serializer);
+    sse_encode_opt_String(self.bridgeHost, serializer);
     sse_encode_list_String(self.dmIdentifiers, serializer);
     sse_encode_opt_String(self.dmUser, serializer);
     sse_encode_opt_box_autoadd_u_32(self.memberCount, serializer);

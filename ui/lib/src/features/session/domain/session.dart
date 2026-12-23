@@ -404,6 +404,47 @@ Network? _network(String id) => switch (id) {
   _ => null,
 };
 
+/// Who runs a bridge, from the core's `bridgeHost`.
+String? hostLabel(String? host) => switch (host) {
+  "beeper" => "Beeper",
+  "self" => "Self-hosted",
+  "local" => "On-device",
+  _ => null,
+};
+
+/// [label] with who runs the bridge, for a network this account reaches
+/// through more than one bridge (#43).
+String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
+  final by? => "$label · $by",
+  null => label,
+};
+
+/// The name of a bridge bot's management chat: the network it bridges,
+/// not the bot's own name. A bridge Loom can't name keeps the bot's own name.
+String bridgeChatName(RoomSummary r, {bool hosted = false}) {
+  final net = networkOf(r.network);
+  if (net == Network.matrix || net == Network.bridge) return r.name;
+  final name = "${net.label} bridge";
+  return hosted ? hostedLabel(name, r.bridgeHost) : name;
+}
+
+/// The networks in [rooms] that more than one bridge reaches, counting
+/// only bridges that say who runs them. [bots] looks at management chats
+/// instead of conversations.
+Set<Network> sharedNetworks(Iterable<RoomSummary> rooms, {bool bots = false}) {
+  final hosts = <Network, Set<String>>{};
+  for (final r in rooms) {
+    if (r.isBridgeBot != bots) continue;
+    if (r.bridgeHost case final host?) {
+      (hosts[networkOf(r.network)] ??= {}).add(host);
+    }
+  }
+  return {
+    for (final MapEntry(:key, :value) in hosts.entries)
+      if (value.length > 1) key,
+  };
+}
+
 /// A Beeper on-device bridge's room: the server has no timeline (#146).
 String onAnotherDevice(String network) =>
     "${networkOf(network).label} messages are on another device";

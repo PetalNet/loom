@@ -137,6 +137,8 @@ class PeopleBook {
     for (final (i, r) in rooms.indexed) {
       (groups[root(i)] ??= []).add(r);
     }
+    // Two bridges to one network: their management chats say who runs each.
+    final twice = sharedNetworks(rooms, bots: true);
     return [
       for (final g in groups.values)
         if (g case [final newest, ...])
@@ -145,18 +147,22 @@ class PeopleBook {
             id: g.length == 1
                 ? newest.id
                 : "person:${(g.map((r) => r.id).toList()..sort()).first}",
-            name:
-                g
-                    .where(
-                      (r) =>
-                          !r.dmIdentifiers.any(
-                            (s) => s.endsWith(":${r.name}"),
-                          ) &&
-                          r.name.isNotEmpty,
-                    )
-                    .firstOrNull
-                    ?.name ??
-                (newest.name.isEmpty ? newest.id : newest.name),
+            name: g.length == 1 && newest.isBridgeBot
+                ? bridgeChatName(
+                    newest,
+                    hosted: twice.contains(networkOf(newest.network)),
+                  )
+                : g
+                          .where(
+                            (r) =>
+                                !r.dmIdentifiers.any(
+                                  (s) => s.endsWith(":${r.name}"),
+                                ) &&
+                                r.name.isNotEmpty,
+                          )
+                          .firstOrNull
+                          ?.name ??
+                      (newest.name.isEmpty ? newest.id : newest.name),
             // Discord guild channels belong in Channels; DMs and group
             // DMs stay in Chats.
             kind: g.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
