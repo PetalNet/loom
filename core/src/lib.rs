@@ -5164,19 +5164,37 @@ mod tests {
         let own = json!({"bridgeState": {"bridgeType": "gmessages", "isSelfHosted": true}});
         // Beeper's cloud bridge and a self-hosted one for the same network.
         assert_eq!(
-            host(Some("gmessages"), Some("@gmessagesbot:beeper.local"), Some(&cloud)),
+            host(
+                Some("gmessages"),
+                Some("@gmessagesbot:beeper.local"),
+                Some(&cloud)
+            ),
             Some("beeper")
         );
         assert_eq!(
-            host(Some("sh-gmessages"), Some("@sh-gmessagesbot:beeper.local"), None),
+            host(
+                Some("sh-gmessages"),
+                Some("@sh-gmessagesbot:beeper.local"),
+                None
+            ),
             Some("self")
         );
         assert_eq!(host(Some("mine"), None, Some(&own)), Some("self"));
-        assert_eq!(host(None, Some("@sh-discordbot:beeper.local"), None), Some("self"));
-        assert_eq!(host(None, Some("@whatsappbot:beeper.local"), None), Some("beeper"));
+        assert_eq!(
+            host(None, Some("@sh-discordbot:beeper.local"), None),
+            Some("self")
+        );
+        assert_eq!(
+            host(None, Some("@whatsappbot:beeper.local"), None),
+            Some("beeper")
+        );
         assert_eq!(host(Some("local-gvoice"), None, None), Some("local"));
         assert_eq!(
-            host(None, Some("@gvoicebot:ba_ab12.local-gvoice.localhost"), None),
+            host(
+                None,
+                Some("@gvoicebot:ba_ab12.local-gvoice.localhost"),
+                None
+            ),
             Some("local")
         );
         // A bridge on someone's own homeserver doesn't say.
@@ -5207,8 +5225,18 @@ mod tests {
             })
         };
         let cases = [
-            ("!cloud:loom.test", "@gmessagesbot:beeper.local", "gmessages", Some("beeper")),
-            ("!own:loom.test", "@sh-gmessagesbot:beeper.local", "gmessages", Some("self")),
+            (
+                "!cloud:loom.test",
+                "@gmessagesbot:beeper.local",
+                "gmessages",
+                Some("beeper"),
+            ),
+            (
+                "!own:loom.test",
+                "@sh-gmessagesbot:beeper.local",
+                "gmessages",
+                Some("self"),
+            ),
             ("!plain:loom.test", "@signalbot:mx.test", "signal", None),
         ];
         let mut rooms = json!({});
@@ -5238,7 +5266,11 @@ mod tests {
         for (room, _, network, host) in cases {
             let r = row(room).await;
             assert!(r.is_bridge_bot, "{room}");
-            assert_eq!((r.network.as_str(), r.bridge_host.as_deref()), (network, host), "{room}");
+            assert_eq!(
+                (r.network.as_str(), r.bridge_host.as_deref()),
+                (network, host),
+                "{room}"
+            );
         }
         let portal = row("!portal:loom.test").await;
         assert!(!portal.is_bridge_bot);
