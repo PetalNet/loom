@@ -56,6 +56,12 @@ Future<void> build(String stage) async {
   // precaches it, and a cold start needs no second connection (#13).
   await run("flutter", [
     ...["build", "web", "--release", "--wasm", "--source-maps"],
+    // Settings and the photo viewer compile to modules of their own, fetched
+    // after the first screen (#73; lib/src/app/screens.dart). Flutter refuses
+    // this together with --web-content-hash: the modules keep plain names, so
+    // they must sit in the same app/<digest>/ as the entrypoint that asks
+    // for them.
+    "--enable-wasm-deferred-loading",
     ...["--no-web-resources-cdn", "--dart-define=LOOM_CORE_REV=$revision"],
     ...["--build-name", "0.1.$n", "--build-number", n],
     "--dart-define=GIT_SHA=$commit",
@@ -69,13 +75,14 @@ Future<void> build(String stage) async {
   File("$site/core_worker.js").renameSync("$site/pkg/$revision/core_worker.js");
 
   checkSymbols();
-  // Both renderers must resolve their entrypoint from the same Flutter build.
+  // Both renderers must resolve their entrypoint from the same Flutter build,
+  // and each its deferred parts from beside it.
   final main = [
     for (final file in Directory(site).listSync().whereType<File>())
-      if (file.uri.pathSegments.last case final name
-          when name.startsWith("main.dart."))
+      if (file.uri.pathSegments.last case final name when compiled(name))
         (name, file),
   ]..sort((a, b) => a.$1.compareTo(b.$1));
+  checkDeferred(main.map((entry) => entry.$1));
   checkPreviewDropped(main.map((entry) => entry.$2));
   dropUnusedFonts();
   for (final (name, file) in main) {
@@ -233,6 +240,30 @@ void checkSymbols() {
     throw BuildFailure(
       "${others.join("\n")}\nUse the _rounded symbols; the other families are not shipped",
     );
+  }
+}
+
+/// Whether a file at the site's root is compiled Dart: an entrypoint
+/// (main.dart.js, main.dart.mjs, main.dart.wasm), one of its deferred parts
+/// (main.dart.js_1.part.js, main.dart_module1.wasm) or a source map of
+/// either.
+bool compiled(String name) =>
+    name.startsWith("main.dart.") || name.startsWith("main.dart_module");
+
+/// The deferred screens must have compiled to files of their own for both
+/// compilers (#73). Without them the first download carries every screen
+/// again, and nothing else would say so.
+void checkDeferred(Iterable<String> names) {
+  for (final (compiler, part) in [
+    ("dart2wasm", RegExp(r"^main\.dart_module\d+\.wasm$")),
+    ("dart2js", RegExp(r"^main\.dart\.js_\d+\.part\.js$")),
+  ]) {
+    if (!names.any(part.hasMatch)) {
+      throw BuildFailure(
+        "$compiler made no deferred parts: lib/src/app/screens.dart is no "
+        "longer split from the first download",
+      );
+    }
   }
 }
 

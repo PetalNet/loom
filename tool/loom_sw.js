@@ -60,8 +60,11 @@ function needed(path, renderer) {
   if (path.includes("/canvaskit/")) return path.replace(/\.js$/, ".wasm") === renderer;
   // PRECACHE paths are relative to this worker (see BASE).
   if ((local(new URL(path, self.location).pathname) ?? "").startsWith("app/")) {
+    // dart2js runs main.dart.js and its deferred parts
+    // (main.dart.js_1.part.js); dart2wasm runs everything else there
+    // (main.dart.mjs, main.dart.wasm, main.dart_module1.wasm).
     const dart2js = renderer.endsWith("/canvaskit.wasm");
-    return dart2js ? path.endsWith("/main.dart.js") : !path.endsWith("/main.dart.js");
+    return dart2js === /\/main\.dart\.js(_\d+\.part\.js)?$/.test(path);
   }
   return true;
 }

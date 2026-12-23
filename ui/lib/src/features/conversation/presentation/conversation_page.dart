@@ -32,6 +32,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 import "package:url_launcher/url_launcher.dart";
 
+import "../../../app/screens.dart" as screens;
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -63,7 +64,6 @@ import "../../media/data/staged_drafts.dart";
 import "../../media/data/video_source.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/audio_player.dart";
-import "../../media/presentation/lightbox.dart";
 import "../../media/presentation/link_card.dart";
 import "../../media/presentation/review.dart";
 import "../../media/presentation/shared_media.dart";
@@ -1889,7 +1889,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final group = p.routes.any(
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
-    return Lightbox.open(
+    return screens.openLightbox(
       context,
       session: widget.session,
       items: photos.isEmpty ? [at] : photos,

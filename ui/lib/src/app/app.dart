@@ -32,9 +32,9 @@ import "../features/session/application/sync.dart";
 import "../features/session/data/live_session.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/preferences.dart";
-import "../features/settings/presentation/settings_page.dart";
 import "../features/verification/presentation/onboarding.dart";
 import "../shared/debug.dart";
+import "screens.dart";
 import "shell.dart";
 import "splash.dart";
 import "theme.dart";
@@ -220,7 +220,7 @@ class _AccountHome extends HookConsumerWidget {
                 : null,
           )
         : settings
-        ? SettingsPage(session: session)
+        ? settingsPage(session: session)
         : _Started(key: ObjectKey(session), session: session, room: room);
   }
 
@@ -260,6 +260,12 @@ class _Started extends HookConsumerWidget {
       }
       return null;
     }, [missing]);
+    // The screens left out of the first download (#73) follow once a session is
+    // open, behind the first sync.
+    useEffect(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => warmScreens());
+      return null;
+    }, const []);
     final failed =
         status.hasError || (status.value?.startsWith("error") ?? false);
     // An empty list before the first sync is not "No chats yet"; once the

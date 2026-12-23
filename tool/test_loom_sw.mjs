@@ -10,18 +10,18 @@ const RENDERER = `app/${HASH}/canvaskit/skwasm.wasm`;
 const FILES = ["./", RENDERER, "splash/formation.webm"];
 
 // `respond(url, cacheMode)` returns the status of each fetch.
-async function install(respond) {
+async function install(respond, { files = FILES, renderer = "skwasm.wasm" } = {}) {
   const handlers = {};
   const stored = new Map();
   const fetches = [];
   const cache = { put: async (url, res) => void stored.set(url, res.status) };
   const source = readFileSync(new URL("loom_sw.js", import.meta.url), "utf8")
     .replace("__LOOM_RELEASE__", "test")
-    .replace("__LOOM_PRECACHE__", JSON.stringify(FILES));
+    .replace("__LOOM_PRECACHE__", JSON.stringify(files));
   vm.runInNewContext(source, {
     URL,
     self: {
-      location: new URL("https://example.org/loom/sw.js?renderer=skwasm.wasm"),
+      location: new URL(`https://example.org/loom/sw.js?renderer=${renderer}`),
       registration: { active: null },
       addEventListener: (type, handler) => (handlers[type] = handler),
     },
@@ -55,4 +55,16 @@ test("a file that stays partial or fails still stops the install", async () => {
     await assert.rejects(install((url) => (url.endsWith(".webm") ? status : 200)),
       new RegExp(`splash/formation.webm: HTTP ${status}`));
   }
+});
+
+test("each compiler's deferred parts are kept with its entrypoint", async () => {
+  const app = (name) => `app/${HASH}/${name}`;
+  const js = ["main.dart.js", "main.dart.js_1.part.js", "main.dart.js_3.part.js"].map(app);
+  const wasm = ["main.dart.mjs", "main.dart.wasm", "main.dart_module1.wasm", "main.dart_module2.wasm"].map(app);
+  const canvaskit = `app/${HASH}/canvaskit/canvaskit.wasm`;
+  const files = ["./", RENDERER, canvaskit, ...js, ...wasm];
+  const skwasm = await install(() => 200, { files });
+  assert.deepEqual([...skwasm.stored.keys()], ["./", RENDERER, ...wasm]);
+  const fallback = await install(() => 200, { files, renderer: "canvaskit.wasm" });
+  assert.deepEqual([...fallback.stored.keys()], ["./", canvaskit, ...js]);
 });

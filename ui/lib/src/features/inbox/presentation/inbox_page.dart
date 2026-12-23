@@ -24,6 +24,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/build_info.dart";
+import "../../../app/screens.dart";
 import "../../../app/shell.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
@@ -55,7 +56,6 @@ import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/chat_preferences.dart";
 import "../../settings/presentation/open_settings.dart";
-import "../../settings/presentation/settings_page.dart";
 import "../application/inbox_rows.dart";
 import "../application/room_actions.dart";
 import "../application/room_reads.dart";
@@ -232,7 +232,7 @@ class Inbox extends HookConsumerWidget {
           DirectoryPage(
             title: title,
             session: session,
-            settings: SettingsPage(session: session),
+            settings: settingsPage(session: session),
             onOpen: open,
           ),
         ),
@@ -508,7 +508,7 @@ class Inbox extends HookConsumerWidget {
     Future<void> swipe(ThreadRow r, SwipeChoice action) async {
       if (action == SwipeChoice.setup) {
         await c.openPage<void>(
-          SettingsPage(session: session, initialPage: "swipes"),
+          settingsPage(session: session, initialPage: "swipes"),
         );
         return;
       }
@@ -799,7 +799,7 @@ class Inbox extends HookConsumerWidget {
                                   AccountButton(
                                     session: session,
                                     onPressed: () => c.openSettings(
-                                      SettingsPage(session: session),
+                                      settingsPage(session: session),
                                     ),
                                   ),
                                 ],
