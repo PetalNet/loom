@@ -76,6 +76,11 @@ Map<String, Object?> _room(RoomSummary r) => {
   "arch": r.archived,
   "local": r.localBridge,
   "react": r.reactions,
+  "fmt": r.formatting,
+  "reply": r.replies,
+  "edit": r.edits,
+  "del": r.deletes,
+  "loc": r.locations,
   "av": r.avatar,
   "faces": [
     for (final f in r.faces) {"u": f.userId, "n": f.name, "a": f.avatar},
@@ -118,6 +123,12 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   archived: m["arch"] as bool? ?? false,
   localBridge: m["local"] as String?,
   reactions: m["react"] as bool? ?? true,
+  // Caches from before #402 lack these; the live list corrects them.
+  formatting: m["fmt"] as bool? ?? true,
+  replies: m["reply"] as bool? ?? true,
+  edits: m["edit"] as bool? ?? true,
+  deletes: m["del"] as bool? ?? true,
+  locations: m["loc"] as bool? ?? true,
   avatar: m["av"] as String?,
   faces: [
     for (final f

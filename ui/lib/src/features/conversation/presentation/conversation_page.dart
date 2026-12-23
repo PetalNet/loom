@@ -1486,6 +1486,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// permission on this tap, then Loom shows exactly what it will send.
   Future<void> shareLocation() async {
     if (_chat(route.roomId).readOnly) return;
+    if (!_carries(route.roomId, (r) => r.locations)) return;
     if (capturing) return;
     setState(() {
       capturing = true;
@@ -1752,6 +1753,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   void startReply(Event e) {
+    if (!_carries(e.roomId, (r) => r.replies)) return;
     if (!_chat(e.roomId).canReply(e)) {
       setState(() => error = "This message can no longer receive replies.");
       return;
@@ -1850,15 +1852,18 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (choice != null && mounted) await toggleTapback(e, choice);
   }
 
+  /// Whether the room's network carries a feature, as its bridge reports
+  /// it (#402). What it cannot carry is left out of the chat, not disabled.
+  bool _carries(String room, bool Function(RoomSummary) feature) =>
+      switch (ref.read(roomMapProvider(widget.session))[room]) {
+        final r? => feature(r),
+        null => true,
+      };
+
   bool _reacts(Event e) =>
-      _chat(e.roomId).canReact(e) &&
-      (ref
-              .read(unifiedRoomsProvider(widget.session))
-              .value
-              ?.where((r) => r.id == e.roomId)
-              .firstOrNull
-              ?.reactions ??
-          true);
+      _chat(e.roomId).canReact(e) && _carries(e.roomId, (r) => r.reactions);
+  bool _replies(Event e) =>
+      _chat(e.roomId).canReply(e) && _carries(e.roomId, (r) => r.replies);
 
   /// Long-press on a bubble: the locked menu (longpress3). A mouse gets a
   /// context menu beside [at]. Delete asks first with the locked confirm
@@ -1879,10 +1884,15 @@ class _ConversationState extends ConsumerState<Conversation> {
       from: from,
       at: at,
       reactions: _reacts(e),
-      reply: adapter.canReply(e),
+      reply: _replies(e),
       // An edit would send its "* Name" line back as ordinary text.
-      edit: e.kind != "emote" && adapter.canChange(e, unsend: false),
-      delete: adapter.canChange(e, unsend: true),
+      edit:
+          e.kind != "emote" &&
+          adapter.canChange(e, unsend: false) &&
+          _carries(e.roomId, (r) => r.edits),
+      delete:
+          adapter.canChange(e, unsend: true) &&
+          _carries(e.roomId, (r) => r.deletes),
       hide: !adapter.readOnly,
       ignore: adapter.canIgnore(e, networkOf(e.roomId)),
       save: _isAudio(e),
@@ -2071,6 +2081,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       onToggle: togglePick,
       onBrowse: () => unawaited(browse()),
       onAction: (a) => unawaited(attachAction(a)),
+      location: ref.watch(
+        roomMapProvider(
+          widget.session,
+        ).select((rooms) => rooms[route.roomId]?.locations ?? true),
+      ),
     );
     // Only whether the chat loaded: each new snapshot already rebuilds
     // through the timeline below when it changes what shows.
@@ -3486,7 +3501,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                 e: e,
                 child: SwipeToReply(
                   own: own,
-                  onReply: () => startReply(aim?.photo ?? e),
+                  onReply: _carries(e.roomId, (r) => r.replies)
+                      ? () => startReply(aim?.photo ?? e)
+                      : null,
                   child: Builder(
                     builder: (bubble) => _HoverActions(
                       own: own,
@@ -3496,7 +3513,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                       onReact: r.reactions == false
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
-                      onReply: () => startReply(aim?.photo ?? e),
+                      onReply: _carries(e.roomId, (r) => r.replies)
+                          ? () => startReply(aim?.photo ?? e)
+                          : null,
                       onMore: (at) => react(
                         aim?.photo ?? e,
                         aim?.cell ?? bubble,
@@ -5180,7 +5199,9 @@ class _HoverActions extends HookWidget {
   /// Gets the React button's global rect, for the picker to open beside.
   /// Null where the network takes no reactions (#35).
   final ValueChanged<Rect>? onReact;
-  final VoidCallback onReply;
+
+  /// Null where the network carries no replies (#402).
+  final VoidCallback? onReply;
 
   /// Gets the More button's global rect, for the menu to open beside.
   final ValueChanged<Rect> onMore;
@@ -5227,7 +5248,8 @@ class _HoverActions extends HookWidget {
             if (own) stamp,
             if (onReact case final react?)
               action(Symbols.add_reaction_rounded, "React", react),
-            action(Symbols.reply_rounded, "Reply", (_) => onReply()),
+            if (onReply case final reply?)
+              action(Symbols.reply_rounded, "Reply", (_) => reply()),
             action(Symbols.more_vert_rounded, "More", onMore),
             if (!own) stamp,
           ],

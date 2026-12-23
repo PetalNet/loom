@@ -705,7 +705,9 @@ class SwipeToReply extends HookWidget {
     super.key,
   });
   final bool own;
-  final VoidCallback onReply;
+
+  /// Null where the network carries no replies (#402): nothing pulls.
+  final VoidCallback? onReply;
   final Widget child;
 
   static const threshold = 56.0;
@@ -723,6 +725,7 @@ class SwipeToReply extends HookWidget {
     final back = useAnimationController(
       duration: const Duration(milliseconds: 180),
     );
+    final onReply = this.onReply;
     final dx = useState<double>(0);
     final from = useRef<double>(0);
     useEffect(() {
@@ -744,7 +747,7 @@ class SwipeToReply extends HookWidget {
     }
 
     void release() {
-      if ((dx.value * sign) >= threshold) onReply();
+      if ((dx.value * sign) >= threshold) onReply?.call();
       if (dx.value == 0) return;
       from.value = dx.value;
       back.forward(from: 0);
@@ -763,7 +766,7 @@ class SwipeToReply extends HookWidget {
     );
     return Listener(
       onPointerSignal: (e) {
-        if (e is! PointerScrollEvent) return;
+        if (onReply == null || e is! PointerScrollEvent) return;
         final d = e.scrollDelta;
         // Only a clearly sideways scroll; vertical scrolling stays the list's.
         if (d.dx.abs() <= 2 * d.dy.abs() || d.dx == 0) return;
@@ -794,29 +797,30 @@ class SwipeToReply extends HookWidget {
       },
       child: RawGestureDetector(
         gestures: {
-          _ReplyDrag: GestureRecognizerFactoryWithHandlers<_ReplyDrag>(
-            _ReplyDrag.new,
-            (drag) {
-              drag
-                .._sign = sign
-                ..gestureSettings = MediaQuery.gestureSettingsOf(c)
-                ..supportedDevices = const {
-                  PointerDeviceKind.touch,
-                  PointerDeviceKind.stylus,
-                  PointerDeviceKind.invertedStylus,
-                }
-                ..onlyAcceptDragOnThreshold = true
-                ..onStart = (_) {
-                  back.stop();
-                }
-                ..onUpdate = (d) {
-                  pull(d.delta.dx);
-                }
-                ..onEnd = (_) {
-                  release();
-                };
-            },
-          ),
+          if (onReply != null)
+            _ReplyDrag: GestureRecognizerFactoryWithHandlers<_ReplyDrag>(
+              _ReplyDrag.new,
+              (drag) {
+                drag
+                  .._sign = sign
+                  ..gestureSettings = MediaQuery.gestureSettingsOf(c)
+                  ..supportedDevices = const {
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.stylus,
+                    PointerDeviceKind.invertedStylus,
+                  }
+                  ..onlyAcceptDragOnThreshold = true
+                  ..onStart = (_) {
+                    back.stop();
+                  }
+                  ..onUpdate = (d) {
+                    pull(d.delta.dx);
+                  }
+                  ..onEnd = (_) {
+                    release();
+                  };
+              },
+            ),
         },
         child: Stack(
           clipBehavior: Clip.none,

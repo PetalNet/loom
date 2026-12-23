@@ -19,6 +19,7 @@ import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/settings_rows.dart";
 import "../../conversation/application/outgoing_typing.dart";
+import "../../networks/network_limits.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
@@ -468,7 +469,8 @@ class _AccountPage extends HookConsumerWidget {
         ? "Direct text, replies, edits and unsend on eligible messages."
         : matrix
         ? "Text, files, voice, edits, typing and receipts."
-        : "Sending, edits, voice and receipts depend on the bridge.";
+        : limitsNotice(network.label, rooms) ??
+              "Text, files, replies, edits and reactions.";
     return Scaffold(
       appBar: AppBar(title: const Text("Chat account")),
       body: SafeArea(

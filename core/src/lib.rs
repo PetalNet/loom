@@ -218,6 +218,61 @@ pub struct RoomSummary {
     /// The network takes reactions: no `com.beeper.room_features` (plain
     /// Matrix), or one whose `reaction` level is partial or full (#35).
     pub reactions: bool,
+    /// The network carries text formatting, replies, edits, removal for
+    /// everyone and location messages (#402); see [`RoomFeatures`].
+    pub formatting: bool,
+    pub replies: bool,
+    pub edits: bool,
+    pub deletes: bool,
+    pub locations: bool,
+}
+
+/// What a room's network can carry (#402). Bridges state it in
+/// `com.beeper.room_features` (mautrix `RoomFeatures`), where a level of
+/// partial (1) or full (2) is support and anything lower or omitted is not.
+/// A room without that state is plain Matrix and carries everything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomFeatures {
+    pub reactions: bool,
+    /// Any text formatting at all; without it Markdown goes out as typed.
+    pub formatting: bool,
+    pub replies: bool,
+    pub edits: bool,
+    /// Removal for everyone in the chat.
+    pub deletes: bool,
+    pub locations: bool,
+}
+
+impl RoomFeatures {
+    const MATRIX: Self = Self {
+        reactions: true,
+        formatting: true,
+        replies: true,
+        edits: true,
+        deletes: true,
+        locations: true,
+    };
+
+    /// From the content of each `com.beeper.room_features` state event.
+    fn of<'a>(contents: impl IntoIterator<Item = &'a serde_json::Value>) -> Self {
+        let Some(c) = contents
+            .into_iter()
+            .find(|c| c.as_object().is_some_and(|c| !c.is_empty()))
+        else {
+            return Self::MATRIX;
+        };
+        let has = |v: &serde_json::Value| v.as_i64().unwrap_or(0) >= 1;
+        Self {
+            reactions: has(&c["reaction"]),
+            formatting: c["formatting"]
+                .as_object()
+                .is_some_and(|f| f.values().any(has)),
+            replies: has(&c["reply"]),
+            edits: has(&c["edit"]),
+            deletes: has(&c["delete"]),
+            locations: has(&c["location_message"]),
+        }
+    }
 }
 
 /// An image, video, audio clip or file. `source` is the SDK's `MediaSource`
@@ -1731,10 +1786,20 @@ impl LoomClient {
             .sdk()?)
     }
 
+    /// Whether text sent to this room may carry formatting (#402). On a
+    /// network without any, such as SMS, the text goes out exactly as typed.
+    pub(crate) async fn formatting(&self, room_id: &str) -> bool {
+        match self.room(room_id) {
+            Ok(room) => features(&room).await.formatting,
+            Err(_) => true,
+        }
+    }
+
     pub async fn send_text(&self, room_id: &str, body: &str) -> Result<()> {
+        let formatting = self.formatting(room_id).await;
         self.timeline(room_id)
             .await?
-            .send(markdown_message(body).with_relation(None).into())
+            .send(text_message(body, formatting).with_relation(None).into())
             .await
             .sdk()?;
         Ok(())
@@ -2058,12 +2123,17 @@ fn mention_links(md: &str) -> Vec<(std::ops::Range<usize>, &str, &str)> {
     out
 }
 
-/// Markdown text whose matrix.to user links are mentions (#140): they go in
+/// Text whose matrix.to user links are mentions (#140): they go in
 /// `m.mentions`, so those people are notified, and the plain body shows each
-/// link's label instead of the link.
-pub(crate) fn markdown_message(body: &str) -> RoomMessageEventContentWithoutRelation {
+/// link's label instead of the link. Markdown becomes formatting only where
+/// the network carries it (#402); elsewhere the text goes out as typed.
+pub(crate) fn text_message(body: &str, formatting: bool) -> RoomMessageEventContentWithoutRelation {
     use matrix_sdk::ruma::{OwnedUserId, events::Mentions};
-    let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+    let content = if formatting {
+        RoomMessageEventContentWithoutRelation::text_markdown(body)
+    } else {
+        RoomMessageEventContentWithoutRelation::text_plain(body)
+    };
     let links = mention_links(body);
     let users: std::collections::BTreeSet<OwnedUserId> = links
         .iter()
@@ -3921,6 +3991,7 @@ async fn summarize_in(
         }
         _ => false,
     };
+    let features = features(room).await;
     RoomSummary {
         id: room.room_id().to_string(),
         name,
@@ -3981,20 +4052,20 @@ async fn summarize_in(
         },
         avatar: avatar.and_then(|u| avatar_source(&u)),
         local_bridge,
-        reactions: reactions(room).await,
+        reactions: features.reactions,
+        formatting: features.formatting,
+        replies: features.replies,
+        edits: features.edits,
+        deletes: features.deletes,
+        locations: features.locations,
     }
 }
 
-/// Whether the room takes reactions. Bridges state what the network supports
-/// in `com.beeper.room_features` (mautrix `RoomFeatures`), where an omitted
-/// level means unsupported; a room without it is plain Matrix.
-async fn reactions(room: &matrix_sdk::Room) -> bool {
-    raw_state(room, "com.beeper.room_features")
-        .await
-        .iter()
-        .map(|e| &e["content"])
-        .find(|c| c.as_object().is_some_and(|c| !c.is_empty()))
-        .is_none_or(|c| c["reaction"].as_i64().unwrap_or(0) >= 1)
+/// What the room's network can carry, from its bridge's
+/// `com.beeper.room_features`.
+async fn features(room: &matrix_sdk::Room) -> RoomFeatures {
+    let state = raw_state(room, "com.beeper.room_features").await;
+    RoomFeatures::of(state.iter().map(|e| &e["content"]))
 }
 
 /// The network of a room from a Beeper on-device (local) bridge, such as
@@ -6770,8 +6841,9 @@ mod tests {
     #[test]
     fn mention_links_notify_and_read_as_names() {
         use matrix_sdk::ruma::events::room::message::MessageType;
-        let sent = super::markdown_message(
+        let sent = super::text_message(
             "hi [Alice](https://matrix.to/#/@alice:x.org), [Bob B](https://matrix.to/#/@bob:y.net) and [a site](https://x.org)",
+            true,
         );
         let users: Vec<String> = sent
             .mentions
@@ -6792,7 +6864,7 @@ mod tests {
             "{html}"
         );
         // No mention: Markdown as before, with no m.mentions.
-        let plain = super::markdown_message("**hi** [a site](https://x.org)");
+        let plain = super::text_message("**hi** [a site](https://x.org)", true);
         assert!(plain.mentions.is_none());
         let MessageType::Text(t) = &plain.msgtype else {
             panic!("not text")
@@ -7047,6 +7119,70 @@ mod tests {
         assert_eq!(
             call("m.call.hangup", serde_json::json!({"call_id": "c"})),
             "Call"
+        );
+    }
+
+    #[test]
+    /// A network without formatting gets the text as typed (#402): no HTML,
+    /// while a mention still notifies and reads as the name.
+    fn unformatted_networks_get_text_as_typed() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        let text = |body: &str, formatting| {
+            let sent = super::text_message(body, formatting);
+            let MessageType::Text(t) = sent.msgtype else {
+                panic!("not text")
+            };
+            (t.body, t.formatted.map(|f| f.body), sent.mentions.is_some())
+        };
+        let (body, html, _) = text("*really* **sure**", true);
+        assert_eq!(body, "*really* **sure**");
+        assert!(html.unwrap().contains("<em>really</em>"));
+        assert_eq!(
+            text("*really* **sure**", false),
+            ("*really* **sure**".to_owned(), None, false)
+        );
+        assert_eq!(
+            text("hi [Alice](https://matrix.to/#/@alice:x.org)", false),
+            ("hi Alice".to_owned(), None, true)
+        );
+    }
+
+    #[test]
+    /// Each limit follows the bridge's `com.beeper.room_features` (#402).
+    fn features_follow_room_features() {
+        use super::RoomFeatures;
+        use serde_json::json;
+        assert_eq!(RoomFeatures::of([]), RoomFeatures::MATRIX);
+        assert_eq!(RoomFeatures::of([&json!({})]), RoomFeatures::MATRIX);
+        // SMS: text and files only.
+        let sms = json!({"id": "x", "max_text_length": 1600, "file": {"m.image": {}}});
+        assert_eq!(
+            RoomFeatures::of([&sms]),
+            RoomFeatures {
+                reactions: false,
+                formatting: false,
+                replies: false,
+                edits: false,
+                deletes: false,
+                locations: false,
+            }
+        );
+        let rich = json!({"formatting": {"bold": 2, "italic": 1, "header": -1},
+            "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1});
+        assert_eq!(RoomFeatures::of([&rich]), RoomFeatures::MATRIX);
+        // Dropped or rejected is not support, for a format or an action.
+        let dropped = json!({"formatting": {"bold": -1, "italic": 0},
+            "reply": -2, "edit": 0, "delete": -1, "reaction": 2});
+        assert_eq!(
+            RoomFeatures::of([&dropped]),
+            RoomFeatures {
+                reactions: true,
+                formatting: false,
+                replies: false,
+                edits: false,
+                deletes: false,
+                locations: false,
+            }
         );
     }
 

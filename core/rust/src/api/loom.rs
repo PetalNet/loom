@@ -10,6 +10,8 @@ use tokio::sync::Notify;
 
 use crate::frb_generated::StreamSink;
 
+// `frb` here only so the field defaults below reach the Dart constructor.
+#[frb]
 pub struct RoomSummary {
     pub id: String,
     pub name: String,
@@ -72,6 +74,19 @@ pub struct RoomSummary {
     pub faces: Vec<Typer>,
     /// The network takes reactions (`com.beeper.room_features`).
     pub reactions: bool,
+    /// The network carries text formatting; without it, text goes out as
+    /// typed (#402). Like the four below, from `com.beeper.room_features`.
+    #[frb(default = true)]
+    pub formatting: bool,
+    #[frb(default = true)]
+    pub replies: bool,
+    #[frb(default = true)]
+    pub edits: bool,
+    /// Removal for everyone in the chat.
+    #[frb(default = true)]
+    pub deletes: bool,
+    #[frb(default = true)]
+    pub locations: bool,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -506,6 +521,11 @@ impl LoomSession {
                                 })
                                 .collect(),
                             reactions: r.reactions,
+                            formatting: r.formatting,
+                            replies: r.replies,
+                            edits: r.edits,
+                            deletes: r.deletes,
+                            locations: r.locations,
                         })
                         .collect(),
                 )

@@ -73,8 +73,10 @@ impl LoomClient {
         action: ItemAction,
     ) -> Result<bool> {
         let tl = self.timeline(room_id).await?;
+        // Formatting only where the network carries it (#402).
+        let text = |body: &str, formatting| crate::text_message(body, formatting);
         if let (ItemAction::Reply(body), Ok(original)) = (&action, EventId::parse(item_id)) {
-            tl.send_reply(crate::markdown_message(&body), original)
+            tl.send_reply(text(body, self.formatting(room_id).await), original)
                 .await
                 .sdk()?;
             return Ok(true);
@@ -94,14 +96,14 @@ impl LoomClient {
             ItemAction::Edit(body) => {
                 tl.edit(
                     &id,
-                    EditedContent::RoomMessage(crate::markdown_message(&body)),
+                    EditedContent::RoomMessage(text(&body, self.formatting(room_id).await)),
                 )
                 .await
                 .sdk()?;
                 Ok(true)
             }
             ItemAction::Reply(body) => {
-                tl.send_reply(crate::markdown_message(&body), remote()?)
+                tl.send_reply(text(&body, self.formatting(room_id).await), remote()?)
                     .await
                     .sdk()?;
                 Ok(true)
@@ -428,11 +430,18 @@ impl LoomClient {
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
         };
+        use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
+        // A caption is formatted only where the network carries it (#402).
+        let formatting = self.formatting(room_id).await;
         let config = AttachmentConfig {
             info: Some(info),
-            caption: caption
-                .filter(|c| !c.trim().is_empty())
-                .map(matrix_sdk::ruma::events::room::message::TextMessageEventContent::markdown),
+            caption: caption.filter(|c| !c.trim().is_empty()).map(|c| {
+                if formatting {
+                    TextMessageEventContent::markdown(c)
+                } else {
+                    TextMessageEventContent::plain(c)
+                }
+            }),
             thumbnail: attachment_thumbnail(&mime, thumbnail),
             ..Default::default()
         };

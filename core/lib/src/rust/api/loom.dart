@@ -686,6 +686,16 @@ class RoomSummary {
   /// The network takes reactions (`com.beeper.room_features`).
   final bool reactions;
 
+  /// The network carries text formatting; without it, text goes out as
+  /// typed (#402). Like the four below, from `com.beeper.room_features`.
+  final bool formatting;
+  final bool replies;
+  final bool edits;
+
+  /// Removal for everyone in the chat.
+  final bool deletes;
+  final bool locations;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -720,6 +730,11 @@ class RoomSummary {
     this.avatar,
     required this.faces,
     required this.reactions,
+    this.formatting = true,
+    this.replies = true,
+    this.edits = true,
+    this.deletes = true,
+    this.locations = true,
   });
 
   @override
@@ -756,7 +771,12 @@ class RoomSummary {
       localBridge.hashCode ^
       avatar.hashCode ^
       faces.hashCode ^
-      reactions.hashCode;
+      reactions.hashCode ^
+      formatting.hashCode ^
+      replies.hashCode ^
+      edits.hashCode ^
+      deletes.hashCode ^
+      locations.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -795,7 +815,12 @@ class RoomSummary {
           localBridge == other.localBridge &&
           avatar == other.avatar &&
           faces == other.faces &&
-          reactions == other.reactions;
+          reactions == other.reactions &&
+          formatting == other.formatting &&
+          replies == other.replies &&
+          edits == other.edits &&
+          deletes == other.deletes &&
+          locations == other.locations;
 }
 
 /// Tapback receipt step for one of this account's reactions (mock #5).

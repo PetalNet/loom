@@ -175,8 +175,13 @@ class AttachPanel extends StatefulWidget {
     required this.onToggle,
     required this.onBrowse,
     required this.onAction,
+    this.location = true,
     super.key,
   });
+
+  /// The chat's network carries location messages; without, the Location
+  /// pill is left out (#402).
+  final bool location;
 
   /// Picked photos in order; their position is the number on the tile.
   final List<XFile> picks;
@@ -200,7 +205,8 @@ class AttachPanel extends StatefulWidget {
       ..add(IterableProperty<XFile>("library", library))
       ..add(ObjectFlagProperty<ValueChanged<XFile>>.has("onToggle", onToggle))
       ..add(ObjectFlagProperty<VoidCallback>.has("onBrowse", onBrowse))
-      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onAction", onAction));
+      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onAction", onAction))
+      ..add(DiagnosticsProperty<bool>("location", location));
   }
 }
 
@@ -366,11 +372,12 @@ class _AttachPanelState extends State<AttachPanel> {
                     clipBehavior: Clip.antiAlias,
                     child: Row(
                       children: [
-                        for (final (name, icon) in const [
-                          ("Camera", Symbols.photo_camera_rounded),
-                          ("File", Symbols.description_rounded),
-                          ("Location", Symbols.location_on_rounded),
-                          ("Contact", Symbols.contact_page_rounded),
+                        for (final (name, icon) in [
+                          const ("Camera", Symbols.photo_camera_rounded),
+                          const ("File", Symbols.description_rounded),
+                          if (widget.location)
+                            const ("Location", Symbols.location_on_rounded),
+                          const ("Contact", Symbols.contact_page_rounded),
                         ])
                           Expanded(
                             child: Tooltip(

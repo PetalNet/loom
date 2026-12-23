@@ -13,6 +13,7 @@ import "../../../components/settings_rows.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../inbox/application/room_reads.dart";
+import "../../networks/network_limits.dart";
 import "../../networks/registry.dart"
     show networkRegistryProvider, roomMapProvider;
 import "../../push/application/push.dart";
@@ -325,6 +326,10 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   "Tapbacks",
                   detail: "Unavailable for this chat",
                 ),
+              if (room != null && !adapter.readOnly)
+                if (limitsNotice(routes[id]?.network.label ?? room.name, [room])
+                    case final limits?)
+                  SettingsRow("Message support", detail: limits),
               SettingsRow(
                 "Notifications",
                 detail:

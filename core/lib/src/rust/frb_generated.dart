@@ -3562,8 +3562,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 33)
-      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
+    if (arr.length != 38)
+      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -3598,6 +3598,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       avatar: dco_decode_opt_String(arr[30]),
       faces: dco_decode_list_typer(arr[31]),
       reactions: dco_decode_bool(arr[32]),
+      formatting: dco_decode_bool(arr[33]),
+      replies: dco_decode_bool(arr[34]),
+      edits: dco_decode_bool(arr[35]),
+      deletes: dco_decode_bool(arr[36]),
+      locations: dco_decode_bool(arr[37]),
     );
   }
 
@@ -4581,6 +4586,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_faces = sse_decode_list_typer(deserializer);
     var var_reactions = sse_decode_bool(deserializer);
+    var var_formatting = sse_decode_bool(deserializer);
+    var var_replies = sse_decode_bool(deserializer);
+    var var_edits = sse_decode_bool(deserializer);
+    var var_deletes = sse_decode_bool(deserializer);
+    var var_locations = sse_decode_bool(deserializer);
     return RoomSummary(
       id: var_id,
       name: var_name,
@@ -4615,6 +4625,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       avatar: var_avatar,
       faces: var_faces,
       reactions: var_reactions,
+      formatting: var_formatting,
+      replies: var_replies,
+      edits: var_edits,
+      deletes: var_deletes,
+      locations: var_locations,
     );
   }
 
@@ -5662,6 +5677,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_list_typer(self.faces, serializer);
     sse_encode_bool(self.reactions, serializer);
+    sse_encode_bool(self.formatting, serializer);
+    sse_encode_bool(self.replies, serializer);
+    sse_encode_bool(self.edits, serializer);
+    sse_encode_bool(self.deletes, serializer);
+    sse_encode_bool(self.locations, serializer);
   }
 
   @protected
