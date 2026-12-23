@@ -19,7 +19,6 @@ import "../../push/application/push.dart";
 import "../../push/presentation/notification_settings.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
-import "../application/preferences.dart";
 import "chat_preferences.dart";
 
 bool combinedChat(Control prefs) => prefs.value("combined", true);
@@ -152,15 +151,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final local = adapter.deviceOnly;
     final receipt = adapter.receiptPreference;
     final room = ref.watch(roomMapProvider(session))[id];
-    final person = widget.person;
-    final (:protected, :chatGhost, :globalGhost) = ref.watch(
-      ghostProvider(session).select(
-        (g) => (
-          protected: g.isRoomProtected(id),
-          chatGhost: contactGhosted(g, person),
-          globalGhost: g.isGlobalActive,
-        ),
-      ),
+    final protected = ref.watch(
+      ghostProvider(session).select((g) => g.isRoomProtected(id)),
     );
     final attempt = prefs.attempts[id];
     final typingDefault = ref.watch(typingPreferenceProvider);
@@ -290,29 +282,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
             ]),
             SettingsGroup("On this device", [
-              // The same flag as the inbox swipe, chat menu and header.
-              SettingsRow(
-                "Ghost Mode for this chat",
-                detail: chatGhost
-                    ? "Protected · Read and typing signals are paused"
-                    : globalGhost
-                    ? "Protected · Ghost Mode is on everywhere"
-                    : "Off",
-                value: chatGhost,
-                onChanged: (on) {
-                  ref.read(preferencesProvider.notifier).tick();
-                  unawaited(
-                    ref
-                        .read(ghostProvider(session))
-                        .setChat(
-                          person.id,
-                          on ? ghostForever : null,
-                          rooms: [for (final r in person.routes) r.roomId],
-                        )
-                        .catchError((Object _) {}),
-                  );
-                },
-              ),
               if (adapter.readOnly)
                 const SettingsRow(
                   "Read-only history",

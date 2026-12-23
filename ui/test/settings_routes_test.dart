@@ -73,7 +73,9 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    check(find.textContaining("Protected ·").evaluate().length).equals(1);
+    // Ghost Mode is switched from the contact page and the chat menu, not here.
+    check(find.text("Ghost Mode for this chat").evaluate()).isEmpty();
+    check(find.textContaining("Protected ·").evaluate()).isEmpty();
     await t.scrollUntilVisible(
       find.text("Retry mark as read"),
       300,
