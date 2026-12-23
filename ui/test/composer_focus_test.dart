@@ -6,9 +6,11 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 /// Holds each send open until the test releases it.
@@ -222,4 +224,75 @@ void main() {
       check(text()).equals("look $tracked ok");
     },
   );
+
+  testWidgets(
+    "phones get a camera button where desktops get emoji",
+    (t) async {
+      await _openWide(t, MockLoom());
+      final desktop = defaultTargetPlatform == TargetPlatform.linux;
+      Finder button(String tip) => find.descendant(
+        of: find.byType(TextField),
+        matching: find.byTooltip(tip),
+      );
+      check(button("Attachments")).findsOne();
+      check(button("Emoji").evaluate()).length.equals(desktop ? 1 : 0);
+      check(button("Camera").evaluate()).length.equals(desktop ? 0 : 1);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    "Enter on the add button opens attachments and keeps the draft",
+    (t) async {
+      final session = _SlowSend();
+      await _openWide(t, session);
+      await t.enterText(find.byType(TextField), "on my way");
+      await t.pump();
+      Focus.of(
+        t.element(find.byIcon(Symbols.add_circle_rounded)),
+      ).requestFocus();
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      check(find.byType(AttachPanel)).findsOne();
+      check(session.bodies).isEmpty();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+}
+
+Future<void> _openWide(WidgetTester t, MockLoom session) async {
+  await t.binding.setSurfaceSize(const Size(1280, 800));
+  addTearDown(() => t.binding.setSurfaceSize(null));
+  // The attach panel overflows in the wider test font.
+  await t.runAsync(
+    () =>
+        (FontLoader("Schibsted Grotesk")..addFont(
+              rootBundle.load("assets/SchibstedGrotesk-Regular.ttf"),
+            ))
+            .load(),
+  );
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel("com.llfbandit.record/messages"),
+    (_) async => null,
+  );
+  final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+  await t.pumpWidget(
+    ProviderScope(
+      overrides: [...previewOverrides(session)],
+      child: MaterialApp(
+        theme: ThemeData(fontFamily: "Schibsted Grotesk"),
+        home: Conversation(
+          session: session,
+          person: person,
+          initialRoom: person.routes.first.roomId,
+          tick: () {},
+        ),
+      ),
+    ),
+  );
+  await t.pumpAndSettle();
 }
