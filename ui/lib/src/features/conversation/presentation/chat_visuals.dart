@@ -116,6 +116,7 @@ Widget composerSurface(BuildContext c, {required Widget child}) => Container(
 Widget composerField(
   BuildContext c, {
   required TextEditingController controller,
+  required Widget leading,
   required Widget actions,
   FocusNode? focusNode,
   VoidCallback? onTap,
@@ -153,13 +154,17 @@ Widget composerField(
     filled: false,
     isDense: true,
     contentPadding: const EdgeInsets.fromLTRB(
-      16,
+      4,
       15,
       4,
       15,
     ),
     // The buttons keep their 48 px targets
     // without making the field taller.
+    prefixIconConstraints: const BoxConstraints(
+      minHeight: 48,
+      maxHeight: 48,
+    ),
     suffixIconConstraints: const BoxConstraints(
       minHeight: 48,
       maxHeight: 48,
@@ -167,9 +172,10 @@ Widget composerField(
     enabledBorder: InputBorder.none,
     focusedBorder: InputBorder.none,
     border: InputBorder.none,
-    // Beeper's field (Parker 12-08): mic or
-    // send inside it; the emoji button only
-    // where there is no emoji keyboard.
+    // Every button is inside the field: the
+    // emoji button only where there is no emoji
+    // keyboard, the camera in its place.
+    prefixIcon: leading,
     suffixIcon: actions,
   ),
 );

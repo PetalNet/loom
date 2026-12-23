@@ -1890,6 +1890,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final list = ref.watch(_visibleTimeline).unlockView;
     final command = ref.watch(sendMessage((widget.session, route.roomId)));
     final sending = command is MutationPending || uploading;
+    final busy = sending || capturing || recording || voice != null;
     final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
     // Only what this chat reads from its own rooms, so another room's
     // update (a message elsewhere, its unread count) leaves it alone.
@@ -2640,414 +2641,423 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ),
                   ),
                 ),
-              // Composer per the mocks: add_circle, a 48 dp surfaceContainer
-              // field with the emoji button, and a separate 48 dp
-              // primaryContainer circle (mic when empty on devices that can
-              // record, otherwise send). It spans the timeline column, like
+              // One 48 dp surfaceContainer field holding every control:
+              // add_circle first, then after the text the emoji button
+              // (camera on phones) and a primaryContainer circle (mic when
+              // empty, otherwise send). It spans the timeline column, like
               // the message list above it (Eli 12-05).
               SizedBox(
                 width: double.infinity,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      MenuAnchor(
-                        controller: attachMenu,
-                        onClose: () {
-                          if (attaching) setState(() => attaching = false);
+                  child: composerSurface(
+                    c,
+                    // With a hardware keyboard, Enter sends and Shift+Enter
+                    // adds a line.
+                    child: CallbackShortcuts(
+                      bindings: {
+                        if (kIsWeb ||
+                            defaultTargetPlatform == TargetPlatform.linux ||
+                            defaultTargetPlatform == TargetPlatform.macOS ||
+                            defaultTargetPlatform == TargetPlatform.windows)
+                          const SingleActivator(
+                            LogicalKeyboardKey.enter,
+                          ): () {
+                            if (_mentionQuery.value case final q?) {
+                              final rows = _mentionRows;
+                              if (rows.isNotEmpty) {
+                                completeMention(
+                                  q,
+                                  rows[_mentionPick.value.clamp(
+                                    0,
+                                    rows.length - 1,
+                                  )],
+                                );
+                                return;
+                              }
+                            }
+                            final prefix = shortcode(draft.value);
+                            if (prefix != null) {
+                              final alias = shortcodeMatches(
+                                prefix.toLowerCase(),
+                              ).firstOrNull;
+                              if (alias != null) {
+                                completeEmoji(prefix, alias.value);
+                                return;
+                              }
+                            }
+                            unawaited(
+                              picks.isNotEmpty || voice != null
+                                  ? sendDraft()
+                                  : send(),
+                            );
+                          },
+                        const SingleActivator(
+                          LogicalKeyboardKey.escape,
+                        ): () {
+                          // Esc closes the topmost thing first: a popover
+                          // or panel, then an edit, then the reply. The
+                          // draft and focus stay (Eli 12-05).
+                          if (_mentionRows.isNotEmpty) {
+                            _mentionQuery.value = null;
+                          } else if (emojiMenu.isOpen) {
+                            emojiMenu.close();
+                          } else if (panel || attaching) {
+                            setState(() {
+                              panel = false;
+                              attaching = false;
+                            });
+                          } else if (editing != null) {
+                            cancelEdit();
+                          } else if (replyTo != null) {
+                            setState(() => replyTo = null);
+                          }
                         },
-                        // Above the composer, which grows by the staged row.
-                        alignmentOffset: Offset(
-                          0,
-                          -panelHeight -
-                              56 -
-                              (picks.isEmpty ? 0 : stagedHeight),
-                        ),
-                        reservedPadding: const EdgeInsets.all(12),
-                        clipBehavior: Clip.antiAlias,
-                        style: const MenuStyle(
-                          shape: WidgetStatePropertyAll(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(16),
-                              ),
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (picks.isNotEmpty)
+                            StagedPicks(
+                              picks: picks,
+                              onRemove: togglePick,
+                              onReview: uploading ? null : _review,
                             ),
-                          ),
-                          padding: WidgetStatePropertyAll(EdgeInsets.zero),
-                        ),
-                        menuChildren: [
-                          if (widePicker)
-                            SizedBox(width: 384, child: attachPanel),
-                        ],
-                        // Beeper's place and 48 dp target, the mocks' plain
-                        // outlined add_circle (stock2, threads4).
-                        child: SizedBox(
-                          height: 48,
-                          child: IconButton(
-                            style: IconButton.styleFrom(
-                              fixedSize: const Size.square(48),
-                            ),
-                            tooltip: attaching && !widePicker
-                                ? "Keyboard"
-                                : "Attachments",
-                            color: attaching
-                                ? Theme.of(c).colorScheme.primary
-                                : Theme.of(c).colorScheme.onSurfaceVariant,
-                            onPressed:
-                                sending ||
-                                    capturing ||
-                                    recording ||
-                                    voice != null
-                                ? null
-                                : attach,
-                            icon: Badge.count(
-                              count: picks.length,
-                              isLabelVisible: picks.isNotEmpty,
-                              child: Icon(
-                                attaching && !widePicker
-                                    ? Symbols.keyboard_rounded
-                                    : Symbols.add_circle_rounded,
-                                size: 24,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: composerSurface(
-                          c,
-                          // With a hardware keyboard, Enter sends and Shift+Enter
-                          // adds a line.
-                          child: CallbackShortcuts(
-                            bindings: {
-                              if (kIsWeb ||
-                                  defaultTargetPlatform ==
-                                      TargetPlatform.linux ||
-                                  defaultTargetPlatform ==
-                                      TargetPlatform.macOS ||
-                                  defaultTargetPlatform ==
-                                      TargetPlatform.windows)
-                                const SingleActivator(
-                                  LogicalKeyboardKey.enter,
-                                ): () {
-                                  if (_mentionQuery.value case final q?) {
-                                    final rows = _mentionRows;
-                                    if (rows.isNotEmpty) {
-                                      completeMention(
-                                        q,
-                                        rows[_mentionPick.value.clamp(
-                                          0,
-                                          rows.length - 1,
-                                        )],
-                                      );
-                                      return;
-                                    }
-                                  }
-                                  final prefix = shortcode(draft.value);
-                                  if (prefix != null) {
-                                    final alias = shortcodeMatches(
-                                      prefix.toLowerCase(),
-                                    ).firstOrNull;
-                                    if (alias != null) {
-                                      completeEmoji(prefix, alias.value);
-                                      return;
-                                    }
-                                  }
-                                  unawaited(
-                                    picks.isNotEmpty || voice != null
-                                        ? sendDraft()
-                                        : send(),
-                                  );
-                                },
-                              const SingleActivator(
-                                LogicalKeyboardKey.escape,
-                              ): () {
-                                // Esc closes the topmost thing first: a popover
-                                // or panel, then an edit, then the reply. The
-                                // draft and focus stay (Eli 12-05).
-                                if (_mentionRows.isNotEmpty) {
-                                  _mentionQuery.value = null;
-                                } else if (emojiMenu.isOpen) {
-                                  emojiMenu.close();
-                                } else if (panel || attaching) {
-                                  setState(() {
-                                    panel = false;
-                                    attaching = false;
-                                  });
-                                } else if (editing != null) {
-                                  cancelEdit();
-                                } else if (replyTo != null) {
-                                  setState(() => replyTo = null);
-                                }
-                              },
-                            },
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (picks.isNotEmpty)
-                                  StagedPicks(
-                                    picks: picks,
-                                    onRemove: togglePick,
-                                    onReview: uploading ? null : _review,
+                          if (editing ?? replyTo case final r?)
+                            Builder(
+                              builder: (c) {
+                                final preview = eventPreview(
+                                  r,
+                                  previewOf,
+                                );
+                                final thumb =
+                                    r.media != null &&
+                                    QuoteThumb.shows(r.media!);
+                                return Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    4,
+                                    0,
                                   ),
-                                if (editing ?? replyTo case final r?)
-                                  Builder(
-                                    builder: (c) {
-                                      final preview = eventPreview(
-                                        r,
-                                        previewOf,
-                                      );
-                                      final thumb =
-                                          r.media != null &&
-                                          QuoteThumb.shows(r.media!);
-                                      return Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          16,
-                                          8,
-                                          4,
-                                          0,
+                                  child: Row(
+                                    spacing: 6,
+                                    children: [
+                                      Icon(
+                                        editing != null
+                                            ? Symbols.edit_rounded
+                                            : Symbols.reply_rounded,
+                                        size: 16,
+                                        color: c.muted,
+                                      ),
+                                      // A1: who wrote the message, in their
+                                      // hue, never the chat's name; without
+                                      // a sender, only the preview (Eli 12-05).
+                                      if (editing != null
+                                              ? "Editing"
+                                              : replyBarSenderName(
+                                                  r,
+                                                  groupRoom: group,
+                                                  peerName: p.name,
+                                                )
+                                          case final who?)
+                                        Text(
+                                          who,
+                                          style: type(
+                                            13,
+                                            FontWeight.w600,
+                                            editing == null &&
+                                                    r.delivery ==
+                                                        Delivery.received
+                                                ? nameHue(r.sender ?? who)
+                                                : Theme.of(c)
+                                                      .colorScheme
+                                                      .primary,
+                                          ),
                                         ),
-                                        child: Row(
-                                          spacing: 6,
-                                          children: [
-                                            Icon(
-                                              editing != null
-                                                  ? Symbols.edit_rounded
-                                                  : Symbols.reply_rounded,
+                                      if (thumb)
+                                        QuoteThumb(
+                                          session: widget.session,
+                                          media: r.media!,
+                                          size: 28,
+                                          fallback: Container(
+                                            width: 28,
+                                            height: 28,
+                                            decoration: BoxDecoration(
+                                              color: Theme.of(c)
+                                                  .colorScheme
+                                                  .surfaceContainerHighest,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    6,
+                                                  ),
+                                            ),
+                                            child: Icon(
+                                              QuoteThumb.icon(r.media!),
                                               size: 16,
                                               color: c.muted,
                                             ),
-                                            // A1: who wrote the message, in their
-                                            // hue, never the chat's name; without
-                                            // a sender, only the preview (Eli 12-05).
-                                            if (editing != null
-                                                    ? "Editing"
-                                                    : replyBarSenderName(
-                                                        r,
-                                                        groupRoom: group,
-                                                        peerName: p.name,
-                                                      )
-                                                case final who?)
-                                              Text(
-                                                who,
-                                                style: type(
-                                                  13,
-                                                  FontWeight.w600,
-                                                  editing == null &&
-                                                          r.delivery ==
-                                                              Delivery.received
-                                                      ? nameHue(r.sender ?? who)
-                                                      : Theme.of(c)
-                                                            .colorScheme
-                                                            .primary,
-                                                ),
-                                              ),
-                                            if (thumb)
-                                              QuoteThumb(
-                                                session: widget.session,
-                                                media: r.media!,
-                                                size: 28,
-                                                fallback: Container(
-                                                  width: 28,
-                                                  height: 28,
-                                                  decoration: BoxDecoration(
-                                                    color: Theme.of(c)
-                                                        .colorScheme
-                                                        .surfaceContainerHighest,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          6,
-                                                        ),
-                                                  ),
-                                                  child: Icon(
-                                                    QuoteThumb.icon(r.media!),
-                                                    size: 16,
-                                                    color: c.muted,
-                                                  ),
-                                                ),
-                                              )
-                                            else if (preview.icon
-                                                case final icon?)
-                                              Icon(
-                                                icon,
-                                                size: 16,
-                                                color: c.muted,
-                                              ),
-                                            Expanded(
-                                              child: Text(
-                                                preview.text,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: type(
-                                                  13,
-                                                  FontWeight.w400,
-                                                  c.muted,
-                                                ),
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip: editing != null
-                                                  ? "Cancel edit"
-                                                  : "Cancel reply",
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              iconSize: 18,
-                                              onPressed: editing != null
-                                                  ? cancelEdit
-                                                  : () => setState(
-                                                      () => replyTo = null,
-                                                    ),
-                                              icon: const Icon(
-                                                Symbols.close_rounded,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                Focus(
-                                  canRequestFocus: false,
-                                  skipTraversal: true,
-                                  onKeyEvent: _mentionKeys,
-                                  child: composerField(
-                                    c,
-                                    hint: picks.isNotEmpty
-                                        ? "Add a caption"
-                                        : "Message",
-                                    controller: draft,
-                                    readOnly:
-                                        uploading || recording || capturing,
-                                    onChanged: _userChangedText,
-                                    focusNode: field,
-                                    onTap: () => setState(() {
-                                      panel = false;
-                                      attaching = false;
-                                    }),
-                                    actions: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (c.canHover)
-                                          MenuAnchor(
-                                            controller: emojiMenu,
-                                            alignmentOffset: Offset(
-                                              -emojiPopoverSize.width,
-                                              -emojiPopoverSize.height - 8,
-                                            ),
-                                            reservedPadding:
-                                                const EdgeInsets.all(12),
-                                            clipBehavior: Clip.antiAlias,
-                                            style: const MenuStyle(
-                                              alignment:
-                                                  AlignmentDirectional.topEnd,
-                                              shape: WidgetStatePropertyAll(
-                                                RoundedRectangleBorder(
-                                                  borderRadius:
-                                                      BorderRadius.all(
-                                                        Radius.circular(16),
-                                                      ),
-                                                ),
-                                              ),
-                                              padding: WidgetStatePropertyAll(
-                                                EdgeInsets.zero,
-                                              ),
-                                            ),
-                                            menuChildren: [
-                                              // Esc closes the picker first; see
-                                              // openEmoji.
-                                              CallbackShortcuts(
-                                                bindings: {
-                                                  const SingleActivator(
-                                                    LogicalKeyboardKey.escape,
-                                                  ): emoji,
-                                                },
-                                                child: Focus(
-                                                  focusNode: _emojiFocus,
-                                                  child: SizedBox(
-                                                    width:
-                                                        emojiPopoverSize.width,
-                                                    child: EmojiPanel(
-                                                      popover: true,
-                                                      onPick: (e) => unawaited(
-                                                        pickEmoji(e),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                            child: IconButton(
-                                              key: _emojiButton,
-                                              tooltip: panel && !widePicker
-                                                  ? "Keyboard"
-                                                  : "Emoji",
-                                              color: c.muted,
-                                              onPressed: sending ? null : emoji,
-                                              icon: Icon(
-                                                panel && !widePicker
-                                                    ? Symbols.keyboard_rounded
-                                                    : Symbols.mood_rounded,
-                                                size: 22,
-                                              ),
-                                            ),
                                           ),
-                                        ValueListenableBuilder(
-                                          valueListenable: _inputState,
-                                          builder: (c, state, _) {
-                                            final typed = state.$1;
-                                            final (
-                                              tip,
-                                              icon,
-                                              action,
-                                            ) = recording
-                                                ? (
-                                                    "Stop recording",
-                                                    Symbols.stop_rounded,
-                                                    capturing ? null : _record,
-                                                  )
-                                                : typed ||
-                                                      picks.isNotEmpty ||
-                                                      voice != null
-                                                ? (
-                                                    "Send message",
-                                                    Symbols
-                                                        .arrow_upward_rounded,
-                                                    sending
-                                                        ? null
-                                                        : picks.isNotEmpty ||
-                                                              voice != null
-                                                        ? sendDraft
-                                                        : typed
-                                                        ? send
-                                                        : null,
-                                                  )
-                                                : (
-                                                    "Record voice",
-                                                    Symbols.mic_rounded,
-                                                    capturing || sending
-                                                        ? null
-                                                        : _record,
-                                                  );
-                                            return composerButton(
-                                              c,
-                                              tip: tip,
-                                              icon: icon,
-                                              action: action,
-                                            );
-                                          },
+                                        )
+                                      else if (preview.icon case final icon?)
+                                        Icon(
+                                          icon,
+                                          size: 16,
+                                          color: c.muted,
                                         ),
-                                      ],
+                                      Expanded(
+                                        child: Text(
+                                          preview.text,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type(
+                                            13,
+                                            FontWeight.w400,
+                                            c.muted,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: editing != null
+                                            ? "Cancel edit"
+                                            : "Cancel reply",
+                                        visualDensity: VisualDensity.compact,
+                                        iconSize: 18,
+                                        onPressed: editing != null
+                                            ? cancelEdit
+                                            : () => setState(
+                                                () => replyTo = null,
+                                              ),
+                                        icon: const Icon(
+                                          Symbols.close_rounded,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          Focus(
+                            canRequestFocus: false,
+                            skipTraversal: true,
+                            onKeyEvent: _mentionKeys,
+                            child: composerField(
+                              c,
+                              hint: picks.isNotEmpty
+                                  ? "Add a caption"
+                                  : "Message",
+                              controller: draft,
+                              readOnly: uploading || recording || capturing,
+                              onChanged: _userChangedText,
+                              focusNode: field,
+                              onTap: () => setState(() {
+                                panel = false;
+                                attaching = false;
+                              }),
+                              // Enter presses the focused button here,
+                              // where the composer's own Enter sends.
+                              leading: Shortcuts(
+                                shortcuts: const {
+                                  SingleActivator(
+                                    LogicalKeyboardKey.enter,
+                                  ): ActivateIntent(),
+                                },
+                                child: MenuAnchor(
+                                  controller: attachMenu,
+                                  onClose: () {
+                                    if (attaching) {
+                                      setState(() => attaching = false);
+                                    }
+                                  },
+                                  // Above the composer, which grows by the
+                                  // staged row.
+                                  alignmentOffset: Offset(
+                                    0,
+                                    -panelHeight -
+                                        56 -
+                                        (picks.isEmpty ? 0 : stagedHeight),
+                                  ),
+                                  reservedPadding: const EdgeInsets.all(12),
+                                  clipBehavior: Clip.antiAlias,
+                                  style: const MenuStyle(
+                                    shape: WidgetStatePropertyAll(
+                                      RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(16),
+                                        ),
+                                      ),
+                                    ),
+                                    padding: WidgetStatePropertyAll(
+                                      EdgeInsets.zero,
+                                    ),
+                                  ),
+                                  menuChildren: [
+                                    if (widePicker)
+                                      SizedBox(width: 384, child: attachPanel),
+                                  ],
+                                  // A 48 dp target with the mocks' plain outlined
+                                  // add_circle (stock2, threads4).
+                                  child: SizedBox(
+                                    height: 48,
+                                    child: IconButton(
+                                      style: IconButton.styleFrom(
+                                        fixedSize: const Size.square(48),
+                                      ),
+                                      tooltip: attaching && !widePicker
+                                          ? "Keyboard"
+                                          : "Attachments",
+                                      color: attaching
+                                          ? Theme.of(c).colorScheme.primary
+                                          : Theme.of(c)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                      onPressed: busy ? null : attach,
+                                      icon: Badge.count(
+                                        count: picks.length,
+                                        isLabelVisible: picks.isNotEmpty,
+                                        child: Icon(
+                                          attaching && !widePicker
+                                              ? Symbols.keyboard_rounded
+                                              : Symbols.add_circle_rounded,
+                                          size: 24,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
+                              actions: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (c.canHover)
+                                    MenuAnchor(
+                                      controller: emojiMenu,
+                                      alignmentOffset: Offset(
+                                        -emojiPopoverSize.width,
+                                        -emojiPopoverSize.height - 8,
+                                      ),
+                                      reservedPadding: const EdgeInsets.all(12),
+                                      clipBehavior: Clip.antiAlias,
+                                      style: const MenuStyle(
+                                        alignment: AlignmentDirectional.topEnd,
+                                        shape: WidgetStatePropertyAll(
+                                          RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.all(
+                                              Radius.circular(16),
+                                            ),
+                                          ),
+                                        ),
+                                        padding: WidgetStatePropertyAll(
+                                          EdgeInsets.zero,
+                                        ),
+                                      ),
+                                      menuChildren: [
+                                        // Esc closes the picker first; see
+                                        // openEmoji.
+                                        CallbackShortcuts(
+                                          bindings: {
+                                            const SingleActivator(
+                                              LogicalKeyboardKey.escape,
+                                            ): emoji,
+                                          },
+                                          child: Focus(
+                                            focusNode: _emojiFocus,
+                                            child: SizedBox(
+                                              width: emojiPopoverSize.width,
+                                              child: EmojiPanel(
+                                                popover: true,
+                                                onPick: (e) => unawaited(
+                                                  pickEmoji(e),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      child: IconButton(
+                                        key: _emojiButton,
+                                        tooltip: panel && !widePicker
+                                            ? "Keyboard"
+                                            : "Emoji",
+                                        color: c.muted,
+                                        onPressed: sending ? null : emoji,
+                                        icon: Icon(
+                                          panel && !widePicker
+                                              ? Symbols.keyboard_rounded
+                                              : Symbols.mood_rounded,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    IconButton(
+                                      tooltip: "Camera",
+                                      color: c.muted,
+                                      // An edit takes no attachments.
+                                      onPressed: busy || editing != null
+                                          ? null
+                                          : () {
+                                              widget.tick();
+                                              unawaited(
+                                                attachAction("Camera"),
+                                              );
+                                            },
+                                      icon: const Icon(
+                                        Symbols.photo_camera_rounded,
+                                        size: 22,
+                                      ),
+                                    ),
+                                  ValueListenableBuilder(
+                                    valueListenable: _inputState,
+                                    builder: (c, state, _) {
+                                      final typed = state.$1;
+                                      final (
+                                        tip,
+                                        icon,
+                                        action,
+                                      ) = recording
+                                          ? (
+                                              "Stop recording",
+                                              Symbols.stop_rounded,
+                                              capturing ? null : _record,
+                                            )
+                                          : typed ||
+                                                picks.isNotEmpty ||
+                                                voice != null
+                                          ? (
+                                              "Send message",
+                                              Symbols.arrow_upward_rounded,
+                                              sending
+                                                  ? null
+                                                  : picks.isNotEmpty ||
+                                                        voice != null
+                                                  ? sendDraft
+                                                  : typed
+                                                  ? send
+                                                  : null,
+                                            )
+                                          : (
+                                              "Record voice",
+                                              Symbols.mic_rounded,
+                                              capturing || sending
+                                                  ? null
+                                                  : _record,
+                                            );
+                                      return composerButton(
+                                        c,
+                                        tip: tip,
+                                        icon: icon,
+                                        action: action,
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
