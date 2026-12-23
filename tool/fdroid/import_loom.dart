@@ -371,10 +371,22 @@ class Importer {
     final highest = active.keys.reduce(max);
     final stage = store.createTempSync(".loom-ui-");
     try {
-      await output([
-        ...["gh", "run", "download", "$id", "-R", "github.com/$repository"],
-        ...["-n", "$artifact-attempt-$attempt", "-D", stage.path],
-      ]);
+      // Rerunning only a failed job leaves the APK under the attempt that
+      // signed it, so look back from the attempt that succeeded.
+      for (var signed = attempt; ; signed--) {
+        try {
+          await output([
+            ...["gh", "run", "download", "$id", "-R", "github.com/$repository"],
+            ...["-n", "$artifact-attempt-$signed", "-D", stage.path],
+          ]);
+          break;
+        } on CommandException {
+          if (signed == 1) rethrow;
+          for (final left in stage.listSync(followLinks: false)) {
+            left.deleteSync(recursive: true);
+          }
+        }
+      }
       final apk = File("${stage.path}/$artifact.apk");
       final contents = stage.listSync(followLinks: false);
       if (contents.length != 1 ||

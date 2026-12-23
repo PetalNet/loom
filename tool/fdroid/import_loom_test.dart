@@ -19,6 +19,7 @@ void main() {
   late String badging;
   late List<int> downloads;
   late List<String> artifacts;
+  late Set<String> missing;
   late Map<String, loom.Json> priorAttempts;
   late int updates;
   late bool failUpdate;
@@ -67,6 +68,7 @@ void main() {
         "package: name='${loom.package}' versionCode='2033' versionName='0.1.33'\nnative-code: 'arm64-v8a'";
     downloads = [];
     artifacts = [];
+    missing = {};
     priorAttempts = {};
     updates = 0;
     failUpdate = false;
@@ -110,6 +112,7 @@ void main() {
         final stage,
       ]:
         artifacts.add(name);
+        if (missing.contains(name)) throw loom.CommandException(command, 1);
         downloads.add(int.parse(id));
         File("$stage/${loom.artifact}.apk").writeAsStringSync(id);
         return "";
@@ -262,6 +265,28 @@ void main() {
     await pull();
     await pull();
     expect(artifacts, ["${loom.artifact}-attempt-1"]);
+  });
+
+  test("finds the APK an earlier attempt signed", () async {
+    // Attempt 1 signed, then one other job failed and was rerun alone twice.
+    run["run_attempt"] = 3;
+    missing = {
+      "${loom.artifact}-attempt-3",
+      "${loom.artifact}-attempt-2",
+    };
+    await pull();
+    expect(artifacts.last, "${loom.artifact}-attempt-1");
+    expect(loom.entries(index).keys, unorderedEquals([2032, 2033]));
+  });
+
+  test("a run with no signed APK still fails", () async {
+    run["run_attempt"] = 2;
+    missing = {
+      "${loom.artifact}-attempt-2",
+      "${loom.artifact}-attempt-1",
+    };
+    await expectLater(pull(), throwsA(isA<loom.CommandException>()));
+    expect(loom.entries(index).keys, [2032]);
   });
 
   test("retries the update after a partial index", () async {
