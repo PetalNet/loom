@@ -15,6 +15,7 @@ pub mod calls;
 mod contacts;
 pub mod state;
 
+pub use actions::MediaThumbnail;
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
 use calls::Calls;

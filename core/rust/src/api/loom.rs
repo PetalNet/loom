@@ -93,6 +93,15 @@ pub struct MediaInfo {
     pub waveform: Option<String>,
 }
 
+/// A small preview sent with a photo or video: an image (`mimetype`) of
+/// `width` x `height` pixels. Encrypted with the file in an encrypted room.
+pub struct MediaThumbnail {
+    pub bytes: Vec<u8>,
+    pub mimetype: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// A bridge's latest com.beeper.message_send_status for one event.
 pub struct BridgeStatus {
     /// SUCCESS, PENDING, FAIL_RETRIABLE or FAIL_PERMANENT.
@@ -742,7 +751,9 @@ impl LoomSession {
         on_rt(async move { c.send_typing(&room_id, typing).await }).await
     }
 
-    /// Sends a photo or file through the SDK send queue; `width`/`height` for images.
+    /// Sends a photo, video or file through the SDK send queue; `width`/`height`
+    /// for images and videos. `thumbnail` is the small preview other clients
+    /// show first (a video's poster frame); see `MediaThumbnail`.
     pub async fn send_media(
         &self,
         room_id: String,
@@ -753,8 +764,15 @@ impl LoomSession {
         width: Option<u32>,
         height: Option<u32>,
         duration_ms: Option<u64>,
+        thumbnail: Option<MediaThumbnail>,
     ) -> Result<()> {
         let c = self.inner.clone();
+        let thumbnail = thumbnail.map(|t| loom_core::MediaThumbnail {
+            bytes: t.bytes,
+            mimetype: t.mimetype,
+            width: t.width,
+            height: t.height,
+        });
         on_rt(async move {
             c.send_media(
                 &room_id,
@@ -765,6 +783,7 @@ impl LoomSession {
                 width,
                 height,
                 duration_ms,
+                thumbnail,
             )
             .await
         })

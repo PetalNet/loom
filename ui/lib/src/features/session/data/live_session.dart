@@ -423,6 +423,7 @@ class LiveSession
     int? width,
     int? height,
     int? durationMs,
+    MediaThumbnail? thumbnail,
   }) async {
     try {
       await (await ready).sendMedia(
@@ -434,6 +435,7 @@ class LiveSession
         width: width,
         height: height,
         durationMs: durationMs == null ? null : BigInt.from(durationMs),
+        thumbnail: thumbnail,
       );
     } on Object catch (e, stack) {
       // The composer shows only "Attachment not sent." (#322).

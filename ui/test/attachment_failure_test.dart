@@ -50,6 +50,7 @@ class _Refusing implements rust.LoomSession {
     int? width,
     int? height,
     BigInt? durationMs,
+    rust.MediaThumbnail? thumbnail,
   }) => Future.error(
     StateError("M_TOO_LARGE: upload refused"),
     StackTrace.current,

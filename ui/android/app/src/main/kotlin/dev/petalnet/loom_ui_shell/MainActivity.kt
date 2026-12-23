@@ -95,6 +95,7 @@ class MainActivity : FlutterActivity() {
         contacts.register(messenger)
         HistoryStore(this, messenger)
         MediaDraftStore(this, messenger)
+        MediaThumbnails(messenger)
         transcripts = VoiceTranscripts(applicationContext, messenger)
         picker = OpenBubblesPicker(this, messenger)
     }

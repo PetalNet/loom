@@ -150,6 +150,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo dco_decode_box_autoadd_media_info(dynamic raw);
 
   @protected
+  MediaThumbnail dco_decode_box_autoadd_media_thumbnail(dynamic raw);
+
+  @protected
   ReplyQuote dco_decode_box_autoadd_reply_quote(dynamic raw);
 
   @protected
@@ -226,6 +229,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo dco_decode_media_info(dynamic raw);
 
   @protected
+  MediaThumbnail dco_decode_media_thumbnail(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -236,6 +242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaInfo? dco_decode_opt_box_autoadd_media_info(dynamic raw);
+
+  @protected
+  MediaThumbnail? dco_decode_opt_box_autoadd_media_thumbnail(dynamic raw);
 
   @protected
   ReplyQuote? dco_decode_opt_box_autoadd_reply_quote(dynamic raw);
@@ -453,6 +462,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo sse_decode_box_autoadd_media_info(SseDeserializer deserializer);
 
   @protected
+  MediaThumbnail sse_decode_box_autoadd_media_thumbnail(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReplyQuote sse_decode_box_autoadd_reply_quote(SseDeserializer deserializer);
 
   @protected
@@ -537,6 +551,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo sse_decode_media_info(SseDeserializer deserializer);
 
   @protected
+  MediaThumbnail sse_decode_media_thumbnail(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -549,6 +566,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaInfo? sse_decode_opt_box_autoadd_media_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MediaThumbnail? sse_decode_opt_box_autoadd_media_thumbnail(
     SseDeserializer deserializer,
   );
 
@@ -814,6 +836,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_media_thumbnail(
+    MediaThumbnail self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_reply_quote(
     ReplyQuote self,
     SseSerializer serializer,
@@ -922,6 +950,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_media_info(MediaInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_media_thumbnail(
+    MediaThumbnail self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -936,6 +970,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_media_info(
     MediaInfo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_media_thumbnail(
+    MediaThumbnail? self,
     SseSerializer serializer,
   );
 

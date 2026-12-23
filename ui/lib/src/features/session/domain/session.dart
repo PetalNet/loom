@@ -163,6 +163,10 @@ abstract interface class LoomSession {
 
     /// A video's length, sent as `info.duration`.
     int? durationMs,
+
+    /// A video's poster frame or a downscaled photo, sent beside the file
+    /// so other clients show it without downloading everything.
+    MediaThumbnail? thumbnail,
   });
 
   /// The preview service's card for a web link (the device never fetches

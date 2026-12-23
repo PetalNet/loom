@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "../../shared/console.dart";
 import "../composer/application/room_drafts.dart";
 import "../composer/application/send.dart";
+import "../media/data/media_thumbnail.dart";
 import "../session/application/sync.dart";
 import "../session/domain/session.dart";
 import "../settings/application/control.dart";
@@ -156,6 +157,15 @@ final class MatrixChatAdapter extends ChatAdapter {
       width: item.width,
       height: item.height,
       durationMs: item.durationMs,
+      // A poster or small copy other clients show before downloading the
+      // file, which they cannot ask the server for in an encrypted room.
+      thumbnail: await mediaThumbnail(
+        item.bytes,
+        item.mime,
+        item.name,
+        width: item.width,
+        height: item.height,
+      ),
     );
     return null;
   }

@@ -4,6 +4,7 @@ export "package:loom_spike/src/rust/api/loom.dart"
         E2eeStatus,
         InAppNotice,
         MediaInfo,
+        MediaThumbnail,
         PushPreview,
         ReadReceipt,
         RecoverySetup,

@@ -159,7 +159,9 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String geoUri,
   });
 
-  /// Sends a photo or file through the SDK send queue; `width`/`height` for images.
+  /// Sends a photo, video or file through the SDK send queue; `width`/`height`
+  /// for images and videos. `thumbnail` is the small preview other clients
+  /// show first (a video's poster frame); see `MediaThumbnail`.
   Future<void> sendMedia({
     required String roomId,
     required List<int> bytes,
@@ -169,6 +171,7 @@ abstract class LoomSession implements RustOpaqueInterface {
     int? width,
     int? height,
     BigInt? durationMs,
+    MediaThumbnail? thumbnail,
   });
 
   Future<void> sendText({required String roomId, required String body});
@@ -439,6 +442,36 @@ class MediaInfo {
           caption == other.caption &&
           durationMs == other.durationMs &&
           waveform == other.waveform;
+}
+
+/// A small preview sent with a photo or video: an image (`mimetype`) of
+/// `width` x `height` pixels. Encrypted with the file in an encrypted room.
+class MediaThumbnail {
+  final Uint8List bytes;
+  final String mimetype;
+  final int width;
+  final int height;
+
+  const MediaThumbnail({
+    required this.bytes,
+    required this.mimetype,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  int get hashCode =>
+      bytes.hashCode ^ mimetype.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaThumbnail &&
+          runtimeType == other.runtimeType &&
+          bytes == other.bytes &&
+          mimetype == other.mimetype &&
+          width == other.width &&
+          height == other.height;
 }
 
 @freezed

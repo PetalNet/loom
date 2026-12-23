@@ -14,6 +14,8 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart"
+    show MediaThumbnail;
 import "package:material_ui/material_ui.dart";
 
 /// Records media sends instead of refusing them like the preview does.
@@ -32,6 +34,7 @@ class _Sends extends MockLoom {
     int? width,
     int? height,
     int? durationMs,
+    MediaThumbnail? thumbnail,
   }) async {
     attempts.add((filename, caption));
     if (failOnce.remove(filename)) throw StateError("Upload failed");

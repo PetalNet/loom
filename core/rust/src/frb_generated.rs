@@ -1768,6 +1768,8 @@ fn wire__crate__api__loom__LoomSession_send_media_impl(
             let api_width = <Option<u32>>::sse_decode(&mut deserializer);
             let api_height = <Option<u32>>::sse_decode(&mut deserializer);
             let api_duration_ms = <Option<u64>>::sse_decode(&mut deserializer);
+            let api_thumbnail =
+                <Option<crate::api::loom::MediaThumbnail>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -1799,6 +1801,7 @@ fn wire__crate__api__loom__LoomSession_send_media_impl(
                             api_width,
                             api_height,
                             api_duration_ms,
+                            api_thumbnail,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -4118,6 +4121,22 @@ impl SseDecode for crate::api::loom::MediaInfo {
     }
 }
 
+impl SseDecode for crate::api::loom::MediaThumbnail {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_mimetype = <String>::sse_decode(deserializer);
+        let mut var_width = <u32>::sse_decode(deserializer);
+        let mut var_height = <u32>::sse_decode(deserializer);
+        return crate::api::loom::MediaThumbnail {
+            bytes: var_bytes,
+            mimetype: var_mimetype,
+            width: var_width,
+            height: var_height,
+        };
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4156,6 +4175,17 @@ impl SseDecode for Option<crate::api::loom::MediaInfo> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::loom::MediaInfo>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::loom::MediaThumbnail> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::loom::MediaThumbnail>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -5094,6 +5124,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::MediaInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::MediaThumbnail {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.bytes.into_into_dart().into_dart(),
+            self.mimetype.into_into_dart().into_dart(),
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::loom::MediaThumbnail
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::MediaThumbnail>
+    for crate::api::loom::MediaThumbnail
+{
+    fn into_into_dart(self) -> crate::api::loom::MediaThumbnail {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -5824,6 +5877,16 @@ impl SseEncode for crate::api::loom::MediaInfo {
     }
 }
 
+impl SseEncode for crate::api::loom::MediaThumbnail {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<u8>>::sse_encode(self.bytes, serializer);
+        <String>::sse_encode(self.mimetype, serializer);
+        <u32>::sse_encode(self.width, serializer);
+        <u32>::sse_encode(self.height, serializer);
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5860,6 +5923,16 @@ impl SseEncode for Option<crate::api::loom::MediaInfo> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::loom::MediaInfo>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::loom::MediaThumbnail> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::loom::MediaThumbnail>::sse_encode(value, serializer);
         }
     }
 }

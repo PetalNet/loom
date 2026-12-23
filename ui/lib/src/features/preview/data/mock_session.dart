@@ -981,7 +981,8 @@ class MockLoom implements LoomSession, EventAnnotations {
   final _ignored = <String>{};
 
   @override
-  Stream<List<String>> ignoredUsers() => _watch(() => _ignored.toList()..sort());
+  Stream<List<String>> ignoredUsers() =>
+      _watch(() => _ignored.toList()..sort());
 
   @override
   Future<void> setIgnored({required String userId, required bool on}) async {
@@ -1020,6 +1021,7 @@ class MockLoom implements LoomSession, EventAnnotations {
     int? width,
     int? height,
     int? durationMs,
+    MediaThumbnail? thumbnail,
   }) async =>
       throw UnsupportedError("Media sending is unavailable in preview.");
 

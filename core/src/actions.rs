@@ -387,7 +387,8 @@ impl LoomClient {
     }
 
     /// Sends a photo, video, audio clip or file through the SDK queue (local echo,
-    /// upload, encryption, retry). `width`/`height` describe an image.
+    /// upload, encryption, retry). `width`/`height` describe an image or
+    /// video; `thumbnail` is its small preview (a video's poster frame).
     pub async fn send_media(
         &self,
         room_id: &str,
@@ -398,6 +399,7 @@ impl LoomClient {
         width: Option<u32>,
         height: Option<u32>,
         duration_ms: Option<u64>,
+        thumbnail: Option<MediaThumbnail>,
     ) -> Result<()> {
         use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
         let mime: mime::Mime = mimetype.parse().context("mimetype")?;
@@ -429,6 +431,7 @@ impl LoomClient {
             caption: caption
                 .filter(|c| !c.trim().is_empty())
                 .map(matrix_sdk::ruma::events::room::message::TextMessageEventContent::markdown),
+            thumbnail: attachment_thumbnail(&mime, thumbnail),
             ..Default::default()
         };
         self.timeline(room_id)
@@ -1056,6 +1059,45 @@ async fn latest_order(room: &matrix_sdk::Room) -> Result<u64> {
     Ok(order.unwrap_or(1).max(1))
 }
 
+/// A small preview sent with a photo or video (`info.thumbnail_url`, or
+/// `info.thumbnail_file` in an encrypted room), so other clients show a
+/// poster without downloading the whole file.
+#[derive(Clone, Debug)]
+pub struct MediaThumbnail {
+    pub bytes: Vec<u8>,
+    pub mimetype: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Only photos and videos carry a preview, and only a usable one is sent:
+/// a bad preview must never stop the attachment itself.
+fn attachment_thumbnail(
+    mime: &mime::Mime,
+    thumbnail: Option<MediaThumbnail>,
+) -> Option<matrix_sdk::attachment::Thumbnail> {
+    let t = thumbnail?;
+    if !matches!(mime.type_(), mime::IMAGE | mime::VIDEO)
+        || t.bytes.is_empty()
+        || t.width == 0
+        || t.height == 0
+    {
+        return None;
+    }
+    let content_type = t
+        .mimetype
+        .parse::<mime::Mime>()
+        .ok()
+        .filter(|m| m.type_() == mime::IMAGE)?;
+    Some(matrix_sdk::attachment::Thumbnail {
+        size: u32::try_from(t.bytes.len()).ok()?.into(),
+        data: t.bytes,
+        content_type,
+        width: t.width.into(),
+        height: t.height.into(),
+    })
+}
+
 /// The composer supplies an audio duration only for recordings. Picking an
 /// existing file, even one named voice.m4a, must not mark it as a voice note.
 fn audio_metadata(
@@ -1109,6 +1151,7 @@ mod audio_metadata_tests {
                 None,
                 None,
                 duration,
+                None,
             )
             .await
             .unwrap();
@@ -1673,5 +1716,119 @@ mod person_verification_tests {
             &event(json!({"msgtype": "m.text", "body": "see you at six"})),
             &rules
         ));
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod thumbnail_tests {
+    use matrix_sdk::{
+        ruma::room_id, send_queue::LocalEchoContent, test_utils::mocks::MatrixMockServer,
+    };
+
+    use super::{MediaThumbnail, attachment_thumbnail};
+
+    fn poster() -> MediaThumbnail {
+        MediaThumbnail {
+            bytes: vec![9; 40],
+            mimetype: "image/jpeg".into(),
+            width: 320,
+            height: 180,
+        }
+    }
+
+    // #258: a sent video carried no poster, so other clients drew a black tile.
+    #[tokio::test]
+    async fn a_sent_video_carries_its_poster() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server
+            .sync_joined_room(&client, room_id!("!video:loom.test"))
+            .await;
+        let queue = room.send_queue();
+        queue.set_enabled(false);
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        for thumbnail in [Some(poster()), None] {
+            loom.send_media(
+                room.room_id().as_str(),
+                vec![1, 2, 3],
+                "clip.mp4",
+                "video/mp4",
+                None,
+                Some(1920),
+                Some(1080),
+                Some(4000),
+                thumbnail,
+            )
+            .await
+            .unwrap();
+        }
+        let (echoes, _) = queue.subscribe().await.unwrap();
+        assert_eq!(echoes.len(), 2);
+        for (echo, has_poster) in echoes.iter().zip([true, false]) {
+            let LocalEchoContent::Event {
+                serialized_event, ..
+            } = &echo.content
+            else {
+                panic!("missing video event");
+            };
+            let content: serde_json::Value =
+                serde_json::from_str(serialized_event.raw().0.json().get()).unwrap();
+            assert_eq!(content["msgtype"], "m.video");
+            let info = &content["info"];
+            assert_eq!(info["w"], 1920);
+            assert_eq!(info["thumbnail_url"].is_string(), has_poster);
+            if has_poster {
+                assert_eq!(info["thumbnail_info"]["mimetype"], "image/jpeg");
+                assert_eq!(info["thumbnail_info"]["w"], 320);
+                assert_eq!(info["thumbnail_info"]["h"], 180);
+                assert_eq!(info["thumbnail_info"]["size"], 40);
+            } else {
+                assert!(info["thumbnail_info"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn photos_and_videos_keep_a_usable_preview() {
+        for kind in ["image/jpeg", "video/mp4"] {
+            let t = attachment_thumbnail(&kind.parse().unwrap(), Some(poster())).unwrap();
+            assert_eq!(t.content_type, mime::IMAGE_JPEG);
+            assert_eq!((u64::from(t.width), u64::from(t.height)), (320, 180));
+            assert_eq!(u64::from(t.size), 40);
+        }
+    }
+
+    #[test]
+    fn an_unusable_preview_is_dropped_instead_of_failing_the_send() {
+        let video: mime::Mime = "video/mp4".parse().unwrap();
+        assert!(attachment_thumbnail(&video, None).is_none());
+        assert!(attachment_thumbnail(&"audio/mp4".parse().unwrap(), Some(poster())).is_none());
+        assert!(
+            attachment_thumbnail(&"application/pdf".parse().unwrap(), Some(poster())).is_none()
+        );
+        for broken in [
+            MediaThumbnail {
+                bytes: vec![],
+                ..poster()
+            },
+            MediaThumbnail {
+                width: 0,
+                ..poster()
+            },
+            MediaThumbnail {
+                height: 0,
+                ..poster()
+            },
+            MediaThumbnail {
+                mimetype: "not a type".into(),
+                ..poster()
+            },
+            MediaThumbnail {
+                mimetype: "video/mp4".into(),
+                ..poster()
+            },
+        ] {
+            assert!(attachment_thumbnail(&video, Some(broken)).is_none());
+        }
     }
 }
