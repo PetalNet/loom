@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Loom knot on white, like the web app's maskable icon; themed
-     icons (Android 13+) tint the monochrome knot instead. -->
+<!-- The Loom knot on white, like the web app's maskable icon, or on
+     near-black in dark mode (values-night/colors.xml); themed icons (Android 13+) tint the monochrome knot instead. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background"/>
     <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
