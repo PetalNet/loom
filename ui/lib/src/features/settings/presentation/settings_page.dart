@@ -404,6 +404,13 @@ class SettingsPage extends HookConsumerWidget {
               ref.read(ghostProvider(session)).toggleGlobal().ignore();
             },
           ),
+          Builder(
+            builder: (at) => SettingsRow(
+              "Timer and ghosted chats",
+              detail: "Set an end time or turn it off for a chat",
+              onTap: () => showGhostPopover(at, session),
+            ),
+          ),
           SettingsRow(
             "Share typing activity",
             detail: "Only on the selected route for a new message.",

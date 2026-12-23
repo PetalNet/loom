@@ -262,6 +262,20 @@ void main() {
     check(find.text("Device verification").evaluate()).isNotEmpty();
   });
 
+  testWidgets("Privacy & security opens the Ghost Mode timers", (t) async {
+    await _settings(t);
+    await _tap(t, "Privacy & security");
+    await _tap(t, "Timer and ghosted chats");
+    for (final label in ["15m", "1h", "Tomorrow", "∞"]) {
+      check(find.text(label).evaluate()).length.equals(1);
+    }
+    check(find.text("Turn off").evaluate()).isEmpty();
+    await _tap(t, "1h");
+    check(find.text("Ghost Mode is on everywhere").evaluate()).length.equals(1);
+    await _tap(t, "Turn off");
+    check(find.text("Ghost Mode is on everywhere").evaluate()).isEmpty();
+  });
+
   testWidgets("Settings pages have no On this device heading", (t) async {
     await _settings(t);
     for (final page in ["Chats", "Privacy & security", "Appearance"]) {
