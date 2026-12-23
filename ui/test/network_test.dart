@@ -54,9 +54,117 @@ void main() {
     }
   });
 
+  // #102: the IDs the bridges' own sources declare today (bridgev2
+  // BeeperBridgeType, else NetworkID), read from Beeper's bridge-manager and
+  // bridge repos, the mautrix bridges, community bridgev2 bridges and the
+  // lab's own. One fixture room each: the right name and the right logo.
+  test("a room of every supported bridge shows its network and logo", () {
+    const rooms = {
+      // Beeper cloud and bbctl (officialBridges) names.
+      "whatsapp": ("WhatsApp", "whatsapp.svg"),
+      "signal": ("Signal", "signal.svg"),
+      "telegram": ("Telegram", "telegram.svg"),
+      "gmessages": ("Google Messages", "google-messages.svg"),
+      "googlemessages": ("Google Messages", "google-messages.svg"),
+      "rcs": ("Google Messages", "google-messages.svg"),
+      "sms": ("Google Messages", "google-messages.svg"),
+      "androidsms": ("Google Messages", "google-messages.svg"),
+      "gvoice": ("Google Voice", "google-voice.svg"),
+      "googlevoice": ("Google Voice", "google-voice.svg"),
+      "googlechat": ("Google Chat", "google-chat.svg"),
+      "gchat": ("Google Chat", "google-chat.svg"),
+      "hangouts": ("Google Chat", "google-chat.svg"),
+      "meta": ("Messenger", "messenger.svg"),
+      "facebook": ("Messenger", "messenger.svg"),
+      "facebookgo": ("Messenger", "messenger.svg"),
+      "instagram": ("Instagram", "instagram.svg"),
+      "instagramgo": ("Instagram", "instagram.svg"),
+      "discord": ("Discord", "discord.svg"),
+      "discordgo": ("Discord", "discord.svg"),
+      "slack": ("Slack", "slack.svg"),
+      "slackgo": ("Slack", "slack.svg"),
+      "twitter": ("X", "x.svg"),
+      "bluesky": ("Bluesky", "bluesky.svg"),
+      "bsky": ("Bluesky", "bluesky.svg"),
+      "linkedin": ("LinkedIn", "linkedin.svg"),
+      "imessage": ("iMessage", "imessage.png"),
+      "imessagego": ("iMessage", "imessage.png"),
+      "imessagecloud": ("iMessage", "imessage.png"),
+      "imsgbus": ("iMessage", "imessage.png"),
+      "irc": ("IRC", "irc.png"),
+      "heisenbridge": ("IRC", "irc.png"),
+      // Beeper's own bridge repos.
+      "groupme": ("GroupMe", "groupme.svg"),
+      "github.com/highesttt/matrix-line-messenger": ("LINE", "line.svg"),
+      "line": ("LINE", "line.svg"),
+      "tumblrdms": ("Tumblr", "tumblr-automattic.svg"),
+      "tumblr": ("Tumblr", "tumblr-automattic.svg"),
+      "reddit": ("Reddit", "reddit.svg"),
+      // mautrix and community bridges.
+      "zulip": ("Zulip", "zulip.svg"),
+      "go.mau.fi/mautrix-twilio": ("Twilio", "generic-matrix-bridge.svg"),
+      "twilio": ("Twilio", "generic-matrix-bridge.svg"),
+      "go.mau.fi/mautrix-teams": ("Microsoft Teams", "teams.svg"),
+      "msteams": ("Microsoft Teams", "teams.svg"),
+      "teamswork": ("Microsoft Teams", "teams.svg"),
+      "snapchat": ("Snapchat", "snapchat.svg"),
+      "github.com/beeper/snapchat-bridge": ("Snapchat", "snapchat.svg"),
+      "kakaotalk": ("KakaoTalk", "kakaotalk.svg"),
+      "github.com/bfdev/mautrix-kakaotalk": ("KakaoTalk", "kakaotalk.svg"),
+      "cc.libhwang.kakaobridge": ("KakaoTalk", "kakaotalk.svg"),
+      "steam": ("Steam", "steam.svg"),
+      "go.shadowdrake.org/steam": ("Steam", "steam.svg"),
+      "wechat": ("WeChat", "wechat.svg"),
+      "github.com/errordlien/honeycomb-wechat": ("WeChat", "wechat.svg"),
+      "viber": ("Viber", "viber.svg"),
+      "whatsapp-cloud": ("WhatsApp", "whatsapp.svg"),
+      "mattermost": ("Mattermost", "mattermost.svg"),
+      "github.com/bostrot/mautrix-mattermost": ("Mattermost", "mattermost.svg"),
+      "xmpp": ("XMPP", "xmpp.svg"),
+      "github.com/keplersj/mautrix-xmpp": ("XMPP", "xmpp.svg"),
+      "simplex": ("SimpleX", "simplex.svg"),
+      "zalo": ("Zalo", "zalo.svg"),
+      "github.com/httpjamesm/matrix-tiktok": ("TikTok", "tiktok.svg"),
+      "github.com/duo/matrix-qq": ("QQ", "qq.svg"),
+      "rocketchat-bridge": ("Rocket.Chat", "rocketchat.svg"),
+      "skype": ("Skype", "generic-matrix-bridge.svg"),
+      "tox": ("Tox", "generic-matrix-bridge.svg"),
+      "matrix": ("Matrix", "matrix.svg"),
+    };
+    for (final MapEntry(key: id, value: (name, logo)) in rooms.entries) {
+      final room = RoomSummary(
+        faces: const [],
+        reactions: true,
+        id: "!${id.hashCode}:loom.test",
+        name: "Weekend plans",
+        lastRead: false,
+        unread: BigInt.zero,
+        previewSettled: true,
+        encrypted: true,
+        network: id,
+        dmIdentifiers: const [],
+        isDirect: true,
+        markedUnread: false,
+        invite: false,
+        isSpace: false,
+        isChannel: false,
+        isBridgeBot: false,
+        favourite: false,
+        lowPriority: false,
+        muted: false,
+        archived: false,
+      );
+      final network = networkOf(room.network);
+      check((network.label, network.badge), because: id).equals((name, logo));
+    }
+  });
+
   test("only an unknown bridge is called Bridge", () {
     check(networkOf("beeper.com/dummy")).equals(Network.bridge);
     check(networkOf("bridge")).equals(Network.bridge);
+    check(networkOf("github.com/example/matrix-pager")).equals(Network.bridge);
+    check(networkOf("sh-unknown")).equals(Network.bridge);
+    check(networkOf("")).equals(Network.bridge);
   });
 
   // #146: an on-device bridge's room has no timeline on the server.

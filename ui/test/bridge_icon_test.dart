@@ -52,15 +52,15 @@ void main() {
     () async {
       final p = await Control.load("@me:test");
       p.updateRooms([
-        _room("zalo", name: "Zalo", icon: "a"),
-        _room("steam", name: "Steam bridge", icon: "b"),
+        _room("pager", name: "Pager", icon: "a"),
+        _room("twilio", name: "Twilio bridge", icon: "b"),
         _room("instagramgo", name: "Insta", icon: "c"),
         _room("mystery"),
       ]);
-      check(p.mark("!zalo:server")).equals("media:a");
-      check(p.label("!zalo:server", Network.bridge.label)).equals("Zalo");
-      check(p.mark("!steam:server")).equals("media:b");
-      check(p.label("!steam:server", Network.steam.label)).equals("Steam");
+      check(p.mark("!pager:server")).equals("media:a");
+      check(p.label("!pager:server", Network.bridge.label)).equals("Pager");
+      check(p.mark("!twilio:server")).equals("media:b");
+      check(p.label("!twilio:server", Network.twilio.label)).equals("Twilio");
       check(p.mark("!instagramgo:server")).isEmpty();
       check(p.label("!instagramgo:server", Network.instagram.label))
           .equals("Instagram");
@@ -71,17 +71,17 @@ void main() {
 
   test("an icon and name chosen for the account win", () async {
     final p = await Control.load("@me:test");
-    p.updateRooms([_room("zalo", name: "Zalo", icon: "a", account: "1")]);
-    final account = p.account("!zalo:server")!;
+    p.updateRooms([_room("pager", name: "Pager", icon: "a", account: "1")]);
+    final account = p.account("!pager:server")!;
     check(p.scopeMark(account)).equals("media:a");
     await p.set("iconData", "emoji:🌿", scope: account);
     await p.set("name", "Family", scope: account);
-    check(p.mark("!zalo:server")).equals("emoji:🌿");
+    check(p.mark("!pager:server")).equals("emoji:🌿");
     check(p.scopeMark(account)).equals("emoji:🌿");
-    check(p.label("!zalo:server", Network.bridge.label)).equals("Family");
+    check(p.label("!pager:server", Network.bridge.label)).equals("Family");
     // Notifications draw only chosen icons, never a media source.
     await p.set("iconData", null, scope: account);
-    check(p.icon("!zalo:server")).isNull();
+    check(p.icon("!pager:server")).isNull();
   });
 
   testWidgets(
@@ -104,7 +104,7 @@ void main() {
                 routes: [
                   (
                     network: Network.bridge,
-                    roomId: "!zalo:server",
+                    roomId: "!pager:server",
                     handle: "sam",
                   ),
                 ],
@@ -125,7 +125,7 @@ void main() {
       check(icon).findsNothing();
 
       container.read(controlProvider(session)).updateRooms([
-        _room("zalo", name: "Zalo", icon: "brick"),
+        _room("pager", name: "Pager", icon: "brick"),
       ]);
       await t.pump();
       check(find.byType(MatrixPhoto)).findsOne();

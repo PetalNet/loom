@@ -197,11 +197,20 @@ enum Network {
   wechat("WeChat", "wechat.svg"),
   viber("Viber", "viber.svg"),
 
-  // Named bridges without their own mark yet (#99).
-  zulip("Zulip", "generic-matrix-bridge.svg"),
+  zulip("Zulip", "zulip.svg"),
+  kakaotalk("KakaoTalk", "kakaotalk.svg"),
+  steam("Steam", "steam.svg"),
+  reddit("Reddit", "reddit.svg"),
+  mattermost("Mattermost", "mattermost.svg"),
+  xmpp("XMPP", "xmpp.svg"),
+  simplex("SimpleX", "simplex.svg"),
+  zalo("Zalo", "zalo.svg"),
+  tiktok("TikTok", "tiktok.svg"),
+  qq("QQ", "qq.svg"),
+  rocketchat("Rocket.Chat", "rocketchat.svg"),
+
+  // Named, but no free mark exists: these show the bridge's own icon.
   twilio("Twilio", "generic-matrix-bridge.svg"),
-  kakaotalk("KakaoTalk", "generic-matrix-bridge.svg"),
-  steam("Steam", "generic-matrix-bridge.svg"),
   skype("Skype", "generic-matrix-bridge.svg"),
   tox("Tox", "generic-matrix-bridge.svg"),
 
@@ -301,51 +310,79 @@ typedef ThreadRow = ({
   bool muted,
 });
 
-/// Maps the core's bridge protocol ID to a Network.
-Network networkOf(String protocol) => switch (protocol.trim().toLowerCase()) {
+/// Maps the core's bridge protocol ID to a Network: the one mapping for
+/// every platform (#102). The IDs are the ones the bridges declare (bridgev2's
+/// BeeperBridgeType, else its NetworkID, or a legacy bridge's protocol ID).
+/// A community bridge often uses its Go module path, so an ID that isn't
+/// listed is tried again by its last path segment without the bridge
+/// project's affixes ("github.com/duo/matrix-qq" is QQ).
+Network networkOf(String protocol) {
+  final id = protocol.trim().toLowerCase();
+  return _network(id) ?? _network(_bare(id)) ?? Network.bridge;
+}
+
+final _affix = RegExp(
+  r"^(mautrix|matrix-appservice|matrix|mx-puppet|sh|local)-|-(matrix-bridge|bridge)$",
+);
+
+String _bare(String id) {
+  var name = id.substring(id.lastIndexOf("/") + 1);
+  for (var next = name; ; name = next) {
+    next = name.replaceFirst(_affix, "");
+    if (next == name) return name;
+  }
+}
+
+Network? _network(String id) => switch (id) {
   "matrix" => Network.matrix,
-  "googlechat" || "gchat" => Network.chat,
+  "googlechat" || "gchat" || "hangouts" => Network.chat,
   "gvoice" || "googlevoice" => Network.voice,
   "gmessages" ||
   "gmessages-sms" ||
   "gmessages-rcs" ||
-  "mautrix-gmessages" ||
   "googlemessages" ||
   "rcs" ||
-  "sms" => Network.messages,
+  "sms" ||
+  "androidsms" => Network.messages,
   "instagram" || "instagramgo" => Network.instagram,
   "discord" || "discordgo" => Network.discord,
   "facebook" || "facebookgo" || "meta" || "messenger" => Network.messenger,
   "signal" || "signalgo" => Network.signal,
   "slack" || "slackgo" => Network.slack,
   "telegram" || "telegramgo" => Network.telegram,
-  "whatsapp" => Network.whatsapp,
+  "whatsapp" || "whatsapp-cloud" => Network.whatsapp,
   "linkedin" => Network.linkedin,
   "twitter" || "twittergo" || "x" => Network.twitter,
   "bluesky" || "bsky" => Network.bluesky,
   "imessage" ||
   "imessagego" ||
+  "imessagecloud" ||
+  "imsgbus" ||
   "bluebubbles" ||
   "openbubbles" => Network.imessage,
-  "snapchat" ||
-  "snapchatgo" ||
-  "mautrix-snapchat" ||
-  "go.mau.fi/mautrix-snapchat" ||
-  "snap" => Network.snapchat,
+  "snapchat" || "snapchatgo" || "snap" => Network.snapchat,
   "irc" || "heisenbridge" => Network.irc,
-  "msteams" || "teams" || "go.mau.fi/mautrix-teams" => Network.teams,
+  "msteams" || "teams" || "teamswork" => Network.teams,
   "groupme" => Network.groupme,
-  "tumblr" => Network.tumblr,
-  "line" => Network.line,
-  "wechat" => Network.wechat,
+  "tumblr" || "tumblrdms" => Network.tumblr,
+  "line" || "line-messenger" => Network.line,
+  "wechat" || "honeycomb-wechat" => Network.wechat,
   "viber" => Network.viber,
   "zulip" => Network.zulip,
-  "twilio" || "go.mau.fi/mautrix-twilio" => Network.twilio,
-  "kakaotalk" || "github.com/bfdev/mautrix-kakaotalk" => Network.kakaotalk,
+  "kakaotalk" || "cc.libhwang.kakaobridge" => Network.kakaotalk,
   "steam" => Network.steam,
+  "reddit" || "redditchat" => Network.reddit,
+  "mattermost" => Network.mattermost,
+  "xmpp" || "jabber" => Network.xmpp,
+  "simplex" => Network.simplex,
+  "zalo" => Network.zalo,
+  "tiktok" => Network.tiktok,
+  "qq" => Network.qq,
+  "rocketchat" => Network.rocketchat,
+  "twilio" => Network.twilio,
   "skype" => Network.skype,
   "tox" => Network.tox,
-  _ => Network.bridge,
+  _ => null,
 };
 
 /// A Beeper on-device bridge's room: the server has no timeline (#146).
