@@ -40,8 +40,26 @@ extension PeopleBookOf on Ref {
       links = combineRooms(links, link);
     }
     if (device.apart.isNotEmpty) links = splitRooms(links, device.apart);
+    // The preview's fixture people take the same hand-made moves between
+    // Chats and Channels as the live address book's cards (#426).
+    final moves = watch(
+      addressBookProvider(session).select((book) => book.channelMoves),
+    );
     return PeopleBook(
-      b.contacts,
+      moves.isEmpty
+          ? b.contacts
+          : [
+              for (final p in b.contacts)
+                if (moves[p.id] case final on?)
+                  (
+                    id: p.id,
+                    name: p.name,
+                    routes: p.routes,
+                    kind: on ? Kind.channels : Kind.chats,
+                  )
+                else
+                  p,
+            ],
       b.pins,
       b.folders,
       fromRooms: b.fromRooms,

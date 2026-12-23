@@ -937,7 +937,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Unified Channels section.
+                  // Unified Networks section.
                   if (channels.isNotEmpty || person) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(6, 2, 2, 10),
@@ -945,7 +945,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                         children: [
                           Expanded(
                             child: Text(
-                              "Channels",
+                              "Networks",
                               style: type(13.5, FontWeight.w600, cs.primary),
                             ),
                           ),
@@ -1035,7 +1035,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             vertical: 14,
                           ),
                           child: Text(
-                            "No handles or linked channels yet",
+                            "No handles or linked networks yet",
                             style: type(
                               13.5,
                               FontWeight.w400,
@@ -1276,7 +1276,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             spacing: 12,
                             children: [
                               Icon(Symbols.add_link_rounded, size: 19),
-                              Text("Manage channels"),
+                              Text("Manage networks"),
                             ],
                           ),
                         ),

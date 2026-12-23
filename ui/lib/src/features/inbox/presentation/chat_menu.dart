@@ -11,7 +11,19 @@ import "../../../app/theme.dart";
 import "../../conversation/presentation/message_menu.dart" show MenuRow;
 import "../../session/domain/session.dart";
 
-enum ChatAction { pin, mute, read, archive, ghost, low, combine, split }
+enum ChatAction {
+  pin,
+  mute,
+  read,
+  archive,
+  ghost,
+  low,
+  combine,
+  split,
+
+  /// Send a chat to Channels by hand, or bring it back (#426).
+  moveChannel,
+}
 
 extension ChatMenu on BuildContext {
   /// Chat-row long-press (stock1, 4): the row lifts like a message, over the
@@ -26,6 +38,7 @@ extension ChatMenu on BuildContext {
     bool canCombine = false,
     bool canRead = true,
     bool ghosted = false,
+    bool? toChannels,
   }) => showGeneralDialog<ChatAction>(
     context: this,
     barrierDismissible: true,
@@ -40,6 +53,7 @@ extension ChatMenu on BuildContext {
       canCombine: canCombine,
       canRead: canRead,
       ghosted: ghosted,
+      toChannels: toChannels,
     ),
     transitionBuilder: (c, a, _, child) =>
         FadeTransition(opacity: a, child: child),
@@ -55,6 +69,7 @@ class _ChatMenu extends StatefulWidget {
     required this.canCombine,
     required this.canRead,
     required this.ghosted,
+    required this.toChannels,
   });
   final ThreadRow row;
   final Widget lifted;
@@ -66,6 +81,10 @@ class _ChatMenu extends StatefulWidget {
   /// Whether this chat's own Ghost Mode flag is on.
   final bool ghosted;
 
+  /// True offers "Move to Channels", false "Move back to Chats"; null
+  /// offers neither, as for a server's own channels.
+  final bool? toChannels;
+
   @override
   State<_ChatMenu> createState() => _ChatMenuState();
 
@@ -75,6 +94,7 @@ class _ChatMenu extends StatefulWidget {
     properties
       ..add(FlagProperty("canRead", value: canRead, ifTrue: "yes"))
       ..add(FlagProperty("ghosted", value: ghosted, ifTrue: "ghosted"))
+      ..add(DiagnosticsProperty<bool?>("toChannels", toChannels))
       ..add(DiagnosticsProperty<ThreadRow>("row", row))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(DiagnosticsProperty<bool>("canArchive", canArchive))
@@ -142,6 +162,12 @@ class _ChatMenuState extends State<_ChatMenu> {
           r.folder == Folder.low ? "Move out of Low" : "Move to Low",
           () => pick(ChatAction.low),
         ),
+        if (widget.toChannels case final to?)
+          MenuRow(
+            to ? Symbols.tag_rounded : Symbols.chat_bubble_rounded,
+            to ? "Move to Channels" : "Move back to Chats",
+            () => pick(ChatAction.moveChannel),
+          ),
         if (widget.canCombine)
           MenuRow(
             Symbols.person_add_rounded,

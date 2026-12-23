@@ -76,6 +76,7 @@ RoomSummary _room(
   String name,
   String handle, {
   bool favourite = false,
+  bool channel = false,
 }) => RoomSummary(
   faces: const [],
   reactions: true,
@@ -87,11 +88,11 @@ RoomSummary _room(
   encrypted: true,
   network: "matrix",
   dmIdentifiers: [handle],
-  isDirect: true,
+  isDirect: !channel,
   markedUnread: false,
   invite: false,
   isSpace: false,
-  isChannel: false,
+  isChannel: channel,
   isBridgeBot: false,
   favourite: favourite,
   lowPriority: false,
@@ -249,32 +250,29 @@ void main() {
       check(book.pinIds.single).equals(id);
     },
   );
-  test(
-    "concurrent pin on child and link to main preserves pin and unpinning clears both",
-    () {
-      var now = 100;
-      final deviceA = ContactStore(clock: () => ++now);
-      final deviceB = ContactStore(clock: () => ++now);
+  test("concurrent pin on child and link to main preserves pin and unpinning clears both", () {
+    var now = 100;
+    final deviceA = ContactStore(clock: () => ++now);
+    final deviceB = ContactStore(clock: () => ++now);
 
-      // Device A pins child offline while Device B links child under main.
-      deviceA.pin("child", true);
-      deviceB.link("main", "child");
+    // Device A pins child offline while Device B links child under main.
+    deviceA.pin("child", true);
+    deviceB.link("main", "child");
 
-      final snapA = deviceA.encode();
-      final snapB = deviceB.encode();
-      deviceA.merge(snapB);
-      deviceB.merge(snapA);
+    final snapA = deviceA.encode();
+    final snapB = deviceB.encode();
+    deviceA.merge(snapB);
+    deviceB.merge(snapA);
 
-      check(deviceA.pins).deepEquals(["main"]);
-      check(deviceB.pins).deepEquals(["main"]);
+    check(deviceA.pins).deepEquals(["main"]);
+    check(deviceB.pins).deepEquals(["main"]);
 
-      // Unpinning main must clear both main and child so child cannot resurrect it.
-      deviceA.pin("main", false);
-      deviceB.merge(deviceA.encode());
-      check(deviceA.pins).isEmpty();
-      check(deviceB.pins).isEmpty();
-    },
-  );
+    // Unpinning main must clear both main and child so child cannot resurrect it.
+    deviceA.pin("main", false);
+    deviceB.merge(deviceA.encode());
+    check(deviceA.pins).isEmpty();
+    check(deviceB.pins).isEmpty();
+  });
   test(
     "pins sync immediately across devices via reactive remote updates",
     () async {
@@ -331,6 +329,139 @@ void main() {
       check(deviceB.pinIds).deepEquals([aliceId]);
     },
   );
+  test("a move to Channels is a synced field another device merges", () {
+    final first = ContactStore()..put("channel/a", true);
+    final second = ContactStore()..merge(first.encode());
+    check(second.get("channel/a")).equals(true);
+    check(second.ids("channel")).deepEquals(["a"]);
+    // The later choice wins on both, whichever way the snapshots travel.
+    second.put("channel/a", false);
+    first.merge(second.encode());
+    check(first.get("channel/a")).equals(false);
+    check(first.encode()).equals(second.encode());
+  });
+  test(
+    "a chat goes to Channels by hand, and back, whatever its rooms",
+    () async {
+      final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+      addTearDown(book.dispose);
+      final maya = _room("!maya", "Maya", "mailto:maya@example.org");
+      final ana = _room("!ana", "Ana", "mailto:ana@example.org");
+      book.update([maya, ana]);
+      final id = book.sources[maya.id]!;
+      final other = book.sources[ana.id]!;
+      Kind kind(String id) => book.cards.firstWhere((c) => c.id == id).kind;
+      check(kind(id)).equals(Kind.chats);
+      check(book.channelMoves.unlock).isEmpty();
+      var told = 0;
+      book.addListener(() => told++);
+
+      await book.setChannel(id, on: true);
+      check(kind(id)).equals(Kind.channels);
+      check(kind(other), because: "nothing else moves").equals(Kind.chats);
+      check(book.store.get("channel/$id")).equals(true);
+      check(book.channelMoves.unlock).deepEquals({id: true});
+      check(told).equals(1);
+      // A refresh from the rooms, none of them a channel, leaves it there.
+      book.update([maya, ana]);
+      check(kind(id)).equals(Kind.channels);
+      told = 0;
+
+      await book.setChannel(id, on: false);
+      check(kind(id)).equals(Kind.chats);
+      check(book.store.get("channel/$id")).equals(false);
+      check(book.channelMoves.unlock).deepEquals({id: false});
+      check(told).equals(1);
+    },
+  );
+  test("a server's own channel is in Channels with nothing stored", () async {
+    final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+    addTearDown(book.dispose);
+    final channel = _room("!general", "general", "", channel: true);
+    final chat = _room("!maya", "Maya", "mailto:maya@example.org");
+    book.update([channel, chat]);
+    final id = book.sources[channel.id]!;
+    Kind kind(String id) => book.cards.firstWhere((c) => c.id == id).kind;
+    check(kind(id)).equals(Kind.channels);
+    check(kind(book.sources[chat.id]!)).equals(Kind.chats);
+    check(book.store.ids("channel")).isEmpty();
+    check(book.channelMoves.unlock).isEmpty();
+    // The stored choice, when there is one, is the one that counts.
+    await book.setChannel(id, on: false);
+    check(kind(id)).equals(Kind.chats);
+  });
+  test("a pin stays on a chat moved to Channels and back", () async {
+    final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+    addTearDown(book.dispose);
+    final maya = _room("!maya", "Maya", "mailto:maya@example.org");
+    final ana = _room("!ana", "Ana", "mailto:ana@example.org");
+    book.update([maya, ana]);
+    final id = book.sources[maya.id]!;
+    final other = book.sources[ana.id]!;
+    await book.pin(other, true);
+    await book.pin(id, true);
+    check(book.pinIds).deepEquals([other, id]);
+    await book.setChannel(id, on: true);
+    check(book.pinIds).deepEquals([other, id]);
+    check(book.cards.firstWhere((c) => c.id == id).kind).equals(Kind.channels);
+    await book.setChannel(id, on: false);
+    check(book.pinIds).deepEquals([other, id]);
+  });
+  test("a move to Channels reaches a second device and a restart", () async {
+    final cloud = _FakeCloud();
+    addTearDown(cloud.close);
+    final alice = _room("!alice:beeper.com", "Alice", "tel:+15550001");
+    final bob = _room("!bob:beeper.com", "Bob", "tel:+15550002");
+    AddressBook device() {
+      final book = AddressBook(
+        MockLoom(),
+        null,
+        noLinks,
+        preview: false,
+        remote: cloud.connect(),
+      );
+      addTearDown(book.dispose);
+      return book
+        ..ready = true
+        ..legacy = noLinks
+        ..update([alice, bob])
+        ..start();
+    }
+
+    Kind kind(AddressBook book, RoomSummary room) =>
+        book.cards.firstWhere((c) => c.id == book.sources[room.id]).kind;
+
+    final deviceA = device();
+    final deviceB = device();
+    await deviceA.sync();
+    await deviceB.sync();
+    check(kind(deviceB, alice)).equals(Kind.chats);
+
+    final id = deviceA.sources[alice.id]!;
+    await deviceA.pin(id, true);
+    await deviceA.setChannel(id, on: true);
+    await deviceA.sync();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    check(cloud.data).isNotNull().contains("channel/$id");
+    check(kind(deviceB, alice)).equals(Kind.channels);
+    check(kind(deviceB, bob)).equals(Kind.chats);
+    check(deviceB.channelMoves.unlock).deepEquals({id: true});
+    check(deviceB.pinIds).deepEquals([id]);
+
+    // A device set up afterwards has nothing but the synced book.
+    final restarted = device();
+    await restarted.sync();
+    check(kind(restarted, alice)).equals(Kind.channels);
+    check(restarted.pinIds).deepEquals([id]);
+
+    // Moving it back on the second device undoes it everywhere.
+    await deviceB.setChannel(id, on: false);
+    await deviceB.sync();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    check(kind(deviceA, alice)).equals(Kind.chats);
+    check(kind(restarted, alice)).equals(Kind.chats);
+    check(deviceA.pinIds).deepEquals([id]);
+  });
   test(
     "concurrent sync calls coalesce instead of dropping recovery key",
     () async {

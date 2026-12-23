@@ -144,6 +144,10 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
 
+  /// Chats sent to Channels by hand, or back to Chats, by contact (#426).
+  /// Stored as `channel/<id>` in [store], so every verified device agrees.
+  IMap<String, bool> channelMoves = const IMapConst({});
+
   /// Accounts linked by hand, by contact.
   Map<String, List<LinkedAccount>> accounts = {};
 
@@ -673,7 +677,12 @@ class AddressBook extends ChangeNotifier {
       cards.add((
         id: id,
         name: name,
-        kind: group.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
+        // A chat moved by hand stays where it was put (#426); every other
+        // one follows its rooms.
+        kind:
+            (store.get("channel/$id") as bool? ?? group.any((r) => r.isChannel))
+            ? Kind.channels
+            : Kind.chats,
         routes: [
           for (final r in group)
             (
@@ -684,6 +693,11 @@ class AddressBook extends ChangeNotifier {
         ],
       ));
     }
+    final moves = IMap({
+      for (final id in store.ids("channel"))
+        if (store.get("channel/$id") case final bool on) id: on,
+    });
+    if (moves != channelMoves) channelMoves = moves;
     _indexProfiles(groups);
     // Beeper's pins come over once the first sync has delivered the Matrix
     // rooms and their tags. Contact sync may still be locked: the import
@@ -793,6 +807,13 @@ class AddressBook extends ChangeNotifier {
       store.put("profile/$id", card.name);
     }
     store.pin(id, value);
+    await commit();
+  }
+
+  /// Lists [id] under Channels ([on]) or back under Chats. Only ever by
+  /// hand: nothing moves a chat on its own.
+  Future<void> setChannel(String id, {required bool on}) async {
+    store.put("channel/$id", on);
     await commit();
   }
 

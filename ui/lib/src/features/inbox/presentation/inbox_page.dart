@@ -363,6 +363,12 @@ class Inbox extends HookConsumerWidget {
         if (picked == ChatAction.pin) {
           return await book.pin(person.id, !book.pinIds.contains(person.id));
         }
+        if (picked == ChatAction.moveChannel) {
+          return await book.setChannel(
+            person.id,
+            on: person.kind != Kind.channels,
+          );
+        }
         if (picked == ChatAction.split) return await people.split(r.contact);
         if (picked == ChatAction.ghost) return await toggleGhost(r);
         if (picked == ChatAction.combine) {
@@ -403,6 +409,7 @@ class Inbox extends HookConsumerWidget {
                 r.unread > 0 ? read(id) : adapter.markUnread(id),
               ChatAction.combine ||
               ChatAction.split ||
+              ChatAction.moveChannel ||
               ChatAction.ghost => Future<void>.value(),
             };
           },
@@ -476,6 +483,15 @@ class Inbox extends HookConsumerWidget {
           (fullByRoom[r.latest.roomId] ?? r).contact,
         ),
         canCombine: r.contact.routes.every((e) => direct.contains(e.roomId)),
+        // Only by hand, and only undone by hand: a server's own channels
+        // stay in Channels (#426).
+        toChannels: switch ((fullByRoom[r.latest.roomId] ?? r).contact) {
+          (kind: Kind.chats, id: _, name: _, routes: _) => true,
+          (kind: Kind.channels, :final id, name: _, routes: _)
+              when book.channelMoves[id] ?? false =>
+            false,
+          _ => null,
+        },
       );
       if (picked == null || !c.mounted) return;
       await applyChatAction(r, picked);

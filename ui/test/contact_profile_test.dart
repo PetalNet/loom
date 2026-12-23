@@ -174,7 +174,7 @@ void main() {
       check(find.text("Maya Linden")).findsOne();
       check(find.text("Call")).findsOne();
       check(find.text("Chat")).findsExactly(2);
-      check(find.text("Channels")).findsOne();
+      check(find.text("Networks")).findsOne();
 
       // Phone number is deduplicated once with both network chips underneath.
       check(find.text("+15552348910")).findsOne();
@@ -194,9 +194,8 @@ void main() {
       // No shared media, so no media card: Ghost and Chat sit side by side.
       check(find.text("Media")).findsNothing();
       check(find.text("No media yet")).findsNothing();
-      check(
-        t.getTopLeft(find.text("Silent reads & typing")).dy,
-      ).equals(t.getTopLeft(find.text("Alerts & mute")).dy);
+      check(t.getTopLeft(find.text("Silent reads & typing")).dy)
+          .equals(t.getTopLeft(find.text("Alerts & mute")).dy);
 
       // Ghost bento tile toggles in-place with zero snackbar.
       check(find.text("Ghost")).findsOne();
@@ -286,7 +285,7 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Edit details")).findsOne();
       check(find.text("Add banner")).findsOne();
-      check(find.text("Manage channels")).findsOne();
+      check(find.text("Manage networks")).findsOne();
       check(find.text("Share contact")).findsOne();
       await t.tap(find.text("Edit details"));
       await t.pumpAndSettle();
@@ -307,10 +306,12 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("maya@example.com")).findsOne();
 
-      // + Link opens full-screen Channels / Linking page with Suggested + floating dock.
+      // + Link opens full-screen Networks / Linking page with Suggested + floating dock.
       await t.tap(find.text("Link"));
       await t.pumpAndSettle();
       check(find.byType(ContactLinkPage)).findsOne();
+      check(find.text("Networks for Maya Linden")).findsOne();
+      check(find.textContaining("Channels for")).findsNothing();
       check(find.text("Linked")).findsOne();
       check(find.text("Suggested")).findsOne();
       await t.tap(find.text("Maya H"));
@@ -371,10 +372,8 @@ void main() {
       final maya = book.cards.singleWhere(
         (p) => p.routes.any((r) => r.roomId == "!imsg"),
       );
-      check(maya.routes.map((r) => r.roomId).toSet()).deepEquals({
-        "!imsg",
-        "!ig",
-      });
+      check(maya.routes.map((r) => r.roomId).toSet())
+          .deepEquals({"!imsg", "!ig"});
       check(book.handles(maya.id)).contains("tel:+15550001111");
     },
   );
@@ -448,7 +447,7 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: find.byType(Avatar)),
       );
       await t.pumpAndSettle();
-      check(find.text("Channels")).findsOne();
+      check(find.text("Networks")).findsOne();
     },
   );
 }

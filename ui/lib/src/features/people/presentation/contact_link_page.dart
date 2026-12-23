@@ -28,7 +28,7 @@ import "../application/address_book.dart";
 import "../domain/group_people.dart";
 import "../domain/people_book.dart";
 
-/// Full-screen Channels / Linking flow ("+ Link" & "Manage channels").
+/// Full-screen Networks / Linking flow ("+ Link" & "Manage networks").
 ///
 /// Linked accounts sit checked at the top (unchecking marks them for unlink),
 /// followed by heuristic-matched suggestions and other direct chats. A live
@@ -362,7 +362,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          "Channels for ${p.name}",
+          "Networks for ${p.name}",
           style: type(17, FontWeight.w600, cs.onSurface),
         ),
       ),
