@@ -96,6 +96,7 @@ class SharedMediaPage extends ConsumerWidget {
       // Replying and reacting need the chat's composer, so they are left
       // out here: no onReply or onReact.
       reacts: (_) => false,
+      replies: (_) => false,
     );
   }
 

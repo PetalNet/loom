@@ -121,6 +121,7 @@ Future<Size> _shown(
             avatar: (_) => const SizedBox(),
             network: (_) => Network.matrix,
             reacts: (_) => true,
+            replies: (_) => true,
             onReply: (_) {},
             onReact: (_) {},
           ),

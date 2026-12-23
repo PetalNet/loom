@@ -49,6 +49,7 @@ Future<void> openLightbox(
   required Widget Function(Event) avatar,
   required Network Function(Event) network,
   required bool Function(Event) reacts,
+  required bool Function(Event) replies,
   ValueChanged<Event>? onReply,
   ValueChanged<Event>? onReact,
 }) => Navigator.of(c, rootNavigator: true).push(
@@ -66,6 +67,7 @@ Future<void> openLightbox(
         avatar: avatar,
         network: network,
         reacts: reacts,
+        replies: replies,
         onReply: onReply,
         onReact: onReact,
       ),

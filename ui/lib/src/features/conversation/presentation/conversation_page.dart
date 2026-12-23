@@ -2006,6 +2006,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           : AccountPhoto(session: widget.session, size: 32),
       network: (e) => networkOf(e.roomId),
       reacts: _reacts,
+      replies: _replies,
       onReply: (e) {
         if (!mounted) return;
         startReply(e);

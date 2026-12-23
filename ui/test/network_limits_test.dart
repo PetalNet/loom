@@ -1,9 +1,15 @@
 import "package:checks/checks.dart";
+import "package:flutter/foundation.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/networks/network_limits.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -43,7 +49,148 @@ RoomSummary room(
   archived: false,
 );
 
+/// The preview's chats, on networks that either carry replies, edits,
+/// unsend and locations or carry none of them.
+class _Bridged extends MockLoom {
+  new({required this.carries});
+  final bool carries;
+
+  @override
+  Stream<List<RoomSummary>> rooms() => super.rooms().map(
+    (rows) => [
+      for (final r in rows)
+        RoomSummary(
+          id: r.id,
+          name: r.name,
+          lastSender: r.lastSender,
+          lastMessage: r.lastMessage,
+          lastTs: r.lastTs,
+          previewSettled: r.previewSettled,
+          lastRead: r.lastRead,
+          unread: r.unread,
+          encrypted: r.encrypted,
+          network: r.network,
+          dmIdentifiers: r.dmIdentifiers,
+          isDirect: r.isDirect,
+          markedUnread: r.markedUnread,
+          invite: r.invite,
+          isSpace: r.isSpace,
+          isChannel: r.isChannel,
+          server: r.server,
+          isBridgeBot: r.isBridgeBot,
+          favourite: r.favourite,
+          lowPriority: r.lowPriority,
+          muted: r.muted,
+          archived: r.archived,
+          faces: r.faces,
+          reactions: r.reactions,
+          replies: carries,
+          edits: carries,
+          deletes: carries,
+          locations: carries,
+        ),
+    ],
+  );
+}
+
+Future<void> _open(
+  WidgetTester t,
+  String who, {
+  required bool carries,
+  Size size = const Size(440, 800),
+}) async {
+  await t.binding.setSurfaceSize(size);
+  addTearDown(() => t.binding.setSurfaceSize(null));
+  final session = _Bridged(carries: carries);
+  final person = session.book.contacts.firstWhere((p) => p.id == who);
+  await t.pumpWidget(
+    ProviderScope(
+      overrides: [...previewOverrides(session)],
+      child: MaterialApp(
+        // The test font is wider than the app's; rows of buttons fit at half.
+        builder: (c, child) => MediaQuery(
+          data: MediaQuery.of(c).copyWith(textScaler: const .linear(.5)),
+          child: child!,
+        ),
+        home: Conversation(
+          session: session,
+          person: person,
+          initialRoom: person.routes.first.roomId,
+          tick: () {},
+        ),
+      ),
+    ),
+  );
+  await t.pumpAndSettle();
+}
+
 void main() {
+  for (final carries in [true, false]) {
+    final what = carries ? "carries them" : "does not";
+
+    testWidgets("a chat's hold menu has Reply, Edit and Delete only where "
+        "the network $what", (t) async {
+      await _open(t, "ines", carries: carries);
+      // One of your own messages.
+      await t.longPress(find.text("I can grab coffee on the way."));
+      await t.pumpAndSettle();
+      check(find.text("Copy")).findsOne();
+      for (final row in ["Reply", "Edit", "Delete"]) {
+        check(because: row, find.text(row)).findsExactly(carries ? 1 : 0);
+      }
+    });
+
+    testWidgets("a chat's attach panel has Location only where the network "
+        "$what", (t) async {
+      await _open(t, "ines", carries: carries);
+      await t.tap(find.byTooltip("Attachments"));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      final panel = find.byType(AttachPanel);
+      Finder pill(String name) =>
+          find.descendant(of: panel, matching: find.text(name));
+      check(pill("Contact")).findsOne();
+      check(pill("Location")).findsExactly(carries ? 1 : 0);
+    });
+
+    testWidgets("with a mouse, Reply sits beside a bubble only where the "
+        "network $what", (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await _open(t, "ines", carries: carries, size: const Size(900, 800));
+        check(find.byTooltip("More")).findsAtLeast(1);
+        if (carries) {
+          check(find.byTooltip("Reply")).findsAtLeast(1);
+        } else {
+          check(find.byTooltip("Reply")).findsNothing();
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets("a photo opened from a chat has Reply only where the network "
+        "$what", (t) async {
+      await _open(t, "june", carries: carries);
+      // The first photo in view, opened as a tap on it does.
+      final photo = t
+          .widgetList<MediaView>(find.byType(MediaView))
+          .firstWhere(
+            (m) =>
+                m.onOpen != null &&
+                (m.media.mimetype ?? "").startsWith("image/"),
+          );
+      photo.onOpen!();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      check(find.byType(Lightbox)).findsOne();
+      check(find.text("Save")).findsOne();
+      check(find.text("Reply")).findsExactly(carries ? 1 : 0);
+      // Let the viewer's own timers run out.
+      await t.pump(const Duration(seconds: 6));
+    });
+  }
+
   test("a network that carries everything has no notice", () {
     check(missingFeatures([room("!a:x")])).isEmpty();
     check(limitsNotice("Matrix", [room("!a:x")])).isNull();

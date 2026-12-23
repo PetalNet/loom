@@ -35,7 +35,8 @@ import "../data/video_source.dart";
 
 /// Lightbox A (stock2, 8) with the locked extras (lightbox2): black, the
 /// sender and time up top, swipe between the chat's photos, a thumbnail
-/// strip, and Reply, React, Share (where the device can share files) and Save
+/// strip, and Reply and React (where the network carries them), Share (where
+/// the device can share files) and Save
 /// in the reaction-bar pill.
 /// Pinch or double-tap zooms; the chrome hides and a minimap and the zoom
 /// level show. On Android, tap a photo to toggle the controls. Swipe up
@@ -49,6 +50,7 @@ class Lightbox extends HookWidget {
     required this.avatar,
     required this.network,
     required this.reacts,
+    required this.replies,
     this.onReply,
     this.onReact,
     super.key,
@@ -70,6 +72,9 @@ class Lightbox extends HookWidget {
 
   /// Whether an event's network takes reactions (#35).
   final bool Function(Event) reacts;
+
+  /// Whether an event can be replied to on its network (#402).
+  final bool Function(Event) replies;
 
   /// Starts a reply to, or a reaction on, the photo's message. Null where
   /// there is no composer to take it (the shared media page), which leaves
@@ -342,7 +347,7 @@ class Lightbox extends HookWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 for (final (label, icon, f) in [
-                                  if (onReply case final reply?)
+                                  if (onReply case final reply? when replies(e))
                                     (
                                       "Reply",
                                       Symbols.reply_rounded,
@@ -606,6 +611,7 @@ class Lightbox extends HookWidget {
       ..add(ObjectFlagProperty<Widget Function(Event)>.has("avatar", avatar))
       ..add(ObjectFlagProperty<Network Function(Event)>.has("network", network))
       ..add(ObjectFlagProperty<bool Function(Event)>.has("reacts", reacts))
+      ..add(ObjectFlagProperty<bool Function(Event)>.has("replies", replies))
       ..add(ObjectFlagProperty<ValueChanged<Event>?>.has("onReply", onReply))
       ..add(ObjectFlagProperty<ValueChanged<Event>?>.has("onReact", onReact));
   }
