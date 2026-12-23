@@ -20,12 +20,15 @@ class FakeRun {
   bool stopped = false;
   late final out = StreamController<SpeechPart>(onCancel: () => stopped = true);
 
-  void say(String text) => out.add((words: said(text, at: from), timing: null));
+  void say(String text, {Levels? levels}) => out.add(
+    (words: said(text, at: from), levels: levels, timing: null),
+  );
 
-  void finish([String? text]) {
+  void finish([String? text, Levels? levels]) {
     if (text != null) say(text);
     out.add((
       words: const [],
+      levels: levels,
       timing: (
         audioMs: 120000,
         wallMs: 6000,

@@ -31,6 +31,9 @@ enum MessageAction implements MessageChoice {
   reply,
   edit,
   copy,
+
+  /// Keep a voice note's file.
+  save,
   delete,
 
   /// Hide someone else's message on this account only.
@@ -116,6 +119,7 @@ Future<MessageChoice?> showMessageMenu(
   bool reply = true,
   bool edit = true,
   bool delete = true,
+  bool save = false,
   bool moreReactions = true,
   List<String> shortcuts = quickReactions,
 }) => showGeneralDialog<MessageChoice>(
@@ -132,6 +136,7 @@ Future<MessageChoice?> showMessageMenu(
     reply: reply,
     edit: edit,
     delete: delete,
+    save: save,
     moreReactions: moreReactions,
     reactions: reactions,
     shortcuts: shortcuts,
@@ -149,6 +154,7 @@ class _MessageMenu extends StatefulWidget {
     required this.reply,
     required this.edit,
     required this.delete,
+    required this.save,
     required this.moreReactions,
     required this.reactions,
     required this.shortcuts,
@@ -160,6 +166,7 @@ class _MessageMenu extends StatefulWidget {
   final bool reply;
   final bool edit;
   final bool delete;
+  final bool save;
   final bool moreReactions;
   final bool reactions;
   final List<String> shortcuts;
@@ -179,6 +186,7 @@ class _MessageMenu extends StatefulWidget {
       ..add(DiagnosticsProperty<bool>("reply", reply))
       ..add(DiagnosticsProperty<bool>("edit", edit))
       ..add(DiagnosticsProperty<bool>("delete", delete))
+      ..add(DiagnosticsProperty<bool>("save", save))
       ..add(DiagnosticsProperty<bool>("moreReactions", moreReactions))
       ..add(DiagnosticsProperty<bool>("reactions", reactions));
   }
@@ -240,6 +248,12 @@ class _MessageMenuState extends State<_MessageMenu> {
           "Copy",
           () => unawaited(copyAll()),
           onHold: hold,
+        ),
+      if (widget.save)
+        MenuRow(
+          Symbols.download_rounded,
+          "Save audio",
+          () => pick(MessageAction.save),
         ),
       if (own && widget.delete)
         MenuRow(

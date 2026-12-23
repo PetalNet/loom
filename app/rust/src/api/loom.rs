@@ -87,6 +87,8 @@ pub struct MediaInfo {
     pub size: Option<u64>,
     pub caption: Option<String>,
     pub duration_ms: Option<u64>,
+    /// A voice note's loudness over time: one hex digit per bar.
+    pub waveform: Option<String>,
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.
@@ -116,6 +118,7 @@ fn media(m: loom_core::MediaInfo) -> MediaInfo {
         size: m.size,
         caption: m.caption,
         duration_ms: m.duration_ms,
+        waveform: m.waveform,
     }
 }
 

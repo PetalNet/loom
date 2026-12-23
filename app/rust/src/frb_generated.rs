@@ -3770,6 +3770,7 @@ impl SseDecode for crate::api::loom::MediaInfo {
         let mut var_size = <Option<u64>>::sse_decode(deserializer);
         let mut var_caption = <Option<String>>::sse_decode(deserializer);
         let mut var_durationMs = <Option<u64>>::sse_decode(deserializer);
+        let mut var_waveform = <Option<String>>::sse_decode(deserializer);
         return crate::api::loom::MediaInfo {
             source: var_source,
             thumbnail: var_thumbnail,
@@ -3780,6 +3781,7 @@ impl SseDecode for crate::api::loom::MediaInfo {
             size: var_size,
             caption: var_caption,
             duration_ms: var_durationMs,
+            waveform: var_waveform,
         };
     }
 }
@@ -4679,6 +4681,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::MediaInfo {
             self.size.into_into_dart().into_dart(),
             self.caption.into_into_dart().into_dart(),
             self.duration_ms.into_into_dart().into_dart(),
+            self.waveform.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5346,6 +5349,7 @@ impl SseEncode for crate::api::loom::MediaInfo {
         <Option<u64>>::sse_encode(self.size, serializer);
         <Option<String>>::sse_encode(self.caption, serializer);
         <Option<u64>>::sse_encode(self.duration_ms, serializer);
+        <Option<String>>::sse_encode(self.waveform, serializer);
     }
 }
 
