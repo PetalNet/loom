@@ -1,3 +1,5 @@
+import "dart:convert";
+
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
@@ -85,6 +87,76 @@ void main() {
     // A management chat alone doesn't make its network look shared.
     p.updateRooms([_room("!e:x", "gmessages", host: "self", bot: true)]);
     check(p.label("!a:x", "Google Messages")).equals("Google Messages");
+  });
+
+  test("a bridge that is removed stops counting", () async {
+    final p = await Control.load("@me:test");
+    final cloud = _room("!a:x", "gmessages", host: "beeper");
+    p.updateRooms([cloud, _room("!b:x", "gmessages", host: "self")]);
+    check(p.label("!a:x", "Google Messages"))
+        .equals("Google Messages · Beeper");
+    var redraws = 0;
+    p
+      ..addListener(() => redraws++)
+      // The self-hosted bridge is deleted and its rooms are left.
+      ..updateRooms([cloud]);
+    check(p.label("!a:x", "Google Messages")).equals("Google Messages");
+    check(redraws).equals(1);
+  });
+
+  test("two bridges with one host go by their own names", () async {
+    final p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("!a:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
+      _room(
+        "!b:x",
+        "gmessages",
+        host: "self",
+        account: '["sh-gmessages2","7"]',
+      ),
+      // The same bridge again, in a room that names no account.
+      _room("!c:x", "gmessages", host: "self"),
+      _room("!d:x", "whatsapp", host: "self", account: '["sh-whatsapp","2"]'),
+    ]);
+    const label = "Google Messages";
+    check(p.label("!a:x", label))
+        .equals("Google Messages · Self-hosted (sh-gmessages)");
+    check(p.label("!b:x", label))
+        .equals("Google Messages · Self-hosted (sh-gmessages2)");
+    check(p.label("!c:x", label)).equals("Google Messages · Self-hosted");
+    check(p.scopeName(p.account("!b:x")!, Network.messages))
+        .equals("Google Messages · Self-hosted (sh-gmessages2)");
+    check(p.label("!d:x", "WhatsApp")).equals("WhatsApp");
+    // One bridge with two logins is still one bridge.
+    p.updateRooms([
+      _room("!a:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
+      _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","7"]'),
+    ]);
+    check(p.label("!b:x", label)).equals("Google Messages");
+  });
+
+  // A management chat has no bridge account. It was listed under
+  // "Unassigned chats" once the core named the network its bot bridges.
+  test("a bridge bot's chat stays in the Matrix account", () async {
+    final p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("!a:x", "whatsapp", name: "WhatsApp bridge bot", bot: true),
+      _room("!b:x", "gmessages", host: "self", bot: true),
+      _room("!c:x", "gmessages", host: "beeper"),
+    ]);
+    check(p.account("!a:x")).equals("account:matrix:home");
+    check(p.account("!b:x")).equals("account:matrix:home");
+    check(p.service("!a:x")).equals("matrix");
+    check(p.scopeNetwork("account:matrix:home")).equals(Network.matrix);
+    // A portal that names no account is still one to assign.
+    check(p.account("!c:x")).isNull();
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(
+      prefs.getString(
+        prefs.getKeys().singleWhere((k) => k.endsWith(".registry")),
+      )!,
+    ) as Map;
+    check(saved["!a:x"] as List).deepEquals(["matrix", "account:matrix:home"]);
   });
 
   test("a bridge bot's chat is named for the network it bridges", () {

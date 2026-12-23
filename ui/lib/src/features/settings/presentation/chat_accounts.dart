@@ -98,8 +98,9 @@ class ChatAccounts extends ConsumerWidget {
         localApple: Network.imessage,
       for (final scope in p.savedAccounts) scope: ?p.scopeNetwork(scope),
       for (final room in rooms)
+        // A bridge bot's chat sits in the Matrix account whatever it bridges.
         if (p.account(room.id) case final String key)
-          key: networkOf(room.network),
+          key: p.scopeNetwork(key) ?? networkOf(room.network),
     };
     final unresolved = <Network, List<RoomSummary>>{};
     for (final room in rooms) {
@@ -117,7 +118,7 @@ class ChatAccounts extends ConsumerWidget {
     Widget accountRow(String id, Network n) {
       final original = [
         originalAccount(id, n),
-        ?hostLabel(p.scopeHost(id, n)),
+        ?p.scopeHost(id, n),
       ].join(" · ");
       final custom = p.local("name", id) as String?;
       final apple = id == localApple;
@@ -194,9 +195,11 @@ class _Assign extends HookConsumerWidget {
         if (key.startsWith("account:${network.name}:")) key,
       for (final room in all)
         if (networkOf(room.network) == network &&
-            p.account(room.id) != localApple &&
-            p.detected(room.id) != null)
-          p.detected(room.id)!,
+            p.account(room.id) != localApple)
+          // Not a bridge bot's chat: that is in the Matrix account.
+          if (p.detected(room.id) case final String key
+              when key.startsWith("account:${network.name}:"))
+            key,
     };
     final selected = useState(<String>{});
     final destination = useState<String?>(null);

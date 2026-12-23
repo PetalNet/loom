@@ -144,10 +144,17 @@ class Control extends ChangeNotifier {
   final _rooms = <String, String>{};
   final _services = <String, String>{};
   final _bridges = <String, ({String? name, String? icon})>{};
-  final _hosts = <String, String>{};
+
+  /// Who runs each bridged room's bridge, and Beeper's name for that bridge
+  /// when the room's account gives it.
+  final _hosts = <String, ({String host, String? bridge})>{};
 
   /// Networks more than one bridge reaches (#43), by [Network] name.
   var _shared = const <String>{};
+
+  /// "network host" pairs where two bridges with one host reach a network
+  /// (two self-hosted bridges): only the bridge's own name tells them apart.
+  var _named = const <String>{};
   final attempts = <String, ({DateTime at, String result})>{};
   DateTime? lastSync;
   bool _invalid = false;
@@ -190,16 +197,21 @@ class Control extends ChangeNotifier {
   }
 
   void observe(RoomSummary room) {
-    final n = networkOf(room.network).name;
+    final id = room.bridgeAccount;
+    // A bridge bot's management chat is a Matrix chat with the bot, whatever
+    // network the bot bridges: it belongs to the Matrix account, not to an
+    // account on that network waiting to be assigned.
+    final n = room.isBridgeBot && id == null
+        ? Network.matrix.name
+        : networkOf(room.network).name;
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
     switch (room.bridgeHost) {
       case final host? when !room.isBridgeBot:
-        _hosts[room.id] = host;
+        _hosts[room.id] = (host: host, bridge: _bridgeOf(id));
       case _:
         _hosts.remove(room.id);
     }
-    final id = room.bridgeAccount;
     final before = _rooms[room.id];
     final scope = _rooms[room.id] = id != null
         ? "account:$n:$id"
@@ -262,10 +274,23 @@ class Control extends ChangeNotifier {
     );
   }
 
+  /// The bridge's name in a room's `bridgeAccount` (`["sh-gmessages","1"]`).
+  static String? _bridgeOf(String? account) {
+    if (account == null) return null;
+    try {
+      return (jsonDecode(account) as List).firstOrNull as String?;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Takes the whole room list: a room missing from it has been left.
   void updateRooms(Iterable<RoomSummary> rooms) {
     var changed = false;
     var redraw = false;
+    final present = <String>{};
     for (final room in rooms) {
+      present.add(room.id);
       final previous = _rooms[room.id];
       final service = _services[room.id];
       final bridge = _bridges[room.id] ?? (name: null, icon: null);
@@ -289,18 +314,29 @@ class Control extends ChangeNotifier {
         ),
       );
     }
-    final hosts = <String, Set<String>>{};
+    // A bridge that was removed takes its rooms with it; they must stop
+    // counting, or the bridge that is left keeps its "· Beeper" for good.
+    _hosts.removeWhere((id, _) => !present.contains(id));
+    // Per network, per host: the bridge names seen there.
+    final hosts = <String, Map<String, Set<String>>>{};
     for (final MapEntry(:key, :value) in _hosts.entries) {
       if (_services[key] case final service?) {
-        (hosts[service] ??= {}).add(value);
+        final names = (hosts[service] ??= {})[value.host] ??= {};
+        if (value.bridge case final name?) names.add(name);
       }
     }
+    final named = {
+      for (final MapEntry(key: service, value: by) in hosts.entries)
+        for (final MapEntry(key: host, value: names) in by.entries)
+          if (names.length > 1) "$service $host",
+    };
     final shared = {
       for (final MapEntry(:key, :value) in hosts.entries)
-        if (value.length > 1) key,
+        if (value.length > 1 || named.any((n) => n.startsWith("$key "))) key,
     };
-    if (!setEquals(shared, _shared)) {
+    if (!setEquals(shared, _shared) || !setEquals(named, _named)) {
       _shared = shared;
+      _named = named;
       redraw = true;
     }
     if (_moved) inboxRevision++;
@@ -313,23 +349,45 @@ class Control extends ChangeNotifier {
 
   /// [label] for a room, with who runs its bridge when another bridge
   /// reaches the same network: two "Google Messages" would look alike (#43).
-  String _hosted(String id, String label) =>
-      _shared.contains(_services[id]) ? hostedLabel(label, _hosts[id]) : label;
+  String _hosted(String id, String label) => switch (_by(id)) {
+    final by? => "$label · $by",
+    null => label,
+  };
+
+  /// Who runs a room's bridge ("Self-hosted"), only when another bridge
+  /// reaches the same network; with the bridge's own name, "Self-hosted
+  /// (sh-gmessages2)", when that other bridge has the same host.
+  String? _by(String id) {
+    final service = _services[id];
+    final bridge = _hosts[id];
+    if (bridge == null || !_shared.contains(service)) return null;
+    final by = hostLabel(bridge.host);
+    return by != null &&
+            bridge.bridge != null &&
+            _named.contains("$service ${bridge.host}")
+        ? "$by (${bridge.bridge})"
+        : by;
+  }
 
   /// An account's name: the one chosen for it, else its network, with who
   /// runs the bridge when two bridges reach that network.
   String scopeName(String scope, Network network) => value(
     "name",
-    hostedLabel(network.label, scopeHost(scope, network)),
+    switch (scopeHost(scope, network)) {
+      final by? => "${network.label} · $by",
+      null => network.label,
+    },
     scope: scope,
   );
 
-  /// Who runs an account's bridge, only when two bridges reach [network].
+  /// Who runs an account's bridge, as [_by] words it, only when two bridges
+  /// reach [network].
   String? scopeHost(String scope, Network network) =>
       _shared.contains(network.name)
       ? _hosts.keys
             .where((id) => account(id) == scope)
-            .map((id) => _hosts[id])
+            .map(_by)
+            .nonNulls
             .firstOrNull
       : null;
 
