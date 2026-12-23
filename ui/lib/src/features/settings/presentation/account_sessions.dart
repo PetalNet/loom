@@ -23,7 +23,9 @@ Future<String?> askText(
 }) {
   var value = initial;
   void done(BuildContext c) {
-    if (value.trim().isNotEmpty) Navigator.pop(c, secret ? value : value.trim());
+    if (value.trim().isNotEmpty) {
+      Navigator.pop(c, secret ? value : value.trim());
+    }
   }
 
   return showDialog<String>(
@@ -196,8 +198,7 @@ class _Sessions extends State<AccountSessions> {
           password = null;
           dummy = true;
         default:
-          _info =
-              "Your server requires another sign-in method. Manage this device in your account portal.";
+          _info = "Your server requires another sign-in method. Manage this device in your account portal.";
           return;
       }
     }

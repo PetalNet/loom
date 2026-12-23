@@ -25,6 +25,13 @@ internal interface LiveSnapshots {
     fun clear(scope: String)
 }
 
+/** The logins with a snapshot among [names], counting one that was only half
+ * written (.new) or half replaced (.bak). */
+internal fun liveScopes(names: Array<String>?): Set<String> {
+    val name = Regex("^loom-live-([0-9a-f]{32})(\\.bak|\\.new)?$")
+    return names.orEmpty().mapNotNull { name.find(it)?.groupValues?.get(1) }.toSet()
+}
+
 internal class AndroidLiveSnapshots(context: Context) : LiveSnapshots {
     private val dir = context.noBackupFilesDir
     private fun file(scope: String) = AtomicFile(File(dir, "loom-live-$scope"))
@@ -54,10 +61,7 @@ internal class AndroidLiveSnapshots(context: Context) : LiveSnapshots {
     }
 
     /** Sign-out: every login's snapshot and key, whichever scope wrote it. */
-    fun clearAll() {
-        val name = Regex("^loom-live-([0-9a-f]{32})(\\.bak|\\.new)?$")
-        dir.list().orEmpty().mapNotNull { name.find(it)?.groupValues?.get(1) }.toSet().forEach(::clear)
-    }
+    fun clearAll() = liveScopes(dir.list()).forEach(::clear)
 
     override fun read(scope: String): JSONArray {
         val file = file(scope)

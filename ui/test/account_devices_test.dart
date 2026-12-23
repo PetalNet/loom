@@ -1,16 +1,27 @@
-import "dart:typed_data";
+import "dart:async";
+import "dart:convert";
+import "dart:io";
 
 import "package:checks/checks.dart";
+import "package:flutter/foundation.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/settings/application/account_service.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_sessions.dart";
+import "package:loom_ui_shell/src/features/transcripts/application/transcripts.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 /// A made-up account with three devices.
 class _Account implements AccountService {
@@ -21,15 +32,33 @@ class _Account implements AccountService {
     {"id": "CCCCCCCC", "name": null, "current": false, "seen": null},
   ];
 
+  /// What sign-out did, in order, across the server and this device.
+  final log = <String>[];
+
+  /// While set and unfinished, the server hasn't answered for the profile
+  /// or the devices.
+  Completer<void>? slow;
+
   @override
-  Future<AccountRow> profile() async => {
+  Future<void> signOut() async => log.add("server");
+
+  @override
+  Future<AccountRow> profile() async {
+    await slow?.future;
+    return _profile();
+  }
+
+  AccountRow _profile() => {
     "name": name,
     "server": "https://matrix.example.org",
     "device": "AAAAAAAA",
   };
 
   @override
-  Future<List<AccountRow>> devices() async => [...rows];
+  Future<List<AccountRow>> devices() async {
+    await slow?.future;
+    return [...rows];
+  }
 
   @override
   Future<void> setName(String value) async => name = value;
@@ -60,6 +89,124 @@ class _Stored extends MockLoom {
   bool get storesOnDevice => true;
 }
 
+/// iMessage on this phone, as the account page sees it.
+class _Phone extends OpenBubblesNetwork {
+  new(this.log);
+  final List<String> log;
+  bool stuck = false;
+
+  @override
+  Future<void> signOut() async {
+    log.add("imessage");
+    if (stuck) throw PlatformException(code: "worker_unavailable");
+  }
+
+  void report({String? problem, Wire? now}) {
+    error = problem;
+    if (now != null) state = now;
+    notifyListeners();
+  }
+}
+
+const _room = "!garden:example.org";
+
+/// A signed-in Android phone with iMessage, and data on it to sign out of.
+Future<
+  ({
+    MockLoom session,
+    _Account account,
+    _Phone phone,
+    SharedPreferences store,
+    File record,
+  })
+>
+_phone(WidgetTester t, {Completer<void>? slow}) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  final session = _Stored();
+  final user = session.userId();
+  final account = _Account()..slow = slow;
+  final phone = _Phone(account.log);
+  addTearDown(phone.dispose);
+  SharedPreferences.setMockInitialValues({
+    "cache.rooms.$user": "[]",
+    "draft.${jsonEncode([user, _room])}": jsonEncode({
+      "text": "Bring the folding chairs",
+      "reply": null,
+    }),
+    "openbubbles.engine": "kept",
+  });
+  final store = await SharedPreferences.getInstance();
+  final dir = (await t.runAsync(
+    () => Directory.systemTemp.createTemp("loom-sign-out"),
+  ))!;
+  addTearDown(() => dir.deleteSync(recursive: true));
+  final record = File("${dir.path}/loom/session.json")
+    ..createSync(recursive: true)
+    ..writeAsStringSync(jsonEncode({"user_id": user}));
+  final messenger = t.binding.defaultBinaryMessenger;
+  MediaDrafts.reset();
+  const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
+  const paths = MethodChannel("plugins.flutter.io/path_provider");
+  messenger
+    ..setMockMethodCallHandler(drafts, (call) async {
+      if (call.method == "discardAll") account.log.add("media");
+      return 0;
+    })
+    ..setMockMethodCallHandler(paths, (_) async => dir.path);
+  addTearDown(() {
+    messenger
+      ..setMockMethodCallHandler(drafts, null)
+      ..setMockMethodCallHandler(paths, null);
+  });
+  await t.pumpWidget(
+    ProviderScope(
+      overrides: [
+        accountProvider.overrideWithBuild((_, _) => session),
+        cacheStorageProvider.overrideWithValue(null),
+        deviceSettingsProvider.overrideWithValue(store),
+        peopleSourceProvider.overrideWith((_) => session.book),
+        transcriptsProvider.overrideWithValue(null),
+        openBubblesProvider.overrideWithValue(phone),
+      ],
+      child: MaterialApp(
+        home: AccountDevices(session: session, service: account),
+      ),
+    ),
+  );
+  await t.pump();
+  await t.pump();
+  return (
+    session: session,
+    account: account,
+    phone: phone,
+    store: store,
+    record: record,
+  );
+}
+
+/// Taps sign out and agrees to everything it asks.
+Future<void> _signOut(WidgetTester t, String button) async {
+  await t.tap(find.text(button));
+  // Real files and channels sit behind sign-out, which fake time can't await.
+  for (var i = 0; i < 60; i++) {
+    await t.runAsync(() => Future<void>.delayed(Durations.short1));
+    await t.pump(Durations.medium2);
+    for (final agree in ["Continue", "Sign out"]) {
+      final dialog = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text(agree),
+      );
+      if (dialog.evaluate().isNotEmpty) await t.tap(dialog);
+    }
+    if (find.byType(Dialog).evaluate().isEmpty &&
+        t.widget<TextButton>(find.byType(TextButton)).onPressed != null &&
+        i > 4) {
+      break;
+    }
+  }
+  await t.pump(Durations.long4);
+}
+
 Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
   final session = signedIn ? _Stored() : MockLoom();
   final account = signedIn ? _Account() : null;
@@ -71,6 +218,17 @@ Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
       ),
     ),
   );
+  if (signedIn) {
+    // The preview's contacts never sync, which the indicator would spin for
+    // (#411). These tests are of an account whose contacts have.
+    await t.pump();
+    ProviderScope.containerOf(
+        t.element(find.byType(AccountDevices)),
+      ).read(addressBookProvider(session))
+      ..pending = false
+      ..status = "Synced"
+      ..notifyListeners();
+  }
   await t.pumpAndSettle();
   return account;
 }
@@ -229,6 +387,116 @@ void main() {
     check(find.text("Wren Okafor").evaluate()).length.equals(1);
   });
 
+  testWidgets("signing out wipes the Matrix data, then iMessage", (t) async {
+    final (:session, :account, :phone, :store, :record) = await _phone(t);
+    await _signOut(t, "Sign out");
+    // The server lets go first; iMessage goes last, after the Matrix data.
+    check(account.log).deepEquals(["server", "media", "imessage"]);
+    // The imported engine is not account data, and the alert generation
+    // outlives every login so an old notification can't act on the next.
+    check(
+      store.getKeys(),
+    ).deepEquals({"openbubbles.engine", "alerts.generation"});
+    check(record.existsSync()).isFalse();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("iMessage that can’t be erased doesn’t hold back the Matrix "
+      "wipe, and sign-out can be finished", (t) async {
+    final (:session, :account, :phone, :store, :record) = await _phone(t);
+    phone.stuck = true;
+    await _signOut(t, "Sign out");
+    check(account.log).deepEquals(["server", "media", "imessage"]);
+    // Everything of the Matrix account is gone although iMessage failed.
+    // The imported engine is not account data, and the alert generation
+    // outlives every login so an old notification can't act on the next.
+    check(
+      store.getKeys(),
+    ).deepEquals({"openbubbles.engine", "alerts.generation"});
+    check(record.existsSync()).isFalse();
+    // The page stays, says what is left, and offers only to finish.
+    check(
+      find.textContaining("iMessage is still on this phone").evaluate(),
+    ).length.equals(1);
+    check(find.text("Sign out").evaluate()).isEmpty();
+    check(find.byType(SettingsGroup).evaluate()).isEmpty();
+
+    phone.stuck = false;
+    account.log.clear();
+    await _signOut(t, "Finish signing out");
+    // The server is not asked twice, and nothing is asked of the user.
+    check(account.log).deepEquals(["media", "imessage"]);
+    check(
+      find.textContaining("iMessage is still on this phone").evaluate(),
+    ).isEmpty();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("the one sync indicator answers for contacts and iMessage", (
+    t,
+  ) async {
+    final loading = Completer<void>();
+    final (:session, :account, :phone, :store, :record) = await _phone(
+      t,
+      slow: loading,
+    );
+    final book = ProviderScope.containerOf(
+      t.element(find.byType(AccountDevices)),
+    ).read(addressBookProvider(session));
+    Future<void> contacts({required bool pending, bool locked = false}) async {
+      book
+        ..pending = pending
+        ..locked = locked
+        ..status = locked
+            ? "Unlock with recovery key"
+            : pending
+            ? "Pending"
+            : "Synced"
+        ..notifyListeners();
+      await t.pump();
+      await t.pump(Durations.long4);
+    }
+
+    String shown() => [
+      "Synced",
+      "Syncing…",
+      "Needs attention",
+    ].where((l) => find.text(l).evaluate().isNotEmpty).single;
+
+    // Fetching the profile and devices for this page is not syncing.
+    await contacts(pending: false);
+    check(find.text("Checking…").evaluate()).isNotEmpty();
+    check(shown()).equals("Synced");
+    loading.complete();
+    await t.pump();
+    await t.pump(Durations.long4);
+    check(find.text("Wren Okafor").evaluate()).length.equals(1);
+
+    // Unsynced contacts are still syncing, as the detail behind it says.
+    await contacts(pending: true);
+    check(shown()).equals("Syncing…");
+    await contacts(pending: false, locked: true);
+    check(shown()).equals("Needs attention");
+    await contacts(pending: false);
+    check(shown()).equals("Synced");
+
+    // iMessage that was never set up is fine; a fault or a half-finished
+    // setup is not.
+    phone.report(problem: "Couldn’t resume background iMessage.");
+    await t.pump();
+    await t.pump(Durations.long4);
+    check(shown()).equals("Needs attention");
+    phone.report(now: const {"stage": "needs_login"});
+    await t.pump();
+    await t.pump(Durations.long4);
+    check(shown()).equals("Needs attention");
+    phone.report(now: const {"stage": "registered", "connected": true});
+    await t.pump();
+    await t.pump(Durations.long4);
+    check(shown()).equals("Synced");
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets("devices have their own short page", (t) async {
     final account = (await _open(t))!;
     check(find.text("3 signed in").evaluate()).length.equals(1);
@@ -296,7 +564,7 @@ void main() {
     ).isEmpty();
     await tester.tap(find.text("Sign out"));
     await tester.pumpAndSettle();
-    check(find.text("Sign out?").evaluate()).isEmpty();
+    check(find.text("Sign out of Loom?").evaluate()).isEmpty();
     check(find.text("Wait for contacts to sync?").evaluate()).isEmpty();
     check(find.text("Signed out").evaluate()).isNotEmpty();
   });

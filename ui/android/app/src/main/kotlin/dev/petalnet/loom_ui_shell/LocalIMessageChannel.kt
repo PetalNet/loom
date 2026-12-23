@@ -5,9 +5,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker
+import dev.petalcat.loom.openbubbles.EngineKeyAliases
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.security.KeyStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import org.json.JSONObject
@@ -52,8 +54,9 @@ class LocalIMessageChannel(private val activity: Activity) {
 
         // Confined to io, after the worker process has ended. Unsaved rows
         // are dropped, never flushed. Removes the Apple sign-in, registration
-        // and Mac identity, staged and live history and media, and every
-        // login's snapshot. The imported engine is not account data and stays.
+        // and Mac identity, staged and live history and media, every login's
+        // snapshot, and the engine's keys in the Android Keystore. The
+        // imported engine is not account data and stays.
         private fun erase(app: Context) {
             history = null
             refreshRequired = false
@@ -61,6 +64,7 @@ class LocalIMessageChannel(private val activity: Activity) {
             state.deleteRecursively()
             check(!state.exists())
             AndroidLiveSnapshots(app).clearAll()
+            EngineKeyAliases.eraseAll(KeyStore.getInstance("AndroidKeyStore").apply { load(null) })
         }
 
         // Serialized with ordinary UI requests. No Activity or Flutter engine

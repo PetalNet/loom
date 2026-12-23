@@ -72,6 +72,34 @@ String _matrixSync(AsyncValue<String> sync) => sync.hasError
         _ => "Connecting",
       };
 
+/// The one indicator answers for everything its detail sheet lists: Matrix
+/// messages, contacts and, where it runs, iMessage. Anything stuck outranks
+/// anything still moving. [saving] is a profile change on its way to the
+/// account; merely loading this page is not syncing.
+_Sync _overall(
+  AsyncValue<String> sync,
+  AddressBook? contacts,
+  OpenBubblesNetwork? local, {
+  required bool saving,
+}) {
+  if (sync.hasError ||
+      sync.value == "offline" ||
+      (contacts != null &&
+          (contacts.locked || contacts.status == "Verify device to sync")) ||
+      // iMessage that was never set up, or was stopped, is not a fault.
+      (local != null &&
+          (local.error != null ||
+              (!local.connected && local.stage != "stopped")))) {
+    return _Sync.attention;
+  }
+  return sync.value == "synced" &&
+          !saving &&
+          !(contacts != null &&
+              (contacts.pending || contacts.status == "Pending"))
+      ? _Sync.synced
+      : _Sync.syncing;
+}
+
 String _appleSync(OpenBubblesNetwork local) =>
     local.error ??
     (local.connected
@@ -117,10 +145,12 @@ class _Devices extends ConsumerState<AccountDevices> {
   bool _devicesFailed = false;
   bool _trustFailed = false;
   bool _busy = false;
-  int _loading = 0;
+  int _saving = 0;
   bool _editing = false;
   bool _remoteDone = false;
   bool _signingOut = false;
+  // The Matrix data is gone and only the iMessage erase is outstanding.
+  bool _appleLeft = false;
   String? _info;
 
   @override
@@ -145,20 +175,21 @@ class _Devices extends ConsumerState<AccountDevices> {
     if (mounted) setState(() => _busy = false);
   }
 
-  /// Counts the requests in flight, which is when the sync indicator spins.
-  /// Waiting on a dialog is not work.
+  /// Counts the profile changes on their way to the account, which the sync
+  /// indicator spins for. Waiting on a dialog is not work, and neither is
+  /// loading this page.
   Future<T> _work<T>(Future<T> Function() request) async {
-    _loading++;
+    _saving++;
     if (mounted) setState(() {});
     try {
       return await request();
     } finally {
-      _loading--;
+      _saving--;
       if (mounted) setState(() {});
     }
   }
 
-  Future<void> reload() => _work(() async {
+  Future<void> reload() async {
     await Future.wait([
       () async {
         try {
@@ -187,7 +218,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         }(),
       ],
     ]);
-  });
+  }
 
   Future<void> run(Future<void> Function() fn) async {
     if (_busy) return;
@@ -198,7 +229,9 @@ class _Devices extends ConsumerState<AccountDevices> {
     try {
       await fn();
     } on Object {
-      _info = _remoteDone
+      _info = _appleLeft
+          ? "Your Matrix account is signed out and its data is off this device, but iMessage is still on this phone. Finish signing out before you sign in again."
+          : _remoteDone
           ? "You’re signed out, but some data is still on this device. Finish signing out before you sign in again."
           : "Couldn’t confirm the change. Try again.";
     } finally {
@@ -271,7 +304,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     final opened = ref.read(cacheSealProvider)?.opened;
     final owner = ref.read(accountProvider.notifier);
     final login = _session;
-    final apple = localAndroid && !ref.read(offlinePreviewProvider);
+    final apple = ref.read(localIMessageProvider);
     final local = ref.read(openBubblesProvider);
     final router = GoRouter.maybeOf(context);
     final nav = Navigator.of(context);
@@ -289,8 +322,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         if (!await context.confirm(
           title: "Wait for contacts to sync?",
           action: "Continue",
-          note:
-              "Cancel to stay signed in and let them finish. Signing out now discards unsynced contacts and pins.",
+          note: "Cancel to stay signed in and let them finish. Signing out now discards unsynced contacts and pins.",
         )) {
           return;
         }
@@ -323,25 +355,19 @@ class _Devices extends ConsumerState<AccountDevices> {
       try {
         if (!mounted) return;
         setState(() => _signingOut = true);
-        try {
-          await stopMatrixDelivery(signingOut: _live);
-        } on Object {
-          // Never strand a user in a session. The service also checks scope.
-        }
-        await (await _live.ready).logoutHere();
+        await _service!.signOut();
         _remoteDone = true;
       } on Object {
         _signingOut = false;
         if (_session is LiveSession) recoverMatrixDelivery(_live);
-        _info =
-            "The server hasn’t confirmed sign-out. Check your connection and retry.";
+        _info = "The server hasn’t confirmed sign-out. Check your connection and retry.";
         return;
       }
     }
+    _appleLeft = false;
     await clearAccountPush();
-    // One sign-out covers every account chats come through. iMessage has no
-    // server step: its login and messages only exist on this phone.
-    if (apple) await local.signOut();
+    // The Matrix account's data goes first and on its own, so nothing that
+    // happens to iMessage below can leave its keys and chats on the device.
     await MediaDrafts.discardAll();
     await ref.read(transcriptsProvider)?.clear();
     await purgeSettings(user);
@@ -354,6 +380,14 @@ class _Devices extends ConsumerState<AccountDevices> {
       }
     }
     await purgeStore(user);
+    // One sign-out covers every account chats come through. iMessage has no
+    // server step: its login and messages only exist on this phone. Until
+    // that is confirmed this page stays, so the next login can't inherit it.
+    if (apple) {
+      _appleLeft = true;
+      await local.signOut();
+      _appleLeft = false;
+    }
     owner.signedOut(login);
     if (nav.mounted) nav.popUntil((route) => route.isFirst);
     router?.go("/");
@@ -617,15 +651,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     final real = _service != null;
     final contacts = real ? ref.watch(addressBookProvider(_session)) : null;
     final apple = ref.watch(localIMessageProvider);
-    final state =
-        sync.hasError ||
-            sync.value == "offline" ||
-            (contacts != null &&
-                (contacts.locked || contacts.status == "Verify device to sync"))
-        ? _Sync.attention
-        : sync.value == "synced" && _loading == 0
-        ? _Sync.synced
-        : _Sync.syncing;
+    final local = apple ? ref.watch(openBubblesProvider) : null;
     final verified = _trust?.deviceVerified;
     final server = _profile?["server"] as String?;
     return PopScope(
@@ -636,7 +662,12 @@ class _Devices extends ConsumerState<AccountDevices> {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              header(state),
+              ListenableBuilder(
+                listenable: Listenable.merge([local]),
+                builder: (context, _) => header(
+                  _overall(sync, contacts, local, saving: _saving > 0),
+                ),
+              ),
               if (_info case final String message)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
@@ -794,8 +825,7 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
       title: "Import phone contacts?",
       action: "Import",
       destructive: false,
-      note:
-          "Loom will keep importing changes and share contact details with your other devices using end-to-end encryption.",
+      note: "Loom will keep importing changes and share contact details with your other devices using end-to-end encryption.",
     )) {
       return;
     }
@@ -832,8 +862,7 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
                 if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
                   SettingsRow(
                     "Import phone contacts",
-                    detail:
-                        "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
+                    detail: "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
                     onTap: _busy ? null : () => _import(contacts),
                   ),
               ],

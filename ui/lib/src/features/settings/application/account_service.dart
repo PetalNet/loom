@@ -1,6 +1,7 @@
 import "dart:convert";
 import "dart:typed_data";
 
+import "../../push/application/matrix_delivery.dart";
 import "../../session/data/live_session.dart";
 
 typedef AccountRow = Map<String, Object?>;
@@ -26,6 +27,10 @@ abstract class AccountService {
     String? password,
     bool dummy = false,
   });
+
+  /// Ends this device's session on the homeserver, the one step of signing
+  /// out that needs the server. Throws while the server hasn't confirmed it.
+  Future<void> signOut();
 }
 
 class LiveAccountService implements AccountService {
@@ -59,14 +64,22 @@ class LiveAccountService implements AccountService {
     String? challenge,
     String? password,
     bool dummy = false,
-  }) async =>
-      jsonDecode(
-            await (await session.ready).revokeSession(
-              id: id,
-              session: challenge,
-              password: password,
-              dummy: dummy,
-            ),
-          )
-          as AccountRow;
+  }) async => jsonDecode(
+    await (await session.ready).revokeSession(
+      id: id,
+      session: challenge,
+      password: password,
+      dummy: dummy,
+    ),
+  ) as AccountRow;
+
+  @override
+  Future<void> signOut() async {
+    try {
+      await stopMatrixDelivery(signingOut: session);
+    } on Object {
+      // Never strand a user in a session. The service also checks scope.
+    }
+    await (await session.ready).logoutHere();
+  }
 }

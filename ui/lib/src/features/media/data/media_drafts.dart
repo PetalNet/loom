@@ -90,6 +90,12 @@ final class MediaDrafts {
     return result;
   }
 
+  /// For widget tests, which each run on a clock of their own: an operation
+  /// queued behind one from an earlier test would wait on that test's clock,
+  /// which never moves again.
+  @visibleForTesting
+  static void reset() => _queue._tail = Future.value();
+
   static Future<int> count() => _queue._run(storage.countDrafts);
   static Future<void> discardAll() => _queue._run(storage.discardDrafts);
 
