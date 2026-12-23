@@ -15,17 +15,22 @@ import "../../../shared/debug.dart";
 import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
+/// How the setup dialog closed: with nothing made, with a new recovery key
+/// shown, or on an account whose key another app made, to enter instead.
+enum RecoverySetupResult { none, done, hasKey }
+
 extension RecoverySetupSheet on BuildContext {
-  /// Sets up recovery in a dialog and shows the new key. Returns true once
-  /// the key exists, whether or not the person said they saved it.
-  Future<bool> showRecoverySetup(LoomSession session) async =>
-      await showLoomDialog<bool>(
+  /// Sets up recovery in a dialog and shows the new key. It stays open
+  /// while the key is made and until the person says they saved it: the
+  /// key is shown this once.
+  Future<RecoverySetupResult> showRecoverySetup(LoomSession session) async =>
+      await showLoomDialog<RecoverySetupResult>(
         context: this,
         barrierDismissible: false,
         useRootNavigator: true,
         builder: (_) => _RecoverySetup(session: session),
       ) ??
-      false;
+      RecoverySetupResult.none;
 }
 
 enum _Step { intro, password, key, exists, unsupported, failed }
@@ -70,7 +75,14 @@ class _RecoverySetup extends HookWidget {
       }
     }
 
-    void close() => Navigator.pop(c, key.value != null);
+    void close() => Navigator.pop(
+      c,
+      key.value != null
+          ? RecoverySetupResult.done
+          : step.value == _Step.exists
+          ? RecoverySetupResult.hasKey
+          : RecoverySetupResult.none,
+    );
 
     final body = switch (step.value) {
       _Step.intro => [
@@ -147,11 +159,12 @@ class _RecoverySetup extends HookWidget {
         verifyHeader(
           cs,
           Symbols.key_rounded,
-          "Recovery is already set up",
-          "This account has a recovery key from another app. Enter that "
-              "key to unlock your messages here.",
+          "This account has a recovery key",
+          "Another app already keeps a backup of this account's keys. "
+              "Enter the recovery key you saved there to unlock your "
+              "messages here.",
         ),
-        verifyPill("Close", close, tonal: true),
+        verifyPill("Enter recovery key", close),
       ],
       _Step.unsupported => [
         verifyHeader(
@@ -170,7 +183,8 @@ class _RecoverySetup extends HookWidget {
           cs,
           Symbols.error_rounded,
           "Recovery isn't set up",
-          "Nothing changed. Check your connection and try again.",
+          "Loom couldn't finish making your recovery key. Check your "
+              "connection and try again.",
           tint: cs.error,
         ),
         verifyPill("Try again", () {
@@ -180,16 +194,25 @@ class _RecoverySetup extends HookWidget {
         verifyPill("Close", close, tonal: true),
       ],
     };
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 16,
-            children: body,
+    // The system back button is the step's quiet button, and does nothing
+    // while the key is being made or is on screen: leaving then would lose
+    // the only showing of it.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy.value && step.value != _Step.key) close();
+      },
+      child: SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: body,
+            ),
           ),
         ),
       ),

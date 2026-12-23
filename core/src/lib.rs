@@ -647,7 +647,8 @@ impl LoomClient {
         {
             // Someone else asks to verify in the chat with them (#257). The
             // SDK drops requests older than ten minutes, so history does not
-            // prompt.
+            // prompt. A device that cannot sign people does not prompt
+            // either: the compare would end without verifying them.
             use matrix_sdk::ruma::events::room::message::{
                 MessageType, OriginalSyncRoomMessageEvent,
             };
@@ -658,6 +659,7 @@ impl LoomClient {
                     if let MessageType::VerificationRequest(req) = &ev.content.msgtype
                         && c.user_id() == Some(&*req.to)
                         && c.user_id() != Some(&*ev.sender)
+                        && signs_people(&c).await
                     {
                         peers
                             .lock()
@@ -1432,9 +1434,16 @@ impl LoomClient {
             }
             cache.entry(room.room_id().to_owned()).or_default().clone()
         };
-        cell.get_or_try_init(|| async { room.timeline().await.sdk().map(Arc::new) })
-            .await
-            .cloned()
+        cell.get_or_try_init(|| async {
+            room.timeline_builder()
+                .event_filter(timeline_event_filter)
+                .build()
+                .await
+                .sdk()
+                .map(Arc::new)
+        })
+        .await
+        .cloned()
     }
 
     /// Calls `on_items` with the full timeline (oldest first) on every change.
@@ -1726,6 +1735,14 @@ impl LoomClient {
         use matrix_sdk::ruma::api::client::uiaa;
         let enc = self.client.encryption();
         enc.wait_for_e2ee_initialization_tasks().await;
+        // Recovery cannot be made over another app's backup. Find that out
+        // before making keys, so an account sent to its own recovery key is
+        // left as it was.
+        if !enc.backups().are_enabled().await
+            && enc.backups().fetch_exists_on_server().await.sdk()?
+        {
+            return Ok(RecoverySetup::Exists);
+        }
         if let Err(e) = enc.bootstrap_cross_signing_if_needed(None).await {
             let Some(asked) = e.as_uiaa_response() else {
                 return Err(e).sdk();
@@ -1992,6 +2009,33 @@ fn html_text(html: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What a chat shows: the SDK's default, without requests to verify. Those
+/// open the verify dialog, and their body is only a fallback for clients
+/// that cannot verify in a chat (#257).
+pub(crate) fn timeline_event_filter(
+    event: &matrix_sdk::ruma::events::AnySyncTimelineEvent,
+    rules: &matrix_sdk::ruma::room_version_rules::RoomVersionRules,
+) -> bool {
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T};
+    if let T::MessageLike(M::RoomMessage(m)) = event
+        && let Some(m) = m.as_original()
+        && matches!(m.content.msgtype, MessageType::VerificationRequest(_))
+    {
+        return false;
+    }
+    matrix_sdk_ui::timeline::default_event_filter(event, rules)
+}
+
+/// Whether this device holds the key that signs other people. Without it a
+/// compare with someone ends "done" and verifies nobody (#257).
+pub(crate) async fn signs_people(client: &Client) -> bool {
+    client
+        .encryption()
+        .cross_signing_status()
+        .await
+        .is_some_and(|c| c.has_user_signing)
 }
 
 fn content_text(c: &TimelineItemContent) -> (String, String) {

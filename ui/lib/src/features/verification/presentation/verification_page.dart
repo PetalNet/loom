@@ -31,6 +31,10 @@ class _VerificationState extends State<VerificationPage> {
   final keyField = TextEditingController();
   String? error;
   bool busy = false;
+
+  /// Setup found a backup another app made, so its recovery key is entered
+  /// here instead of a new one being made.
+  bool hasKey = false;
   @override
   void dispose() {
     keyField.dispose();
@@ -90,9 +94,10 @@ class _VerificationState extends State<VerificationPage> {
           // one can work. A verified device whose account has keys but no
           // recovery can add it too.
           final fresh = !data.hasIdentity;
-          final noRecovery = fresh || data.recovery == "Disabled";
+          final noRecovery = !hasKey && (fresh || data.recovery == "Disabled");
           final canSetUp =
-              fresh || (data.recovery == "Disabled" && data.deviceVerified);
+              !hasKey &&
+              (fresh || (data.recovery == "Disabled" && data.deviceVerified));
           final cs = Theme.of(c).colorScheme;
           // Fields inside a tonal card sit one tone up from it.
           InputDecoration field(String hint, {String? errorText}) =>
@@ -136,7 +141,7 @@ class _VerificationState extends State<VerificationPage> {
               Text(
                 !live
                     ? "Preview device"
-                    : fresh
+                    : fresh && !hasKey
                     ? "Encryption isn't set up"
                     : (data.deviceVerified
                           ? "Device verified"
@@ -147,7 +152,7 @@ class _VerificationState extends State<VerificationPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
                 child: Text(
-                  live && fresh
+                  live && fresh && !hasKey
                       ? "Set up recovery to keep your encrypted chats when "
                             "you change devices, and to verify people."
                       : data.deviceVerified
@@ -178,12 +183,16 @@ class _VerificationState extends State<VerificationPage> {
                       onPressed: busy
                           ? null
                           : () async {
-                              if (await c.showRecoverySetup(widget.session) &&
-                                  mounted) {
-                                setState(() {
-                                  status = widget.session.e2EeStatus();
-                                });
-                              }
+                              final made = await c.showRecoverySetup(
+                                widget.session,
+                              );
+                              // A setup that stopped halfway may still
+                              // have made the account's keys.
+                              if (!mounted) return;
+                              setState(() {
+                                hasKey = made == RecoverySetupResult.hasKey;
+                                status = widget.session.e2EeStatus();
+                              });
                             },
                       child: const Text("Set up recovery"),
                     ),
@@ -225,23 +234,26 @@ class _VerificationState extends State<VerificationPage> {
                     ]),
                   ]),
                 if (!noRecovery)
-                  SettingsGroup("Or use your recovery key", [
-                    body([
-                      TextField(
-                        controller: keyField,
-                        style: figures,
-                        enabled: !busy,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        decoration: field("Recovery key", errorText: error),
-                      ),
-                      FilledButton(
-                        onPressed: busy ? null : recover,
-                        child: Text(busy ? "Recovering…" : "Recover keys"),
-                      ),
-                    ]),
-                  ]),
+                  SettingsGroup(
+                    "${fresh ? "Use" : "Or use"} your recovery key",
+                    [
+                      body([
+                        TextField(
+                          controller: keyField,
+                          style: figures,
+                          enabled: !busy,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: field("Recovery key", errorText: error),
+                        ),
+                        FilledButton(
+                          onPressed: busy ? null : recover,
+                          child: Text(busy ? "Recovering…" : "Recover keys"),
+                        ),
+                      ]),
+                    ],
+                  ),
               ] else
                 const EmptyState(
                   Symbols.cloud_off_rounded,
@@ -262,6 +274,7 @@ class _VerificationState extends State<VerificationPage> {
       ..add(DiagnosticsProperty<Future<E2eeStatus>>("status", status))
       ..add(DiagnosticsProperty<TextEditingController>("keyField", keyField))
       ..add(StringProperty("error", error))
-      ..add(DiagnosticsProperty<bool>("busy", busy));
+      ..add(DiagnosticsProperty<bool>("busy", busy))
+      ..add(DiagnosticsProperty<bool>("hasKey", hasKey));
   }
 }

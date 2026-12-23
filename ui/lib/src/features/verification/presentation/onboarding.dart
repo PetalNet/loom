@@ -137,6 +137,10 @@ class _VerifyStep extends HookWidget {
   Widget build(BuildContext c) {
     final cs = Theme.of(c).colorScheme;
     final useKey = useState(false);
+    // Another app made this account's recovery key: setup found its backup
+    // and made nothing, so the key is entered instead.
+    final hasKey = useState(false);
+    final setup = fresh && !hasKey.value;
     final keyField = useTextEditingController();
     final busy = useState(false);
     final error = useState<String?>(null);
@@ -183,14 +187,14 @@ class _VerifyStep extends HookWidget {
                 const Center(child: Knot(size: 72)),
                 const SizedBox(height: 20),
                 Text(
-                  fresh ? "Protect your messages" : "Unlock your messages",
+                  setup ? "Protect your messages" : "Unlock your messages",
                   textAlign: TextAlign.center,
                   style: type(24, FontWeight.w500, cs.onSurface),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
                   child: Text(
-                    fresh
+                    setup
                         ? "Set up recovery so your encrypted chats come with "
                               "you to a new device."
                         : "Confirm it's you so Loom can read your encrypted "
@@ -199,14 +203,17 @@ class _VerifyStep extends HookWidget {
                     style: type(14, FontWeight.w400, cs.onSurfaceVariant),
                   ),
                 ),
-                if (fresh)
+                if (setup)
                   SettingsGroup("Recovery", [
                     pad([
                       FilledButton(
                         style: stadium,
                         onPressed: () async {
-                          if (await c.showRecoverySetup(session) && c.mounted) {
-                            await onDone();
+                          final made = await c.showRecoverySetup(session);
+                          if (!c.mounted) return;
+                          if (made == RecoverySetupResult.done) await onDone();
+                          if (made == RecoverySetupResult.hasKey) {
+                            hasKey.value = useKey.value = true;
                           }
                         },
                         child: const Text("Set up recovery"),
@@ -240,38 +247,41 @@ class _VerifyStep extends HookWidget {
                       ),
                     ]),
                   ]),
-                if (!fresh)
-                  SettingsGroup("Or use your recovery key", [
-                    if (!useKey.value)
-                      SettingsRow(
-                        "Use recovery key",
-                        detail: "The key you saved when you set up Beeper",
-                        onTap: () => useKey.value = true,
-                      )
-                    else
-                      pad([
-                        TextField(
-                          controller: keyField,
-                          style: figures,
-                          enabled: !busy.value,
-                          autofocus: true,
-                          obscureText: true,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          onSubmitted: (_) => recover(),
-                          decoration: InputDecoration(
-                            hintText: "Recovery key",
-                            errorText: error.value,
-                            fillColor: cs.surfaceContainerHighest,
+                if (!setup)
+                  SettingsGroup(
+                    "${fresh ? "Use" : "Or use"} your recovery key",
+                    [
+                      if (!useKey.value)
+                        SettingsRow(
+                          "Use recovery key",
+                          detail: "The key you saved when you set up Beeper",
+                          onTap: () => useKey.value = true,
+                        )
+                      else
+                        pad([
+                          TextField(
+                            controller: keyField,
+                            style: figures,
+                            enabled: !busy.value,
+                            autofocus: true,
+                            obscureText: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            onSubmitted: (_) => recover(),
+                            decoration: InputDecoration(
+                              hintText: "Recovery key",
+                              errorText: error.value,
+                              fillColor: cs.surfaceContainerHighest,
+                            ),
                           ),
-                        ),
-                        FilledButton(
-                          style: stadium,
-                          onPressed: busy.value ? null : recover,
-                          child: Text(busy.value ? "Unlocking…" : "Unlock"),
-                        ),
-                      ]),
-                  ]),
+                          FilledButton(
+                            style: stadium,
+                            onPressed: busy.value ? null : recover,
+                            child: Text(busy.value ? "Unlocking…" : "Unlock"),
+                          ),
+                        ]),
+                    ],
+                  ),
                 const SizedBox(height: 16),
                 Center(
                   child: TextButton(

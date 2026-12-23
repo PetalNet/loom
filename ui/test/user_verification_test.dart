@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
@@ -22,8 +24,14 @@ const _names = ["Dog", "Cat", "Lion", "Horse", "Unicorn", "Pig", "Elephant"];
 
 /// An account nobody has set encryption up for, and one other person.
 class _Account extends Fake implements LoomSession, DeviceVerification {
-  new({this.asksPassword = false});
+  new({this.asksPassword = false, this.hasBackup = false, this.gate});
   final bool asksPassword;
+
+  /// Another app already keeps a key backup for the account.
+  final bool hasBackup;
+
+  /// Holds the setup open until completed, as a slow server would.
+  final Completer<void>? gate;
   bool setUp = false;
   final passwords = <String?>[];
   final asked = <String>[];
@@ -46,6 +54,10 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
   @override
   Future<RecoverySetup> setupRecovery({String? password}) async {
     passwords.add(password);
+    await gate?.future;
+    if (hasBackup) {
+      return const RecoverySetup(state: RecoverySetupState.exists);
+    }
     if (asksPassword && password != "correct horse") {
       return const RecoverySetup(state: RecoverySetupState.passwordNeeded);
     }
@@ -186,6 +198,85 @@ void main() {
     check(find.text("Device verified")).findsOne();
     check(find.text("Set up recovery")).findsNothing();
     check(find.text("EsTc 1234 abcd 5678")).findsNothing();
+  });
+
+  testWidgets("the back button can't lose the key", (t) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final gate = Completer<void>();
+    final account = _Account(gate: gate);
+    await t.pumpWidget(MaterialApp(home: VerificationPage(session: account)));
+    await t.pumpAndSettle();
+
+    // Before anything is made, back is "Not now".
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(find.text("Create recovery key")).findsNothing();
+    check(find.text("Encryption isn't set up")).findsOne();
+
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Create recovery key"));
+    await t.pump();
+    check(find.text("Creating your key…")).findsOne();
+    // While the key is being made, back does nothing.
+    await t.binding.handlePopRoute();
+    await t.pump();
+    check(find.text("Creating your key…")).findsOne();
+
+    gate.complete();
+    await t.pumpAndSettle();
+    check(find.text("EsTc 1234 abcd 5678")).findsOne();
+    // Nor while it is on screen: only "I saved it" leaves.
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(find.text("EsTc 1234 abcd 5678")).findsOne();
+    await t.tap(find.text("I saved it"));
+    await t.pumpAndSettle();
+    check(find.text("Device verified")).findsOne();
+  });
+
+  testWidgets("an account another app set up is asked for that key", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final pages = <String, Widget>{
+      "Unlock": VerifyGate(
+        session: _Account(hasBackup: true),
+        child: const Text("inbox"),
+      ),
+      "Recover keys": VerificationPage(session: _Account(hasBackup: true)),
+    };
+    for (final MapEntry(key: unlock, value: page) in pages.entries) {
+      await t.pumpWidget(
+        ProviderScope(
+          key: ValueKey(unlock),
+          overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
+          child: MaterialApp(home: page),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.text(unlock)).findsNothing();
+      await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Create recovery key"));
+      await t.pumpAndSettle();
+      check(find.text("This account has a recovery key")).findsOne();
+      await t.tap(find.text("Enter recovery key"));
+      await t.pumpAndSettle();
+
+      // The key field it pointed to is on screen, and making a second key
+      // is no longer offered.
+      check(find.widgetWithText(TextField, "Recovery key")).findsOne();
+      check(find.widgetWithText(FilledButton, unlock)).findsOne();
+      check(find.text("Set up recovery")).findsNothing();
+      check(find.text("Verify with another device")).findsNothing();
+    }
   });
 
   testWidgets("sign-in on a fresh account offers setup, not unlocking", (

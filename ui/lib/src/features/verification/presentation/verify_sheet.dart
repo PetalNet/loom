@@ -407,8 +407,8 @@ class _VerifySheet extends HookWidget {
             "Waiting for $who",
             waiting
                 ? "Keep this open. The emoji appear here in a moment."
-                : "The request is in your chat with $who. Ask them to "
-                      "accept it there.",
+                : "Loom sent $who a request to verify. Ask them to "
+                      "accept it in their app.",
           ),
         Column(
           spacing: 8,

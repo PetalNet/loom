@@ -756,6 +756,8 @@ pub(crate) async fn push_result(
                 MessageType::Video(v) => v.caption().unwrap_or("Video").to_owned(),
                 MessageType::Audio(a) => a.caption().unwrap_or("Voice message").to_owned(),
                 MessageType::Location(_) => "Location".to_owned(),
+                // Its own body is a fallback that says this app can't verify.
+                MessageType::VerificationRequest(_) => "Verification request".to_owned(),
                 // As the inbox previews it: without markup or Markdown links.
                 other
                     if let Some(text) = crate::html_body(other).map(|h| crate::html_text(&h))
@@ -859,10 +861,7 @@ impl LoomClient {
             // Not tracked yet (no encrypted chat synced with them).
             _ => enc.request_user_identity(user).await.ok().flatten(),
         };
-        let signs = enc
-            .cross_signing_status()
-            .await
-            .is_some_and(|c| c.has_user_signing);
+        let signs = crate::signs_people(&self.client).await;
         Ok(UserTrust {
             verified: identity.as_ref().is_some_and(|i| i.is_verified()),
             can_verify: identity.is_some() && signs && self.client.user_id() != Some(user),
@@ -1360,7 +1359,7 @@ mod recovery_tests {
 
     /// A fresh account with no other client (#257): no cross-signing keys,
     /// no backup, no secret storage.
-    async fn fresh_account(backup: bool) -> (MatrixMockServer, crate::LoomClient) {
+    pub(super) async fn fresh_account(backup: bool) -> (MatrixMockServer, crate::LoomClient) {
         let server = MatrixMockServer::new().await;
         server.mock_crypto_endpoints_preset().await;
         Mock::given(method("GET"))
@@ -1426,5 +1425,249 @@ mod recovery_tests {
             loom.setup_recovery(None).await.unwrap(),
             crate::RecoverySetup::Exists
         );
+        // Sent to a key it already has, the account keeps no new keys.
+        let after = loom.e2ee_status().await.unwrap();
+        assert!(!after.has_identity && !after.cross_signing_complete && !after.device_verified);
+    }
+}
+
+/// Verifying someone else in the chat with them (#257).
+#[cfg(all(test, not(target_family = "wasm")))]
+mod person_verification_tests {
+    use super::recovery_tests::fresh_account;
+    use matrix_sdk::{
+        ruma::{MilliSecondsSinceUnixEpoch, device_id, user_id},
+        test_utils::mocks::MatrixMockServer,
+    };
+    use serde_json::json;
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    const DM: &str = "!dm:loom.test";
+
+    fn member(user: &str) -> serde_json::Value {
+        json!({
+            "type": "m.room.member", "state_key": user, "sender": user, "room_id": DM,
+            "event_id": format!("$member-{user}"), "origin_server_ts": 1,
+            "content": {"membership": "join"},
+        })
+    }
+
+    /// Dev signs in with cross-signing keys, and Mira's device learns of
+    /// his: the SDK ignores a request from a device it has not seen.
+    async fn dev_with_keys(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+    ) -> matrix_sdk::Client {
+        let dev = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@dev:loom.test"),
+                device_id!("DEVDEVICE"),
+            )
+            .build()
+            .await;
+        dev.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        server.mock_sync().ok_and_run(&dev, |_| {}).await;
+        let trust = loom.user_trust("@dev:loom.test").await.unwrap();
+        assert_eq!(
+            trust,
+            super::UserTrust {
+                verified: false,
+                can_verify: true
+            }
+        );
+        dev
+    }
+
+    /// Mira's chat with Dev gets `timeline` on her next sync.
+    async fn sync_dm(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        timeline: serde_json::Value,
+    ) {
+        let _sync = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "s1",
+                    "account_data": {"events": [
+                        {"type": "m.direct", "content": {"@dev:loom.test": [DM]}},
+                    ]},
+                    "rooms": {"join": {DM: {
+                        "state": {"events": [member("@mira:loom.test"), member("@dev:loom.test")]},
+                        "timeline": {"events": timeline},
+                    }}},
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        loom.client.sync_once(Default::default()).await.unwrap();
+    }
+
+    /// The chat is unencrypted, both are in it, and the server names the
+    /// next event sent to it `event_id`.
+    async fn sends_as(server: &MatrixMockServer, event_id: &str) {
+        let routes = [
+            (
+                "GET",
+                r"/rooms/[^/]+/state/m\.room\.encryption",
+                404,
+                json!({"errcode": "M_NOT_FOUND", "error": "none"}),
+            ),
+            (
+                "GET",
+                r"/rooms/[^/]+/members",
+                200,
+                json!({"chunk": [member("@mira:loom.test"), member("@dev:loom.test")]}),
+            ),
+            (
+                "PUT",
+                r"/rooms/[^/]+/send/",
+                200,
+                json!({"event_id": event_id}),
+            ),
+        ];
+        for (verb, path, code, body) in routes {
+            Mock::given(method(verb))
+                .and(path_regex(path))
+                .respond_with(ResponseTemplate::new(code).set_body_json(body))
+                .mount(server.server())
+                .await;
+        }
+    }
+
+    /// Dev asks Mira to verify, just now.
+    fn request(event_id: &str) -> serde_json::Value {
+        json!([{
+            "type": "m.room.message", "sender": "@dev:loom.test", "event_id": event_id,
+            "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+            "content": {
+                "msgtype": "m.key.verification.request",
+                "body": "Dev is requesting to verify your key.",
+                "from_device": "DEVDEVICE", "methods": ["m.sas.v1"],
+                "to": "@mira:loom.test",
+            },
+        }])
+    }
+
+    #[tokio::test]
+    async fn a_request_in_the_chat_prompts_under_its_event_id_and_sender() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let _dev = dev_with_keys(&server, &loom).await;
+        assert_eq!(loom.incoming_verification().await, None);
+
+        sync_dm(&server, &loom, request("$ask")).await;
+        assert_eq!(loom.incoming_verification().await.as_deref(), Some("$ask"));
+        let (peer, _name) = loom.verification_peer("$ask").await.unwrap();
+        assert_eq!(peer, "@dev:loom.test");
+        assert_eq!(loom.sas_state("$ask").await.unwrap().0, "incoming");
+
+        sends_as(&server, "$cancel").await;
+        // Declined, it stops prompting and reads as cancelled.
+        loom.advance_sas("$ask", super::SasAction::Cancel)
+            .await
+            .unwrap();
+        assert_eq!(loom.incoming_verification().await, None);
+        assert_eq!(loom.sas_state("$ask").await.unwrap().0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_device_that_cannot_sign_people_is_not_asked() {
+        // No recovery set up, so no user-signing key: comparing emoji would
+        // end "done" with nobody verified.
+        let (server, loom) = fresh_account(false).await;
+        let dev = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@dev:loom.test"),
+                device_id!("DEVDEVICE"),
+            )
+            .build()
+            .await;
+        server.mock_sync().ok_and_run(&dev, |_| {}).await;
+        let known = loom
+            .client
+            .encryption()
+            .request_user_identity(dev.user_id().unwrap())
+            .await;
+        assert!(known.is_ok());
+        sync_dm(&server, &loom, request("$ask")).await;
+        // The SDK has the request; Loom does not prompt for it.
+        let enc = loom.client.encryption();
+        assert!(
+            enc.get_verification_request(dev.user_id().unwrap(), "$ask")
+                .await
+                .is_some()
+        );
+        assert_eq!(loom.incoming_verification().await, None);
+        assert!(loom.verification_peer("$ask").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn someone_with_keys_can_be_asked_in_the_chat_with_them() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        // Before Dev has keys there is nothing to compare.
+        let none = super::UserTrust {
+            verified: false,
+            can_verify: false,
+        };
+        assert_eq!(loom.user_trust("@dev:loom.test").await.unwrap(), none);
+        assert!(
+            loom.request_user_verification("@dev:loom.test")
+                .await
+                .is_err()
+        );
+
+        let _dev = dev_with_keys(&server, &loom).await;
+        // Never this account itself.
+        assert!(!loom.user_trust("@mira:loom.test").await.unwrap().can_verify);
+        assert!(
+            loom.request_user_verification("@mira:loom.test")
+                .await
+                .is_err()
+        );
+
+        sync_dm(&server, &loom, json!([])).await;
+        sends_as(&server, "$flow").await;
+        let flow = loom
+            .request_user_verification("@dev:loom.test")
+            .await
+            .unwrap();
+        assert_eq!(flow, "$flow");
+        let (peer, _name) = loom.verification_peer(&flow).await.unwrap();
+        assert_eq!(peer, "@dev:loom.test");
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "requested");
+        // A request this device sent is not one waiting for its answer.
+        assert_eq!(loom.incoming_verification().await, None);
+    }
+
+    #[test]
+    fn a_request_is_not_a_message_in_the_chat() {
+        use matrix_sdk::ruma::{
+            events::AnySyncTimelineEvent, room_version_rules::RoomVersionRules,
+        };
+        let event = |content: serde_json::Value| -> AnySyncTimelineEvent {
+            serde_json::from_value(json!({
+                "type": "m.room.message", "sender": "@dev:loom.test", "event_id": "$e",
+                "origin_server_ts": 100, "content": content,
+            }))
+            .unwrap()
+        };
+        let rules = RoomVersionRules::V11;
+        assert!(!crate::timeline_event_filter(
+            &event(request("$e")[0]["content"].clone()),
+            &rules
+        ));
+        assert!(crate::timeline_event_filter(
+            &event(json!({"msgtype": "m.text", "body": "see you at six"})),
+            &rules
+        ));
     }
 }
