@@ -12,7 +12,7 @@ import "../data/mock_session.dart";
 /// starts again in a provider scope with [previewOverrides] for it.
 ///
 /// Debug builds only: everything in lib that reaches the fixtures is behind
-/// [kDebugMode], so release builds compile them out. tool/build_web.sh checks.
+/// [kDebugMode], so release builds compile them out. tool/build_web.dart checks.
 final preview = ValueNotifier<MockLoom?>(null);
 
 /// What the offline preview and tests swap in: the fixture session, its

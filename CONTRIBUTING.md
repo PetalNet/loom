@@ -66,14 +66,14 @@ Android (use `android-x64` for an emulator; set `LOOM_JDK21` if JDK 21 is not
 your default):
 
 ```bash
-cd ui && bash tool/build_apk.sh android-arm64
+cd ui && dart tool/build_apk.dart android-arm64
 ```
 
 Web (always use the script; it builds the wasm core and the Flutter site as a
 matched pair):
 
 ```bash
-cd ui && bash tool/build_web.sh
+cd ui && dart tool/build_web.dart
 ```
 
 Locally built APKs use the debug signing key and are for sideloading only.

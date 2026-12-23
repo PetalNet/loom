@@ -6,7 +6,7 @@ services:
     cwd: ui
     # A debug build. The core is rebuilt first only when its source changed.
     command: >-
-      ../.agents/build-web-core &&
+      dart tool/build_web_core.dart &&
       exec flutter run -d web-server --web-hostname 0.0.0.0 --web-port "$PORT"
       --no-web-resources-cdn
     health: /
