@@ -397,16 +397,26 @@ class _VerifySheet extends HookWidget {
       ];
     } else {
       // Requested, accepted, then the emoji exchange; the compare itself
-      // is the last step.
+      // is the last step, and is done only once its result is in.
+      final confirming = state == "confirming";
       final (step, label) = switch (state) {
         "ready" => (2, "Starting the emoji compare"),
         "sas" => (3, "Exchanging keys"),
+        "confirming" => (4, "Checking the result"),
         _ when who != null => (1, "Waiting for $who to accept"),
         _ => (1, "Waiting for a device to accept"),
       };
       final waiting = state == "ready" || state == "sas";
       body = [
-        if (who == null)
+        if (confirming)
+          header(
+            who == null
+                ? Symbols.devices_rounded
+                : Symbols.person_check_rounded,
+            "Finishing up",
+            "Keep this open while Loom checks that the compare took.",
+          )
+        else if (who == null)
           header(
             Symbols.devices_rounded,
             waiting

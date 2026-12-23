@@ -404,6 +404,46 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets("a compare whose result is not in yet says nobody is verified", (
+    t,
+  ) async {
+    final account = _Account()
+      ..trust["@mira:loom.test"] = const UserTrust(
+        verified: false,
+        canVerify: true,
+      )
+      ..state = "confirming";
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VerifyPersonCard(
+            session: account,
+            person: (userId: "@mira:loom.test", name: "Mira Okafor"),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("Verify Mira Okafor"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    // Compared, and the trust it was for has not shown yet.
+    check(find.text("Finishing up")).findsOne();
+    check(find.text("Step 4 of 4 · Checking the result")).findsOne();
+    check(find.text("Mira Okafor is verified")).findsNothing();
+    check(find.text("They match")).findsNothing();
+
+    // It never shows: the flow ends as one that verified nobody.
+    account.state = "cancelled";
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    check(find.text("Verification cancelled")).findsOne();
+    check(find.text("Mira Okafor is verified")).findsNothing();
+    await t.tap(find.text("Close"));
+    await t.pumpAndSettle();
+    check(find.text("Verify Mira Okafor")).findsOne();
+  });
+
   testWidgets("someone with no name is asked about by their whole ID", (
     t,
   ) async {

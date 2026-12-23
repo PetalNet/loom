@@ -482,10 +482,9 @@ pub struct LoomClient {
     /// The other person in each verification with someone else, by flow ID.
     /// A flow missing here is between this account's own devices.
     pub(crate) verification_peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>>,
-    /// How each verification this device followed ended, by flow ID: true
-    /// when the compare succeeded, None while it runs. The SDK forgets a
-    /// flow on the sync after it ends.
-    pub(crate) verification_ends: Arc<Mutex<HashMap<String, Option<bool>>>>,
+    /// How each verification this device followed ended, by flow ID; None
+    /// while it runs. The SDK forgets a flow on the sync after it ends.
+    pub(crate) verification_ends: Arc<Mutex<HashMap<String, Option<actions::FlowEnd>>>>,
     /// Chats done and total while history is decrypted from the backup
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,

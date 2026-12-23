@@ -3,7 +3,9 @@ use crate::LoomClient;
 use crate::SdkResult;
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
-    encryption::verification::{SasState, VerificationRequest, VerificationRequestState},
+    encryption::verification::{
+        SasState, SasVerification, VerificationRequest, VerificationRequestState,
+    },
     room::edit::EditedContent,
     ruma::{
         EventId, RoomId,
@@ -938,35 +940,102 @@ impl LoomClient {
             }
             ends.insert(flow.clone(), None);
         }
+        let peer = self.verification_peer_id(&flow);
         let (req, ends) = (req.clone(), self.verification_ends.clone());
         self.spawn(async move {
-            if let Some(done) = flow_end(&req).await {
-                ends.lock()
-                    .unwrap()
-                    .entry(flow)
-                    .or_default()
-                    .get_or_insert(done);
+            if let Some(compared) = flow_end(&req, peer.as_deref()).await {
+                note_end(&ends, &flow, compared);
             }
         });
     }
 
-    /// Keeps how a flow ended, when it has: the first end stands.
-    fn note_end(&self, flow_id: &str, done: Option<bool>) {
-        if let Some(done) = done {
-            let mut ends = self.verification_ends.lock().unwrap();
-            ends.entry(flow_id.to_owned())
-                .or_default()
-                .get_or_insert(done);
-        }
-    }
-
-    async fn verification_request(&self, flow_id: &str) -> Result<VerificationRequest> {
-        let peer = self
-            .verification_peers
+    fn verification_peer_id(&self, flow_id: &str) -> Option<matrix_sdk::ruma::OwnedUserId> {
+        self.verification_peers
             .lock()
             .unwrap()
             .get(flow_id)
-            .cloned();
+            .cloned()
+    }
+
+    /// The emoji compare of a flow, while the SDK still has it.
+    async fn flow_sas(&self, flow_id: &str) -> Option<SasVerification> {
+        let peer = self.verification_peer_id(flow_id);
+        let user = peer.as_deref().or(self.client.user_id())?;
+        let enc = self.client.encryption();
+        enc.get_verification(user, flow_id).await?.sas()
+    }
+
+    /// Keeps the end `state` and `sas` show, if they show one.
+    fn observe(
+        &self,
+        flow_id: &str,
+        state: Option<&VerificationRequestState>,
+        sas: Option<&SasVerification>,
+    ) {
+        let peer = self.verification_peer_id(flow_id);
+        let end = match (state, sas) {
+            (Some(VerificationRequestState::Cancelled(_)), _) => Some(false),
+            (_, Some(sas)) => compared(sas, peer.as_deref()),
+            _ => None,
+        };
+        if let Some(end) = end {
+            note_end(&self.verification_ends, flow_id, end);
+        }
+    }
+
+    /// Whether the trust a flow is for is there now: the other person's
+    /// identity is verified, or this device is signed by its account. Asks
+    /// the server once when the store does not say so yet, since the
+    /// signature a compare makes comes back from there.
+    async fn flow_trusted(&self, flow_id: &str) -> bool {
+        let enc = self.client.encryption();
+        let peer = self.verification_peer_id(flow_id);
+        for ask in [false, true] {
+            let user = peer.as_deref().or(self.client.user_id());
+            if ask && let Some(user) = user {
+                let _ = enc.request_user_identity(user).await;
+            }
+            let trusted = match &peer {
+                Some(user) => enc
+                    .get_user_identity(user)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|i| i.is_verified()),
+                None => enc
+                    .get_own_device()
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|d| d.is_cross_signed_by_owner()),
+            };
+            if trusted {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// How a flow that has ended reads; None while it runs. "done" takes
+    /// both a compare this device saw succeed and the trust it was for:
+    /// trust alone may be older than the flow, and a compare alone may have
+    /// verified a device and not the person.
+    async fn flow_outcome(&self, flow_id: &str) -> Option<&'static str> {
+        let end = *self.verification_ends.lock().unwrap().get(flow_id)?;
+        Some(match end? {
+            FlowEnd::Failed => "cancelled",
+            FlowEnd::Compared(_) if self.flow_trusted(flow_id).await => "done",
+            FlowEnd::Compared(at) if at.elapsed() < TRUST_WAIT => "confirming",
+            FlowEnd::Compared(_) => {
+                let mut ends = self.verification_ends.lock().unwrap();
+                ends.insert(flow_id.to_owned(), Some(FlowEnd::Failed));
+                "cancelled"
+            }
+        })
+    }
+
+    async fn verification_request(&self, flow_id: &str) -> Result<VerificationRequest> {
+        let peer = self.verification_peer_id(flow_id);
         let user = match &peer {
             Some(user) => user,
             None => self.client.user_id().context("not logged in")?,
@@ -981,27 +1050,35 @@ impl LoomClient {
         Ok(req)
     }
 
+    /// Where a flow is: "requested", "incoming", "ready", "sas" (with the
+    /// numbers and emoji to compare), "confirming" (compared; the trust is
+    /// not in yet), "done" or "cancelled".
     pub async fn sas_state(
         &self,
         flow_id: &str,
     ) -> Result<(&'static str, Option<(u16, u16, u16)>, Vec<(String, String)>)> {
         use VerificationRequestState::*;
-        // The SDK forgets a request on the sync after it ends. Only an end
-        // this device saw says how: trust in the person or the device may
-        // be older than the flow, so it is never read as the flow's success,
-        // and a flow that ended unseen is one that did not verify anyone.
-        let Ok(req) = self.verification_request(flow_id).await else {
-            let ends = self.verification_ends.lock().unwrap();
-            let done = ends.get(flow_id) == Some(&Some(true));
-            return Ok((if done { "done" } else { "cancelled" }, None, vec![]));
+        // The SDK forgets a request on the sync after it ends, and the
+        // other side's "done" ends a request whatever became of the
+        // compare. So the request never says a flow succeeded: the compare
+        // this device followed does, and a flow that ended unseen is one
+        // that verified nobody.
+        let req = self.verification_request(flow_id).await.ok();
+        let state = req.as_ref().map(|r| r.state());
+        let sas = match &state {
+            Some(Transitioned { verification }) => verification.clone().sas(),
+            _ => self.flow_sas(flow_id).await,
         };
-        self.note_end(flow_id, ended(&req.state()));
-        Ok(match req.state() {
-            Created { .. } => ("requested", None, vec![]),
-            Requested { .. } => ("incoming", None, vec![]),
-            Ready { .. } => ("ready", None, vec![]),
-            Transitioned { verification } => {
-                let sas = verification.sas().context("not a SAS flow")?;
+        self.observe(flow_id, state.as_ref(), sas.as_ref());
+        if let Some(outcome) = self.flow_outcome(flow_id).await {
+            return Ok((outcome, None, vec![]));
+        }
+        Ok(match state {
+            Some(Created { .. }) => ("requested", None, vec![]),
+            Some(Requested { .. }) => ("incoming", None, vec![]),
+            Some(Ready { .. }) => ("ready", None, vec![]),
+            Some(Transitioned { .. }) => {
+                let sas = sas.context("not a SAS flow")?;
                 let emoji = sas
                     .emoji()
                     .map(|e| {
@@ -1010,20 +1087,12 @@ impl LoomClient {
                             .collect()
                     })
                     .unwrap_or_default();
-                (
-                    if sas.is_done() {
-                        "done"
-                    } else if sas.is_cancelled() {
-                        "cancelled"
-                    } else {
-                        "sas"
-                    },
-                    sas.decimals(),
-                    emoji,
-                )
+                ("sas", sas.decimals(), emoji)
             }
-            Done => ("done", None, vec![]),
-            Cancelled(_) => ("cancelled", None, vec![]),
+            // They say done and this side's compare has not ended: it
+            // either ends in a moment or the flow is forgotten unfinished.
+            Some(Done) if sas.is_some() => ("confirming", None, vec![]),
+            _ => ("cancelled", None, vec![]),
         })
     }
 
@@ -1055,64 +1124,98 @@ impl LoomClient {
                 }
             }
         }
-        self.note_end(flow_id, ended(&req.state()));
+        let sas = self.flow_sas(flow_id).await;
+        self.observe(flow_id, Some(&req.state()), sas.as_ref());
         Ok(())
     }
 }
 
-/// How a flow ended, if `state` is an end: true when the compare succeeded.
-fn ended(state: &VerificationRequestState) -> Option<bool> {
-    use VerificationRequestState::*;
-    match state {
-        Done => Some(true),
-        Cancelled(_) => Some(false),
-        Transitioned { verification } => {
-            let sas = verification.clone().sas()?;
-            if sas.is_done() {
-                Some(true)
-            } else {
-                sas.is_cancelled().then_some(false)
-            }
-        }
+/// How a flow this device followed ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowEnd {
+    /// Cancelled, timed out, or it verified nobody.
+    Failed,
+    /// The emoji compare succeeded, at this time. Not yet "done": the trust
+    /// it was for has to be there too.
+    Compared(web_time::Instant),
+}
+
+/// How long after a compare its trust may take to show (a signature
+/// upload and a key query) before the flow counts as failed.
+const TRUST_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Keeps how a flow ended; the first end stands.
+fn note_end(
+    ends: &std::sync::Mutex<std::collections::HashMap<String, Option<FlowEnd>>>,
+    flow_id: &str,
+    compared: bool,
+) {
+    let end = if compared {
+        FlowEnd::Compared(web_time::Instant::now())
+    } else {
+        FlowEnd::Failed
+    };
+    let mut ends = ends.lock().unwrap();
+    ends.entry(flow_id.to_owned())
+        .or_default()
+        .get_or_insert(end);
+}
+
+/// Whether an emoji compare has ended, and if it verified who the flow is
+/// for: with `peer`, that person's identity, not just the device they held.
+fn compared(sas: &SasVerification, peer: Option<&matrix_sdk::ruma::UserId>) -> Option<bool> {
+    match sas.state() {
+        SasState::Done {
+            verified_identities,
+            ..
+        } => Some(peer.is_none_or(|p| verified_identities.iter().any(|i| i.user_id() == p))),
+        SasState::Cancelled(_) => Some(false),
         _ => None,
     }
 }
 
-/// Waits for a flow to end: true when the compare succeeded. None when the
+/// Waits for a flow to end: true when its compare succeeded. None when the
 /// SDK drops the flow without ending it.
-async fn flow_end(req: &VerificationRequest) -> Option<bool> {
+async fn flow_end(
+    req: &VerificationRequest,
+    peer: Option<&matrix_sdk::ruma::UserId>,
+) -> Option<bool> {
+    use VerificationRequestState::*;
     use futures_util::StreamExt;
     let changes = req.changes();
     futures_util::pin_mut!(changes);
     let mut state = req.state();
-    loop {
-        if let Some(done) = ended(&state) {
-            return Some(done);
-        }
-        let VerificationRequestState::Transitioned { verification } = &state else {
-            state = changes.next().await?;
-            continue;
-        };
-        let Some(sas) = verification.clone().sas() else {
-            state = changes.next().await?;
-            continue;
-        };
-        // The compare and the request end apart; the first end stands.
-        let compare = sas.changes();
-        futures_util::pin_mut!(compare);
-        loop {
-            if let Some(done) = ended(&req.state()) {
-                return Some(done);
-            }
-            tokio::select! {
-                step = compare.next() => match step? {
-                    SasState::Done { .. } => return Some(true),
-                    SasState::Cancelled(_) => return Some(false),
-                    _ => {}
-                },
-                next = changes.next() => {
-                    next?;
+    let sas = loop {
+        match &state {
+            Transitioned { verification } => {
+                if let Some(sas) = verification.clone().sas() {
+                    break sas;
                 }
+            }
+            // Ended with no compare: whatever the request says, nothing
+            // was verified.
+            Done | Cancelled(_) => return Some(false),
+            _ => {}
+        }
+        state = changes.next().await?;
+    };
+    // From here only the compare says how it went. The request turns Done
+    // on the other side's word alone.
+    let steps = sas.changes();
+    futures_util::pin_mut!(steps);
+    loop {
+        if let Some(end) = compared(&sas, peer) {
+            return Some(end);
+        }
+        if req.is_cancelled() {
+            return Some(false);
+        }
+        tokio::select! {
+            step = steps.next() => {
+                step?;
+            }
+            next = changes.next() => {
+                next?;
             }
         }
     }
@@ -1830,18 +1933,27 @@ mod person_verification_tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_compare_that_succeeded_reads_done_after_the_sdk_forgets_it() {
+    /// Mira asks Dev to verify and both get as far as the emoji. Returns
+    /// the flow, Dev's side of the compare and the requests the server has
+    /// had.
+    async fn emoji_on_both(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        dev: &matrix_sdk::Client,
+    ) -> (
+        String,
+        matrix_sdk::encryption::verification::SasVerification,
+        usize,
+    ) {
         use matrix_sdk::encryption::verification::VerificationRequestState as State;
-        let (server, loom) = fresh_account(false).await;
-        loom.setup_recovery(None).await.unwrap();
-        let dev = dev_with_keys(&server, &loom).await;
         let mira = loom.client.user_id().unwrap();
         let his = dev.encryption();
+        // Her sync uploads her device's keys, if nothing has yet; he
+        // ignores a request from a device he has not seen.
+        sync_dm(server, loom, json!([])).await;
         his.request_user_identity(mira).await.unwrap();
-        sync_dm(&server, &loom, json!([])).await;
-        sync_chat(&server, &dev, "d0", json!([])).await;
-        sends_as(&server, "$flow").await;
+        sync_chat(server, dev, "d0", json!([])).await;
+        sends_as(server, "$flow").await;
         // The mock server counts one one-time key per device, so every sync
         // here would stop to make fifty more. Their device keys are up
         // already.
@@ -1860,24 +1972,32 @@ mod person_verification_tests {
             .request_user_verification("@dev:loom.test")
             .await
             .unwrap();
-        deliver(&server, &loom, &dev, &mut seen).await;
+        deliver(server, loom, dev, &mut seen).await;
         let asked = his.get_verification_request(mira, &flow).await.unwrap();
         asked.accept().await.unwrap();
-        deliver(&server, &loom, &dev, &mut seen).await;
+        deliver(server, loom, dev, &mut seen).await;
         assert_eq!(loom.sas_state(&flow).await.unwrap().0, "ready");
         loom.advance_sas(&flow, super::SasAction::Start)
             .await
             .unwrap();
-        deliver(&server, &loom, &dev, &mut seen).await;
+        deliver(server, loom, dev, &mut seen).await;
         let State::Transitioned { verification } = asked.state() else {
             panic!("Dev has no compare: {:?}", asked.state());
         };
         let sas = verification.sas().unwrap();
         sas.accept().await.unwrap();
-        deliver(&server, &loom, &dev, &mut seen).await;
-
+        deliver(server, loom, dev, &mut seen).await;
         let (state, _, emoji) = loom.sas_state(&flow).await.unwrap();
         assert_eq!((state, emoji.len()), ("sas", 7));
+        (flow, sas, seen)
+    }
+
+    #[tokio::test]
+    async fn a_compare_that_succeeded_reads_done_after_the_sdk_forgets_it() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        let (flow, sas, mut seen) = emoji_on_both(&server, &loom, &dev).await;
         assert!(!loom.user_trust("@dev:loom.test").await.unwrap().verified);
         loom.advance_sas(&flow, super::SasAction::ConfirmMatch)
             .await
@@ -1892,6 +2012,78 @@ mod person_verification_tests {
         assert_eq!(loom.sas_state(&flow).await.unwrap().0, "done");
         enc.request_user_identity(dev_id).await.unwrap();
         assert!(loom.user_trust("@dev:loom.test").await.unwrap().verified);
+    }
+
+    #[tokio::test]
+    async fn their_word_that_it_is_done_is_not_a_compare() {
+        // Dev is verified already, so the trust a success would leave is
+        // there before the flow starts.
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+        let his = enc.get_user_identity(dev_id).await.unwrap().unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev_id).await.unwrap();
+        assert!(loom.user_trust("@dev:loom.test").await.unwrap().verified);
+        let (flow, _sas, _seen) = emoji_on_both(&server, &loom, &dev).await;
+
+        // With the emoji up and nothing confirmed, his app says "done".
+        let said = json!([{
+            "type": "m.key.verification.done", "sender": "@dev:loom.test",
+            "event_id": "$said", "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+            "content": {"m.relates_to": {"rel_type": "m.reference", "event_id": flow}},
+        }]);
+        sync_dm_to(&server, &loom, "said", said).await;
+        use matrix_sdk::encryption::verification::VerificationRequestState as State;
+        let req = enc.get_verification_request(dev_id, &flow).await.unwrap();
+        assert!(matches!(req.state(), State::Done));
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "confirming");
+        // The SDK forgets the request; no compare ever succeeded.
+        sync_dm_to(&server, &loom, "after", json!([])).await;
+        assert!(enc.get_verification_request(dev_id, &flow).await.is_none());
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_compare_that_left_the_person_unverified_is_not_done() {
+        // Mira has no keys of her own to sign Dev with: the emoji match and
+        // the compare ends well, but it cannot verify him.
+        let (server, loom) = fresh_account(false).await;
+        let dev = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@dev:loom.test"),
+                device_id!("DEVDEVICE"),
+            )
+            .build()
+            .await;
+        dev.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        server.mock_sync().ok_and_run(&dev, |_| {}).await;
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+        enc.request_user_identity(dev_id).await.unwrap();
+        let (flow, sas, mut seen) = emoji_on_both(&server, &loom, &dev).await;
+        loom.advance_sas(&flow, super::SasAction::ConfirmMatch)
+            .await
+            .unwrap();
+        sas.confirm().await.unwrap();
+        deliver(&server, &loom, &dev, &mut seen).await;
+        assert!(sas.is_done());
+        assert!(!loom.user_trust("@dev:loom.test").await.unwrap().verified);
+
+        // Not done while the trust could still arrive, nor once it has not.
+        assert_ne!(loom.sas_state(&flow).await.unwrap().0, "done");
+        for end in loom.verification_ends.lock().unwrap().values_mut() {
+            if let Some(super::FlowEnd::Compared(at)) = end {
+                *at -= super::TRUST_WAIT;
+            }
+        }
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "cancelled");
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "cancelled");
     }
 
     /// The chat is unencrypted, both are in it, and the server names the
