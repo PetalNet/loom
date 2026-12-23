@@ -11,7 +11,7 @@ import "build_info_stub.dart"
 import "theme.dart";
 
 /// The commit this build came from: `--dart-define=GIT_SHA=…`, which
-/// tool/build_web.sh and tool/build_apk.sh pass. Empty in other builds.
+/// tool/build_web.dart and tool/build_apk.dart pass. Empty in other builds.
 const gitSha = String.fromEnvironment("GIT_SHA");
 
 /// The running build as Settings › About shows it and the console logs it:

@@ -5,7 +5,7 @@ import "package:flutter/services.dart";
 
 /// Adds what Flutter's own list leaves out to the licences screen (#113):
 /// the Rust crates in the core (assets/licenses/rust.json, written by
-/// tool/rust_licenses.py) and the fonts and code bundled as assets.
+/// tool/rust_licenses.dart) and the fonts and code bundled as assets.
 void registerLicenses() {
   LicenseRegistry.addLicense(() async* {
     for (final (packages, files) in const [

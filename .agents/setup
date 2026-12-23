@@ -52,11 +52,11 @@ if [[ $(wasm-pack --version 2>/dev/null) != "wasm-pack $wasm_pack_version" ]]; t
 fi
 wasm-pack --version
 
-# The web core needs neither Flutter nor the native core, so it builds while
-# they do. Its output follows the native build's.
+# The web core needs neither the packages nor the native core, so it builds
+# while they do. Its output follows the native build's.
 step "Web core build starts"
 web_log=$(mktemp)
-.agents/build-web-core >"$web_log" 2>&1 &
+dart ui/tool/build_web_core.dart >"$web_log" 2>&1 &
 web_pid=$!
 
 step "pub get"

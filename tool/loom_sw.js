@@ -1,4 +1,4 @@
-// Loom's service worker: an offline shell for loom-web. ui/tool/build_web.sh
+// Loom's service worker: an offline shell for loom-web. ui/tool/build_web.dart
 // fills in RELEASE (the build's commit) and PRECACHE (the files this
 // release's index.html and bootstrap load first) and writes it as /sw.js.
 //

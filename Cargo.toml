@@ -1,6 +1,9 @@
 # One Cargo workspace: one lockfile for the core, its bridge to the app and the
 # link preview server, so the core is tested with the versions the app ships.
-# Cargo reads patches and profiles only from here.
+# Cargo reads patches and profiles only from here. It hashes the absolute path
+# of a crate outside its workspace into the build, so everything Loom compiles
+# from this repository has to stay under this root for builds in two checkouts
+# to match.
 [workspace]
 members = ["core", "core/rust", "preview"]
 exclude = ["vendor"]
