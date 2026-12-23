@@ -52,6 +52,7 @@ class MediaView extends HookConsumerWidget {
     this.audio = false,
     this.own = false,
     this.grid = false,
+    this.cell,
     super.key,
   });
   final LoomSession session;
@@ -62,6 +63,10 @@ class MediaView extends HookConsumerWidget {
   /// is given, with no hairline, and a video shows its length in the corner
   /// in place of the play mark over its middle.
   final bool grid;
+
+  /// Set for a photo in a stack (#399): it fills exactly this, cropped to
+  /// cover, and leaves the rounding and hairline to the stack.
+  final Size? cell;
 
   /// In a sent bubble.
   final bool own;
@@ -88,7 +93,8 @@ class MediaView extends HookConsumerWidget {
       ..add(DiagnosticsProperty<bool>("audio", audio))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("grid", grid))
-      ..add(DoubleProperty("radius", radius));
+      ..add(DoubleProperty("radius", radius))
+      ..add(DiagnosticsProperty<Size?>("cell", cell));
   }
 
   /// A video's length as a grid tile shows it: "1:15", "1:02:03".
@@ -108,11 +114,15 @@ class MediaView extends HookConsumerWidget {
       (m.mimetype ?? "").startsWith("video/") ||
       m.thumbnail != null;
 
+  /// The widest a tile or a stack of them gets.
+  static double tileWidth(BuildContext c) =>
+      math.min<double>(360, MediaQuery.sizeOf(c).width * .72);
+
   /// The tile's size from the sender's info.w/h: at most 72% of the width
   /// and 360 dp tall, keeping the aspect so nothing is cropped and the
   /// placeholder already has the final size.
   static Size tileSize(BuildContext c, MediaInfo m) {
-    final maxW = math.min<double>(360, MediaQuery.sizeOf(c).width * .72);
+    final maxW = tileWidth(c);
     final aspect = switch ((m.width, m.height)) {
       (final w?, final h?) when w > 0 && h > 0 => (w / h).clamp(.5, 4.0),
       _ => 4 / 3,
@@ -128,7 +138,7 @@ class MediaView extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final size = tileSize(c, media);
+    final size = cell ?? tileSize(c, media);
     // A photo that arrives while its chat is open can fail its first
     // download; retry after 2, 4 and 8 s, then on a tap, instead of
     // keeping the broken tile until the chat is reopened.
@@ -160,10 +170,9 @@ class MediaView extends HookConsumerWidget {
       // ignore_keys: data, retry
     }, [failed, attempt.value]);
     // Split up once, not on every build of the player.
-    final bars = useMemoized(
-      () => barsFromHex(media.waveform),
-      [media.waveform],
-    );
+    final bars = useMemoized(() => barsFromHex(media.waveform), [
+      media.waveform,
+    ]);
     if (audio || (media.mimetype ?? "").startsWith("audio/")) {
       return AudioPlayerTile(
         key: ValueKey((session, media.source)),
@@ -223,7 +232,8 @@ class MediaView extends HookConsumerWidget {
       );
     }
     final video = (media.mimetype ?? "").startsWith("video/");
-    final fit = grid ? BoxFit.cover : BoxFit.contain;
+    // A grid cell and a photo in a stack are both cropped to fill.
+    final fit = grid || cell != null ? BoxFit.cover : BoxFit.contain;
     final content = switch (data) {
       _ when !_visual => GestureDetector(
         onTap: () {
@@ -338,6 +348,7 @@ class MediaView extends HookConsumerWidget {
       width: size.width,
       child: AspectRatio(aspectRatio: size.aspectRatio, child: content),
     );
+    if (cell != null) return tile;
     // A hairline on the tile's own shape, so a near-black photo in dark mode
     // or a near-white one in light still reads as a photo (Eli 12-08), while
     // photos stay rounded media, not bubble wrapped (Parker 12-04).

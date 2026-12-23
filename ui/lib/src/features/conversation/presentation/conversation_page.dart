@@ -96,6 +96,7 @@ import "location_card.dart";
 import "message_menu.dart";
 import "message_parts.dart";
 import "message_text.dart";
+import "photo_stack.dart";
 import "reaction_people.dart";
 import "select_text.dart";
 import "tapback.dart";
@@ -342,11 +343,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   /// Up to five people whose name, a word of it, or user ID starts with [q].
-  List<Typer> mentionMatches(
-    List<Typer> people,
-    String q,
-    Profiles profiles,
-  ) {
+  List<Typer> mentionMatches(List<Typer> people, String q, Profiles profiles) {
     final l = q.toLowerCase();
     bool hit(Typer p) =>
         p.name
@@ -2652,9 +2649,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                             defaultTargetPlatform == TargetPlatform.linux ||
                             defaultTargetPlatform == TargetPlatform.macOS ||
                             defaultTargetPlatform == TargetPlatform.windows)
-                          const SingleActivator(
-                            LogicalKeyboardKey.enter,
-                          ): () {
+                          const SingleActivator(LogicalKeyboardKey.enter): () {
                             if (_mentionQuery.value case final q?) {
                               final rows = _mentionRows;
                               if (rows.isNotEmpty) {
@@ -2684,9 +2679,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   : send(),
                             );
                           },
-                        const SingleActivator(
-                          LogicalKeyboardKey.escape,
-                        ): () {
+                        const SingleActivator(LogicalKeyboardKey.escape): () {
                           // Esc closes the topmost thing first: a popover
                           // or panel, then an edit, then the reply. The
                           // draft and focus stay (Eli 12-05).
@@ -2718,10 +2711,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           if (editing ?? replyTo case final r?)
                             Builder(
                               builder: (c) {
-                                final preview = eventPreview(
-                                  r,
-                                  previewOf,
-                                );
+                                final preview = eventPreview(r, previewOf);
                                 final thumb =
                                     r.media != null &&
                                     QuoteThumb.shows(r.media!);
@@ -2780,9 +2770,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                   .colorScheme
                                                   .surfaceContainerHighest,
                                               borderRadius:
-                                                  BorderRadius.circular(
-                                                    6,
-                                                  ),
+                                                  BorderRadius.circular(6),
                                             ),
                                             child: Icon(
                                               QuoteThumb.icon(r.media!),
@@ -2792,11 +2780,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                           ),
                                         )
                                       else if (preview.icon case final icon?)
-                                        Icon(
-                                          icon,
-                                          size: 16,
-                                          color: c.muted,
-                                        ),
+                                        Icon(icon, size: 16, color: c.muted),
                                       Expanded(
                                         child: Text(
                                           preview.text,
@@ -2820,9 +2804,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                             : () => setState(
                                                 () => replyTo = null,
                                               ),
-                                        icon: const Icon(
-                                          Symbols.close_rounded,
-                                        ),
+                                        icon: const Icon(Symbols.close_rounded),
                                       ),
                                     ],
                                   ),
@@ -2850,9 +2832,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                               // where the composer's own Enter sends.
                               leading: Shortcuts(
                                 shortcuts: const {
-                                  SingleActivator(
-                                    LogicalKeyboardKey.enter,
-                                  ): ActivateIntent(),
+                                  SingleActivator(LogicalKeyboardKey.enter):
+                                      ActivateIntent(),
                                 },
                                 child: MenuAnchor(
                                   controller: attachMenu,
@@ -2958,9 +2939,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                                               width: emojiPopoverSize.width,
                                               child: EmojiPanel(
                                                 popover: true,
-                                                onPick: (e) => unawaited(
-                                                  pickEmoji(e),
-                                                ),
+                                                onPick: (e) =>
+                                                    unawaited(pickEmoji(e)),
                                               ),
                                             ),
                                           ),
@@ -2990,9 +2970,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                           ? null
                                           : () {
                                               widget.tick();
-                                              unawaited(
-                                                attachAction("Camera"),
-                                              );
+                                              unawaited(attachAction("Camera"));
                                             },
                                       icon: const Icon(
                                         Symbols.photo_camera_rounded,
@@ -3003,11 +2981,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     valueListenable: _inputState,
                                     builder: (c, state, _) {
                                       final typed = state.$1;
-                                      final (
-                                        tip,
-                                        icon,
-                                        action,
-                                      ) = recording
+                                      final (tip, icon, action) = recording
                                           ? (
                                               "Stop recording",
                                               Symbols.stop_rounded,
@@ -3174,6 +3148,9 @@ class _ConversationState extends ConsumerState<Conversation> {
     final next = r.next;
     final own = e.delivery != Delivery.received;
     final key = (e.roomId, e.id);
+    // An earlier photo of a stack: the stack's last row draws it (#399).
+    if (r.folded) return SizedBox.shrink(key: _rows[key]);
+    final stack = r.stack;
     // Who wrote what (stock2 5-7, Beeper): the name above the first bubble
     // of a run, the face beside its last.
     final face = !own && r.groupRoom;
@@ -3308,12 +3285,21 @@ class _ConversationState extends ConsumerState<Conversation> {
                               own: own,
                               tile: _isTile(e),
                               failed: e.delivery == Delivery.failed,
-                              child: _content(
-                                c,
-                                e,
-                                own,
-                                onMenu: () => react(e, bubble),
-                              ),
+                              child: stack == null
+                                  ? _content(
+                                      c,
+                                      e,
+                                      own,
+                                      onMenu: () => react(e, bubble),
+                                    )
+                                  : PhotoStack(
+                                      session: widget.session,
+                                      photos: stack.unlockView,
+                                      onOpen: (photo) =>
+                                          unawaited(openLightbox(photo)),
+                                      onMenu: (photo, cell) =>
+                                          unawaited(react(photo, cell)),
+                                    ),
                             ),
                           ),
                         ),
@@ -3322,25 +3308,29 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
               ),
-              if (taps.isNotEmpty)
-                Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    own ? 15 : (face ? 51 : 15),
-                    4,
-                    own ? 4 : 15,
-                    0,
+              // A stack shows each of its photos' reactions under it.
+              for (final (m, pills) in [
+                for (final m in stack ?? [e]) (m, tapbacksOf(m)),
+              ])
+                if (pills.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      own ? 15 : (face ? 51 : 15),
+                      4,
+                      own ? 4 : 15,
+                      0,
+                    ),
+                    child: _ReactionPills(
+                      session: widget.session,
+                      roomId: m.roomId,
+                      personId: widget.person.id,
+                      loadMembers: _chat(m.roomId).members,
+                      entries: pills,
+                      own: own,
+                      onInspect: (k) => unawaited(_whoReacted(c, m, k)),
+                      onToggle: (k) => unawaited(toggleTapback(m, k)),
+                    ),
                   ),
-                  child: _ReactionPills(
-                    session: widget.session,
-                    roomId: e.roomId,
-                    personId: widget.person.id,
-                    loadMembers: _chat(e.roomId).members,
-                    entries: taps,
-                    own: own,
-                    onInspect: (k) => unawaited(_whoReacted(c, e, k)),
-                    onToggle: (k) => unawaited(toggleTapback(e, k)),
-                  ),
-                ),
               if (below.retry case final bad?)
                 TapbackRetry(
                   bad: bad,

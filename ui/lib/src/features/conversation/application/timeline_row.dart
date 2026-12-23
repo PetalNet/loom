@@ -6,6 +6,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
+import "../domain/photo_stack.dart";
 import "../presentation/message_parts.dart" show ReplyLine, ReplyLoop;
 import "../presentation/tapback.dart";
 import "derived.dart";
@@ -50,6 +51,15 @@ typedef TimelineRow = ({
   bool? reactions,
   bool merged,
   Network network,
+
+  /// The photos this row draws as one stack, oldest first (#399). Only the
+  /// stack's newest photo has it, so what sits under the stack (delivery,
+  /// readers, the face) is that of the last message, as for any run.
+  IList<Event>? stack,
+
+  /// An earlier photo of a stack: the newest photo's row draws it, and
+  /// this row takes no room.
+  bool folded,
 });
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
@@ -68,9 +78,10 @@ IMap<RowKey, TimelineRow> timelineRows(
       .firstOrNull;
   if (person == null) return const IMapConst({});
   final view = ref.watch(
-    timelineViewProvider(session, personId).select(
-      (v) => (expanded: v.expanded, flash: v.flash),
-    ),
+    timelineViewProvider(
+      session,
+      personId,
+    ).select((v) => (expanded: v.expanded, flash: v.flash)),
   );
   final list = ref
       .watch(timelineListProvider(session, personId, room: room))
@@ -119,11 +130,23 @@ IMap<RowKey, TimelineRow> timelineRows(
     return (expanded: open, delivery: delivery, retry: retry);
   }
 
+  // Each stacked photo's index to where its stack starts and how many
+  // photos it holds.
+  final stacks = {
+    for (final MapEntry(key: first, value: count) in photoStacks(list).entries)
+      for (var at = first; at < first + count; at++) at: (first, count),
+  };
   return IMap({
     for (final (i, e) in list.indexed)
       (e.roomId, e.id): () {
         final key = (e.roomId, e.id);
-        final prev = i > 0 ? list[i - 1] : null;
+        final stack = stacks[i];
+        final leads = stack != null && i == stack.$1 + stack.$2 - 1;
+        final members = leads ? list.sublist(stack.$1, i + 1).toIList() : null;
+        // A stack stands where its first photo does: what is above it is
+        // what is above that photo.
+        final from = leads ? stack.$1 : i;
+        final prev = from > 0 ? list[from - 1] : null;
         final reply = replies[key]!;
         return (
           event: e,
@@ -138,7 +161,9 @@ IMap<RowKey, TimelineRow> timelineRows(
           originalOlder: reply.originalOlder,
           readers: readers.at[key] ?? const IListConst<RowReader>([]),
           read: annotations?.readTime(e.roomId, e.id) ?? e.readAt,
-          flash: view.flash == key,
+          flash:
+              view.flash == key ||
+              (members?.any((m) => view.flash == (m.roomId, m.id)) ?? false),
           group: group,
           groupRoom: rooms[e.roomId]?.isDirect == false,
           reactions: rooms[e.roomId]?.reactions,
@@ -149,6 +174,8 @@ IMap<RowKey, TimelineRow> timelineRows(
                 orElse: () => person.routes.first,
               )
               .network,
+          stack: members,
+          folded: stack != null && !leads,
         );
       }(),
   });
