@@ -58,14 +58,14 @@ final class CurrentRowKeyProvider
 String _$currentRowKeyHash() => r'8fdd62c29580a2962dc0d9e92044ce7fb36a0700';
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
-/// snapshot's derived maps with the view state, so opening a bubble's time
+/// snapshot's derived maps with the view state, so a jump's flash
 /// reuses the maps and changes only the rows it touches.
 
 @ProviderFor(timelineRows)
 final timelineRowsProvider = TimelineRowsFamily._();
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
-/// snapshot's derived maps with the view state, so opening a bubble's time
+/// snapshot's derived maps with the view state, so a jump's flash
 /// reuses the maps and changes only the rows it touches.
 
 final class TimelineRowsProvider
@@ -77,7 +77,7 @@ final class TimelineRowsProvider
         >
     with $Provider<IMap<RowKey, TimelineRow>> {
   /// Every row of a person's merged timeline, by key (#291). It combines the
-  /// snapshot's derived maps with the view state, so opening a bubble's time
+  /// snapshot's derived maps with the view state, so a jump's flash
   /// reuses the maps and changes only the rows it touches.
   TimelineRowsProvider._({
     required TimelineRowsFamily super.from,
@@ -134,7 +134,7 @@ final class TimelineRowsProvider
 String _$timelineRowsHash() => r'265ea01aef2e7bcff5b03fa5b2682bedd763eee8';
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
-/// snapshot's derived maps with the view state, so opening a bubble's time
+/// snapshot's derived maps with the view state, so a jump's flash
 /// reuses the maps and changes only the rows it touches.
 
 final class TimelineRowsFamily extends $Family
@@ -153,7 +153,7 @@ final class TimelineRowsFamily extends $Family
       );
 
   /// Every row of a person's merged timeline, by key (#291). It combines the
-  /// snapshot's derived maps with the view state, so opening a bubble's time
+  /// snapshot's derived maps with the view state, so a jump's flash
   /// reuses the maps and changes only the rows it touches.
 
   TimelineRowsProvider call(

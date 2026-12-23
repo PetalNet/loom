@@ -207,7 +207,7 @@ void main() {
     check(alpha()).equals(0);
   });
 
-  testWidgets("tapping a tile toggles its time and still opens it", (t) async {
+  testWidgets("tapping a tile opens it and shows nothing under it", (t) async {
     // A file with a thumbnail is a tile but not a lightbox photo, so a tap
     // opens the plain full-size view.
     const file = MediaInfo(
@@ -221,12 +221,6 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
     await t.pump();
-    final stamp = find.textContaining(
-      "Received",
-      findRichText: true,
-      skipOffstage: false,
-    );
-    check(stamp).findsNothing();
     final navigator = t.state<NavigatorState>(find.byType(Navigator).first);
     Future<void> tapAndClose() async {
       await t.tap(find.byType(MediaView));
@@ -239,9 +233,10 @@ void main() {
     }
 
     await tapAndClose();
-    check(stamp).findsOne();
-    await tapAndClose();
-    check(stamp).findsNothing();
+    // #400: a tap moves nothing; its time comes from a sideways swipe.
+    check(
+      find.textContaining("Received", findRichText: true, skipOffstage: false),
+    ).findsNothing();
   });
 
   testWidgets("a photo sent as a reply is a bare tile under its quote", (

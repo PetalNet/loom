@@ -18,7 +18,7 @@ import "timeline_view.dart";
 part "derived.g.dart";
 
 /// What a chat derives from its snapshot once, for every row to select
-/// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+/// from (#291 PR 2): a jump's flash reuses them.
 
 /// The person's merged timeline, oldest first, without what was hidden
 /// here.

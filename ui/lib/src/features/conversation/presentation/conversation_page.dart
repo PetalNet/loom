@@ -104,6 +104,7 @@ import "photo_stack.dart";
 import "reaction_people.dart";
 import "select_text.dart";
 import "tapback.dart";
+import "time_reveal.dart";
 import "timeline_divider.dart";
 
 // Bubbles use M3 roles, per the mocks: yours primaryContainer, theirs
@@ -1210,10 +1211,26 @@ class _ConversationState extends ConsumerState<Conversation> {
     // A drag starts before bounce physics moves the first pixel. During
     // that window _pinned is still true. Jumping to a new extent (a message
     // or typing bubble) would cancel the gesture and move the page under it.
-    if (p.isScrollingNotifier.value) return;
+    if (p.isScrollingNotifier.value || _touching) return;
     if ((p.pixels - p.minScrollExtent).abs() > .5) {
       scroll.jumpTo(p.minScrollExtent);
     }
+  }
+
+  /// A finger rests on the timeline before it has scrolled, or is swiping
+  /// the times in (#400): what it is on must not move under it.
+  bool _touching = false;
+
+  void _touch(bool held) {
+    _touching = held;
+    if (held) return;
+    // After this frame: a scroll that took the finger over has started by
+    // then, and keeps the page where it is.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) _holdBottom();
+      })
+      ..scheduleFrame();
   }
 
   Map<(String, String), GlobalKey> _rows = {};
@@ -2470,107 +2487,115 @@ class _ConversationState extends ConsumerState<Conversation> {
                                         state: this,
                                         pane: box.maxWidth,
                                         start: start,
-                                        child: CustomScrollView(
-                                          controller: scroll,
-                                          scrollBehavior: UnfadedScrollbar.none(
-                                            c,
-                                          ),
-                                          reverse: true,
-                                          physics:
-                                              const BouncingScrollPhysics(),
-                                          center: _center,
-                                          slivers: [
-                                            // The newest message sits clear of the controls and
-                                            // of the eased edge above them.
-                                            SliverToBoxAdapter(
-                                              child: SizedBox(
-                                                height: _under + _edge,
+                                        // Formatted on two lines to keep this change small beside others.
+                                        child: TimeReveal(
+                                          onHeld: _touch,
+                                          child: CustomScrollView(
+                                            controller: scroll,
+                                            scrollBehavior:
+                                                UnfadedScrollbar.none(
+                                                  c,
+                                                ),
+                                            reverse: true,
+                                            physics:
+                                                const BouncingScrollPhysics(),
+                                            center: _center,
+                                            slivers: [
+                                              // The newest message sits clear of the controls and
+                                              // of the eased edge above them.
+                                              SliverToBoxAdapter(
+                                                child: SizedBox(
+                                                  height: _under + _edge,
+                                                ),
                                               ),
-                                            ),
-                                            // Typing is watched here, so it
-                                            // rebuilds this sliver alone.
-                                            Consumer(
-                                              builder: (_, ref, _) {
-                                                final typers = _watchTyping(
-                                                  ref,
-                                                  widget.session,
-                                                  p.routes,
-                                                  chips,
-                                                  _shownRoom,
-                                                ).typers;
-                                                return SliverPadding(
-                                                  padding: edge,
-                                                  sliver: SliverToBoxAdapter(
-                                                    // It closes as the message
-                                                    // it gave way to opens, one
-                                                    // motion (#25).
-                                                    child: ArrivalSlot(
-                                                      child: typers.isEmpty
-                                                          ? null
-                                                          // Each typer's own face, even when
-                                                          // they sent the message above (Eli
-                                                          // 12-09: "I don't know who's typing").
-                                                          : _TypingBubble(
-                                                              face: group
-                                                                  ? _TypingFaces(
-                                                                      session:
-                                                                          widget
-                                                                              .session,
-                                                                      typers:
-                                                                          typers,
-                                                                    )
-                                                                  : null,
-                                                            ),
+                                              // Typing is watched here, so it
+                                              // rebuilds this sliver alone.
+                                              Consumer(
+                                                builder: (_, ref, _) {
+                                                  final typers = _watchTyping(
+                                                    ref,
+                                                    widget.session,
+                                                    p.routes,
+                                                    chips,
+                                                    _shownRoom,
+                                                  ).typers;
+                                                  return SliverPadding(
+                                                    padding: edge,
+                                                    sliver: SliverToBoxAdapter(
+                                                      // It closes as the message
+                                                      // it gave way to opens, one
+                                                      // motion (#25).
+                                                      child: ArrivalSlot(
+                                                        child: typers.isEmpty
+                                                            ? null
+                                                            // Each typer's own face, even when
+                                                            // they sent the message above (Eli
+                                                            // 12-09: "I don't know who's typing").
+                                                            : TimeShift(
+                                                                child: _TypingBubble(
+                                                                  face: group
+                                                                      ? _TypingFaces(
+                                                                          session:
+                                                                              widget.session,
+                                                                          typers:
+                                                                              typers,
+                                                                        )
+                                                                      : null,
+                                                                ),
+                                                              ),
+                                                      ),
                                                     ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            SliverPadding(
-                                              padding: edge,
-                                              sliver: SliverList.builder(
-                                                itemCount:
-                                                    list.length - split - 1,
-                                                itemBuilder: (c, k) =>
-                                                    row(c, split + 1 + k),
+                                                  );
+                                                },
                                               ),
-                                            ),
-                                            SliverPadding(
-                                              key: _center,
-                                              padding: edge,
-                                              // The oldest slot (top) shows history
-                                              // loading.
-                                              sliver: SliverList.builder(
-                                                itemCount:
-                                                    split +
-                                                    1 +
-                                                    (paging || alone != null
-                                                        ? 1
-                                                        : 0),
-                                                itemBuilder: (c, k) =>
-                                                    k <= split
-                                                    ? row(c, split - k)
-                                                    : alone != null && !paging
-                                                    ? TimelineDivider(
-                                                        start: alone,
-                                                      )
-                                                    : const Padding(
-                                                        padding: EdgeInsets.all(
-                                                          12,
-                                                        ),
-                                                        child: SizedBox.square(
-                                                          dimension: 32,
-                                                          child: FittedBox(
-                                                            child: KnotLoader(),
+                                              SliverPadding(
+                                                padding: edge,
+                                                sliver: SliverList.builder(
+                                                  itemCount:
+                                                      list.length - split - 1,
+                                                  itemBuilder: (c, k) =>
+                                                      row(c, split + 1 + k),
+                                                ),
+                                              ),
+                                              SliverPadding(
+                                                key: _center,
+                                                padding: edge,
+                                                // The oldest slot (top) shows history
+                                                // loading.
+                                                sliver: SliverList.builder(
+                                                  itemCount:
+                                                      split +
+                                                      1 +
+                                                      (paging || alone != null
+                                                          ? 1
+                                                          : 0),
+                                                  itemBuilder: (c, k) =>
+                                                      k <= split
+                                                      ? row(c, split - k)
+                                                      : alone != null && !paging
+                                                      ? TimelineDivider(
+                                                          start: alone,
+                                                        )
+                                                      : const Padding(
+                                                          padding:
+                                                              EdgeInsets.all(
+                                                                12,
+                                                              ),
+                                                          child: SizedBox.square(
+                                                            dimension: 32,
+                                                            child: FittedBox(
+                                                              child:
+                                                                  KnotLoader(),
+                                                            ),
                                                           ),
                                                         ),
-                                                      ),
+                                                ),
                                               ),
-                                            ),
-                                            const SliverToBoxAdapter(
-                                              child: SizedBox(height: 8),
-                                            ),
-                                          ],
+                                              const SliverToBoxAdapter(
+                                                child: SizedBox(height: 8),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       );
                                     },
@@ -3340,13 +3365,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   /// One message row (#291), drawn from its [TimelineRow]: the row
   /// rebuilds only when that changes, not with the rest of the chat.
-  /// [networkLabel] names the network under an open time.
-  Widget _row(
-    BuildContext c,
-    TimelineRow r, {
-    HistoryStart? start,
-    String? networkLabel,
-  }) {
+  Widget _row(BuildContext c, TimelineRow r, {HistoryStart? start}) {
     final e = r.event;
     final prev = r.prev;
     final divider = _divider(c, r, start);
@@ -3370,33 +3389,19 @@ class _ConversationState extends ConsumerState<Conversation> {
     // edges on either side of it untuck.
     final above = firstInRun ? null : r.above;
     final names = {for (final x in r.readers) x.receipt.userId: x};
-    final read = r.read;
-    final tapped = below.expanded;
     final corners = bubbleCorners(
       own: own,
       first:
           above == null ||
-          above.expanded ||
           above.delivery ||
           above.retry != null ||
           (prev != null && prev.reactions.isNotEmpty),
       last:
           !joinsNext ||
-          below.expanded ||
           below.delivery ||
           below.retry != null ||
           taps.isNotEmpty,
     );
-    final status = read != null
-        ? "Read"
-        : switch (e.delivery) {
-            Delivery.received => "Received",
-            Delivery.queued => "Sending…",
-            Delivery.failed => "Not sent",
-            Delivery.delivered => "Delivered",
-            Delivery.read => "Read",
-            _ => "Sent",
-          };
     return Padding(
       key: _rows[key],
       // Runs sit 2 dp apart, runs 8 dp.
@@ -3451,7 +3456,10 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ),
               // A 1:1 header already says who it is.
               if (face && firstInRun) _SenderName(e),
+              // Its time waits past the edge for a sideways swipe (#400).
               _withFace(
+                time: clock(e.time),
+                own: own,
                 session: widget.session,
                 face: face,
                 shown: !joinsNext,
@@ -3462,6 +3470,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   child: Builder(
                     builder: (bubble) => _HoverActions(
                       own: own,
+                      time: clock(e.time),
                       onReact: r.reactions == false
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
@@ -3601,25 +3610,6 @@ class _ConversationState extends ConsumerState<Conversation> {
                       avatar: names[id]?.avatar,
                       size: size,
                     ),
-                  ),
-                ),
-              if (tapped)
-                // Under a group bubble it starts where the bubble does,
-                // past the 36 dp face column and clear of the thread line.
-                Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    face ? 51 : 15,
-                    3,
-                    15,
-                    0,
-                  ),
-                  child: messageStamp(
-                    c,
-                    status,
-                    e.delivery == Delivery.read && read == null
-                        ? ""
-                        : clock(read ?? e.time),
-                    tapped ? networkLabel : null,
                   ),
                 ),
             ],
@@ -3777,16 +3767,12 @@ class _ConversationState extends ConsumerState<Conversation> {
             media: media,
             sticker: true,
             label: e.body,
-            onTap: () => _view.toggle((e.roomId, e.id)),
           )
         else if (media != null && _isTile(e)) ...[
-          // Its time shows on tap, under it, as for a text bubble.
           MediaView(
             session: widget.session,
             media: media,
             radius: 20,
-            // Toggles like a text bubble's tap.
-            onTap: () => _view.toggle((e.roomId, e.id)),
             onOpen: _viewable(media) ? () => unawaited(openLightbox(e)) : null,
           ),
           // The caption is its own ordinary bubble under the tile.
@@ -3890,14 +3876,15 @@ class _ConversationState extends ConsumerState<Conversation> {
     await toggleTapback(e, emoji);
   }
 
-  /// A click on a bubble: retries a failed send, or shows or hides its time.
+  /// A click on a bubble retries a failed send, and a second one in quick
+  /// succession sends your favorite reaction. One click alone changes
+  /// nothing on screen (#400): times come from a sideways swipe.
   void _tapBubble(Event e) {
     if (e.delivery == Delivery.failed && e.rejected == null) {
       unawaited(retry(e));
       return;
     }
     final key = (e.roomId, e.id);
-    _view.toggle(key);
     // Only clicks which already won the tap gesture compete for a favorite.
     // Keep the original single-tap behavior, link handling and desktop selection.
     _tapTimeout?.cancel();
@@ -5091,24 +5078,31 @@ bool _sameRun(Event? a, Event? b) =>
 
 /// A received group bubble with its 28 dp face slot; only the last bubble
 /// of a run shows the face, the rest keep the slot so the run lines up.
+/// Every bubble, with a face or not, gets its [TimeSlot] here.
 Widget _withFace({
   required LoomSession session,
   required bool face,
   required bool shown,
   required Event e,
+  required String time,
+  required bool own,
   required Widget child,
-}) => face
-    ? _faceRow(
-        shown
-            ? _SenderFace(
-                session: session,
-                name: _senderLabel(e),
-                avatar: e.senderAvatar,
-              )
-            : const SizedBox(width: 28),
-        child,
-      )
-    : child;
+}) => TimeSlot(
+  time: time,
+  own: own,
+  child: face
+      ? _faceRow(
+          shown
+              ? _SenderFace(
+                  session: session,
+                  name: _senderLabel(e),
+                  avatar: e.senderAvatar,
+                )
+              : const SizedBox(width: 28),
+          child,
+        )
+      : child,
+);
 
 /// Resolves reactor avatars lazily only for rows that actually have reactions.
 class _ReactionPills extends ConsumerWidget {
@@ -5293,6 +5287,7 @@ bool _viewable(MediaInfo? m) =>
 class _HoverActions extends HookWidget {
   const new({
     required this.own,
+    required this.time,
     required this.onReact,
     required this.onReply,
     required this.onMore,
@@ -5303,6 +5298,10 @@ class _HoverActions extends HookWidget {
 
   /// The mouse left the row.
   final VoidCallback? onLeave;
+
+  /// The message's clock time, shown past the actions: a mouse has no
+  /// sideways swipe to bring the times in (#400).
+  final String time;
 
   /// Gets the React button's global rect, for the picker to open beside.
   /// Null where the network takes no reactions (#35).
@@ -5334,6 +5333,15 @@ class _HoverActions extends HookWidget {
             icon: Icon(icon),
           ),
         );
+    final stamp = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Text(
+        time,
+        maxLines: 1,
+        softWrap: false,
+        style: type(12, FontWeight.w500, c.muted).merge(figures),
+      ),
+    );
     final bar = AnimatedOpacity(
       opacity: hover.value ? 1 : 0,
       duration: c.motion,
@@ -5342,10 +5350,12 @@ class _HoverActions extends HookWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (own) stamp,
             if (onReact case final react?)
               action(Symbols.add_reaction_rounded, "React", react),
             action(Symbols.reply_rounded, "Reply", (_) => onReply()),
             action(Symbols.more_vert_rounded, "More", onMore),
+            if (!own) stamp,
           ],
         ),
       ),
@@ -5374,6 +5384,7 @@ class _HoverActions extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(StringProperty("time", time))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
       ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
@@ -5585,15 +5596,8 @@ class _TimelineRow extends ConsumerWidget {
       ).select((rows) => rows[key]),
     );
     if (row == null) return const SizedBox.shrink();
-    // Only an open time names the network, and only its own label is
-    // watched, so renaming a network rebuilds just those rows.
-    final label = row.below.expanded
-        ? ref.watch(
-            controlProvider(screen.widget.session)
-                .select((p) => p.label(row.event.roomId, row.network.label)),
-          )
-        : null;
-    return screen._row(c, row, start: start, networkLabel: label);
+    // Slides with every other row when times are swiped into view (#400).
+    return TimeShift(child: screen._row(c, row, start: start));
   }
 }
 

@@ -295,7 +295,7 @@ void main() {
   });
 
   testWidgets(
-    "iMessage uses Loom's chat controls and reveals timestamps on tap",
+    "iMessage uses Loom's chat controls, and a tap opens nothing under a bubble",
     (t) async {
       final chat = _Chat();
       await chat.open(t);
@@ -313,9 +313,12 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Message")).findsOne();
       check(find.textContaining("Submitted")).findsNothing();
+      // #400: times come from a sideways swipe, never a tap.
+      final before = t.getRect(find.text("Mine"));
       await tap(t, "Mine");
       await t.pump(const Duration(milliseconds: 400));
-      check(find.textContaining("Sent")).findsOne();
+      check(find.textContaining("Sent")).findsNothing();
+      check(t.getRect(find.text("Mine"))).equals(before);
       check(chat.calls).isEmpty();
     },
   );

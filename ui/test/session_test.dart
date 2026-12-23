@@ -775,13 +775,12 @@ void main() {
       check(radius.topRight.x).equals(i == 2 || i == 7 ? 6 : 20);
       check(radius.bottomRight.x).equals(i == 1 || i == 6 ? 6 : 20);
     }
-    // Opening metadata inserts a footer into the otherwise flush 1–2 pair.
-    for (final r in <double>[20, 6]) {
-      await tester.tap(find.text("fixture 1"));
-      await tester.pumpAndSettle();
-      check(corners(1).bottomRight.x).equals(r);
-      check(corners(2).topRight.x).equals(r);
-    }
+    // A tap opens nothing under a bubble (#400), so the flush 1–2 pair
+    // stays flush.
+    await tester.tap(find.text("fixture 1"));
+    await tester.pumpAndSettle();
+    check(corners(1).bottomRight.x).equals(6);
+    check(corners(2).topRight.x).equals(6);
   });
   // Eli 12-08: "Seen by Theo Ellis and Theo Ellis". A DM named
   // every reader it had no member name for after the person.
@@ -827,38 +826,6 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     check(find.text("Seen by Ava Stone")).findsOne();
-  });
-  // The open time under a group bubble started in the face column, over
-  // the thread line ("Received … · Matrix", 12-10).
-  testWidgets("a group bubble's time starts at the bubble", (tester) async {
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"),
-      (_) async => null,
-    );
-    final s = MockLoom();
-    final studio = s.book.contacts.firstWhere((p) => p.id == "studio");
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: studio, tick: () {}),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final text = find.textContaining(
-      "Putting this one on repeat",
-      findRichText: true,
-    );
-    await tester.tap(text);
-    await tester.pumpAndSettle();
-    final bubble = tester.getRect(
-      find.ancestor(of: text, matching: find.byType(ClipRRect)).first,
-    );
-    final time = tester.getRect(
-      find.textContaining("Received", findRichText: true).last,
-    );
-    check(time.left).isGreaterOrEqual(bubble.left);
   });
   // #330: a chat with nothing in it says so instead of looking blank.
   testWidgets("an empty chat says no messages yet", (tester) async {

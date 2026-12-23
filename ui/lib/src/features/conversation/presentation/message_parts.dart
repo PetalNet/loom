@@ -48,7 +48,6 @@ class MediaView extends HookConsumerWidget {
     required this.session,
     required this.media,
     this.onOpen,
-    this.onTap,
     this.radius = 12,
     this.audio = false,
     this.sticker = false,
@@ -88,10 +87,6 @@ class MediaView extends HookConsumerWidget {
   /// opens a plain full-size view.
   final VoidCallback? onOpen;
 
-  /// Called on every tap of the tile before it opens, such as to show its
-  /// time under it.
-  final VoidCallback? onTap;
-
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
@@ -99,7 +94,6 @@ class MediaView extends HookConsumerWidget {
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<bool>("audio", audio))
       ..add(DiagnosticsProperty<bool>("sticker", sticker))
       ..add(StringProperty("label", label))
@@ -304,10 +298,7 @@ class MediaView extends HookConsumerWidget {
     );
     final content = switch (data) {
       _ when !visual => GestureDetector(
-        onTap: () {
-          onTap?.call();
-          onOpen?.call();
-        },
+        onTap: onOpen,
         child: ColoredBox(
           color: Colors.black,
           child: grid
@@ -321,21 +312,16 @@ class MediaView extends HookConsumerWidget {
                 ),
         ),
       ),
-      // Only its tap for the time: a sticker has no full-size view.
-      AsyncData(value: final data) when sticker => GestureDetector(
-        onTap: onTap,
-        child: Image.memory(
-          data,
-          fit: BoxFit.contain,
-          semanticLabel: label,
-          gaplessPlayback: true,
-        ),
+      // Nothing to tap: a sticker has no full-size view, and its time
+      // comes from the sideways swipe like any message's (#400).
+      AsyncData(value: final data) when sticker => Image.memory(
+        data,
+        fit: BoxFit.contain,
+        semanticLabel: label,
+        gaplessPlayback: true,
       ),
       AsyncData(value: final data) => GestureDetector(
-        onTap: () {
-          onTap?.call();
-          (onOpen ?? () => _open(c))();
-        },
+        onTap: onOpen ?? () => _open(c),
         child: Stack(
           fit: StackFit.expand,
           children: [

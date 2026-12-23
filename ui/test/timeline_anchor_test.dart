@@ -82,6 +82,9 @@ void main() {
     await t.pump();
     await t.pump();
     check(t.getTopLeft(anchor).dy).equals(top);
+    // Past the touch slop: the scroll shares the finger with the sideways
+    // swipe for times (#400) until it is clearly a scroll.
+    await drag.moveBy(const Offset(0, 30));
     await drag.moveBy(const Offset(0, 12));
     await t.pump();
     check(t.getTopLeft(anchor).dy).isGreaterThan(top);

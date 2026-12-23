@@ -3,8 +3,6 @@ import "dart:async";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/src/features/conversation/application/derived.dart";
-import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -17,10 +15,10 @@ class _Session extends MockLoom {
   Stream<List<Typer>> typing({required String roomId}) => changes.stream;
 }
 
-/// The performance audit: typing, another room's update and opening one
-/// bubble's time rebuild only what shows them, not the whole chat.
+/// The performance audit: typing, another room's update and swiping the
+/// times into view rebuild only what shows them, not the whole chat.
 void main() {
-  testWidgets("typing, other rooms and one open time rebuild only their part", (
+  testWidgets("typing, other rooms and swiped times rebuild only their part", (
     t,
   ) async {
     await t.binding.setSurfaceSize(const Size(440, 700));
@@ -106,26 +104,18 @@ void main() {
       if (before[key] case final old?) check(identical(value, old)).isTrue();
     }
 
-    // Opening one bubble's time rebuilds that row and the one below it
-    // (whose top corner follows it), never the rest or the composer.
-    final scope = ProviderScope.containerOf(t.element(list), listen: false);
-    final shown = scope
-        .read(timelineListProvider(session, person.id))
-        .where((e) => e.delivery != Delivery.system)
-        .toList();
-    final target = shown[shown.length - 3];
-    scope.read(timelineViewProvider(session, person.id).notifier).toggle((
-      target.roomId,
-      target.id,
-    ));
-    await t.pump();
-    final after = rows();
-    final rebuilt = [
-      for (final MapEntry(:key, :value) in after.entries)
-        if (settled[key] case final old? when !identical(value, old)) key,
-    ];
-    check(rebuilt.length).isLessOrEqual(2);
-    check(rebuilt).isNotEmpty();
-    check(identical(composer(), field)).isTrue();
+    // Swiping the times into view (#400) only moves paint: no row rebuilds
+    // while the finger drags or after it lifts.
+    // From the start side, clear of your own bubbles' swipe to reply.
+    final drag = await t.startGesture(Offset(60, t.getCenter(list).dy));
+    for (var i = 0; i < 4; i++) {
+      await drag.moveBy(const Offset(-30, 0));
+      await t.pump();
+    }
+    await drag.up();
+    await t.pumpAndSettle();
+    for (final MapEntry(:key, :value) in rows().entries) {
+      if (settled[key] case final old?) check(identical(value, old)).isTrue();
+    }
   });
 }

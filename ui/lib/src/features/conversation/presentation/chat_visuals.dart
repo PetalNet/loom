@@ -51,25 +51,6 @@ double bubbleMax(BuildContext c, double paneWidth) {
   );
 }
 
-Widget messageStamp(
-  BuildContext context,
-  String label,
-  String time, [
-  String? network,
-]) => Text.rich(
-  TextSpan(
-    style: type(12, FontWeight.w400, context.muted).merge(figures),
-    children: [
-      TextSpan(
-        text: "$label ",
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      TextSpan(text: time),
-      if (network != null) TextSpan(text: " · $network"),
-    ],
-  ),
-);
-
 bool sameRunTime(DateTime a, DateTime b) =>
     DateUtils.isSameDay(a, b) &&
     b.difference(a).abs() < const Duration(minutes: 5);

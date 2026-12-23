@@ -21,9 +21,8 @@ part "timeline_row.g.dart";
 @Riverpod(dependencies: [])
 RowKey currentRowKey(Ref ref) => throw UnimplementedError();
 
-/// What sits under a bubble: its open time, its delivery line, or a failed
-/// tapback's retry.
-typedef RowFooter = ({bool expanded, bool delivery, TapbackEntry? retry});
+/// What sits under a bubble: its delivery line, or a failed tapback's retry.
+typedef RowFooter = ({bool delivery, TapbackEntry? retry});
 
 /// Everything one timeline row draws from. Rows compare by value, so a new
 /// snapshot or page rebuilds only the rows whose data changed (#100).
@@ -63,7 +62,7 @@ typedef TimelineRow = ({
 });
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
-/// snapshot's derived maps with the view state, so opening a bubble's time
+/// snapshot's derived maps with the view state, so a jump's flash
 /// reuses the maps and changes only the rows it touches.
 @riverpod
 IMap<RowKey, TimelineRow> timelineRows(
@@ -77,11 +76,8 @@ IMap<RowKey, TimelineRow> timelineRows(
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IMapConst({});
-  final view = ref.watch(
-    timelineViewProvider(
-      session,
-      personId,
-    ).select((v) => (expanded: v.expanded, flash: v.flash)),
+  final flash = ref.watch(
+    timelineViewProvider(session, personId).select((v) => v.flash),
   );
   final list = ref
       .watch(timelineListProvider(session, personId, room: room))
@@ -111,23 +107,21 @@ IMap<RowKey, TimelineRow> timelineRows(
       : null;
   RowFooter footer(Event e) {
     final key = (e.roomId, e.id);
-    final open = view.expanded == key;
     final read = readers.at[key]?.isNotEmpty ?? false;
     final isGroupRoom = rooms[e.roomId]?.isDirect == false;
     final delivery =
-        !open &&
-        ((e.delivery != Delivery.received &&
-                (e.delivery == Delivery.queued ||
-                    e.delivery == Delivery.failed ||
-                    (read && (group || key == readers.last)))) ||
-            (e.delivery == Delivery.received && isGroupRoom && read));
+        (e.delivery != Delivery.received &&
+            (e.delivery == Delivery.queued ||
+                e.delivery == Delivery.failed ||
+                (read && (group || key == readers.last)))) ||
+        (e.delivery == Delivery.received && isGroupRoom && read);
     final retry = tapbacksOf(e)
         .where(
           (t) =>
               t.mine && (t.step?.step == "failed" || (t.step?.retry ?? false)),
         )
         .firstOrNull;
-    return (expanded: open, delivery: delivery, retry: retry);
+    return (delivery: delivery, retry: retry);
   }
 
   // What sits under a stack of photos is what would sit under any of them:
@@ -135,12 +129,7 @@ IMap<RowKey, TimelineRow> timelineRows(
   // shows under the stack.
   RowFooter stackFooter(Iterable<Event> photos) {
     final each = photos.map(footer).toList();
-    final expanded = each.any((f) => f.expanded);
-    return (
-      expanded: expanded,
-      delivery: !expanded && each.any((f) => f.delivery),
-      retry: each.last.retry,
-    );
+    return (delivery: each.any((f) => f.delivery), retry: each.last.retry);
   }
 
   // Each stacked photo's index to where its stack starts and how many
@@ -187,8 +176,8 @@ IMap<RowKey, TimelineRow> timelineRows(
                 ].toIList(),
           read: annotations?.readTime(e.roomId, e.id) ?? e.readAt,
           flash:
-              view.flash == key ||
-              (members?.any((m) => view.flash == (m.roomId, m.id)) ?? false),
+              flash == key ||
+              (members?.any((m) => flash == (m.roomId, m.id)) ?? false),
           group: group,
           groupRoom: rooms[e.roomId]?.isDirect == false,
           reactions: rooms[e.roomId]?.reactions,

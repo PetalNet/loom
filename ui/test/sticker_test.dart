@@ -55,7 +55,6 @@ void main() {
 
   testWidgets("a sticker with no type or size is a bare image", (t) async {
     final s = _Stickers();
-    var taps = 0;
     await t.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -65,7 +64,6 @@ void main() {
               media: const MediaInfo(source: _source, filename: ""),
               sticker: true,
               label: "A cat waving",
-              onTap: () => taps++,
             ),
           ),
         ),
@@ -85,8 +83,7 @@ void main() {
     ).findsNothing();
     await t.tap(find.byType(Image));
     await t.pumpAndSettle();
-    check(taps).equals(1);
-    // Nothing opened over it.
+    // A tap opens nothing over it.
     check(find.byType(MediaView)).findsOne();
     check(find.byType(AppBar)).findsNothing();
   });
@@ -150,7 +147,7 @@ void main() {
     check(view.sticker).isTrue();
     check(session.fetches).isGreaterThan(0);
     check(t.getSize(find.byType(MediaView))).equals(const Size(160, 160));
-    // A tap shows its time like any message; there is no full-size view.
+    // A tap moves nothing, as for any message; there is no full-size view.
     await t.tap(find.byType(MediaView));
     await t.pumpAndSettle();
     check(find.byType(MediaView)).findsOne();

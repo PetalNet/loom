@@ -9,7 +9,7 @@ part of 'derived.dart';
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
 /// What a chat derives from its snapshot once, for every row to select
-/// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+/// from (#291 PR 2): a jump's flash reuses them.
 /// The person's merged timeline, oldest first, without what was hidden
 /// here.
 
@@ -17,7 +17,7 @@ part of 'derived.dart';
 final timelineListProvider = TimelineListFamily._();
 
 /// What a chat derives from its snapshot once, for every row to select
-/// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+/// from (#291 PR 2): a jump's flash reuses them.
 /// The person's merged timeline, oldest first, without what was hidden
 /// here.
 
@@ -25,7 +25,7 @@ final class TimelineListProvider
     extends $FunctionalProvider<IList<Event>, IList<Event>, IList<Event>>
     with $Provider<IList<Event>> {
   /// What a chat derives from its snapshot once, for every row to select
-  /// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+  /// from (#291 PR 2): a jump's flash reuses them.
   /// The person's merged timeline, oldest first, without what was hidden
   /// here.
   TimelineListProvider._({
@@ -82,7 +82,7 @@ final class TimelineListProvider
 String _$timelineListHash() => r'13d5fc8f313a8bcccb800d48125c8e8a2ad62b5c';
 
 /// What a chat derives from its snapshot once, for every row to select
-/// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+/// from (#291 PR 2): a jump's flash reuses them.
 /// The person's merged timeline, oldest first, without what was hidden
 /// here.
 
@@ -102,7 +102,7 @@ final class TimelineListFamily extends $Family
       );
 
   /// What a chat derives from its snapshot once, for every row to select
-  /// from (#291 PR 2): opening a bubble's time or a jump's flash reuses them.
+  /// from (#291 PR 2): a jump's flash reuses them.
   /// The person's merged timeline, oldest first, without what was hidden
   /// here.
 
