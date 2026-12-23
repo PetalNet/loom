@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:allowBackup="false"
-        android:label="Loom"
+        android:label="${label}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- Inline actions run in the plugin's background Flutter engine. -->

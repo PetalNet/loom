@@ -431,12 +431,17 @@ jobs:
           (cd ../core/rust && rustup show active-toolchain)
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/loom-rust-target" >> "$GITHUB_ENV"
 
+      # Main's signing job gives its APK the release signature. A pull request's
+      # can't replace an installed Loom, so it is "Loom Test", which installs
+      # beside it.
       - name: Build the arm64 APK
+        env:
+          TEST_APP: ${{ github.event_name == 'pull_request' && '--test-app' || '' }}
         run: |
           flutter config --no-analytics
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")
           flutter pub get --enforce-lockfile
-          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
+          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n" $TEST_APP
           mkdir -p "$RUNNER_TEMP/unsigned"
           cp "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk" "$RUNNER_TEMP/unsigned/"
 

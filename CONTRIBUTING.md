@@ -85,6 +85,16 @@ compare them with `diff -r`. Two things still depend on the machine: the `.zst`
 files on its zstd version, and an APK's signature on its key.
 
 Locally built APKs use the debug signing key and are for sideloading only.
+To try a change without touching the Loom you use, add `--test-app`: it builds
+"Loom Test", a separate app with its own data and sign-in. A pull request that
+changes the Android app has one in its CI run's `unsigned-apk-arm64` artifact:
+
+```bash
+gh run download <run> -n unsigned-apk-arm64 && adb install app-arm64-v8a-release.apk
+```
+
+Each CI run signs with a new debug key, so uninstall the last Loom Test first.
+
 On machines with several NDKs installed, set `ANDROID_NDK_HOME` to the pinned
 version.
 

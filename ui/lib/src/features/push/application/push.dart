@@ -720,8 +720,14 @@ Future<({String? path, bool fetched})> _face(
   }
 }
 
+// "Loom Test" (tool/build_apk.dart --test-app) has its own ID, and so its own
+// provider.
+const _appId = bool.fromEnvironment("LOOM_TEST_APP")
+    ? "dev.petalnet.loom_ui_shell.test"
+    : "dev.petalnet.loom_ui_shell";
+
 String _contentUri(String path) =>
-    "content://dev.petalnet.loom_ui_shell.notify/notify/${path.split("/").last}";
+    "content://$_appId.notify/notify/${path.split("/").last}";
 
 /// A conversation notification (MessagingStyle): a Person with an avatar per
 /// sender, the room as the title of a group, and a photo's preview with its
