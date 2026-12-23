@@ -7,6 +7,8 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart"
+    show Conversation;
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart"
     show MenuSurface;
 import "package:loom_ui_shell/src/features/conversation/presentation/message_text.dart";
@@ -164,6 +166,31 @@ void main() {
       await t.pumpAndSettle();
       check(item).findsNothing();
     }
+    // With a menu open, a right-click elsewhere opens that chat's instead,
+    // and a click only closes it.
+    Future<void> press(Offset at) async {
+      await mouse.moveTo(at);
+      await mouse.down(at);
+      await t.pump();
+      await mouse.up();
+      await t.pumpAndSettle();
+    }
+
+    await press(t.getCenter(find.text("Remy Diaz")));
+    check(find.widgetWithText(MenuItemButton, "Pin")).findsOne();
+    final other = t.getCenter(find.text("Theo"));
+    await press(other);
+    check(find.widgetWithText(MenuItemButton, "Pin")).findsNothing();
+    final unpin = find.widgetWithText(MenuItemButton, "Unpin");
+    check(unpin).findsOne();
+    check((t.getTopLeft(unpin) - other).distance).isLessThan(16);
+    await t.tapAt(
+      t.getCenter(find.text("Lev Novak")),
+      kind: PointerDeviceKind.mouse,
+    );
+    await t.pumpAndSettle();
+    check(find.byType(MenuItemButton)).findsNothing();
+    check(find.byType(Conversation)).findsNothing();
     // Choosing an action runs it: Remy joins the pins.
     final at = t.getCenter(find.text("Remy Diaz"));
     await mouse.moveTo(at);

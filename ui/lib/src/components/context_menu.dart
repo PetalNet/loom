@@ -50,15 +50,49 @@ class _ContextMenuRoute<T> extends PopupRoute<T> {
   @override
   Duration get transitionDuration => Duration.zero;
 
-  // The menu closes itself on a press outside it. This only keeps that press
-  // from the page, and the browser's menu from a right-click.
+  // The menu closes itself on a press outside it. This keeps that press from
+  // the page, except that a right-click also opens the menu for what it is on.
   @override
   Widget buildModalBarrier() => Listener(
     behavior: HitTestBehavior.opaque,
     onPointerDown: (p) {
-      if (p.buttons == kSecondaryMouseButton) skipBrowserMenu();
+      if (p.buttons != kSecondaryMouseButton) return;
+      skipBrowserMenu();
+      _rightClickAfterClose(p);
     },
   );
+
+  /// Repeats the right-click [p] on the page, once this menu is off it.
+  void _rightClickAfterClose(PointerDownEvent p) {
+    final binding = WidgetsBinding.instance;
+    binding
+      ..addPostFrameCallback((_) {
+        if (isActive) return;
+        // Its own pointer: the real one is still down.
+        final pointer = -1 - p.pointer;
+        binding
+          ..handlePointerEvent(
+            PointerDownEvent(
+              viewId: p.viewId,
+              pointer: pointer,
+              device: p.device,
+              kind: p.kind,
+              position: p.position,
+              buttons: p.buttons,
+            ),
+          )
+          ..handlePointerEvent(
+            PointerUpEvent(
+              viewId: p.viewId,
+              pointer: pointer,
+              device: p.device,
+              kind: p.kind,
+              position: p.position,
+            ),
+          );
+      })
+      ..scheduleFrame();
+  }
 
   @override
   Widget buildPage(BuildContext context, _, _) => builder(context);
@@ -171,7 +205,9 @@ class _ContextMenuState<T extends Object> extends State<_ContextMenu<T>> {
                   child: const Text("More"),
                 ),
             ],
-            child: const SizedBox.expand(),
+            // Takes the keys, so Escape and the arrows work before the mouse
+            // is on an item.
+            child: const Focus(autofocus: true, child: SizedBox.expand()),
           ),
         ),
       ],
