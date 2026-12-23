@@ -1892,6 +1892,12 @@ class _ConversationState extends ConsumerState<Conversation> {
     final command = ref.watch(sendMessage((widget.session, route.roomId)));
     final sending = command is MutationPending || uploading;
     final busy = sending || capturing || recording || voice != null;
+    // The gap under the composer matches the 12 dp at its sides (#393). A
+    // system inset below the chat already supplies part of it.
+    final composerGap = math.max<double>(
+      4,
+      12 - MediaQuery.paddingOf(c).bottom,
+    );
     final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
     // Only what this chat reads from its own rooms, so another room's
     // update (a message elsewhere, its unread count) leaves it alone.
@@ -2635,7 +2641,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               SizedBox(
                 width: double.infinity,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
                   child: composerSurface(
                     c,
                     // With a hardware keyboard, Enter sends and Shift+Enter
