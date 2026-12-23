@@ -52,6 +52,9 @@ cd ui && flutter test
 cd core && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked
 ```
 
+Use made-up people, messages, numbers and addresses in tests, fixtures, goldens,
+screenshots and issues. Never copy them from a real account, even a first name.
+
 ### Run the app
 
 Rust is compiled automatically by Flutter's native-assets build hook
