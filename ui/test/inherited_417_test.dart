@@ -46,46 +46,49 @@ class _Logins extends MockLoom {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test("a setting names what it follows and what resetting goes back to", () async {
-    SharedPreferences.setMockInitialValues({});
-    final session = _Logins();
-    final p = await Control.load(session.userId());
-    addTearDown(p.dispose);
-    final rooms = await session.rooms().first;
-    p.updateRooms(rooms);
-    final chat = roomScope(rooms.single.id);
-    final account = p.account(rooms.single.id)!;
-    await p.set("name", "Allotment", scope: account);
+  test(
+    "a setting names what it follows and what resetting goes back to",
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final session = _Logins();
+      final p = await Control.load(session.userId());
+      addTearDown(p.dispose);
+      final rooms = await session.rooms().first;
+      p.updateRooms(rooms);
+      final chat = roomScope(rooms.single.id);
+      final account = p.account(rooms.single.id)!;
+      await p.set("name", "Allotment", scope: account);
 
-    // Nothing set: both follow the Settings page that holds the value.
-    check(inherited(p, "typing", account)).equals((
-      label: "Follows Settings › Privacy & security",
-      own: false,
-      reset: "Use the app setting",
-    ));
-    check(
-      inherited(p, "notifications", chat).label,
-    ).equals("Follows Settings › Notifications");
+      // Nothing set: both follow the Settings page that holds the value.
+      check(inherited(p, "typing", account)).equals((
+        label: "Follows Settings › Privacy & security",
+        own: false,
+        reset: "Use the app setting",
+      ));
+      check(
+        inherited(p, "notifications", chat).label,
+      ).equals("Follows Settings › Notifications");
 
-    // The account takes its own value; the chat now follows the account.
-    await p.set("typing", false, scope: account);
-    check(inherited(p, "typing", account).label).equals("Only this account");
-    check(inherited(p, "typing", account).own).isTrue();
-    check(
-      inherited(p, "typing", chat).label,
-    ).equals("Follows the Allotment account");
+      // The account takes its own value; the chat now follows the account.
+      await p.set("typing", false, scope: account);
+      check(inherited(p, "typing", account).label).equals("Only this account");
+      check(inherited(p, "typing", account).own).isTrue();
+      check(
+        inherited(p, "typing", chat).label,
+      ).equals("Follows the Allotment account");
 
-    // The chat takes its own; giving it up goes back to the account.
-    await p.set("typing", true, scope: chat);
-    check(inherited(p, "typing", chat)).equals((
-      label: "Only this chat",
-      own: true,
-      reset: "Use the Allotment account setting",
-    ));
+      // The chat takes its own; giving it up goes back to the account.
+      await p.set("typing", true, scope: chat);
+      check(inherited(p, "typing", chat)).equals((
+        label: "Only this chat",
+        own: true,
+        reset: "Use the Allotment account setting",
+      ));
 
-    // A setting with no app-wide value has nothing to follow.
-    check(inherited(p, "inAll", account).label).isNull();
-  });
+      // A setting with no app-wide value has nothing to follow.
+      check(inherited(p, "inAll", account).label).isNull();
+    },
+  );
 
   testWidgets("a chat account says where each privacy value comes from", (
     t,

@@ -337,8 +337,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   _keys.any((key) => prefs.local(key, scope) != null))
                 SettingsRow(
                   "Reset chat overrides",
-                  detail:
-                      "Typing, receipts, reactions and alerts follow the chat account or the app again",
+                  detail: "Typing, receipts, reactions and alerts follow the chat account or the app again",
                   leading: const Icon(Symbols.restore_rounded),
                   onTap: _busy
                       ? null

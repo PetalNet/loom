@@ -289,6 +289,7 @@ class Control extends ChangeNotifier {
     }
     return SettingSource.app;
   }
+
   T value<T extends Object>(String key, T fallback, {String? scope}) {
     // Carry forward an older service-wide preference only as the default.
     // Each account or chat can then override it independently.

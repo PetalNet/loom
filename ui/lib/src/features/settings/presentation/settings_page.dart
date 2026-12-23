@@ -511,8 +511,7 @@ class SettingsPage extends HookConsumerWidget {
                   "private" => "Private",
                   _ => "Full previews",
                 }}",
-            onTap: () =>
-                open("notifications", row: "Notification previews"),
+            onTap: () => open("notifications", row: "Notification previews"),
           ),
         ]),
       ]),
@@ -541,9 +540,13 @@ class SettingsPage extends HookConsumerWidget {
     if (direct && shown.length == 1) return detail(shown.single);
     // Picking from the list beside the pages swaps them at once; only a
     // link moves.
-    final stack = useMemoized(GlobalKey<NavigatorState>.new, [
-      if (wide) shown.first,
-    ]);
+    // The key is named for the page it starts on, so a new first page beside
+    // the list is a new navigator.
+    final first = wide ? shown.first : null;
+    final stack = useMemoized(
+      () => GlobalKey<NavigatorState>(debugLabel: first),
+      [first],
+    );
     final pages = Navigator(
       key: stack,
       pages: [

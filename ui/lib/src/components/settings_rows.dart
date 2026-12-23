@@ -28,8 +28,9 @@ class SettingsGroup extends StatelessWidget {
         (title == target ||
             switch (r) {
               SettingsRow(:final title) ||
-              SettingsReveal(child: SettingsRow(:final title)) =>
-                title == target,
+              SettingsReveal(
+                child: SettingsRow(:final title),
+              ) => title == target,
               _ => false,
             });
     final lead = rows.lastIndexWhere(lit);
