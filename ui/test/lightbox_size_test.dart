@@ -194,14 +194,62 @@ void main() {
   testWidgets("a large image shrinks only enough to fit, without cropping", (
     t,
   ) async {
+    // Between the 64 dp header and the 88 dp the action pill takes.
     final png = await t.runAsync(() => _png(1800, 1600));
-    check(await _shown(t, png!, 1800, 1600)).equals(const Size(1012.5, 900));
+    check(await _shown(t, png!, 1800, 1600)).equals(const Size(841.5, 748));
+  });
+
+  testWidgets("a photo is fitted between the controls, never under them", (
+    t,
+  ) async {
+    final png = await t.runAsync(() => _png(1600, 2400));
+    await _shown(t, png!, 1600, 2400, multiple: true);
+    final photo = t.getRect(find.byType(Image).first);
+    final header = t.getRect(find.byTooltip("Close"));
+    final strip = t.getRect(find.byType(ListView));
+    check(photo.top).isGreaterOrEqual(header.bottom);
+    check(photo.bottom).isLessOrEqual(strip.top);
+    // Whole, at its own shape.
+    check(photo.width / photo.height).isCloseTo(1600 / 2400, .001);
+  });
+
+  testWidgets("a wide strip of code is whole and clear of the controls", (
+    t,
+  ) async {
+    // The 780×232 screenshot from the report, as image two of two.
+    final png = await t.runAsync(() => _png(780, 232));
+    final size = await _shown(t, png!, 780, 232, multiple: true);
+    check(size).equals(const Size(780, 232));
+    final photo = t.getRect(find.byType(Image).first);
+    check(photo.left).isGreaterOrEqual(0);
+    check(photo.right).isLessOrEqual(1200);
+    check(photo.bottom).isLessOrEqual(t.getRect(find.byType(ListView)).top);
+  });
+
+  testWidgets("a long screenshot rests clear of the controls at both ends", (
+    t,
+  ) async {
+    final png = await t.runAsync(() => _png(300, 2000));
+    await _shown(t, png!, 300, 2000, multiple: true);
+    final photo = find.byType(Image).first;
+    check(t.getRect(photo).top).equals(64);
+    await t.dragFrom(const Offset(600, 450), const Offset(0, -3000));
+    await t.pumpAndSettle();
+    check(t.getRect(photo).bottom).equals(900 - 164);
   });
 
   testWidgets("Android opens portrait screenshots at natural size", (t) async {
     final png = await t.runAsync(() => _png(360, 800));
-    check(await _shown(t, png!, 360, 800, dpr: 3, viewport: androidViewport))
-        .equals(const Size(120, 800 / 3));
+    final size = await _shown(
+      t,
+      png!,
+      360,
+      800,
+      dpr: 3,
+      viewport: androidViewport,
+    );
+    check(size.width).equals(120);
+    check(size.height).isCloseTo(800 / 3, .001);
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
   testWidgets("Android honors the @2x filename on a 3x screen", (t) async {

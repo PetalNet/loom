@@ -152,6 +152,9 @@ class Lightbox extends HookWidget {
     }
 
     const white = Colors.white;
+    // The room the header takes above a photo and the strip, dots and pill
+    // take below it: a photo is fitted between them, never under them (#62).
+    final clear = EdgeInsets.only(top: 64, bottom: items.length > 1 ? 164 : 88);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): close,
@@ -191,13 +194,13 @@ class Lightbox extends HookWidget {
                               key: ValueKey(items[i].id),
                               session: session,
                               media: items[i].media!,
-                              // Clear the strip, dots and pill below.
-                              bottom: items.length > 1 ? 164 : 88,
+                              bottom: clear.bottom,
                             )
                           : _Photo(
                               key: ValueKey(items[i].id),
                               session: session,
                               media: items[i].media!,
+                              clear: clear,
                               onTap: android && !zoomed ? toggleControls : null,
                               onZoom: (s, r) {
                                 scale.value = s;
@@ -683,12 +686,17 @@ class _Photo extends HookConsumerWidget {
   const new({
     required this.session,
     required this.media,
+    required this.clear,
     required this.onTap,
     required this.onZoom,
     super.key,
   });
   final LoomSession session;
   final MediaInfo media;
+
+  /// What the lightbox's controls cover at the page's edges. The photo opens
+  /// fitted inside the rest; a zoom can go past it, as the controls hide.
+  final EdgeInsets clear;
   final VoidCallback? onTap;
 
   /// Zoom level and the visible part of the page, as fractions of it.
@@ -711,6 +719,7 @@ class _Photo extends HookConsumerWidget {
     return LayoutBuilder(
       builder: (c, box) {
         final size = box.biggest;
+        final free = clear.deflateSize(size);
         void report() {
           final m = ctrl.value;
           final s = m.getMaxScaleOnAxis();
@@ -741,8 +750,8 @@ class _Photo extends HookConsumerWidget {
           final openingScale = math.min(
             1,
             math.min(
-              w > 0 ? size.width * px / w : 1.0,
-              h > 0 ? size.height * px / h : 1.0,
+              w > 0 ? free.width * px / w : 1.0,
+              h > 0 ? free.height * px / h : 1.0,
             ),
           );
           final image = FittedBox(
@@ -776,14 +785,34 @@ class _Photo extends HookConsumerWidget {
           if (tall || wide) {
             return GestureDetector(
               onTap: onTap,
-              child: SingleChildScrollView(
-                scrollDirection: tall ? Axis.vertical : Axis.horizontal,
-                child: SizedBox(
-                  width: tall ? size.width : null,
-                  height: wide ? size.height : null,
-                  child: Center(child: image),
-                ),
-              ),
+              // A long one scrolls under the controls and comes to rest
+              // clear of them at either end; a short one sits centred.
+              child: tall
+                  ? SingleChildScrollView(
+                      padding: clear,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: free.width,
+                          maxWidth: free.width,
+                          minHeight: free.height,
+                        ),
+                        child: Center(child: image),
+                      ),
+                    )
+                  : Padding(
+                      padding: clear,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: free.width,
+                            minHeight: free.height,
+                            maxHeight: free.height,
+                          ),
+                          child: Center(child: image),
+                        ),
+                      ),
+                    ),
             );
           }
           return GestureDetector(
@@ -825,7 +854,10 @@ class _Photo extends HookConsumerWidget {
               onInteractionEnd: (_) => report(),
               child: SizedBox.fromSize(
                 size: size,
-                child: Center(child: image),
+                child: Padding(
+                  padding: clear,
+                  child: Center(child: image),
+                ),
               ),
             ),
           );
@@ -848,6 +880,7 @@ class _Photo extends HookConsumerWidget {
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
+      ..add(DiagnosticsProperty<EdgeInsets>("clear", clear))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(
         ObjectFlagProperty<void Function(double, Rect)>.has("onZoom", onZoom),
