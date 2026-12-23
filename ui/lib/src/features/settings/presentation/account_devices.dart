@@ -29,6 +29,7 @@ import "../../session/data/live_session.dart";
 import "../../session/data/purge.dart"
     if (dart.library.js_interop) "../../session/data/purge_web.dart";
 import "../../session/domain/session.dart";
+import "../../transcripts/application/transcripts.dart";
 import "../../verification/presentation/verification_page.dart";
 import "../application/control.dart";
 
@@ -386,6 +387,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     }
     await clearAccountPush();
     await MediaDrafts.discardAll();
+    await ref.read(transcriptsProvider)?.clear();
     await purgeSettings(user);
     opened?.removeWhere((key, _) => isAccountCache(key, user));
     if (prefs != null) {

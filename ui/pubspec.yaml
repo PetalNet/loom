@@ -15,6 +15,7 @@ dependencies:
   crypto: ^3.0.8
   emoji_picker_flutter: ^4.5.4
   fast_immutable_collections: ^12.0.2
+  ffi: ^2.2.0
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
@@ -47,6 +48,9 @@ dependencies:
   riverpod_annotation: ^4.0.8
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
+  # Exact: sherpa_bindings.dart mirrors this version's C structs. Only the
+  # 64-bit ARM library, so no other platform's build grows.
+  sherpa_onnx_android_arm64: 2.0.4
   unifiedpush: ^6.2.0
   url_launcher: ^6.3.3
   video_player: ^2.14.1

@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private val engines = EnginePicker(this)
     private val contacts = ContactImport(this)
     private var picker: OpenBubblesPicker? = null
+    private var transcripts: VoiceTranscripts? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -94,6 +95,7 @@ class MainActivity : FlutterActivity() {
         contacts.register(messenger)
         HistoryStore(this, messenger)
         MediaDraftStore(this, messenger)
+        transcripts = VoiceTranscripts(applicationContext, messenger)
         picker = OpenBubblesPicker(this, messenger)
     }
 
@@ -119,6 +121,8 @@ class MainActivity : FlutterActivity() {
         engines.detach()
         MatrixDeliveryService.detach(flutterEngine)
         localIMessage.detach()
+        transcripts?.detach()
+        transcripts = null
         picker?.close()
         picker = null
         super.cleanUpFlutterEngine(flutterEngine)
