@@ -136,7 +136,8 @@ class _MessageArrivalState extends State<MessageArrival>
           child: Align(
             alignment: Alignment.topCenter,
             heightFactor: done ? null : _size.value,
-            child: child,
+            // Align lets its child be narrower; a row places its own side.
+            child: SizedBox(width: double.infinity, child: child),
           ),
         );
       },
@@ -221,7 +222,10 @@ class _ArrivalSlotState extends State<ArrivalSlot>
           child: Align(
             alignment: Alignment.topCenter,
             heightFactor: rest ? null : open,
-            child: Opacity(opacity: rest ? 1 : open, child: child),
+            child: SizedBox(
+              width: double.infinity,
+              child: Opacity(opacity: rest ? 1 : open, child: child),
+            ),
           ),
         );
       },

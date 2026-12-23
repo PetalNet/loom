@@ -144,6 +144,19 @@ void main() {
     ).equals(1);
   });
 
+  testWidgets("a message that arrives sits on its own side", (t) async {
+    final (session, room) = await open(t);
+    await session.sendText(roomId: room, body: "Meet at the fountain");
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    // Yours, so its bubble ends 16 dp from the right edge and its text 13 dp
+    // before that, while it moves and after.
+    double end() => t.getRect(find.text("Meet at the fountain")).right;
+    check(end()).isCloseTo(440 - 16 - 13, 2);
+    await t.pumpAndSettle();
+    check(end()).isCloseTo(440 - 16 - 13, 2);
+  });
+
   testWidgets("reduced motion shows a new message at once", (t) async {
     final (session, room) = await open(t, still: true);
     await session.sendText(roomId: room, body: "Meet at the fountain");
