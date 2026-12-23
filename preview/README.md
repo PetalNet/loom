@@ -34,5 +34,5 @@ The Loom web build finds it at the same origin under `/_preview/`; set
 ## Build
 
     cargo test
-    RUSTFLAGS="-C link-arg=-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2" cargo build --release
-    cp target/release/loom-preview . && docker build -t loom-preview .
+    RUSTFLAGS="-C link-arg=-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2" cargo build --profile preview
+    cp ../target/preview/loom-preview . && docker build -t loom-preview .

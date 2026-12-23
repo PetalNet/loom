@@ -1,0 +1,32 @@
+# One Cargo workspace: one lockfile for the core, its bridge to the app and the
+# link preview server, so the core is tested with the versions the app ships.
+# Cargo reads patches and profiles only from here.
+[workspace]
+members = ["core", "core/rust", "preview"]
+exclude = ["vendor"]
+resolver = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+# The link preview server, a small binary: cargo build --profile preview.
+[profile.preview]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 16
+strip = true
+
+[patch.crates-io]
+# Beeper sends `"timeline": {}` (no `events`) for left rooms; stock ruma then
+# rejects every /sync response. See
+# vendor/ruma-client-api/src/sync/sync_events/v3.rs.
+ruma-client-api = { path = "vendor/ruma-client-api" }
+# Bridges mint event IDs whose part after ":" is not a server name; see
+# vendor/ruma-identifiers-validation/src/event_id.rs.
+ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
+# Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
+# vendor/matrix-sdk-indexeddb/src.
+matrix-sdk-indexeddb = { path = "vendor/matrix-sdk-indexeddb" }

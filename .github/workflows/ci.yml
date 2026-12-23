@@ -63,7 +63,7 @@ jobs:
           printf '%s\n' "$changed"
           # The core, the bridge, the Android shell, its plugin package, the
           # resolved plugins, the APK script and this workflow.
-          if grep -qE '^(core/|app/|ui/android/|ui/packages/|pubspec\.lock$|ui/tool/build_apk\.sh$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+          if grep -qE '^(core/|vendor/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.sh$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"
@@ -79,13 +79,13 @@ jobs:
 
       # The licences screen lists the core's Rust crates (#113) from
       # ui/assets/licenses/rust.json, which tool/rust_licenses.py writes from
-      # app/rust's lockfile. Fail when a dependency change left it stale.
+      # the Cargo lockfile. Fail when a dependency change left it stale.
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: cargo-registry-${{ hashFiles('app/rust/Cargo.lock') }}
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-
 
       - name: Check the Rust licence list is current
@@ -103,7 +103,7 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
       # One pub workspace (root pubspec.yaml): one lock and one analysis for
-      # app/, ui/ and ui/packages, with riverpod_lint and the hooks lints.
+      # core/, ui/ and ui/packages, with riverpod_lint and the hooks lints.
       - name: Analyze
         run: |
           flutter config --no-analytics
@@ -134,9 +134,9 @@ jobs:
         run: |
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          (cd app/rust && rustup show active-toolchain)
+          (cd core/rust && rustup show active-toolchain)
 
-      # flutter test builds the core natively through app/hook/build.dart
+      # flutter test builds the core natively through core/hook/build.dart
       # (the tests never call it). The hook runner skips the hook when its
       # recorded inputs are unchanged, and cargo reuses its dependencies.
       - name: Restore the core's native test build
@@ -149,9 +149,9 @@ jobs:
             ~/.cargo/git/db
             ~/.cargo/git/checkouts
             .dart_tool/hooks_runner
-          key: core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'app/rust/Cargo.lock', 'pubspec.lock') }}-${{ hashFiles('core/**', 'app/rust/**', 'app/hook/**') }}
+          key: core-native-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
           restore-keys: |
-            core-native-${{ hashFiles('app/rust/rust-toolchain.toml', 'app/rust/Cargo.lock', 'pubspec.lock') }}-
+            core-native-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-
             core-native-
 
       - name: Test the UI
@@ -186,7 +186,7 @@ jobs:
         run: |
           # The bridge's pinned toolchain, with clippy and rustfmt, for both
           # crates.
-          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' app/rust/rust-toolchain.toml)
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust/rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
@@ -197,17 +197,17 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .rust-target
-          key: rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'app/rust/Cargo.lock') }}-${{ hashFiles('core/**', 'app/rust/**') }}
+          key: rust-check-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
           restore-keys: |
-            rust-check-${{ hashFiles('app/rust/rust-toolchain.toml', 'core/Cargo.lock', 'app/rust/Cargo.lock') }}-
+            rust-check-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock') }}-
             rust-check-
 
-      # Neither crate is a Cargo workspace, so the vendored ruma crates
-      # under core/vendor are never checked.
+      # The workspace leaves out the vendored crates under vendor/, so they
+      # are never checked.
       - name: Check formatting
         run: |
           (cd core && cargo fmt --check)
-          (cd app/rust && cargo fmt --check)
+          (cd core/rust && cargo fmt --check)
 
       - name: Clippy and test the core
         working-directory: core
@@ -216,7 +216,7 @@ jobs:
           cargo test --locked
 
       - name: Clippy the bridge
-        working-directory: app/rust
+        working-directory: core/rust
         run: cargo clippy --locked --all-targets
 
   web:
@@ -262,13 +262,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .core-pkg
-          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.13.1-frb-2.13.0-${{ hashFiles('core/**', 'app/rust/**', 'ui/tool/build_web.sh') }}
+          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.15.2-frb-2.13.0-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.sh') }}
 
       - name: Prepare Rust for wasm
         if: steps.core-pkg.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install "$LOOM_WASM_TOOLCHAIN" --profile minimal --component rust-src --target wasm32-unknown-unknown
-          (cd ../app/rust && rustup show active-toolchain)
+          (cd ../core/rust && rustup show active-toolchain)
 
       - uses: actions/cache@v4
         if: steps.core-pkg.outputs.cache-hit != 'true'
@@ -276,12 +276,12 @@ jobs:
           path: |
             ~/.cargo/bin/wasm-pack
             ~/.cargo/bin/flutter_rust_bridge_codegen
-          key: web-tools-wasm-pack-0.13.1-frb-2.13.0
+          key: web-tools-wasm-pack-0.15.2-frb-2.13.0
 
       - name: Install wasm-pack and the FRB codegen
         if: steps.core-pkg.outputs.cache-hit != 'true'
         run: |
-          command -v wasm-pack || cargo install --locked wasm-pack --version 0.13.1
+          command -v wasm-pack || cargo install --locked wasm-pack --version 0.15.2
           command -v flutter_rust_bridge_codegen || cargo install --locked flutter_rust_bridge_codegen --version 2.13.0
 
       # When the core changed, cargo still reuses every dependency it built
@@ -294,10 +294,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            app/rust/target
-          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('app/rust/Cargo.lock') }}-${{ hashFiles('core/**', 'app/rust/**', 'ui/tool/build_web.sh') }}
+            target
+          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.sh') }}
           restore-keys: |
-            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('app/rust/Cargo.lock') }}-
+            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
             core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-
 
       - name: Build the web release
@@ -414,7 +414,7 @@ jobs:
             ~/.pub-cache
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: android-deps-${{ hashFiles('pubspec.lock', 'app/rust/Cargo.lock') }}
+          key: android-deps-${{ hashFiles('pubspec.lock', 'Cargo.lock') }}
           restore-keys: android-deps-
 
       - name: Prepare Flutter, the Android SDK and Rust
@@ -425,7 +425,7 @@ jobs:
           yes | "$manager" --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
           "$manager" 'platform-tools' 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;28.2.13676358' >/dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          (cd ../app/rust && rustup show active-toolchain)
+          (cd ../core/rust && rustup show active-toolchain)
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/loom-rust-target" >> "$GITHUB_ENV"
 
       - name: Build the arm64 APK

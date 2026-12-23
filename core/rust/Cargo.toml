@@ -2,6 +2,9 @@
 name = "rust_lib_loom_spike"
 version = "0.1.0"
 edition = "2024"
+description = "flutter_rust_bridge bindings from loom-core to the Loom app"
+license = "UPL-1.0"
+repository = "https://github.com/petalnet/loom-core"
 
 [lib]
 crate-type = ["cdylib", "staticlib"]
@@ -13,7 +16,7 @@ crate-type = ["cdylib", "staticlib"]
 # (ui/web/core_worker.js), and a call from the page can't wait for a worker's
 # reply, so #[frb(sync)] can't reach it either. Keep every #[frb] function async.
 flutter_rust_bridge = "=2.13.0"
-loom-core = { path = "../../core" }
+loom-core = { path = ".." }
 anyhow = "1"
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
@@ -26,24 +29,9 @@ paranoid-android = "0.2"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["UrlSearchParams", "console"] }
 
-[profile.release]
-lto = "thin"
-codegen-units = 4
-strip = "debuginfo"
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
 # wasm-opt -O takes ~8 min on the 35 MB module; -O1 keeps most of the size win.
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O1"]
-
-# Same Beeper /sync fix as core/Cargo.toml.
-[patch.crates-io]
-ruma-client-api = { path = "../../core/vendor/ruma-client-api" }
-# Bridges mint event IDs whose part after ":" is not a server name; see
-# vendor/ruma-identifiers-validation/src/event_id.rs.
-ruma-identifiers-validation = { path = "../../core/vendor/ruma-identifiers-validation" }
-# Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
-# vendor/matrix-sdk-indexeddb/src.
-matrix-sdk-indexeddb = { path = "../../core/vendor/matrix-sdk-indexeddb" }

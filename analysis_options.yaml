@@ -16,7 +16,7 @@ analyzer:
     - "**/*.g.dart"
     - "**/*.freezed.dart"
     # flutter_rust_bridge_codegen output.
-    - app/lib/src/rust/**
+    - core/lib/src/rust/**
 
   language:
     strict-casts: true
