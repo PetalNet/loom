@@ -8,5 +8,12 @@ _flutter.loader.load({
   // allow it here.
   // No serviceWorkerSettings: Flutter's service worker is deprecated, and the
   // flutter_service_worker.js it builds is a stub that unregisters itself.
-  config: {wasmAllowList: {gecko: true}, entrypointBaseUrl: "./"},
+  // skwasm renders on one thread unless the page is cross-origin isolated.
+  // Threads made no visible difference with a GPU, so Loom doesn't ask for
+  // isolation, and Flutter needn't warn about it.
+  config: {
+    wasmAllowList: {gecko: true},
+    entrypointBaseUrl: "./",
+    suppressMultithreadingWarning: true,
+  },
 });
