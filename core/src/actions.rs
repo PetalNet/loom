@@ -1785,6 +1785,155 @@ mod recovery_tests {
         );
     }
 
+    /// Another of Mira's devices sets the account up, answering the server
+    /// with her password when it asks. Returns it with the master key the
+    /// server now holds.
+    async fn set_up_elsewhere(server: &MatrixMockServer) -> (matrix_sdk::Client, String) {
+        use matrix_sdk::ruma::api::client::uiaa;
+        let me = matrix_sdk::ruma::user_id!("@mira:loom.test");
+        let other = server
+            .client_builder_for_crypto_end_to_end(me, matrix_sdk::ruma::device_id!("OTHERDEVICE"))
+            .build()
+            .await;
+        let mut auth = uiaa::Password::new(
+            uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(me.to_string())),
+            PASSWORD.to_owned(),
+        );
+        auth.session = Some("uiaa-1".to_owned());
+        let enc = other.encryption();
+        enc.bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth)))
+            .await
+            .unwrap();
+        let key = master_key(&other).await.unwrap();
+        (other, key)
+    }
+
+    /// The master key of the account's identity in `client`'s store.
+    async fn master_key(client: &matrix_sdk::Client) -> Option<String> {
+        let me = client.user_id().unwrap();
+        let identity = client.encryption().get_user_identity(me).await.unwrap()?;
+        Some(identity.master_key().get_first_key()?.to_base64())
+    }
+
+    /// This device holds none of the private keys and reads as one that
+    /// still has to be verified on an account that is set up.
+    async fn assert_theirs_stand(loom: &crate::LoomClient, theirs: &str) {
+        let cs = loom.client.encryption().cross_signing_status().await;
+        let cs = cs.unwrap();
+        assert!(!cs.has_master && !cs.has_self_signing && !cs.has_user_signing);
+        assert_eq!(master_key(&loom.client).await.as_deref(), Some(theirs));
+        assert!(!crate::keys_unsent(&loom.client).await);
+        assert!(!crate::signs_people(&loom.client).await);
+        let s = loom.e2ee_status().await.unwrap();
+        assert!(s.has_identity && !s.cross_signing_complete && !s.device_verified);
+        assert_eq!(s.recovery, "Disabled");
+    }
+
+    #[tokio::test]
+    async fn keys_another_app_made_meanwhile_replace_the_unsent_ones() {
+        // The server refused this device's keys; before the password came,
+        // another device set the account up.
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.password", right_password).await;
+        assert_eq!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::PasswordNeeded
+        );
+        let stale = master_key(&loom.client).await.unwrap();
+        let (_other, theirs) = set_up_elsewhere(&server).await;
+        assert_ne!(stale, theirs);
+
+        assert_eq!(
+            loom.setup_recovery(Some(PASSWORD)).await.unwrap(),
+            crate::RecoverySetup::Exists
+        );
+        // Its own keys are gone with the marker, not left to sign with.
+        assert_theirs_stand(&loom, &theirs).await;
+        assert_eq!(uploads(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn keys_the_refresh_could_not_replace_stay_marked_unsent() {
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.password", right_password).await;
+        assert_eq!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::PasswordNeeded
+        );
+        let stale = master_key(&loom.client).await.unwrap();
+        let (_other, _theirs) = set_up_elsewhere(&server).await;
+        // The server answers one more key query, then no more.
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .and(path_regex(r"/keys/query"))
+            .and(move |_: &wiremock::Request| {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
+            })
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+
+        assert!(loom.setup_recovery(Some(PASSWORD)).await.is_err());
+        assert_eq!(master_key(&loom.client).await, Some(stale));
+        assert!(crate::keys_unsent(&loom.client).await);
+        assert_not_set_up(&loom).await;
+    }
+
+    #[tokio::test]
+    async fn an_account_set_up_elsewhere_gets_no_second_recovery() {
+        // No marker: one device never made keys, one holds keys an older
+        // build left unsent. The account's keys are another device's, and
+        // it has no backup.
+        for unsent_keys in [false, true] {
+            let (server, loom) = fresh_account(false).await;
+            asks_before_taking_keys(&server, "m.login.password", right_password).await;
+            if unsent_keys {
+                let enc = loom.client.encryption();
+                assert!(enc.bootstrap_cross_signing(None).await.is_err());
+                assert!(enc.cross_signing_status().await.unwrap().has_master);
+            }
+            let (_other, theirs) = set_up_elsewhere(&server).await;
+            assert!(!crate::keys_unsent(&loom.client).await);
+
+            assert_eq!(
+                loom.setup_recovery(Some(PASSWORD)).await.unwrap(),
+                crate::RecoverySetup::Exists
+            );
+            assert_theirs_stand(&loom, &theirs).await;
+            let sent = uploads(&server).await;
+            assert_eq!(sent.len(), 1 + usize::from(unsent_keys));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_identity_this_device_cannot_sign_for_is_never_replaced() {
+        // The store knows the account's identity and holds none of its
+        // private keys; the server then answers as if it had no keys.
+        let (server, loom) = fresh_account(false).await;
+        let (_other, theirs) = set_up_elsewhere(&server).await;
+        let enc = loom.client.encryption();
+        let me = loom.client.user_id().unwrap();
+        enc.request_user_identity(me).await.unwrap();
+        assert_eq!(master_key(&loom.client).await.as_deref(), Some(&*theirs));
+        Mock::given(method("POST"))
+            .and(path_regex(r"/keys/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"device_keys": {}})))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+
+        assert!(loom.setup_recovery(None).await.is_err());
+        // Nothing new was made or sent.
+        assert_eq!(uploads(&server).await.len(), 1);
+        assert_eq!(master_key(&loom.client).await.as_deref(), Some(&*theirs));
+        assert!(!enc.cross_signing_status().await.unwrap().has_master);
+        assert_eq!(loom.e2ee_status().await.unwrap().recovery, "Disabled");
+    }
+
     #[tokio::test]
     async fn an_account_with_a_backup_is_sent_to_its_recovery_key() {
         let (_server, loom) = fresh_account(true).await;

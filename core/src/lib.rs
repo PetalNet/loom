@@ -1833,22 +1833,41 @@ impl LoomClient {
             return Ok(RecoverySetup::Exists);
         }
         // The SDK stores new keys before it uploads them, so keys in the
-        // store say nothing about the server. Ask it, and send what it does
-        // not have: keys a refused or interrupted upload left behind, or
-        // new ones.
-        let unsent = keys_unsent(&self.client).await;
+        // store say nothing about the server. Ask it. Recovery is made only
+        // for the identity this device holds the private keys of: its own
+        // keys are sent when the server has none, and another identity is
+        // never replaced, nor taken for this device's.
+        let me = self.client.user_id().context("not logged in")?;
+        let own = self.own_master_key().await;
         match self.server_master_key().await? {
-            Some(_) if !unsent => {}
-            Some(theirs) if self.own_master_key().await.as_deref() == Some(&*theirs) => {
-                // The upload landed and the app stopped before noting it.
+            Some(theirs) if own.as_deref() == Some(&*theirs) => {
+                // The server has this device's keys: an earlier upload
+                // landed, or it was verified and given them.
                 set_keys_unsent(&self.client, false).await?;
             }
             Some(_) => {
-                // Another app set the account up since; its keys stand.
+                // The account's keys are another device's, and they stand.
+                // Keys of its own that this device still holds stay marked
+                // unsent until the SDK has dropped them for the server's,
+                // which it does on reading the account's keys again.
+                if own.is_some() {
+                    set_keys_unsent(&self.client, true).await?;
+                }
+                enc.request_user_identity(me).await.sdk()?;
+                anyhow::ensure!(
+                    self.own_master_key().await.is_none(),
+                    "this device still holds keys the account does not use"
+                );
                 set_keys_unsent(&self.client, false).await?;
                 return Ok(RecoverySetup::Exists);
             }
             None => {
+                // An identity in the store that this device cannot sign for
+                // is someone else's to send: new keys would replace it.
+                anyhow::ensure!(
+                    own.is_some() || enc.get_user_identity(me).await?.is_none(),
+                    "the account has keys this device does not hold"
+                );
                 set_keys_unsent(&self.client, true).await?;
                 // Unauthenticated first: the server takes the keys, or
                 // opens the session a password has to be sent in.
@@ -1866,7 +1885,6 @@ impl LoomClient {
                     let Some(password) = password else {
                         return Ok(RecoverySetup::PasswordNeeded);
                     };
-                    let me = self.client.user_id().context("not logged in")?;
                     let mut auth = uiaa::Password::new(
                         uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(
                             me.to_string(),
