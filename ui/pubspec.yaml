@@ -65,6 +65,7 @@ dev_dependencies:
   riverpod_generator: ^4.0.10
   riverpod_lint: ^3.2.0
   very_good_analysis: ^11.1.0
+  video_player_platform_interface: ^6.9.0
 
 flutter:
   uses-material-design: true

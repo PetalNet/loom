@@ -8,6 +8,11 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/morphing_shape.dart";
+import "../../../shared/hold_place.dart";
+import "../../conversation/presentation/bubble_style.dart";
+import "../../media/presentation/audio_player.dart" show AudioTextLink;
+import "../../media/presentation/waveform.dart" show barsFromLevels;
 import "../application/transcripts.dart";
 import "../domain/speech.dart";
 import "../domain/transcript.dart";
@@ -15,19 +20,24 @@ import "lines.dart";
 import "voice_note_settings.dart";
 
 const _collapsedLines = 2;
+
+/// Fewer where that would fill the screen.
 const _expandedLines = 8;
 
 /// The text of a voice note under its player: its first words, or the line
-/// being said and the next one, or all of it. Always two lines tall until
-/// opened, so arriving words never move the chat.
+/// being said and the next one, or all of it. The player's [link] opens it.
+/// Playing never changes its height, and when more text does, what is being
+/// read stays where it is ([holdPlace]).
 class VoiceText extends ConsumerStatefulWidget {
   const new({
     required this.id,
     required this.load,
     required this.position,
+    required this.link,
     required this.playing,
     required this.onSeek,
     this.durationMs,
+    this.own = false,
     super.key,
   });
 
@@ -37,9 +47,13 @@ class VoiceText extends ConsumerStatefulWidget {
   final int? durationMs;
 
   /// Milliseconds in, or 0 when not started.
-  final int position;
+  final ValueListenable<int> position;
+  final AudioTextLink link;
   final bool playing;
   final ValueChanged<int> onSeek;
+
+  /// In a sent bubble.
+  final bool own;
 
   @override
   ConsumerState<VoiceText> createState() => _VoiceTextState();
@@ -49,8 +63,10 @@ class VoiceText extends ConsumerStatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IntProperty("durationMs", durationMs))
-      ..add(IntProperty("position", position))
+      ..add(DiagnosticsProperty<ValueListenable<int>>("position", position))
+      ..add(DiagnosticsProperty<AudioTextLink>("link", link))
       ..add(FlagProperty("playing", value: playing, ifTrue: "playing"))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
       ..add(ObjectFlagProperty<Future<Uint8List> Function()>.has("load", load))
       ..add(ObjectFlagProperty<ValueChanged<int>>.has("onSeek", onSeek))
       // The id can hold a media address, so it is left out of dumps.
@@ -58,7 +74,8 @@ class VoiceText extends ConsumerStatefulWidget {
   }
 }
 
-class _VoiceTextState extends ConsumerState<VoiceText> {
+class _VoiceTextState extends ConsumerState<VoiceText>
+    with SingleTickerProviderStateMixin {
   /// The one tile that mentions the feature while it is off.
   static _VoiceTextState? _hinting;
 
@@ -66,10 +83,20 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
   NoteTranscript? _note;
   final _scroll = ScrollController();
   LineBreaker? _breaker;
+  double _line = 0;
+  int _most = _expandedLines;
   bool _open = false;
   bool _following = true;
-  int _tallest = 0;
   int _shown = 0;
+
+  /// The line being said, or -1 before it starts.
+  int _current = -1;
+
+  /// The height on its way from one to another.
+  late final _sizing = AnimationController(vsync: this)..addListener(_size);
+  double _from = 0;
+  double _to = 0;
+  double _height = 0;
 
   void _attach() {
     final t = ref.read(transcriptsProvider);
@@ -79,28 +106,51 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
       widget.id,
       load: () => widget.load(),
       durationMs: widget.durationMs,
-    );
+    )..addListener(_changed);
+    _tell();
+  }
+
+  void _detach() {
+    if (_note case final note?) {
+      note.removeListener(_changed);
+      _transcripts?.leave(note);
+    }
   }
 
   @override
   void initState() {
     super.initState();
     _attach();
+    _transcripts?.addListener(_changed);
+    widget.position.addListener(_moved);
+    widget.link.addListener(_linked);
   }
 
   @override
   void didUpdateWidget(VoiceText old) {
     super.didUpdateWidget(old);
+    if (old.position != widget.position) {
+      old.position.removeListener(_moved);
+      widget.position.addListener(_moved);
+    }
+    if (old.link != widget.link) {
+      old.link.removeListener(_linked);
+      widget.link.addListener(_linked);
+    }
     if (old.id != widget.id) {
-      if (_note case final note?) _transcripts?.leave(note);
+      _detach();
       _breaker = null;
-      _shown = _tallest = 0;
+      _shown = 0;
       _attach();
     }
+    _current = _saying();
     // Playing a note is asking to read it.
     if (widget.playing && !old.playing && (_transcripts?.on ?? false)) {
       if (_note case final note? when note.phase == NotePhase.idle) {
-        _transcripts!.ask(note);
+        // Not while the player above is still building.
+        scheduleMicrotask(() {
+          if (mounted && note == _note) _transcripts!.ask(note);
+        });
       }
     }
   }
@@ -108,35 +158,123 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
   @override
   void dispose() {
     if (_hinting == this) _hinting = null;
-    if (_note case final note?) _transcripts?.leave(note);
+    _detach();
+    _transcripts?.removeListener(_changed);
+    widget.position.removeListener(_moved);
+    widget.link.removeListener(_linked);
+    _sizing.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
+  void _tell() {
+    final note = _note;
+    final on = _transcripts?.on ?? false;
+    final levels = note?.levels;
+    if (levels != _heard) {
+      _heard = levels;
+      _bars = barsFromLevels(levels);
+    }
+    widget.link.tell(
+      readable: on && (note?.words.isNotEmpty ?? false),
+      bars: _bars,
+    );
+  }
+
+  Uint8List? _heard;
+  List<double>? _bars;
+
+  void _changed() {
+    if (!mounted) return;
+    _tell();
+    setState(() {
+      if (_note case final note?) _breaker?.update(note.words);
+      _current = _saying();
+      _resize();
+    });
+  }
+
+  void _moved() {
+    final line = _saying();
+    if (line != _current) setState(() => _current = line);
+  }
+
+  void _linked() {
+    if (widget.link.open == _open) return;
+    setState(() {
+      _open = widget.link.open;
+      _following = true;
+      _shown = -1;
+      _resize();
+    });
+  }
+
+  int _saying() {
+    final note = _note;
+    final breaker = _breaker;
+    if (note == null || breaker == null || note.words.isEmpty) return -1;
+    final at = widget.position.value;
+    if (!widget.playing && at <= 0) return -1;
+    return breaker.lineOf(math.max(0, wordAt(note.words, at)));
+  }
+
+  /// What the height should be now: one line for a status, or the text's own.
+  double _wanted() {
+    if (!(_transcripts?.on ?? false)) return 0;
+    final lines = _breaker?.lines.length ?? 0;
+    final most = _open ? _most : _collapsedLines;
+    return math.max(_statusHeight, math.min(lines, most) * _line);
+  }
+
+  static const _statusHeight = 32.0;
+
+  void _resize() {
+    final to = _wanted();
+    if (to == _to) return;
+    // Nothing is laid out yet, so nothing can move.
+    if (_line == 0) return;
+    _from = _height;
+    _to = to;
+    final motion = context.springMotion;
+    if (motion == Duration.zero) {
+      _sizing.stop();
+      _grow(to);
+    } else {
+      _sizing
+        ..duration = motion
+        ..forward(from: 0);
+    }
+  }
+
+  void _size() => setState(
+    () => _grow(
+      _from + (_to - _from) * Curves.easeOutCubic.transform(_sizing.value),
+    ),
+  );
+
+  void _grow(double height) {
+    if (height == _height) return;
+    holdPlace(context, height - _height);
+    _height = height;
+  }
+
   Future<void> _settings() => context.openPage<void>(const VoiceNoteSettings());
 
-  void _toggle() => setState(() {
-    _open = !_open;
-    _following = true;
-    _shown = -1;
-  });
-
   /// Brings [line] to the top, or a line below it once there is room.
-  void _follow(int line, double height) {
+  void _follow(int line) {
     if (line == _shown || !_following) return;
-    final far = (line - _shown).abs() > 3;
+    final far = _shown < 0 || (line - _shown).abs() > 3;
     _shown = line;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final to = (math.max(0, line - (_open ? 2 : 0)) * height).clamp(
-        0.0,
-        _scroll.position.maxScrollExtent,
-      );
-      final motion = context.motion;
+      // Where it will end, as the height may still be on its way there.
+      final end = math.max(0, (_breaker?.lines.length ?? 0) * _line - _to);
+      final to = (math.max(0, line - (_open ? 2 : 0)) * _line).clamp(0.0, end);
+      final motion = context.springMotion;
       if (motion == Duration.zero || far) {
-        _scroll.jumpTo(to);
+        _scroll.jumpTo(to.toDouble());
       } else {
-        _scroll.animateTo(to, duration: motion, curve: Curves.easeOut);
+        _scroll.animateTo(to.toDouble(), duration: motion, curve: springy);
       }
     });
   }
@@ -146,35 +284,49 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
     final t = _transcripts;
     final note = _note;
     if (t == null || note == null) return const SizedBox.shrink();
-    return ListenableBuilder(
-      listenable: Listenable.merge([t, note]),
-      builder: (context, _) {
-        if (!t.on) return _hint(t);
-        final theme = Theme.of(context);
-        final style = DefaultTextStyle.of(
-          context,
-        ).style.merge(theme.textTheme.bodyMedium);
-        final scaler = MediaQuery.textScalerOf(context);
-        final one = TextPainter(
-          text: TextSpan(text: "Ag", style: style),
-          textDirection: TextDirection.ltr,
-          textScaler: scaler,
-        )..layout();
-        final height = one.height.ceilToDouble();
-        one.dispose();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 0, 6),
-          child: note.words.isEmpty
-              ? SizedBox(
-                  height: math.max(
-                    height * _collapsedLines,
-                    kMinInteractiveDimension,
-                  ),
-                  child: _status(t, note),
-                )
-              : _words(note, style, scaler, height),
-        );
-      },
+    if (!t.on) return _hint(t);
+    final scheme = Theme.of(context).colorScheme;
+    final ink = widget.own ? scheme.onPrimaryContainer : scheme.onSurface;
+    // As a text bubble, with the lines a little further apart to follow.
+    final style = DefaultTextStyle.of(
+      context,
+    ).style.merge(bubbleText(ink).copyWith(height: 1.5));
+    final scaler = MediaQuery.textScalerOf(context);
+    final screen = MediaQuery.heightOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final before = _breaker;
+          if (before == null ||
+              before.width != box.maxWidth ||
+              before.style != style ||
+              before.scaler != scaler) {
+            final one = TextPainter(
+              text: TextSpan(text: "Ag", style: style),
+              textDirection: TextDirection.ltr,
+              textScaler: scaler,
+            )..layout();
+            _line = one.height.ceilToDouble();
+            _most = (screen / 2 / _line).floor().clamp(
+              _collapsedLines + 1,
+              _expandedLines,
+            );
+            one.dispose();
+            _breaker = LineBreaker(style, scaler, box.maxWidth)
+              ..update(note.words);
+            _current = _saying();
+            _sizing.stop();
+            _height = _from = _to = _wanted();
+          }
+          return SizedBox(
+            height: _height,
+            child: note.words.isEmpty
+                ? _status(t, note, ink)
+                : RepaintBoundary(child: _words(note, _breaker!, ink)),
+          );
+        },
+      ),
     );
   }
 
@@ -183,11 +335,18 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
       return const SizedBox.shrink();
     }
     _hinting = this;
+    final ink = widget.own
+        ? Theme.of(context).colorScheme.onPrimaryContainer
+        : Theme.of(context).colorScheme.primary;
     return Row(
       children: [
         Expanded(
           child: TextButton(
-            style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+            style: TextButton.styleFrom(
+              foregroundColor: ink,
+              padding: EdgeInsets.zero,
+              alignment: AlignmentDirectional.centerStart,
+            ),
             onPressed: _settings,
             child: const Text("Read voice notes as text"),
           ),
@@ -195,35 +354,46 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
         IconButton(
           tooltip: "Don’t show this again",
           onPressed: t.dismissHint,
-          icon: const Icon(Symbols.close_rounded, size: 18),
+          icon: Icon(Symbols.close_rounded, size: 18, color: ink),
         ),
       ],
     );
   }
 
-  Widget _status(Transcripts t, NoteTranscript note) {
-    Widget action(String label, VoidCallback onPressed) => Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton(
-        style: TextButton.styleFrom(
-          padding: EdgeInsets.zero,
-          alignment: Alignment.centerLeft,
-        ),
-        onPressed: onPressed,
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-    );
-    Widget quiet(String label) => Align(
-      alignment: Alignment.centerLeft,
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: DefaultTextStyle.of(context).style.color?.withValues(
-            alpha: .7,
+  /// One line, the same height whatever it says.
+  Widget _status(Transcripts t, NoteTranscript note, Color ink) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = widget.own ? ink : scheme.primary;
+    Widget line(String label, Color color, {bool busy = false}) => Row(
+      spacing: 10,
+      children: [
+        if (busy)
+          MorphingShape(
+            color: scheme.primary,
+            moving: note.phase == NotePhase.running,
+          ),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: type(
+              14,
+              color == accent ? FontWeight.w600 : FontWeight.w400,
+              color,
+            ),
           ),
         ),
+      ],
+    );
+    Widget quiet(String label, {bool busy = false}) =>
+        line(label, ink.withValues(alpha: .75), busy: busy);
+    Widget action(String label, VoidCallback onPressed) => Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(8),
+        child: line(label, accent),
       ),
     );
     return switch (t.model) {
@@ -233,7 +403,8 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
       ModelState.ready => switch (note.phase) {
         NotePhase.loading => const SizedBox.shrink(),
         NotePhase.idle => action("Show text", () => t.ask(note)),
-        NotePhase.queued || NotePhase.running => quiet("Transcribing…"),
+        NotePhase.queued ||
+        NotePhase.running => quiet("Transcribing…", busy: true),
         NotePhase.done => quiet("No speech found"),
         NotePhase.failed => action(
           "Couldn’t transcribe. Try again",
@@ -243,64 +414,15 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
     };
   }
 
-  Widget _words(
-    NoteTranscript note,
-    TextStyle style,
-    TextScaler scaler,
-    double height,
-  ) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Expanded(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            var breaker = _breaker;
-            if (breaker == null ||
-                breaker.width != box.maxWidth ||
-                breaker.style != style ||
-                breaker.scaler != scaler) {
-              breaker = _breaker = LineBreaker(style, scaler, box.maxWidth);
-            }
-            breaker.update(note.words);
-            return _view(note, breaker, height);
-          },
-        ),
-      ),
-      IconButton(
-        tooltip: _open ? "Show less" : "Show full transcript",
-        onPressed: _toggle,
-        icon: AnimatedRotation(
-          turns: _open ? .5 : 0,
-          duration: context.motion,
-          child: const Icon(Symbols.keyboard_arrow_down_rounded, size: 20),
-        ),
-      ),
-    ],
-  );
-
-  Widget _view(NoteTranscript note, LineBreaker breaker, double height) {
+  Widget _words(NoteTranscript note, LineBreaker breaker, Color ink) {
     final lines = breaker.lines;
-    final started = widget.playing || widget.position > 0;
-    final word = started ? wordAt(note.words, widget.position) : 0;
-    final current = breaker.lineOf(math.max(0, word));
-    if (started || !_open || _shown < 0) _follow(current, height);
-    // Room for the whole note from the start, so it can fill in place.
-    final expected = note.phase == NotePhase.done
-        ? 0
-        : (widget.durationMs ?? 0) ~/ 2500;
-    if (_open) {
-      _tallest = math.max(
-        _tallest,
-        math.max(lines.length, expected).clamp(_collapsedLines, _expandedLines),
-      );
-    }
-    final rows = _open ? _tallest : _collapsedLines;
-    final colour =
-        breaker.style.color ?? Theme.of(context).colorScheme.onSurface;
-    final faded = colour.withValues(alpha: .65);
+    final started = _current >= 0;
+    if (started || _shown < 0) _follow(math.max(0, _current));
+    // By hand only where there is more than fits; elsewhere the chat scrolls.
+    final scrolls = _open && lines.length > _most;
     final list = NotificationListener<UserScrollNotification>(
       onNotification: (n) {
-        if (_open && _following && n.direction != ScrollDirection.idle) {
+        if (scrolls && _following && n.direction != ScrollDirection.idle) {
           setState(() => _following = false);
         }
         return true;
@@ -308,21 +430,23 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
       child: ListView.builder(
         controller: _scroll,
         primary: false,
-        physics: _open
+        padding: EdgeInsets.zero,
+        physics: scrolls
             ? const ClampingScrollPhysics()
             : const NeverScrollableScrollPhysics(),
-        // Lets the last line reach the top while collapsed.
-        padding: EdgeInsets.only(bottom: _open ? 0 : height),
-        itemExtent: height,
+        itemExtent: _line,
         itemCount: lines.length,
         itemBuilder: (context, i) {
           final line = lines[i];
           final words = note.words.sublist(line.from, line.to);
           final cut =
-              !_open && !started && i == rows - 1 && lines.length > rows;
+              !_open &&
+              !started &&
+              i == _collapsedLines - 1 &&
+              lines.length > _collapsedLines;
           return Semantics(
             button: true,
-            selected: started && i == current,
+            selected: started && i == _current,
             onTapHint: "play from here",
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -331,11 +455,13 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
               child: AnimatedDefaultTextStyle(
                 duration: context.motion,
                 style: breaker.style.copyWith(
-                  color: !started || i == current ? colour : faded,
+                  color: !started || i == _current
+                      ? ink
+                      : ink.withValues(alpha: .6),
                 ),
                 maxLines: 1,
                 softWrap: false,
-                overflow: cut ? TextOverflow.fade : TextOverflow.clip,
+                overflow: cut ? TextOverflow.ellipsis : TextOverflow.clip,
                 child: Text(cut ? "${joined(words)}…" : joined(words)),
               ),
             ),
@@ -343,29 +469,28 @@ class _VoiceTextState extends ConsumerState<VoiceText> {
         },
       ),
     );
-    return Padding(
-      // Centres two lines on the button beside them.
-      padding: EdgeInsets.only(
-        top: math.max(
-          0,
-          (kMinInteractiveDimension - height * _collapsedLines) / 2,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // A single line sits in the middle of the status line it replaced.
+        Align(
+          child: SizedBox(
+            height: math.min(_height, math.max(1, lines.length) * _line),
+            child: list,
+          ),
         ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(height: height * rows, child: list),
-          if (_open && !_following && widget.playing)
-            TextButton(
+        if (scrolls && !_following && widget.playing)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: FilledButton(
               onPressed: () => setState(() {
                 _following = true;
                 _shown = -1;
               }),
               child: const Text("Follow along"),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
