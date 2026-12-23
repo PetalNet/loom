@@ -55,7 +55,7 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Preview sign-in").evaluate()).isEmpty();
     check(
-      find.text("Profile, sessions and verification").evaluate(),
+      find.text("Profile, sync, security and devices").evaluate(),
     ).isNotEmpty();
     await t.tap(find.text("Account & devices"));
     await t.pumpAndSettle();

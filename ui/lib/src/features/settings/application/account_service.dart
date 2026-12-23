@@ -1,0 +1,72 @@
+import "dart:convert";
+import "dart:typed_data";
+
+import "../../session/data/live_session.dart";
+
+typedef AccountRow = Map<String, Object?>;
+
+/// What the account pages ask the signed-in Matrix account for: its profile
+/// and its devices. The offline preview has none, so its pages hide these.
+abstract class AccountService {
+  /// `name`, `server` and `device`.
+  Future<AccountRow> profile();
+
+  /// One row per signed-in device: `id`, `name`, `current` and `seen`
+  /// (milliseconds since the epoch).
+  Future<List<AccountRow>> devices();
+  Future<void> setName(String name);
+  Future<void> setPhoto(Uint8List bytes);
+  Future<void> renameDevice(String id, String name);
+
+  /// One step of signing another device out. The answer's `stage` is "done"
+  /// or the sign-in step the server asks for next, with its `session`.
+  Future<AccountRow> revoke(
+    String id, {
+    String? challenge,
+    String? password,
+    bool dummy = false,
+  });
+}
+
+class LiveAccountService implements AccountService {
+  const new(this.session);
+  final LiveSession session;
+
+  @override
+  Future<AccountRow> profile() async =>
+      jsonDecode(await (await session.ready).accountProfile()) as AccountRow;
+
+  @override
+  Future<List<AccountRow>> devices() async => (jsonDecode(
+    await (await session.ready).accountDevices(),
+  ) as List<Object?>).cast<AccountRow>();
+
+  @override
+  Future<void> setName(String name) async =>
+      await (await session.ready).updateDisplayName(name: name);
+
+  @override
+  Future<void> setPhoto(Uint8List bytes) async =>
+      await (await session.ready).updateAvatar(bytes: bytes);
+
+  @override
+  Future<void> renameDevice(String id, String name) async =>
+      await (await session.ready).renameSession(id: id, name: name);
+
+  @override
+  Future<AccountRow> revoke(
+    String id, {
+    String? challenge,
+    String? password,
+    bool dummy = false,
+  }) async =>
+      jsonDecode(
+            await (await session.ready).revokeSession(
+              id: id,
+              session: challenge,
+              password: password,
+              dummy: dummy,
+            ),
+          )
+          as AccountRow;
+}

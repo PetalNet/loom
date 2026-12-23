@@ -15,14 +15,17 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/confirm_dialog.dart";
+import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../media/data/media_drafts.dart";
+import "../../openbubbles/application/network.dart";
+import "../../openbubbles/presentation/local_page.dart";
 import "../../people/application/address_book.dart";
 import "../../push/application/matrix_delivery.dart";
 import "../../push/application/push.dart";
-import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
@@ -31,9 +34,9 @@ import "../../session/data/purge.dart"
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../verification/presentation/verification_page.dart";
+import "../application/account_service.dart";
 import "../application/control.dart";
-
-typedef _Row = Map<String, Object?>;
+import "account_sessions.dart";
 
 bool isAccountCache(String key, String user) =>
     key == "cache.rooms.$user" ||
@@ -46,9 +49,35 @@ bool isAccountCache(String key, String user) =>
 bool isAccountDraft(String key, String user) =>
     key.startsWith("draft.[${jsonEncode(user)},");
 
+/// How the header's one sync indicator reads.
+enum _Sync { synced, syncing, attention }
+
+String _matrixSync(AsyncValue<String> sync) => sync.hasError
+    ? "Check connection"
+    : switch (sync.value) {
+        "synced" => "Synced",
+        "offline" => "Waiting for the network",
+        _ => "Connecting",
+      };
+
+String _appleSync(OpenBubblesNetwork local) =>
+    local.error ??
+    (local.connected
+        ? "Connected"
+        : local.stage == "stopped"
+        ? "Not connected"
+        : "Finish setting up");
+
+/// The account page: who you are, the accounts your chats come through, and
+/// this device's security. Devices have their own page ([AccountSessions]),
+/// and what syncs sits behind the header's sync indicator.
 class AccountDevices extends ConsumerStatefulWidget {
-  const new({required this.session, super.key});
+  const new({required this.session, this.service, super.key});
   final LoomSession session;
+
+  /// The account's profile and devices. Left out, a signed-in session
+  /// supplies its own and the offline preview has none.
+  final AccountService? service;
 
   @override
   ConsumerState<AccountDevices> createState() => _Devices();
@@ -56,20 +85,28 @@ class AccountDevices extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<AccountService?>("service", service));
   }
 }
 
 class _Devices extends ConsumerState<AccountDevices> {
   LoomSession get _session => widget.session;
   LiveSession get _live => _session as LiveSession;
-  _Row? _profile;
-  List<_Row>? _devices;
+  late final AccountService? _service =
+      widget.service ??
+      (_session is LiveSession ? LiveAccountService(_live) : null);
+  final _name = TextEditingController();
+  AccountRow? _profile;
+  List<AccountRow>? _devices;
   E2eeStatus? _trust;
   bool _profileFailed = false;
   bool _devicesFailed = false;
   bool _trustFailed = false;
   bool _busy = false;
+  int _loading = 0;
+  bool _editing = false;
   bool _remoteDone = false;
   bool _signingOut = false;
   String? _info;
@@ -78,6 +115,12 @@ class _Devices extends ConsumerState<AccountDevices> {
   void initState() {
     super.initState();
     unawaited(refresh());
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
   }
 
   Future<void> refresh() async {
@@ -90,22 +133,33 @@ class _Devices extends ConsumerState<AccountDevices> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> reload() async {
-    final source = _session;
+  /// Counts the requests in flight, which is when the sync indicator spins.
+  /// Waiting on a dialog is not work.
+  Future<T> _work<T>(Future<T> Function() request) async {
+    _loading++;
+    if (mounted) setState(() {});
+    try {
+      return await request();
+    } finally {
+      _loading--;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> reload() => _work(() async {
     await Future.wait([
       () async {
         try {
-          _trust = await source.e2EeStatus();
+          _trust = await _session.e2EeStatus();
           _trustFailed = false;
         } on Object {
           _trustFailed = true;
         }
       }(),
-      if (source is LiveSession) ...[
+      if (_service case final service?) ...[
         () async {
           try {
-            _profile =
-                jsonDecode(await (await source.ready).accountProfile()) as _Row;
+            _profile = await service.profile();
             _profileFailed = false;
           } on Object {
             _profileFailed = true;
@@ -113,9 +167,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         }(),
         () async {
           try {
-            _devices = (jsonDecode(
-              await (await source.ready).accountDevices(),
-            ) as List<Object?>).cast<_Row>();
+            _devices = await service.devices();
             _devicesFailed = false;
           } on Object {
             _devicesFailed = true;
@@ -123,7 +175,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         }(),
       ],
     ]);
-  }
+  });
 
   Future<void> run(Future<void> Function() fn) async {
     if (_busy) return;
@@ -136,108 +188,27 @@ class _Devices extends ConsumerState<AccountDevices> {
     } on Object {
       _info = _remoteDone
           ? "Signed out on the server. Local cleanup failed. Retry before signing in again."
-          : "Couldn’t confirm the change. Refresh and try again.";
+          : "Couldn’t confirm the change. Try again.";
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<bool> confirm(
-    String title,
-    String body,
-    String action, {
-    Widget? image,
-  }) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [?image, Text(body)],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text("Cancel"),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(action),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-
-  Future<String?> input(
-    String title,
-    String initial, {
-    bool secret = false,
-    String? label,
-  }) {
-    var value = initial;
-    return showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: TextFormField(
-            initialValue: initial,
-            autofocus: true,
-            obscureText: secret,
-            enableSuggestions: !secret,
-            autocorrect: !secret,
-            decoration: InputDecoration(
-              labelText: label ?? (secret ? "Matrix password" : "Name"),
-            ),
-            onChanged: (v) => value = v,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text("Cancel"),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (value.trim().isNotEmpty) {
-                Navigator.pop(c, secret ? value : value.trim());
-              }
-            },
-            child: Text(secret ? "Authenticate" : "Continue"),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> rename([_Row? device]) => run(() async {
-    final current = (device ?? _profile)?["name"] as String? ?? "";
-    final value = await input(
-      device == null ? "Display name" : "Rename device",
-      current,
-    );
-    if (value == null || value == current || !mounted) return;
-    if (device == null) {
-      if (!await confirm(
-        "Change Matrix profile?",
-        "Other people may see your new name “$value”.",
-        "Save",
-      )) {
-        return;
-      }
-      await (await _live.ready).updateDisplayName(name: value);
-    } else {
-      await (await _live.ready).renameSession(
-        id: device["id"]! as String,
-        name: value,
-      );
-    }
-    await reload();
+  void editName() => setState(() {
+    _name.text = _profile?["name"] as String? ?? "";
+    _editing = true;
   });
+
+  Future<void> saveName() async {
+    final value = _name.text.trim();
+    final current = _profile?["name"] as String? ?? "";
+    setState(() => _editing = false);
+    if (value.isEmpty || value == current) return;
+    await run(() async {
+      await _work(() => _service!.setName(value));
+      await reload();
+    });
+  }
 
   Future<void> avatar() => run(() async {
     final file = await ImagePicker().pickImage(
@@ -266,71 +237,20 @@ class _Devices extends ConsumerState<AccountDevices> {
       return;
     }
     if (!mounted ||
-        !await confirm(
-          "Change profile photo?",
-          "Others may see your new Matrix photo.",
-          "Upload",
-          image: Padding(
-            padding: const EdgeInsets.all(12),
+        !await context.confirm(
+          title: "Use this photo?",
+          action: "Use photo",
+          destructive: false,
+          subject: Center(
             child: CircleAvatar(radius: 52, backgroundImage: preview),
           ),
+          note: "People you chat with on Matrix can see it.",
         )) {
       return;
     }
-    await (await _live.ready).updateAvatar(bytes: bytes);
+    await _work(() => _service!.setPhoto(bytes));
     AccountPhoto.refresh(_session);
     await reload();
-  });
-
-  Future<void> revoke(_Row row) => run(() async {
-    final id = row["id"]! as String;
-    if (row["current"] != false ||
-        !await confirm(
-          "Sign out another device?",
-          "${row["name"] ?? "Unnamed device"}\n$id\n\nThis ends that session for ${_session.userId()}.",
-          "Revoke",
-        )) {
-      return;
-    }
-    final api = await _live.ready;
-    String? challenge;
-    String? password;
-    var dummy = false;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      final result = jsonDecode(
-        await api.revokeSession(
-          id: id,
-          session: challenge,
-          password: password,
-          dummy: dummy,
-        ),
-      ) as _Row;
-      if (!mounted) return;
-      challenge = result["session"] as String?;
-      switch (result["stage"]) {
-        case "done":
-          await reload();
-          _info = _devicesFailed || _devices!.any((d) => d["id"] == id)
-              ? "Removal requested. Refresh to confirm."
-              : "Session removed.";
-          return;
-        case "m.login.password":
-          password = await input(
-            "Confirm ${_session.userId()}",
-            "",
-            secret: true,
-          );
-          if (password == null) return;
-          dummy = false;
-        case "m.login.dummy":
-          password = null;
-          dummy = true;
-        default:
-          _info = "Your server requires another sign-in method. Manage this session in your account portal.";
-          return;
-      }
-    }
-    _info = "Authentication wasn’t confirmed. Try again.";
   });
 
   Future<void> logout() => run(() async {
@@ -352,10 +272,11 @@ class _Devices extends ConsumerState<AccountDevices> {
     if (!_remoteDone) {
       final book = ref.read(addressBookProvider(login));
       if (book.pending) {
-        if (!await confirm(
-          "Wait for contact sync?",
-          "Cancel to stay signed in and finish syncing. Signing out discards unsynced contacts and pins.",
-          "Continue signing out",
+        if (!await context.confirm(
+          title: "Wait for contacts to sync?",
+          action: "Continue",
+          note:
+              "Cancel to stay signed in and let them finish. Signing out now discards unsynced contacts and pins.",
         )) {
           return;
         }
@@ -369,10 +290,13 @@ class _Devices extends ConsumerState<AccountDevices> {
         media = null;
       }
       if (!mounted ||
-          !await confirm(
-            "Sign out here?",
-            "$user\n\nThis clears this login’s Matrix cache, keys, pending work and unsent drafts on this device. Make sure you can recover encrypted history.\n\nText drafts: $text\nMedia drafts: ${media ?? "unknown"}\n\nLocal iMessage history and its engine stay on this phone.",
-            "Discard drafts and sign out",
+          !await context.confirm(
+            title: "Sign out?",
+            action: "Sign out",
+            icon: Symbols.logout_rounded,
+            subject: Text(user),
+            note:
+                "This clears this login’s Matrix cache, keys, pending work and unsent drafts on this device. Make sure you can recover encrypted history.\n\nText drafts: $text\nMedia drafts: ${media ?? "unknown"}\n\nLocal iMessage history and its engine stay on this phone.",
           )) {
         return;
       }
@@ -388,8 +312,9 @@ class _Devices extends ConsumerState<AccountDevices> {
         _remoteDone = true;
       } on Object {
         _signingOut = false;
-        recoverMatrixDelivery(_live);
-        _info = "The server hasn’t confirmed sign-out. Check your connection and retry.";
+        if (_session is LiveSession) recoverMatrixDelivery(_live);
+        _info =
+            "The server hasn’t confirmed sign-out. Check your connection and retry.";
         return;
       }
     }
@@ -412,199 +337,498 @@ class _Devices extends ConsumerState<AccountDevices> {
     finishLogout();
   });
 
-  Widget device(_Row row) {
-    final id = row["id"]! as String;
-    final current = row["current"] == true;
-    final seen = row["seen"] as int?;
-    final activity = seen == null
-        ? "Last activity unknown"
-        : DateTime.fromMillisecondsSinceEpoch(seen).toString().split(".").first;
-    return Column(
-      children: [
-        SettingsRow(
-          "${row["name"] ?? "Unnamed device"}${current ? " · This device" : ""}",
-          detail: "$id\n$activity",
-        ),
-        Wrap(
-          children: [
-            TextButton(
-              onPressed: _busy ? null : () => rename(row),
-              child: const Text("Rename"),
-            ),
-            if (!current)
-              TextButton(
-                onPressed: _busy ? null : () => revoke(row),
-                child: const Text("Revoke"),
+  Future<void> syncDetails() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _SyncDetails(session: _session, live: _service != null),
+  );
+
+  Widget syncIndicator(_Sync state) {
+    final colors = Theme.of(context).colorScheme;
+    final (label, ink) = switch (state) {
+      _Sync.synced => ("Synced", colors.onSecondaryContainer),
+      _Sync.syncing => ("Syncing…", colors.onSecondaryContainer),
+      _Sync.attention => ("Needs attention", colors.onErrorContainer),
+    };
+    return Semantics(
+      button: true,
+      label: "Sync details",
+      child: Material(
+        color: state == _Sync.attention
+            ? colors.errorContainer
+            : colors.secondaryContainer,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: syncDetails,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              // The pill resizes with its label while icon and text
+              // cross-fade, so nothing jumps between states.
+              child: AnimatedSize(
+                duration: context.motion,
+                curve: Curves.fastOutSlowIn,
+                child: AnimatedSwitcher(
+                  duration: context.motion,
+                  child: Row(
+                    key: ValueKey(state),
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 8,
+                    children: [
+                      SizedBox.square(
+                        dimension: 18,
+                        child: switch (state) {
+                          _Sync.synced => Icon(
+                            Symbols.check_circle_rounded,
+                            size: 18,
+                            color: ink,
+                          ),
+                          _Sync.syncing => CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: ink,
+                          ),
+                          _Sync.attention => Icon(
+                            Symbols.sync_problem_rounded,
+                            size: 18,
+                            color: ink,
+                          ),
+                        },
+                      ),
+                      Text(
+                        label,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.labelLarge?.copyWith(color: ink),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-          ],
+            ),
+          ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget header(_Sync state) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final editable = _service != null && !_remoteDone;
+    final title = theme.textTheme.headlineSmall?.copyWith(
+      color: colors.onSurface,
+      fontWeight: FontWeight.w600,
+    );
+    final name = _profile?["name"] as String?;
+    final photo = AccountPhoto(session: _session, size: 96);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+          child: Column(
+            children: [
+              if (!editable)
+                photo
+              else
+                Tooltip(
+                  message: "Change profile photo",
+                  child: Semantics(
+                    button: true,
+                    label: "Change profile photo",
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _busy ? null : avatar,
+                          child: photo,
+                        ),
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.primary,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: colors.surface,
+                                  width: 3,
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Icon(
+                                  Symbols.photo_camera_rounded,
+                                  size: 16,
+                                  color: colors.onPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              // One fixed slot for the name and its editor, so starting or
+              // ending an edit moves nothing below it.
+              SizedBox(
+                height: 56,
+                child: Center(
+                  child: !editable
+                      ? Text(_session.userId(), style: title)
+                      : _editing
+                      ? ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 360),
+                          child: TextField(
+                            controller: _name,
+                            autofocus: true,
+                            textAlign: TextAlign.center,
+                            textCapitalization: TextCapitalization.words,
+                            textInputAction: TextInputAction.done,
+                            style: title,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: "Your name",
+                              prefixIcon: IconButton(
+                                tooltip: "Cancel",
+                                onPressed: () =>
+                                    setState(() => _editing = false),
+                                icon: const Icon(Symbols.close_rounded),
+                              ),
+                              suffixIcon: IconButton(
+                                tooltip: "Save name",
+                                onPressed: saveName,
+                                icon: const Icon(Symbols.check_rounded),
+                              ),
+                            ),
+                            onSubmitted: (_) => saveName(),
+                          ),
+                        )
+                      : Tooltip(
+                          message: "Edit name",
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: _busy ? null : editName,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 8,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      name ??
+                                          (_profileFailed
+                                              ? "Couldn’t load your name"
+                                              : _profile == null
+                                              ? ""
+                                              : "Add your name"),
+                                      style: title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Icon(
+                                    Symbols.edit_rounded,
+                                    size: 18,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              if (editable)
+                Text(
+                  _session.userId(),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              const SizedBox(height: 16),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (!_remoteDone) syncIndicator(state),
+                  // Every account can be left, the offline preview's too:
+                  // with nothing kept on the device, it only ends.
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.error,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: _busy ? null : logout,
+                    icon: const Icon(Symbols.logout_rounded, size: 18),
+                    label: Text(
+                      _remoteDone ? "Finish signing out" : "Sign out",
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final sync = ref.watch(syncStatusProvider(_session));
-    final real = _session is LiveSession;
+    final real = _service != null;
     final contacts = real ? ref.watch(addressBookProvider(_session)) : null;
+    final apple = ref.watch(localIMessageProvider);
+    final state =
+        sync.hasError ||
+            sync.value == "offline" ||
+            (contacts != null &&
+                (contacts.locked || contacts.status == "Verify device to sync"))
+        ? _Sync.attention
+        : sync.value == "synced" && _loading == 0
+        ? _Sync.synced
+        : _Sync.syncing;
+    final verified = _trust?.deviceVerified;
+    final server = _profile?["server"] as String?;
     return PopScope(
       canPop: !_signingOut && !_remoteDone,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text("Account & devices"),
-          actions: [
-            IconButton(
-              onPressed: _busy || _remoteDone ? null : refresh,
-              icon: const Icon(Symbols.refresh_rounded),
-              tooltip: "Refresh",
-            ),
-          ],
-        ),
+        appBar: AppBar(title: const Text("Account & devices")),
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              if (_busy) const LinearProgressIndicator(),
+              header(state),
               if (_info case final String message)
                 Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(message),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  child: Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  ),
                 ),
               if (!_remoteDone) ...[
-                if (contacts != null)
-                  SettingsGroup("Contacts", [
-                    SettingsRow(
-                      "Sync now",
-                      detail: contacts.status,
-                      onTap: _busy
-                          ? null
-                          : () => run(() async {
-                              await contacts.sync();
-                              if (contacts.locked && mounted) {
-                                final key = await input(
-                                  "Unlock encrypted contacts",
-                                  "",
-                                  secret: true,
-                                  label: "Recovery key",
-                                );
-                                if (key != null) {
-                                  await contacts.sync(recoveryKey: key);
-                                }
-                              }
-                            }),
-                    ),
-                    if (!kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android)
-                      SettingsRow(
-                        "Import phone contacts",
-                        detail: "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
-                        onTap: _busy
-                            ? null
-                            : () => run(() async {
-                                if (await confirm(
-                                  "Import phone contacts?",
-                                  "Loom will keep importing changes and sync contact details with your other devices using end-to-end encryption.",
-                                  "Import",
-                                )) {
-                                  await contacts.importPhone();
-                                  _info = "Phone contacts imported.";
-                                }
-                              }),
+                SettingsGroup("Connected through", [
+                  SettingsRow(
+                    "Matrix",
+                    leading: const Mark(Network.matrix, size: 36),
+                    detail: [?server, _matrixSync(sync)].join(" · "),
+                  ),
+                  if (apple)
+                    ListenableBuilder(
+                      listenable: ref.watch(openBubblesProvider),
+                      builder: (context, _) => SettingsRow(
+                        "iMessage",
+                        leading: const Mark(Network.imessage, size: 36),
+                        detail:
+                            "On this phone · ${_appleSync(ref.read(openBubblesProvider))}",
+                        onTap: () =>
+                            context.openPage<void>(const LocalIMessagePage()),
                       ),
-                  ]),
-                SettingsGroup("Matrix account", [
-                  SettingsRow(
-                    _session.userId(),
-                    leading: AccountPhoto(session: _session, size: 42),
-                    detail: _profile?["server"] as String?,
-                  ),
-                  if (real) ...[
-                    SettingsRow(
-                      "Display name",
-                      detail: _profileFailed
-                          ? "Couldn’t refresh profile"
-                          : _profile?["name"] as String? ??
-                                (_busy ? "Loading…" : "Not set"),
-                      onTap: _busy ? null : rename,
                     ),
-                    SettingsRow(
-                      "Change profile photo",
-                      detail: "JPEG or PNG · Visible to other people",
-                      onTap: _busy ? null : avatar,
-                    ),
-                  ],
-                  SettingsRow(
-                    "Sync",
-                    detail: sync.hasError ? "Failed" : sync.value ?? "Unknown",
-                  ),
                 ]),
-                if (real && pushSupported && !_signingOut)
-                  MatrixDeliveryControls(session: _live),
                 SettingsGroup("Security", [
                   SettingsRow(
-                    "This device",
-                    detail:
-                        _trust?.deviceId ??
-                        _profile?["device"] as String? ??
-                        "Unknown",
-                  ),
-                  SettingsRow(
-                    "Trust",
-                    detail: _trustFailed
-                        ? "Couldn’t refresh trust"
-                        : _trust == null
-                        ? "Unknown"
-                        : _trust!.deviceVerified
-                        ? "Verified"
-                        : "Unverified",
-                  ),
-                  SettingsRow(
-                    "Key backup",
-                    detail: _trustFailed
-                        ? "Unavailable"
-                        : _trust?.backup ?? "Unknown",
-                  ),
-                  SettingsRow(
-                    "Recovery",
-                    detail: _trustFailed
-                        ? "Unavailable"
-                        : _trust?.recovery ?? "Unknown",
-                  ),
-                  SettingsRow(
-                    "Device verification",
-                    detail: "Verify this device or restore with a recovery key",
-                    onTap: _busy
-                        ? null
-                        : () async {
-                            await context.openPage<void>(
-                              VerificationPage(session: _session),
-                            );
-                            if (mounted) await refresh();
-                          },
-                  ),
-                ]),
-                if (real)
-                  SettingsGroup("Sessions", [
-                    if (_devicesFailed)
-                      const SettingsRow(
-                        "Couldn’t refresh devices",
-                        detail: "Last known sessions may be outdated.",
+                    _trustFailed || verified == null
+                        ? "Device verification"
+                        : verified
+                        ? "This device is verified"
+                        : "This device isn’t verified",
+                    leading: CircleAvatar(
+                      radius: 18,
+                      backgroundColor: verified ?? false
+                          ? colors.primaryContainer
+                          : colors.errorContainer,
+                      foregroundColor: verified ?? false
+                          ? colors.onPrimaryContainer
+                          : colors.onErrorContainer,
+                      child: Icon(
+                        verified ?? false
+                            ? Symbols.verified_user_rounded
+                            : Symbols.gpp_maybe_rounded,
+                        size: 20,
                       ),
-                    if (_devices != null)
-                      for (final row in _devices!) device(row)
-                    else if (!_devicesFailed)
-                      const SettingsRow("Loading devices…"),
-                  ]),
+                    ),
+                    detail: _trustFailed
+                        ? "Couldn’t check. Open to verify or restore."
+                        : _trust == null
+                        ? "Checking…"
+                        : "Key backup ${_trust!.backup} · Recovery ${_trust!.recovery}",
+                    onTap: () async {
+                      await context.openPage<void>(
+                        VerificationPage(session: _session),
+                      );
+                      if (mounted) await refresh();
+                    },
+                  ),
+                  if (_service case final service?)
+                    SettingsRow(
+                      "Devices",
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor: colors.secondaryContainer,
+                        foregroundColor: colors.onSecondaryContainer,
+                        child: const Icon(Symbols.devices_rounded, size: 20),
+                      ),
+                      detail: switch (_devices?.length) {
+                        null when _devicesFailed => "Couldn’t load",
+                        null => "Checking…",
+                        1 => "Only this device is signed in",
+                        final n => "$n signed in",
+                      },
+                      onTap: () async {
+                        await context.openPage<void>(
+                          AccountSessions(
+                            session: _session,
+                            service: service,
+                            initial: _devices,
+                          ),
+                        );
+                        if (mounted) await refresh();
+                      },
+                    ),
+                ]),
               ],
-              SettingsGroup(null, [
-                SettingsRow(
-                  _remoteDone ? "Retry local cleanup" : "Sign out here",
-                  detail: real ? "Review drafts and cached Matrix data" : null,
-                  onTap: _busy ? null : logout,
-                ),
-              ]),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the sync indicator opens: each thing that syncs, with its own state.
+/// Contacts can be nudged from here, or unlocked with the recovery key.
+class _SyncDetails extends ConsumerStatefulWidget {
+  const new({required this.session, required this.live});
+  final LoomSession session;
+
+  /// False in the offline preview, which has no contacts to sync.
+  final bool live;
+
+  @override
+  ConsumerState<_SyncDetails> createState() => _SyncDetailsState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<bool>("live", live));
+  }
+}
+
+class _SyncDetailsState extends ConsumerState<_SyncDetails> {
+  bool _busy = false;
+  String? _info;
+
+  Future<void> _run(Future<void> Function() fn) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _info = null;
+    });
+    try {
+      await fn();
+    } on Object {
+      _info = "That didn’t finish. Try again.";
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _contacts(AddressBook contacts) => _run(() async {
+    await contacts.sync();
+    if (!contacts.locked || !mounted) return;
+    final key = await askText(
+      context,
+      title: "Unlock encrypted contacts",
+      label: "Recovery key",
+      action: "Unlock",
+      secret: true,
+    );
+    if (key != null) await contacts.sync(recoveryKey: key);
+  });
+
+  Future<void> _import(AddressBook contacts) => _run(() async {
+    if (!await context.confirm(
+      title: "Import phone contacts?",
+      action: "Import",
+      destructive: false,
+      note:
+          "Loom will keep importing changes and share contact details with your other devices using end-to-end encryption.",
+    )) {
+      return;
+    }
+    await contacts.importPhone();
+    _info = "Phone contacts imported.";
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sync = ref.watch(syncStatusProvider(widget.session));
+    final contacts = widget.live
+        ? ref.watch(addressBookProvider(widget.session))
+        : null;
+    final apple = ref.watch(localIMessageProvider);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              header: true,
+              child: Text("Sync", style: theme.textTheme.titleLarge),
+            ),
+            SettingsGroup(null, [
+              SettingsRow("Messages", detail: _matrixSync(sync)),
+              if (contacts != null) ...[
+                SettingsRow(
+                  "Contacts",
+                  detail: _busy ? "Working…" : contacts.status,
+                  onTap: _busy ? null : () => _contacts(contacts),
+                ),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                  SettingsRow(
+                    "Import phone contacts",
+                    detail:
+                        "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
+                    onTap: _busy ? null : () => _import(contacts),
+                  ),
+              ],
+              if (apple)
+                ListenableBuilder(
+                  listenable: ref.watch(openBubblesProvider),
+                  builder: (context, _) => SettingsRow(
+                    "iMessage",
+                    detail: _appleSync(ref.read(openBubblesProvider)),
+                  ),
+                ),
+            ]),
+            if (_info case final String message)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                child: Text(message, textAlign: TextAlign.center),
+              ),
+          ],
         ),
       ),
     );

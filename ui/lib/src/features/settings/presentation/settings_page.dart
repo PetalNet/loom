@@ -78,9 +78,9 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "account",
         title: "Account & devices",
-        detail: "Profile, sessions and verification",
+        detail: "Profile, sync, security and devices",
         icon: Symbols.manage_accounts_rounded,
-        aliases: "profile avatar edit rename revoke logout sign out recovery devices trust matrix push ntfy unifiedpush delivery retry registration",
+        aliases: "profile avatar photo name edit rename revoke logout sign out recovery devices sessions trust matrix imessage sync contacts import",
       ),
       (
         id: "networks",
@@ -88,7 +88,7 @@ class SettingsPage extends HookConsumerWidget {
         detail: "Networks, names and icons",
         icon: Symbols.hub_rounded,
         aliases:
-            "networks bridges accounts reconnect openbubbles imessage engine backup history ${services.join(" ")}",
+            "networks bridges accounts reconnect openbubbles imessage engine backup history push ntfy unifiedpush delivery retry registration ${services.join(" ")}",
       ),
       (
         id: "chats",
