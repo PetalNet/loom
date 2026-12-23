@@ -18,7 +18,6 @@ import "../../preview/data/mock_session.dart"
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../verification/presentation/onboarding.dart";
-import "brand.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.
 enum SignInStep { password, requestCode, code }
@@ -271,7 +270,7 @@ class LoginPage extends HookWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Brand()),
+      appBar: AppBar(),
       body: SafeArea(
         top: false,
         child: Center(
