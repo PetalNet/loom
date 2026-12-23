@@ -54,6 +54,7 @@ void main() {
       (roomId: "!wa", network: Network.whatsapp, handle: "tel:+15550100300"),
     ];
     final all = callOptions(
+      dialer: true,
       handles: const ["tel:+1 (555) 010-0200", "mailto:wren@example.org"],
       routes: routes,
       labels: const {"tel:+15550100200": "work"},
@@ -66,6 +67,7 @@ void main() {
     check(all.map((o) => o.label).toList()).deepEquals(["Work", "Mobile"]);
 
     final inChat = callOptions(
+      dialer: true,
       handles: const ["tel:+1 (555) 010-0200"],
       routes: routes,
       current: const ["tel:+15550100300"],
@@ -77,12 +79,82 @@ void main() {
   test("nobody to call without a phone number", () {
     check(
       callOptions(
+        dialer: true,
         handles: const ["mailto:wren@example.org", "discord:wren"],
         routes: const [
           (roomId: "!dc", network: Network.discord, handle: "wren#0042"),
         ],
       ),
     ).isEmpty();
+  });
+
+  test("nobody to call on a device with nothing to call with", () {
+    check(
+      callOptions(
+        dialer: false,
+        handles: const ["tel:+15550100200"],
+        routes: const [
+          (
+            roomId: "!sms",
+            network: Network.messages,
+            handle: "tel:+15550100300",
+          ),
+        ],
+      ),
+    ).isEmpty();
+  });
+
+  testWidgets("the device is asked whether anything answers a number", (
+    t,
+  ) async {
+    final asked = <String>[];
+    var answer = true;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(_launcher, (
+      call,
+    ) async {
+      if (call.method != "canLaunch") throw StateError("no launcher");
+      asked.add((call.arguments as Map)["url"] as String);
+      return answer;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        _launcher,
+        null,
+      ),
+    );
+    check(await findDialer()).isTrue();
+    check(asked.single).startsWith("tel:");
+    answer = false;
+    check(await findDialer()).isFalse();
+    // A launcher that fails outright counts as no dialer.
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _launcher,
+      (_) async => throw StateError("no launcher"),
+    );
+    check(await findDialer()).isFalse();
+  });
+
+  testWidgets("a dialer that refuses the number raises nothing", (t) async {
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _launcher,
+      (_) async => throw StateError("no launcher"),
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        _launcher,
+        null,
+      ),
+    );
+    await t.pumpWidget(
+      _host(
+        const IListConst([
+          (uri: "tel:+15550100200", number: "+15550100200", label: "Mobile"),
+        ]),
+      ),
+    );
+    await t.tap(find.byTooltip("Call"));
+    await t.pumpAndSettle();
+    check(t.takeException()).isNull();
   });
 
   testWidgets("no call control when nothing can be called", (t) async {

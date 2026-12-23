@@ -640,6 +640,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     );
 
     final calls = callOptions(
+      dialer: ref.watch(dialerProvider),
       handles: handles,
       routes: p.routes,
       labels: book.handleLabels(id),
@@ -864,7 +865,8 @@ class _ProfileState extends ConsumerState<_Profile> {
                   const SizedBox(height: 14),
 
                   // Action dock (Call, Chat, Pin). Call is left out when
-                  // the person has no number to call (#397).
+                  // the person has no number to call, or the device has
+                  // nothing to call with (#397).
                   if (!bare || calls.isNotEmpty || canChat) ...[
                     Row(
                       spacing: 8,

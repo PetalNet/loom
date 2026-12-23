@@ -2,7 +2,14 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, IterableProperty, ObjectFlagProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        IterableProperty,
+        ObjectFlagProperty,
+        TargetPlatform,
+        defaultTargetPlatform,
+        kIsWeb;
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
@@ -14,17 +21,45 @@ import "../domain/people_book.dart";
 /// phone's own dialer, with the saved kind of number ("Mobile") as its label.
 typedef CallOption = ({String uri, String number, String label});
 
+bool get _phone =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Whether this device has something to place a phone call with (#397): a
+/// dialer on a phone, a calling app on a computer. Where it has not, every
+/// Call control is left out.
+///
+/// `main` asks once with [findDialer] before the first frame and overrides
+/// this with the answer, so a Call button is there from the start or not at
+/// all. Left alone it says phones can call and nothing else can.
+final Provider<bool> dialerProvider = Provider<bool>((ref) => _phone);
+
+/// Asks the device whether anything answers a phone number. A browser says
+/// yes to every `tel:` link whatever is behind it, so on the web only a
+/// phone's or tablet's browser counts.
+Future<bool> findDialer() async {
+  if (kIsWeb) return _phone;
+  try {
+    return await canLaunchUrl(Uri(scheme: "tel", path: "+15555550100"));
+  } on Object {
+    return false;
+  }
+}
+
 /// Every call that works for a person (#397), one per phone number, from
 /// their saved [handles] and the numbers their chat [routes] reach. Numbers
 /// behind [current], the identifiers of the network in use, come first, so
 /// the nearest choice is the chat being looked at. Empty when the person
-/// cannot be called; the Call control is then left out, never greyed.
+/// cannot be called, or when the device has no [dialer] to call with; the
+/// Call control is then left out, never greyed.
 IList<CallOption> callOptions({
+  required bool dialer,
   required Iterable<String> handles,
   required Iterable<Endpoint> routes,
   Map<String, String> labels = const {},
   Iterable<String> current = const [],
 }) {
+  if (!dialer) return const IListConst([]);
   final found = <String, CallOption>{};
   for (final handle in [...handles, ...routes.map((r) => r.handle)]) {
     final key = mergeKey(handle);
@@ -77,8 +112,10 @@ class CallMenu extends StatefulWidget {
 class _CallMenuState extends State<CallMenu> {
   final _menu = MenuController();
 
-  static void _dial(CallOption option) =>
-      unawaited(launchUrl(Uri.parse(option.uri)));
+  // A dialer that refuses the number has nothing to report here.
+  static void _dial(CallOption option) => unawaited(
+    launchUrl(Uri.parse(option.uri)).then((_) {}, onError: (Object _) {}),
+  );
 
   void _press() {
     if (widget.options.length == 1) return _dial(widget.options.single);

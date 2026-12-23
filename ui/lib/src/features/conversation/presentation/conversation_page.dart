@@ -5519,10 +5519,12 @@ class _HeaderCallButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final dialer = ref.watch(dialerProvider);
     final options = ref.watch(
       addressBookProvider(session).select((book) {
         final id = book.store.root(person.id);
         return callOptions(
+          dialer: dialer,
           handles: book.handles(id),
           routes: person.routes,
           labels: book.handleLabels(id),

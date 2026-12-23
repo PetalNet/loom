@@ -17,6 +17,8 @@ import "src/features/media/application/source_resolver.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
     if (dart.library.io) "src/features/openbubbles/worker.dart";
+import "src/features/people/presentation/call_menu.dart"
+    show dialerProvider, findDialer;
 import "src/features/preview/application/preview.dart";
 import "src/features/preview/data/mock_session.dart";
 import "src/features/push/application/matrix_delivery.dart";
@@ -70,9 +72,10 @@ Future<void> main(List<String> args) async {
   }
   // UnifiedPush starts the engine headless to deliver a push; no UI then.
   if (args.contains("--unifiedpush-bg")) return;
-  final (settings, seal) = await (
+  final (settings, seal, dialer) = await (
     SharedPreferences.getInstance(),
     openCacheSeal(),
+    findDialer(),
   ).wait;
   void run(MockLoom? session) => runApp(
     // Starting the offline preview runs the app again in a fresh scope.
@@ -81,6 +84,7 @@ Future<void> main(List<String> args) async {
       overrides: [
         deviceSettingsProvider.overrideWithValue(settings),
         cacheSealProvider.overrideWithValue(seal),
+        dialerProvider.overrideWithValue(dialer),
         if (kDebugMode && session != null) ...previewOverrides(session),
       ],
       child: const LoomApp(),

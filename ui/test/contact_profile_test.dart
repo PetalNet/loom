@@ -16,6 +16,7 @@ import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/call_menu.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_backdrop.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_edit_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
@@ -634,6 +635,57 @@ void main() {
       check(book.handles(maya.id)).contains("tel:+15550001111");
     },
   );
+
+  for (final dialer in [true, false]) {
+    testWidgets("Call shows only on a device that can place one ($dialer)", (
+      t,
+    ) async {
+      await t.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final session = _FixtureSession([
+        _room("!sms", "Wren Okafor", handles: const ["tel:+15550100200"]),
+      ]);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...previewOverrides(session),
+            dialerProvider.overrideWithValue(dialer),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                final card = ref
+                    .watch(addressBookProvider(session))
+                    .cards
+                    .where((c) => c.name == "Wren Okafor")
+                    .firstOrNull;
+                if (card == null) return const SizedBox.shrink();
+                return Conversation(
+                  session: session,
+                  person: card,
+                  initialRoom: card.routes.first.roomId,
+                  tick: () {},
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      // The chat header, then the contact page it opens.
+      check(find.byTooltip("Call")).findsExactly(dialer ? 1 : 0);
+      await t.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text("Wren Okafor"),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.text("Networks")).findsOne();
+      check(find.text("Call")).findsExactly(dialer ? 1 : 0);
+      check(find.text("Chat")).findsAtLeast(1);
+    });
+  }
 
   testWidgets("contact page leaves Call out without a phone number", (t) async {
     await t.binding.setSurfaceSize(const Size(420, 860));
