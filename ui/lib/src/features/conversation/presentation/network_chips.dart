@@ -49,10 +49,15 @@ class NetworkChips extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final scroll = useScrollController();
     final viewport = useMemoized(GlobalKey.new);
-    final keys = useMemoized(
-      () => {for (final r in routes) r.roomId: GlobalKey()},
-      [routes],
-    );
+    // One key per room for as long as the row lives. The chat hands over a
+    // new list of the same networks every time it builds, and a chip that
+    // got a new key then would be mounted afresh, its fade and its press
+    // jumping to their ends.
+    final keys = useRef(<String, GlobalKey>{}).value
+      ..removeWhere((room, _) => routes.every((r) => r.roomId != room));
+    for (final r in routes) {
+      keys.putIfAbsent(r.roomId, GlobalKey.new);
+    }
     final peek = useState<(Endpoint, bool)?>(null);
     // A hold is in progress, and the room of the chip under the finger (null
     // once the finger has strayed off the row).
@@ -141,9 +146,7 @@ class NetworkChips extends HookConsumerWidget {
       if (route != null) onPick(route);
     }
 
-    final lit = holding.value
-        ? aimed.value ?? current.roomId
-        : current.roomId;
+    final lit = holding.value ? aimed.value ?? current.roomId : current.roomId;
     final colors = Theme.of(c).colorScheme;
     final tint = colors.surfaceContainerHigh;
     return Padding(

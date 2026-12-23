@@ -36,6 +36,7 @@ const Endpoint _telegram = (
 
 void main() {
   late List<Endpoint> picked;
+  const row = ValueKey("row");
 
   Future<void> pump(
     WidgetTester t, {
@@ -61,8 +62,10 @@ void main() {
                 width: width,
                 child: StatefulBuilder(
                   builder: (c, setState) => NetworkChips(
+                    key: row,
                     names: const {},
-                    routes: routes,
+                    // A new list on every build, as the chat hands over.
+                    routes: [...routes],
                     current: current,
                     typing: const [],
                     unread: const {},
@@ -202,6 +205,52 @@ void main() {
     await t.pumpAndSettle();
     check(fill(t, _signal)).equals(on);
     check(fill(t, _matrix)).equals(off);
+  });
+
+  testWidgets("a held chip stays sunk while the chat around it rebuilds", (
+    t,
+  ) async {
+    await pump(t);
+    double scale() => t
+        .widget<AnimatedScale>(
+          find.descendant(
+            of: chip(_signal),
+            matching: find.byType(AnimatedScale),
+          ),
+        )
+        .scale;
+    double drawn() => t
+        .widget<ScaleTransition>(
+          find.descendant(
+            of: chip(_signal),
+            matching: find.byType(ScaleTransition),
+          ),
+        )
+        .scale
+        .value;
+    final g = await t.startGesture(t.getCenter(chip(_signal)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await t.pumpAndSettle();
+    check(scale()).isLessThan(1);
+    final sunk = drawn();
+    check(sunk).isLessThan(1);
+    final before = t.state(find.byType(AnimatedScale).at(1));
+
+    // Something else in the chat changes (a message arrives).
+    t.element(find.byKey(row)).markNeedsBuild();
+    await t.pump();
+    check(identical(t.state(find.byType(AnimatedScale).at(1)), before))
+        .isTrue();
+    check(drawn()).equals(sunk);
+
+    await g.up();
+    await t.pump();
+    // It rises from where it was, not from full size.
+    await t.pump(const Duration(milliseconds: 40));
+    check(drawn()).isGreaterThan(sunk);
+    check(drawn()).isLessThan(1);
+    await t.pumpAndSettle();
+    check(picked).deepEquals([_signal]);
   });
 
   testWidgets("with reduced motion the change is immediate", (t) async {
