@@ -5,6 +5,15 @@ import "dart:typed_data";
 
 import "package:web/web.dart" as web;
 
+/// How long a video may take to show a frame. Shorter than the caller's own
+/// limit, so this function always gets to let go of the video itself: a
+/// caller that gives up first leaves the blob URL, and the whole file behind
+/// it, held until the tab is reloaded.
+const _videoLimit = Duration(seconds: 5);
+
+/// How long to wait for a frame before playing the video to get one.
+const _nudgeAfter = Duration(milliseconds: 600);
+
 /// The browser decodes the photo or the video's first shown frame and a
 /// canvas scales and encodes it.
 Future<(Uint8List, int, int)?> renderThumbnail(
@@ -38,30 +47,62 @@ Future<(Uint8List, int, int)?> renderThumbnail(
     ..playsInline = true
     ..preload = "auto";
   try {
-    await _event(player, "loadeddata", () => player.src = url);
-    final length = player.duration;
-    // The very first frame is often black; step a little way in.
-    if (length.isFinite && length > 0.2) {
-      await _event(
-        player,
-        "seeked",
-        () => player.currentTime = math.min(1, length / 2),
-      );
-    }
-    return await _encode(
+    return await _poster(
       player,
-      player.videoWidth,
-      player.videoHeight,
+      url,
       output,
       maxWidth,
       maxHeight,
-    );
+    ).timeout(_videoLimit);
   } finally {
     player
+      ..pause()
       ..removeAttribute("src")
       ..load();
     web.URL.revokeObjectURL(url);
   }
+}
+
+/// A frame from a little way into the video at [url], scaled and encoded.
+Future<(Uint8List, int, int)?> _poster(
+  web.HTMLVideoElement player,
+  String url,
+  String output,
+  int maxWidth,
+  int maxHeight,
+) async {
+  // Most browsers load a frame for a video that is not on the page and not
+  // playing. Some load only its size and length until it plays (iOS Safari
+  // is the known one), so `loadeddata` never comes: play it, muted and
+  // inline, which needs no tap, until a frame is there.
+  final nudge = Timer(_nudgeAfter, () {
+    if (player.readyState < web.HTMLMediaElement.HAVE_CURRENT_DATA) {
+      player.play().toDart.ignore();
+    }
+  });
+  try {
+    await _event(player, "loadeddata", () => player.src = url);
+  } finally {
+    nudge.cancel();
+    player.pause();
+  }
+  final length = player.duration;
+  // The very first frame is often black; step a little way in.
+  if (length.isFinite && length > 0.2) {
+    await _event(
+      player,
+      "seeked",
+      () => player.currentTime = math.min(1, length / 2),
+    );
+  }
+  return await _encode(
+    player,
+    player.videoWidth,
+    player.videoHeight,
+    output,
+    maxWidth,
+    maxHeight,
+  );
 }
 
 /// Completes when [player] fires [name] after [start], or fails on its error.
