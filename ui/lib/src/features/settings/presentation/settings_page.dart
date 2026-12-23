@@ -101,8 +101,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Chats",
         detail: "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases:
-            "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes",
+        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes",
       ),
       (
         id: "notifications",
@@ -417,8 +416,7 @@ class SettingsPage extends HookConsumerWidget {
         SettingsGroup("In a chat", [
           SettingsRow(
             "Show chat changes",
-            detail:
-                "Who joined or left, new names and photos, and changes to the chat itself, as quiet lines between messages. These never notify.",
+            detail: "Who joined or left, new names and photos, and changes to the chat itself, as quiet lines between messages. These never notify.",
             value: controls.value(roomChangesKey, false),
             onChanged: (enabled) =>
                 controls.set(roomChangesKey, enabled ? true : null),

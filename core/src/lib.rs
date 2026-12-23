@@ -2232,9 +2232,7 @@ fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
 
 /// A sticker's image (#238). Its `body` is alt text, not a caption or a
 /// file name, so it stays in the entry's `body`.
-fn sticker_media(
-    s: &matrix_sdk::ruma::events::sticker::StickerEventContent,
-) -> Option<MediaInfo> {
+fn sticker_media(s: &matrix_sdk::ruma::events::sticker::StickerEventContent) -> Option<MediaInfo> {
     use matrix_sdk::ruma::events::room::MediaSource;
     let src = |s: &MediaSource| serde_json::to_string(s).ok();
     let n = |v: Option<matrix_sdk::ruma::UInt>| v.map(u64::from);
@@ -3743,9 +3741,17 @@ mod tests {
         .unwrap();
         let media = super::sticker_media(&plain).unwrap();
         assert!(media.source.contains("mxc://example.org/wave"));
-        assert!(media.thumbnail.unwrap().contains("mxc://example.org/wave-small"));
+        assert!(
+            media
+                .thumbnail
+                .unwrap()
+                .contains("mxc://example.org/wave-small")
+        );
         assert_eq!(media.mimetype.as_deref(), Some("image/png"));
-        assert_eq!((media.width, media.height, media.size), (Some(256), Some(192), Some(4096)));
+        assert_eq!(
+            (media.width, media.height, media.size),
+            (Some(256), Some(192), Some(4096))
+        );
         // The alt text is not a caption: no second bubble under the tile.
         assert_eq!(media.caption, None);
 
@@ -3756,7 +3762,10 @@ mod tests {
         .unwrap();
         let media = super::sticker_media(&bare).unwrap();
         assert!(media.source.contains("mxc://example.org/wave"));
-        assert_eq!((media.mimetype, media.width, media.thumbnail), (None, None, None));
+        assert_eq!(
+            (media.mimetype, media.width, media.thumbnail),
+            (None, None, None)
+        );
     }
 
     #[test]
