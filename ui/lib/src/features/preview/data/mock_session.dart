@@ -27,7 +27,7 @@ Future<LoomSession?> restoreSession({required String dataDir}) async =>
     _session;
 
 class MockLoom implements LoomSession, EventAnnotations {
-  new({DateTime? now, this.typingDemo = false}) {
+  new({DateTime? now, this.typingDemo = false, this.spaces = const {}}) {
     final base = now ?? DateTime.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
@@ -562,6 +562,10 @@ class MockLoom implements LoomSession, EventAnnotations {
   /// The preview shows Inés typing; tests leave it off so frames settle.
   final bool typingDemo;
 
+  /// The Matrix space each of these rooms sits in, by room. Such a room is
+  /// a chat until it is sent to Channels by hand (#436).
+  final Map<String, String> spaces;
+
   static const servers = {
     "!studio-discord:example.org": "Field Notes",
     "!darkroom-discord:example.org": "Field Notes",
@@ -838,7 +842,7 @@ class MockLoom implements LoomSession, EventAnnotations {
             invite: false,
             isSpace: false,
             isChannel: p.kind == Kind.channels,
-            server: servers[r.roomId],
+            server: servers[r.roomId] ?? spaces[r.roomId],
             isBridgeBot: false,
             favourite: false,
             // The summary carries the folder, as live ones do, so the room

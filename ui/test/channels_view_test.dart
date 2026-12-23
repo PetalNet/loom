@@ -80,6 +80,40 @@ void main() {
     check(key("card gear")).findsOne();
   });
 
+  testWidgets("a Matrix space's room joins its space only once sent", (
+    t,
+  ) async {
+    await channels(
+      t,
+      MockLoom(spaces: const {"!remy-chat:example.org": "Garden Club"}),
+    );
+    // Being in a space moves nothing: the room is still a chat.
+    check(find.byTooltip("Garden Club")).findsNothing();
+    check(key("card remy")).findsNothing();
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
+    final chat = find.text("Remy Diaz").first;
+    await t.ensureVisible(chat);
+    await t.pumpAndSettle();
+    await t.longPress(chat);
+    await t.pumpAndSettle();
+    await t.tap(find.text("More"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Move to Channels"));
+    await t.pumpAndSettle();
+
+    // Sent by hand, it sits under its space, not in Communities.
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Garden Club"));
+    await t.pumpAndSettle();
+    check(find.textContaining("1 channel · ")).findsOne();
+    check(key("card remy")).findsOne();
+    await t.tap(find.byTooltip("Communities"));
+    await t.pumpAndSettle();
+    check(key("card remy")).findsNothing();
+  });
+
   testWidgets("a server card folds, and stays folded on this device", (
     t,
   ) async {

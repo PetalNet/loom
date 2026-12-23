@@ -180,7 +180,10 @@ pub struct RoomSummary {
     /// A bridged community channel (a Discord guild or Slack workspace
     /// channel): Channels, not Chats.
     pub is_channel: bool,
-    /// The Discord server or Slack workspace a channel belongs to.
+    /// The Discord server or Slack workspace a channel belongs to, or the
+    /// Matrix space a Matrix room sits in. A space's room is not a channel on
+    /// its own account: it stays in Chats until it is sent to Channels by
+    /// hand, and is then listed under this name (#436, #248).
     pub server: Option<String>,
     /// A bridge bot's management chat (Beeper's "Instagram bridge bot").
     pub is_bridge_bot: bool,
@@ -3308,6 +3311,41 @@ async fn identity(
     }
 }
 
+/// The joined Matrix space that lists `room` as a child, by name; the first
+/// by name when several do. The space's own `m.space.child` decides, since
+/// anyone in a room can claim a parent from inside it.
+async fn space_of(room: &matrix_sdk::Room) -> Option<String> {
+    let mut names = Vec::new();
+    for space in room.client().joined_rooms() {
+        if !space.is_space() {
+            continue;
+        }
+        use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as R;
+        let child = match space
+            .get_state_event(StateEventType::SpaceChild, room.room_id().as_str())
+            .await
+        {
+            Ok(Some(R::Sync(raw))) => raw.deserialize_as::<serde_json::Value>().ok(),
+            _ => None,
+        };
+        // A child without `via` has been removed from the space.
+        if child.is_none_or(|e| e["content"]["via"].as_array().is_none_or(Vec::is_empty)) {
+            continue;
+        }
+        let name = match space.cached_display_name() {
+            Some(n) => n.to_string(),
+            None => match space.display_name().await {
+                Ok(n) => n.to_string(),
+                Err(_) => continue,
+            },
+        };
+        if !name.is_empty() {
+            names.push(name);
+        }
+    }
+    names.into_iter().min()
+}
+
 async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
@@ -3378,6 +3416,18 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
     } = identity(room, accounts, &roster).await;
     let is_channel = bridge.channel;
     let local_bridge = local_bridge(room.room_id()).map(ToOwned::to_owned);
+    // A bridge's rooms sit in Beeper's per-account spaces, which are not
+    // communities, so only a room that is Matrix's own asks for its space.
+    let server = match bridge.server.clone() {
+        None if bridge.network == "matrix"
+            && local_bridge.is_none()
+            && !is_direct
+            && !room.is_space() =>
+        {
+            space_of(room).await
+        }
+        server => server,
+    };
     let network = match &local_bridge {
         Some(local) if bridge.network == "matrix" || bridge.network == "bridge" => local.clone(),
         _ => bridge.network,
@@ -3433,7 +3483,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
         invite: room.state() == matrix_sdk::RoomState::Invited,
         is_space: room.is_space(),
         is_channel,
-        server: bridge.server,
+        server,
         is_bridge_bot: bridge.bot,
         favourite: room.is_favourite(),
         pin_order: room.tags().await.ok().flatten().and_then(|t| {
@@ -4572,6 +4622,85 @@ mod tests {
             assert_eq!(
                 (row.is_channel, row.server.as_deref()),
                 (channel, guild.filter(|_| channel)),
+                "{id}"
+            );
+        }
+    }
+
+    /// A Matrix room names its space as its server but stays a chat: only a
+    /// press and hold sends it to Channels (#436, #248). A bridge's portal in
+    /// a per-account bridge space, a room the space has dropped and a room
+    /// that only claims a parent get no server.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_matrix_room_names_its_space_but_stays_a_chat() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
+            "origin_server_ts": 1, "content": {"membership": "join"}});
+        let child = |room: &str, via: serde_json::Value| {
+            json!({"type": "m.space.child", "state_key": format!("!{room}:loom.test"), "sender": me,
+                "event_id": format!("$child-{room}"), "origin_server_ts": 1, "content": via})
+        };
+        let listed = json!({"via": ["loom.test"]});
+        let space = |name: &str, children: Vec<serde_json::Value>| {
+            let mut events = vec![
+                own.clone(),
+                json!({"type": "m.room.create", "state_key": "", "sender": me, "event_id": format!("$create-{name}"),
+                    "origin_server_ts": 1, "content": {"type": "m.space", "room_version": "11"}}),
+                json!({"type": "m.room.name", "state_key": "", "sender": me, "event_id": format!("$name-{name}"),
+                    "origin_server_ts": 1, "content": {"name": name}}),
+            ];
+            events.extend(children);
+            json!({"state": {"events": events}})
+        };
+        let plain = json!({"state": {"events": [own]}});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!garden:loom.test": space("Garden Club", vec![
+                        child("seeds", listed.clone()),
+                        child("both", listed.clone()),
+                        child("dropped", json!({})),
+                    ]),
+                    "!atlas:loom.test": space("Atlas", vec![child("both", listed.clone())]),
+                    "!bridge-space:loom.test": space("Discord", vec![child("portal", listed)]),
+                    "!seeds:loom.test": plain,
+                    "!both:loom.test": plain,
+                    "!dropped:loom.test": plain,
+                    "!claims:loom.test": {"state": {"events": [own, {"type": "m.space.parent",
+                        "state_key": "!garden:loom.test", "sender": me, "event_id": "$parent",
+                        "origin_server_ts": 1, "content": {"via": ["loom.test"]}}]}},
+                    "!portal:loom.test": {"state": {"events": [own, {"type": "m.bridge",
+                        "state_key": "portal", "sender": "@bot:loom.test", "event_id": "$portal",
+                        "origin_server_ts": 1, "content": {"protocol": {"id": "discordgo"},
+                            "bridgebot": "@bot:loom.test", "channel": {"id": "portal"},
+                            "com.beeper.room_type": "dm", "com.beeper.room_type.v2": "group_dm"}}]}},
+                }}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, space) in [
+            ("seeds", Some("Garden Club")),
+            ("both", Some("Atlas")),
+            ("dropped", None),
+            ("claims", None),
+            ("portal", None),
+            ("garden", None),
+        ] {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            assert_eq!(
+                (row.is_channel, row.server.as_deref()),
+                (false, space),
                 "{id}"
             );
         }

@@ -45,7 +45,8 @@ pub struct RoomSummary {
     /// A bridged community channel (Discord guild or Slack workspace
     /// channel): Channels tab.
     pub is_channel: bool,
-    /// The Discord server or Slack workspace of a channel.
+    /// The Discord server or Slack workspace of a channel, or the Matrix
+    /// space of a Matrix room, which stays a chat until sent to Channels.
     pub server: Option<String>,
     /// A bridge bot's management chat; kept out of Chats.
     pub is_bridge_bot: bool,

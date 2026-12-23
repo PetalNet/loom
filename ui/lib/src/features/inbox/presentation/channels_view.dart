@@ -1,6 +1,7 @@
 part of "inbox_page.dart";
 
-/// Where standalone channels and chats moved to Channels by hand sit.
+/// Where standalone channels and chats moved to Channels by hand sit. A
+/// moved Matrix room that is in a space sits under its space instead.
 const _communities = "Communities";
 
 /// A server or workspace with its channels, newest first. `server` is false
