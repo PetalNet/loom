@@ -8,6 +8,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/unfold.dart";
 import "../../conversation/presentation/message_menu.dart" show MenuRow;
 import "../../session/domain/session.dart";
 
@@ -151,41 +152,43 @@ class _ChatMenuState extends State<_ChatMenu> {
             ? Symbols.expand_less_rounded
             : Symbols.expand_more_rounded,
       ),
-      if (more) ...[
-        Container(
-          height: 1,
-          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          color: s.outlineVariant,
-        ),
+    ];
+    // What More holds. It unfolds under the menu, which grows with it.
+    final extra = <Widget>[
+      Container(
+        height: 1,
+        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        color: s.outlineVariant,
+      ),
+      MenuRow(
+        Symbols.low_priority_rounded,
+        r.folder == Folder.low ? "Move out of Low" : "Move to Low",
+        () => pick(ChatAction.low),
+      ),
+      if (widget.toChannels case final to?)
         MenuRow(
-          Symbols.low_priority_rounded,
-          r.folder == Folder.low ? "Move out of Low" : "Move to Low",
-          () => pick(ChatAction.low),
+          to ? Symbols.tag_rounded : Symbols.chat_bubble_rounded,
+          to ? "Move to Channels" : "Move back to Chats",
+          () => pick(ChatAction.moveChannel),
         ),
-        if (widget.toChannels case final to?)
-          MenuRow(
-            to ? Symbols.tag_rounded : Symbols.chat_bubble_rounded,
-            to ? "Move to Channels" : "Move back to Chats",
-            () => pick(ChatAction.moveChannel),
-          ),
-        if (widget.canCombine)
-          MenuRow(
-            Symbols.person_add_rounded,
-            "Combine with…",
-            () => pick(ChatAction.combine),
-          ),
-        if (widget.canCombine && r.contact.routes.length > 1)
-          MenuRow(
-            Symbols.call_split_rounded,
-            "Split",
-            () => pick(ChatAction.split),
-          ),
-      ],
+      if (widget.canCombine)
+        MenuRow(
+          Symbols.person_add_rounded,
+          "Combine with…",
+          () => pick(ChatAction.combine),
+        ),
+      if (widget.canCombine && r.contact.routes.length > 1)
+        MenuRow(
+          Symbols.call_split_rounded,
+          "Split",
+          () => pick(ChatAction.split),
+        ),
     ];
     const shadow = [
       BoxShadow(color: Color(0x59000000), blurRadius: 6, offset: Offset(0, 2)),
     ];
-    final menu = 12.0 + rows.length * 44 + (more ? 9 - 44 : 0);
+    final menu =
+        12.0 + rows.length * 44 + (more ? 9 + (extra.length - 1) * 44 : 0);
     final height = widget.from.height + 8 + menu;
     final top = widget.from.top
         .clamp(16.0, math.max(16.0, size.height - height - 16))
@@ -201,7 +204,11 @@ class _ChatMenuState extends State<_ChatMenu> {
             ),
           ),
         ),
-        Positioned(
+        // Near the bottom of the screen the menu rises to make room for
+        // More, on the same frames as More unfolds.
+        AnimatedPositioned(
+          duration: c.motion,
+          curve: Unfold.curve,
           top: top,
           left: widget.from.left + 8,
           width: widget.from.width - 16,
@@ -234,7 +241,16 @@ class _ChatMenuState extends State<_ChatMenu> {
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
-                      children: rows,
+                      children: [
+                        ...rows,
+                        Unfold(
+                          open: more,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: extra,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

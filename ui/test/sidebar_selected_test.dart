@@ -136,7 +136,7 @@ void main() {
 
     for (final row in t.widgetList<SwipeRow>(find.byType(SwipeRow))) {
       final mat = find.descendant(
-        of: find.byKey(row.key!),
+        of: find.byWidget(row),
         matching: find.byType(Material),
       );
       check(t.widget<Material>(mat.first).color).equals(Colors.transparent);

@@ -37,6 +37,7 @@ import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
+import "../../../components/unfold.dart";
 import "../../conversation/presentation/body_text.dart";
 import "../../conversation/presentation/conversation_page.dart";
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
@@ -173,7 +174,17 @@ class Inbox extends HookConsumerWidget {
 
     void select(String name) {
       if (name == tab.value && reveal.value == 1) {
-        if (scroll.hasClients) scroll.jumpTo(0);
+        // The tab you are on rolls its list back to the top (#390).
+        if (!scroll.hasClients) return;
+        if (c.motion == Duration.zero) {
+          scroll.jumpTo(0);
+        } else {
+          scroll.animateTo(
+            0,
+            duration: c.springMotion,
+            curve: Curves.easeOutCubic,
+          );
+        }
         return;
       }
       go(name);
@@ -1604,45 +1615,57 @@ class _InboxRow extends HookWidget {
                     ),
                     // A mouse gets the swipe actions and the menu as buttons
                     // over the row's time and badge, since it cannot swipe.
-                    if (hovered.value && onMenu != null)
+                    // They fade in over the time and badge, which fade
+                    // out under them on the same frames (#390).
+                    if (onMenu != null)
                       Positioned(
                         top: 0,
                         bottom: 0,
                         right: 12,
                         child: Center(
-                          child: Material(
-                            color: cs.surfaceContainerHighest,
-                            shape: const StadiumBorder(),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  for (final a in actions)
-                                    IconButton(
-                                      tooltip: a.label,
-                                      onPressed: () => onAction(a),
-                                      iconSize: 20,
-                                      visualDensity: VisualDensity.compact,
-                                      color: cs.onSurfaceVariant,
-                                      icon: Icon(a.icon),
-                                    ),
-                                  IconButton(
-                                    tooltip: "More",
-                                    onPressed: () =>
-                                        onMenu!(row, content(hero: false)),
-                                    iconSize: 20,
-                                    visualDensity: VisualDensity.compact,
-                                    color: cs.onSurfaceVariant,
-                                    icon: const Icon(
-                                      Symbols.more_horiz_rounded,
+                          child: AnimatedSwitcher(
+                            duration: c.motion,
+                            child: !hovered.value
+                                ? const SizedBox.shrink()
+                                : Material(
+                                    key: const ValueKey("hover actions"),
+                                    color: cs.surfaceContainerHighest,
+                                    shape: const StadiumBorder(),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          for (final a in actions)
+                                            IconButton(
+                                              tooltip: a.label,
+                                              onPressed: () => onAction(a),
+                                              iconSize: 20,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              color: cs.onSurfaceVariant,
+                                              icon: Icon(a.icon),
+                                            ),
+                                          IconButton(
+                                            tooltip: "More",
+                                            onPressed: () => onMenu!(
+                                              row,
+                                              content(hero: false),
+                                            ),
+                                            iconSize: 20,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            color: cs.onSurfaceVariant,
+                                            icon: const Icon(
+                                              Symbols.more_horiz_rounded,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
                           ),
                         ),
                       ),
@@ -1770,8 +1793,9 @@ class _RowText extends ConsumerWidget {
             ),
             GhostMark(session: session, contact: contact),
             const SizedBox(width: 8),
-            Visibility.maintain(
-              visible: !covered,
+            AnimatedOpacity(
+              opacity: covered ? 0 : 1,
+              duration: c.motion,
               child: Ago(
                 time,
                 style: type(
@@ -1884,7 +1908,11 @@ class _RowText extends ConsumerWidget {
               ),
               if (bold) ...[
                 const SizedBox(width: 8),
-                Visibility.maintain(visible: !covered, child: _Count(unread)),
+                AnimatedOpacity(
+                  opacity: covered ? 0 : 1,
+                  duration: c.motion,
+                  child: _Count(unread),
+                ),
               ],
             ],
           ),

@@ -1,0 +1,57 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, FlagProperty;
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../app/theme.dart";
+
+/// A part of a list or menu that opens downward and closes again.
+///
+/// Its height and its opacity ride one value, so what follows it moves on the
+/// same frame as its content shows. The content stays until it has closed,
+/// rather than vanishing and leaving a gap to shrink (#390). With reduced
+/// motion it opens and closes at once.
+class Unfold extends HookWidget {
+  const new({required this.open, required this.child, super.key});
+  final bool open;
+  final Widget child;
+
+  /// The easing of every [Unfold], for anything that must move with one.
+  static const Curve curve = Curves.easeOutCubic;
+
+  @override
+  Widget build(BuildContext c) {
+    final shown = useAnimationController(initialValue: open ? 1 : 0);
+    final motion = c.motion;
+    useEffect(() {
+      final to = open ? 1.0 : 0.0;
+      if (motion == Duration.zero) {
+        shown.value = to;
+      } else if (shown.value != to || shown.isAnimating) {
+        shown.animateTo(to, duration: motion, curve: curve);
+      }
+      return null;
+    }, [open, motion]);
+    return AnimatedBuilder(
+      animation: shown,
+      child: child,
+      builder: (_, content) {
+        final t = shown.value;
+        if (t == 0) return const SizedBox.shrink();
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: t,
+            child: Opacity(opacity: t, child: content),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("open", value: open, ifTrue: "open"));
+  }
+}

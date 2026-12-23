@@ -289,7 +289,7 @@ class _ChannelsView extends HookConsumerWidget {
                           AnimatedRotation(
                             turns: folded ? 0 : .5,
                             duration: c.motion,
-                            curve: Curves.easeOutCubic,
+                            curve: Unfold.curve,
                             child: Icon(
                               Symbols.expand_more_rounded,
                               size: 22,
@@ -301,20 +301,17 @@ class _ChannelsView extends HookConsumerWidget {
                     ),
                   ),
                 ),
-                AnimatedSize(
-                  duration: c.motion,
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: folded
-                      ? const SizedBox(width: double.infinity)
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ...channels(g, g.rows),
-                            const SizedBox(height: 6),
-                          ],
-                        ),
+                // The channels stay while the card closes over them (#390).
+                Unfold(
+                  open: !folded,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ...channels(g, g.rows),
+                      const SizedBox(height: 6),
+                    ],
+                  ),
                 ),
               ]);
               return Padding(
