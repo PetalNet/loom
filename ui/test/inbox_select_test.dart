@@ -1,0 +1,137 @@
+import "dart:ui" show CheckedState, PointerDeviceKind;
+
+import "package:checks/checks.dart";
+import "package:flutter/gestures.dart" show kSecondaryMouseButton;
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+void main() {
+  Future<void> open(WidgetTester t, {bool search = false}) async {
+    t.view.physicalSize = const Size(420, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Inbox(session: session, search: search),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  // The sample account's unpinned chats include these two.
+  final remy = find.byKey(const ValueKey("pick remy"));
+  final ash = find.byKey(const ValueKey("pick ash"));
+  final bar = find.byKey(const ValueKey("selection bar"));
+  double opacityOver(WidgetTester t, Finder of) => t
+      .widget<AnimatedOpacity>(
+        find.ancestor(of: of, matching: find.byType(AnimatedOpacity)).first,
+      )
+      .opacity;
+  bool ticked(WidgetTester t, Finder photo) =>
+      t.getSemantics(photo).flagsCollection.isChecked == CheckedState.isTrue;
+
+  testWidgets("a tap on a chat's photo ticks it and does not open it", (
+    t,
+  ) async {
+    await open(t);
+    check(bar).findsNothing();
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.pumpAndSettle();
+    check(find.byType(Conversation)).findsNothing();
+    check(ticked(t, remy)).isTrue();
+    check(bar).findsOne();
+    check(find.text("1 selected")).findsOne();
+    // The toolbar it replaced is out of reach while chats are ticked.
+    check(find.byTooltip("New chat").hitTestable()).findsNothing();
+
+    await t.tap(ash);
+    await t.pumpAndSettle();
+    check(find.text("2 selected")).findsOne();
+
+    // A second tap unticks; the last one puts the toolbar back.
+    await t.tap(ash);
+    await t.tap(remy);
+    await t.pumpAndSettle();
+    check(ticked(t, remy)).isFalse();
+    check(bar).findsNothing();
+    check(find.byTooltip("New chat").hitTestable()).findsOne();
+  });
+
+  testWidgets("the rest of the row still opens the chat", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Remy Diaz"));
+    await t.pumpAndSettle();
+    check(find.byType(Conversation)).findsOne();
+  });
+
+  testWidgets("the bar's action applies to every ticked chat", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.tap(ash);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Archive"));
+    await t.pumpAndSettle();
+    check(remy).findsNothing();
+    check(ash).findsNothing();
+    check(bar).findsNothing();
+  });
+
+  testWidgets("back lets go of the ticked chats before it leaves", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(ticked(t, remy)).isFalse();
+    check(bar).findsNothing();
+  });
+
+  testWidgets("a mouse over the photo turns it into a checkbox", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    final box = find.descendant(
+      of: remy,
+      matching: find.byIcon(Symbols.check_box_outline_blank_rounded),
+    );
+    check(opacityOver(t, box)).equals(0);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(remy));
+    await t.pumpAndSettle();
+    check(opacityOver(t, box)).equals(1);
+
+    // A click there selects; it opens neither the chat nor its info.
+    await mouse.down(t.getCenter(remy));
+    await mouse.up();
+    await t.pumpAndSettle();
+    check(find.byType(Conversation)).findsNothing();
+    check(ticked(t, remy)).isTrue();
+    check(opacityOver(t, box)).equals(0);
+
+    // The hold menu is still the row's, from the photo too.
+    await t.tap(remy, buttons: kSecondaryMouseButton);
+    await t.pumpAndSettle();
+    check(find.text("Ghost Mode")).findsOne();
+  });
+}
