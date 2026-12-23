@@ -86,6 +86,10 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     if (!readOnly) await saveAppleDraft(room, draft.text, draft.reply?.id);
   }
 
+  // iMessage lives on this phone alone, and so do its drafts.
+  @override
+  Future<void> syncDraft(RoomDrafts cache, String room) async {}
+
   @override
   bool canReply(Event event) =>
       network.connected && apple.canRespond(_row(event));

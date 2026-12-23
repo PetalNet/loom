@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
@@ -62,11 +64,21 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<bool> older(String room) =>
       session.paginateBack(roomId: room, count: 30);
   @override
-  ChatDraft load(RoomDrafts cache, String room) => cache.read(room);
+  Future<ChatDraft> load(RoomDrafts cache, String room) async {
+    final draft = await cache.pull(session, room);
+    // A draft that couldn't reach the account earlier gets another try.
+    unawaited(syncDraft(cache, room).catchError((Object _) {}));
+    return draft;
+  }
+
   @override
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft) async {
     cache.write(room, draft.text, draft.reply);
   }
+
+  @override
+  Future<void> syncDraft(RoomDrafts cache, String room) =>
+      cache.push(session, room);
 
   @override
   bool canReply(Event event) => true;

@@ -757,6 +757,17 @@ class MockLoom implements LoomSession, EventAnnotations {
   @override
   Future<void> setPeopleLinks(String json) async => _links = json;
 
+  /// What the account holds, as every device signed in to it would see.
+  final accountDrafts = <String, String>{};
+  @override
+  Future<String?> readDraft({required String roomId}) async =>
+      accountDrafts[roomId];
+  @override
+  Future<void> writeDraft({
+    required String roomId,
+    required String data,
+  }) async => accountDrafts[roomId] = data;
+
   @override
   Future<void> setArchived({required String roomId, required bool on}) async {
     final id = _person(roomId);

@@ -228,16 +228,16 @@ fn decrypt_with_key(
 /// The book's key, derived from the self-signing seed that every verified
 /// device holds. Its ID names the self-signing public key, so a book from a
 /// replaced identity is recognisable without its key.
-struct BookKey {
+pub(crate) struct BookKey {
     cipher: XChaCha20Poly1305,
-    key_id: String,
+    pub(crate) key_id: String,
 }
 
 /// One sealed account data value. The homeserver sees its name, key ID and
 /// length; the name and key ID are authenticated.
 #[derive(Serialize, Deserialize)]
-struct Sealed {
-    key_id: String,
+pub(crate) struct Sealed {
+    pub(crate) key_id: String,
     nonce: String,
     ciphertext: String,
 }
@@ -262,7 +262,7 @@ fn book_key_id(public_key: &str) -> String {
 }
 
 impl BookKey {
-    fn derive(public_key: &str, seed: &str) -> Result<Self> {
+    pub(crate) fn derive(public_key: &str, seed: &str) -> Result<Self> {
         let seed = Zeroizing::new(
             STANDARD_NO_PAD
                 .decode(seed.trim_end_matches('='))
@@ -278,7 +278,7 @@ impl BookKey {
         })
     }
 
-    fn seal(&self, name: &str, value: &str) -> Result<Sealed> {
+    pub(crate) fn seal(&self, name: &str, value: &str) -> Result<Sealed> {
         let mut nonce = [0u8; 24];
         rand::thread_rng().fill_bytes(&mut nonce);
         let ciphertext = self
@@ -298,7 +298,7 @@ impl BookKey {
         })
     }
 
-    fn open(&self, name: &str, sealed: &Sealed) -> Result<String> {
+    pub(crate) fn open(&self, name: &str, sealed: &Sealed) -> Result<String> {
         ensure!(sealed.key_id == self.key_id, "Contact store key changed");
         let nonce: [u8; 24] = STANDARD_NO_PAD
             .decode(&sealed.nonce)?
@@ -320,8 +320,8 @@ impl BookKey {
 
 /// Both keys a verified device derives from its identity: the current one
 /// and the first derivation, to read and rewrite books it sealed.
-struct DerivedKeys {
-    book: BookKey,
+pub(crate) struct DerivedKeys {
+    pub(crate) book: BookKey,
     first: SecretStorageKey,
 }
 
@@ -371,7 +371,7 @@ impl LoomClient {
         Ok(())
     }
 
-    async fn derived_contact_key(&self) -> Result<Option<DerivedKeys>> {
+    pub(crate) async fn derived_contact_key(&self) -> Result<Option<DerivedKeys>> {
         let Some(crypto) = &self.crypto_store else {
             return Ok(None);
         };

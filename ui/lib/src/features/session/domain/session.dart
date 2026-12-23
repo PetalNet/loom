@@ -116,6 +116,12 @@ abstract interface class LoomSession {
   Future<String> peopleLinks();
   Future<void> setPeopleLinks(String json);
 
+  /// The room's unsent draft as it travels with the account, sealed so only
+  /// this account's verified devices can read it (#413); null when the
+  /// account holds none. The JSON is `RoomDrafts`'s.
+  Future<String?> readDraft({required String roomId});
+  Future<void> writeDraft({required String roomId, required String data});
+
   /// The people typing in the room right now, never this account; a new
   /// list on every change.
   Stream<List<Typer>> typing({required String roomId});

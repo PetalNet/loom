@@ -91,16 +91,17 @@ void main() {
     final phone = signOutNote(apple: true, text: 0, media: 0);
     check(phone).contains("including iMessage on this phone");
     check(phone).not((it) => it.contains("stay"));
-    // Drafts are counted only while some would be lost.
+    // Drafts are counted only while some would be lost: text drafts sync
+    // with the account, so only ones that couldn't are named.
     check(
       signOutNote(apple: false, text: 2, media: 0),
-    ).endsWith("Text drafts: 2");
+    ).endsWith("Text drafts not synced yet: 2");
     check(
       signOutNote(apple: false, text: 0, media: 3),
     ).endsWith("Media drafts: 3");
     check(
       signOutNote(apple: false, text: 1),
-    ).endsWith("Text drafts: 1\nMedia drafts: unknown");
+    ).endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
   });
 
   test("cache cleanup selects only that login’s keys", () {

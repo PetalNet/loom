@@ -126,6 +126,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<String?> readContacts();
 
+  /// The room's unsent draft as synced through the account (#413), as the
+  /// app's JSON; `None` when there is none.
+  Future<String?> readDraft({required String roomId});
+
   Future<void> recover({required String recoveryKey});
 
   Future<void> renameSession({required String id, required String name});
@@ -252,6 +256,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<VerificationSnapshot> verificationState({required String flowId});
 
   Future<void> writeContacts({required String data});
+
+  Future<void> writeDraft({required String roomId, required String data});
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MediaCancellation>>

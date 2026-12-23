@@ -13,6 +13,7 @@ pub mod beeper;
 pub mod bridged;
 pub mod calls;
 mod contacts;
+mod drafts;
 pub mod state;
 
 pub use actions::MediaThumbnail;

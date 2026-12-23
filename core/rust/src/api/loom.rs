@@ -845,6 +845,18 @@ impl LoomSession {
         on_rt(async move { c.write_contacts(&data).await }).await
     }
 
+    /// The room's unsent draft as synced through the account (#413), as the
+    /// app's JSON; `None` when there is none.
+    pub async fn read_draft(&self, room_id: String) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.read_draft(&room_id).await }).await
+    }
+
+    pub async fn write_draft(&self, room_id: String, data: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.write_draft(&room_id, &data).await }).await
+    }
+
     pub async fn contacts_updates(
         &self,
         cancellation: &SubscriptionCancellation,

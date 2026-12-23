@@ -387,6 +387,12 @@ class LiveSession
   @override
   Future<String> peopleLinks() => ready.then((h) => h.peopleLinks());
   @override
+  Future<String?> readDraft({required String roomId}) =>
+      ready.then((h) => h.readDraft(roomId: roomId));
+  @override
+  Future<void> writeDraft({required String roomId, required String data}) =>
+      ready.then((h) => h.writeDraft(roomId: roomId, data: data));
+  @override
   Future<void> setPeopleLinks(String json) =>
       ready.then((h) => h.setPeopleLinks(json: json));
   @override

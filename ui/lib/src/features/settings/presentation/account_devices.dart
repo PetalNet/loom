@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:convert";
 
 import "package:flutter/foundation.dart"
     show
@@ -20,6 +19,7 @@ import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
+import "../../composer/application/room_drafts.dart";
 import "../../media/data/media_drafts.dart";
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
@@ -46,18 +46,17 @@ bool isAccountCache(String key, String user) =>
     key.startsWith("cache.timeline.$user.!") ||
     isAccountDraft(key, user);
 
-bool isAccountDraft(String key, String user) =>
-    key.startsWith("draft.[${jsonEncode(user)},");
-
 /// What the one sign-out confirmation says. Signing out is a full log out of
 /// Loom on this device, so it names everything that goes: [apple] where
-/// iMessage runs on this phone, and unsent drafts only while there are some.
+/// iMessage runs on this phone. Text drafts travel with the account (#413),
+/// so only what hasn't reached it is counted: [text] drafts that couldn't
+/// sync, and [media] drafts, which stay on the device.
 String signOutNote({required bool apple, required int text, int? media}) => [
   "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
   "Make sure you can recover your encrypted history first.",
   if (text > 0 || media != 0)
     [
-      if (text > 0) "Text drafts: $text",
+      if (text > 0) "Text drafts not synced yet: $text",
       if (media != 0) "Media drafts: ${media ?? "unknown"}",
     ].join("\n"),
 ].join("\n\n");
@@ -296,8 +295,15 @@ class _Devices extends ConsumerState<AccountDevices> {
           return;
         }
       }
-      final text =
-          prefs?.getKeys().where((k) => isAccountDraft(k, user)).length ?? 0;
+      // Drafts travel with the account. Send any that haven't gone yet, so
+      // the confirmation only counts what would really be lost.
+      final drafts = RoomDrafts(prefs, user);
+      final text = await drafts
+          .flush(login)
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => drafts.unsynced,
+          );
       int? media;
       try {
         media = await MediaDrafts.count();

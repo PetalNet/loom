@@ -514,6 +514,10 @@ class _ConversationState extends ConsumerState<Conversation> {
     widget.session.userId(),
   );
   Timer? _draftTimer;
+  // Rooms whose saved draft has yet to go to the account. It follows a pause
+  // in typing rather than every save, and goes at once on leaving the chat.
+  final _unsynced = <String>{};
+  Timer? _syncTimer;
   late final void Function() _stopPageListener;
   late final void Function() _stopAttachments;
   late NetworkRegistry _registry;
@@ -529,8 +533,22 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (!_loadingDraft || draft.text.isNotEmpty || replyTo != null) {
       _loadingDraft = false;
       unawaited(_saveText(room, _hasMedia ? "" : draft.text, replyTo));
+      _unsynced.add(room);
+      _syncTimer?.cancel();
+      _syncTimer = Timer(const Duration(seconds: 2), syncDrafts);
     }
     unawaited(_storeMedia());
+  }
+
+  void syncDrafts() {
+    _syncTimer?.cancel();
+    for (final room in _unsynced) {
+      // A draft that can't sync now stays on this device and is retried.
+      unawaited(
+        _chat(room).syncDraft(_drafts, room).catchError((Object _) {}),
+      );
+    }
+    _unsynced.clear();
   }
 
   void queueDraft() {
@@ -767,7 +785,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     draft.addListener(queueDraft);
     _typingLifecycle = AppLifecycleListener(
       onInactive: _typing.stop,
-      onHide: _typing.stop,
+      onHide: () {
+        _typing.stop();
+        if (_draftTimer?.isActive ?? false) saveDraft();
+        syncDrafts();
+      },
       onResume: _scheduleRead,
     );
     ref.listenManual(typingPreferenceProvider, (_, enabled) {
@@ -1494,6 +1516,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     _offlineSoon?.cancel();
     _keyboardHandoff?.cancel();
     saveDraft();
+    syncDrafts();
     _stopPageListener();
     _stopAttachments();
     unawaited(recorder.dispose());

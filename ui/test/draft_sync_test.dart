@@ -1,0 +1,228 @@
+import "dart:convert";
+
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+/// An account whose server can be made unreachable, and that counts writes.
+class _Account extends MockLoom {
+  bool reachable = true;
+  int writes = 0;
+  @override
+  Future<void> writeDraft({required String roomId, required String data}) {
+    if (!reachable) throw StateError("Device verification required");
+    writes++;
+    return super.writeDraft(roomId: roomId, data: data);
+  }
+}
+
+const room = "!garden:example.org";
+
+void main() {
+  late SharedPreferences store;
+  late _Account account;
+  late RoomDrafts drafts;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    store = await SharedPreferences.getInstance();
+    account = _Account();
+    drafts = RoomDrafts(store, account.userId());
+  });
+
+  /// What signing out does to this device's copy.
+  Future<void> wipeDevice() async {
+    for (final key in store.getKeys().toList()) {
+      if (isAccountCache(key, account.userId())) await store.remove(key);
+    }
+  }
+
+  /// Another device signed in to the same account saves [text].
+  void elsewhere(String text) {
+    final ts = DateTime.now().millisecondsSinceEpoch + 60000;
+    account.accountDrafts[room] = jsonEncode({
+      "text": text,
+      "reply": null,
+      "ts": ts,
+    });
+  }
+
+  test("a draft survives signing out and back in", () async {
+    drafts.write(room, "Bring the folding chairs", null);
+    check(await drafts.flush(account)).equals(0);
+    await wipeDevice();
+    check(drafts.read(room).text).equals("");
+    check((await drafts.pull(account, room)).text)
+        .equals("Bring the folding chairs");
+    // It is this device's working copy again.
+    check(drafts.read(room).text).equals("Bring the folding chairs");
+    check(drafts.unsynced).equals(0);
+  });
+
+  test("a draft typed on another device opens here", () async {
+    elsewhere("Is Thursday still good?");
+    check((await drafts.pull(account, room)).text)
+        .equals("Is Thursday still good?");
+  });
+
+  test("sending it on another device clears it here", () async {
+    drafts.write(room, "Is Thursday still good?", null);
+    await drafts.push(account, room);
+    elsewhere("");
+    check((await drafts.pull(account, room)).text).equals("");
+    check(drafts.read(room).text).equals("");
+    check(store.getKeys().where((k) => k.startsWith("draft."))).isEmpty();
+  });
+
+  test("newer typing here beats the account's older copy", () async {
+    drafts.write(room, "First thought", null);
+    await drafts.push(account, room);
+    drafts.write(room, "Second thought", null);
+    check((await drafts.pull(account, room)).text).equals("Second thought");
+    await drafts.push(account, room);
+    await wipeDevice();
+    check((await drafts.pull(account, room)).text).equals("Second thought");
+  });
+
+  test(
+    "a message typed and sent straight away never reaches the account",
+    () async {
+      drafts
+        ..write(room, "On my way", null)
+        ..write(room, "", null);
+      await drafts.push(account, room);
+      check(account.writes).equals(0);
+      check(store.getKeys().where((k) => k.startsWith("draft."))).isEmpty();
+    },
+  );
+
+  test("sending a synced draft clears the account's copy too", () async {
+    drafts.write(room, "On my way", null);
+    await drafts.push(account, room);
+    drafts.write(room, "", null);
+    await drafts.push(account, room);
+    check(store.getKeys().where((k) => k.startsWith("draft."))).isEmpty();
+    await wipeDevice();
+    check((await drafts.pull(account, room)).text).equals("");
+  });
+
+  test(
+    "sending while the draft is still uploading clears it afterwards",
+    () async {
+      drafts.write(room, "On my way", null);
+      final uploading = drafts.push(account, room);
+      drafts.write(room, "", null);
+      await uploading;
+      check((await drafts.pull(account, room)).text).equals("");
+      await wipeDevice();
+      check((await drafts.pull(account, room)).text).equals("");
+    },
+  );
+
+  test("unchanged drafts are not sent again", () async {
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    check(account.writes).equals(1);
+  });
+
+  test(
+    "a draft that can't sync stays here, is counted, and is retried",
+    () async {
+      account.reachable = false;
+      drafts.write(room, "Bring the folding chairs", null);
+      await check(drafts.push(account, room)).throws<StateError>();
+      check(drafts.read(room).text).equals("Bring the folding chairs");
+      check(await drafts.flush(account)).equals(1);
+      check(
+        signOutNote(apple: false, text: 1, media: 0),
+      ).endsWith("Text drafts not synced yet: 1");
+      account.reachable = true;
+      check(await drafts.flush(account)).equals(0);
+      check(signOutNote(apple: false, text: 0, media: 0))
+          .not((it) => it.contains("drafts"));
+    },
+  );
+
+  test("a draft saved by an older build syncs on sign-out", () async {
+    await store.setString(
+      "draft.${jsonEncode([account.userId(), room])}",
+      jsonEncode({"text": "From before the update", "reply": null}),
+    );
+    check(drafts.unsynced).equals(1);
+    check(await drafts.flush(account)).equals(0);
+    await wipeDevice();
+    check((await drafts.pull(account, room)).text)
+        .equals("From before the update");
+  });
+
+  test("another login's drafts are left alone", () async {
+    RoomDrafts(store, "@someone:example.org").write(room, "Not mine", null);
+    check(await drafts.flush(account)).equals(0);
+    check(account.writes).equals(0);
+  });
+
+  testWidgets("typing in a chat reaches the account, and opens from it", (
+    tester,
+  ) async {
+    final p = account.book.contacts.firstWhere((p) => p.id == "theo");
+    final chat = p.routes.single.roomId;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    Future<void> open(Key key) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            deviceSettingsProvider.overrideWithValue(store),
+            ...previewOverrides(account),
+          ],
+          child: MaterialApp(
+            home: Conversation(
+              key: key,
+              session: account,
+              person: p,
+              initialRoom: chat,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final field = find.byType(TextField);
+    await open(const ValueKey("first"));
+    await tester.enterText(field, "Bring the folding chairs");
+    // Saved here at once, sent on only after typing has paused.
+    await tester.pump(const Duration(milliseconds: 400));
+    check(drafts.read(chat).text).equals("Bring the folding chairs");
+    check(account.writes).equals(0);
+    await tester.pump(const Duration(seconds: 2));
+    check(account.writes).equals(1);
+    check(account.accountDrafts[chat]!).contains("Bring the folding chairs");
+
+    // Leaving the chat sends the latest without waiting for a pause.
+    await tester.enterText(field, "Bring the folding chairs and a tarp");
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    check(account.accountDrafts[chat]!).contains("and a tarp");
+
+    await wipeDevice();
+    await open(const ValueKey("second"));
+    check(
+      tester.widget<TextField>(field).controller!.text,
+    ).equals("Bring the folding chairs and a tarp");
+  });
+}

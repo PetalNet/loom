@@ -43,6 +43,10 @@ abstract class ChatAdapter {
   Future<bool> older(String room);
   FutureOr<ChatDraft> load(RoomDrafts cache, String room);
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
+
+  /// Sends a saved draft on to wherever this network keeps drafts beyond
+  /// this device. Called once typing has paused and on leaving the chat.
+  Future<void> syncDraft(RoomDrafts cache, String room);
   bool canReply(Event event);
   bool canChange(Event event, {required bool unsend});
   bool canReact(Event event);

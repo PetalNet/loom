@@ -6,46 +6,206 @@ import "package:shared_preferences/shared_preferences.dart";
 import "../../conversation/data/event_cache.dart";
 import "../../session/domain/session.dart";
 
-/// The bridge doesn't expose the SDK draft store yet. Use the same device
-/// settings as the timeline cache; reply context is scoped to the send route.
+/// This login's draft keys in device settings.
+bool isAccountDraft(String key, String user) =>
+    key.startsWith("draft.[${jsonEncode(user)},");
+
+typedef _Entry = ({
+  String text,
+  Event? reply,
+  int ts,
+  // The account holds exactly this draft.
+  bool synced,
+  // The account may hold a draft for this room, so clearing it here has to
+  // reach the account too.
+  bool remote,
+});
+
+/// Unsent text and reply targets, one per room. Device settings hold the
+/// working copy so typing never waits on the network; [push] and [pull] keep
+/// it in step with the copy that travels with the Matrix account (#413), so a
+/// draft opens on the account's other devices and survives signing out. The
+/// newer of the two copies wins.
 class RoomDrafts {
   const new(this.prefs, this.user);
   final SharedPreferences? prefs;
   final String user;
   String _key(String room) => "draft.${jsonEncode([user, room])}";
 
-  ({String text, Event? reply}) read(String room) {
+  static final _pushing = <String, Future<void>>{};
+
+  _Entry? _entry(String room) {
     final raw = prefs?.getString(_key(room));
-    if (raw != null) {
-      final m = jsonDecode(raw) as Map<String, Object?>;
-      final reply = m["reply"] as Map<String, Object?>?;
-      return (
-        text: m["text"]! as String,
-        // A reply saved without its event ID (an older build, or a local
-        // echo not yet sent) can't reach its original after a reload; keep
-        // the text and send it as a plain message instead.
-        reply: reply == null || reply["eid"] == null
-            ? null
-            : eventFromJson(reply),
-      );
-    }
-    return (text: "", reply: null);
+    return raw == null
+        ? null
+        : _decode(jsonDecode(raw) as Map<String, Object?>);
+  }
+
+  static _Entry _decode(Map<String, Object?> m) {
+    final reply = m["reply"] as Map<String, Object?>?;
+    return (
+      text: m["text"]! as String,
+      // A reply saved without its event ID (an older build, or a local
+      // echo not yet sent) can't reach its original after a reload; keep
+      // the text and send it as a plain message instead.
+      reply: reply == null || reply["eid"] == null
+          ? null
+          : eventFromJson(reply),
+      // Drafts saved before they synced carry neither a time nor a flag.
+      ts: m["ts"] as int? ?? 0,
+      synced: m["synced"] as bool? ?? false,
+      remote: m["remote"] as bool? ?? false,
+    );
+  }
+
+  static Map<String, Object?> _encode(_Entry e) => {
+    "text": e.text,
+    "reply": e.reply == null ? null : eventToJson(e.reply!),
+    "ts": e.ts,
+  };
+
+  void _store(String room, _Entry e) => unawaited(
+    prefs?.setString(
+      _key(room),
+      jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
+    ),
+  );
+
+  void _remove(String room) {
+    final key = _key(room);
+    if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
+  }
+
+  static bool _empty(_Entry e) => e.text.isEmpty && e.reply == null;
+
+  ({String text, Event? reply}) read(String room) {
+    final e = _entry(room);
+    return (text: e?.text ?? "", reply: e?.reply);
   }
 
   void write(String room, String text, Event? reply) {
-    final key = _key(room);
-    if (text.isEmpty && reply == null) {
-      if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
-    } else {
-      unawaited(
-        prefs?.setString(
-          key,
-          jsonEncode({
-            "text": text,
-            "reply": reply == null ? null : eventToJson(reply),
-          }),
-        ),
-      );
+    final old = _entry(room);
+    final remote = old?.remote ?? false;
+    if (text.isEmpty && reply == null && !remote) return _remove(room);
+    if (old != null &&
+        old.text == text &&
+        old.reply?.eventId == reply?.eventId) {
+      return;
     }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _store(room, (
+      text: text,
+      reply: reply,
+      // Strictly later than the copy it replaces, whatever the clock says.
+      ts: old == null || now > old.ts ? now : old.ts + 1,
+      synced: false,
+      remote: remote,
+    ));
+  }
+
+  /// Sends this room's draft to the account if it has changed since the last
+  /// time. Throws where the account can't take it (offline, or a device that
+  /// hasn't been verified); the draft then stays here and is retried.
+  Future<void> push(LoomSession session, String room) async {
+    final key = _key(room);
+    // One upload per room at a time; it picks up whatever is newest.
+    final running = _pushing[key] ??= _push(session, room);
+    try {
+      await running;
+    } finally {
+      if (identical(_pushing[key], running)) unawaited(_pushing.remove(key));
+    }
+  }
+
+  Future<void> _push(LoomSession session, String room) async {
+    while (true) {
+      final e = _entry(room);
+      if (e == null || e.synced) return;
+      // From here the account may hold it, even if the reply is lost.
+      if (!e.remote) {
+        _store(room, (
+          text: e.text,
+          reply: e.reply,
+          ts: e.ts,
+          synced: false,
+          remote: true,
+        ));
+      }
+      await session.writeDraft(roomId: room, data: jsonEncode(_encode(e)));
+      final now = _entry(room);
+      if (now == null) return;
+      if (now.ts != e.ts) continue;
+      if (_empty(e)) return _remove(room);
+      return _store(room, (
+        text: e.text,
+        reply: e.reply,
+        ts: e.ts,
+        synced: true,
+        remote: true,
+      ));
+    }
+  }
+
+  /// The room's draft after taking the account's copy where that is newer:
+  /// typed on another device, or cleared there by sending it.
+  Future<({String text, Event? reply})> pull(
+    LoomSession session,
+    String room,
+  ) async {
+    _Entry? theirs;
+    try {
+      final raw = await session.readDraft(roomId: room);
+      if (raw != null) {
+        theirs = _decode(jsonDecode(raw) as Map<String, Object?>);
+      }
+    } on Object {
+      // Not readable on this device: keep working from the copy here.
+    }
+    final mine = _entry(room);
+    if (theirs == null || theirs.ts <= (mine?.ts ?? -1)) return read(room);
+    if (_empty(theirs)) {
+      _remove(room);
+    } else {
+      _store(room, (
+        text: theirs.text,
+        reply: theirs.reply,
+        ts: theirs.ts,
+        synced: true,
+        remote: true,
+      ));
+    }
+    return (text: theirs.text, reply: theirs.reply);
+  }
+
+  /// Sends every draft the account doesn't have yet, then counts the ones
+  /// that still exist only on this device.
+  Future<int> flush(LoomSession session) async {
+    final rooms = [
+      for (final key in prefs?.getKeys() ?? const <String>{})
+        if (isAccountDraft(key, user))
+          (jsonDecode(key.substring("draft.".length)) as List<Object?>)[1]!
+              as String,
+    ];
+    for (final room in rooms) {
+      try {
+        await push(session, room);
+      } on Object {
+        // Counted below.
+      }
+    }
+    return unsynced;
+  }
+
+  /// How many drafts exist only on this device.
+  int get unsynced {
+    var n = 0;
+    for (final key in prefs?.getKeys() ?? const <String>{}) {
+      if (!isAccountDraft(key, user)) continue;
+      final e = _decode(
+        jsonDecode(prefs!.getString(key)!) as Map<String, Object?>,
+      );
+      if (!e.synced && !_empty(e)) n++;
+    }
+    return n;
   }
 }
