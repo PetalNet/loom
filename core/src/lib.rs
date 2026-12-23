@@ -1097,16 +1097,37 @@ impl LoomClient {
             let mut rows: HashMap<OwnedRoomId, (RoomSummary, bool)> = HashMap::new();
             let mut full_at = started;
             let mut stale = Stale { all: true, ..Default::default() };
+            let mut spaces = Spaces::default();
             loop {
-                let Stale { all, rooms: touched } = std::mem::take(&mut stale);
-                // A space that changed (renamed, a room added or dropped,
-                // left) changes the rows of the rooms in it, not its own.
-                let all = all
-                    || touched
-                        .iter()
-                        .any(|id| client.get_room(id).is_some_and(|r| r.is_space()));
+                let Stale { all, rooms: mut touched } = std::mem::take(&mut stale);
                 if all {
                     full_at = Instant::now();
+                    spaces = Spaces::read(&client).await;
+                } else {
+                    // A space that changed (renamed, a room added or
+                    // dropped, left) changes the rows of the rooms in it,
+                    // not its own. Only that space is read again, and only
+                    // the Matrix rooms whose space is now another are
+                    // summarized again: a bridge adds every new portal to
+                    // its per-account space, and redoing every room for
+                    // each one would bring #100 back.
+                    let changed: Vec<_> = touched
+                        .iter()
+                        .filter(|id| {
+                            spaces.has(id) || client.get_room(id).is_some_and(|r| r.is_space())
+                        })
+                        .cloned()
+                        .collect();
+                    if !changed.is_empty() {
+                        spaces.refresh(&client, &changed).await;
+                        touched.extend(
+                            rows.iter()
+                                .filter(|(id, (row, _))| {
+                                    names_its_space(row) && row.server != spaces.of(id)
+                                })
+                                .map(|(id, _)| id.clone()),
+                        );
+                    }
                 }
                 let latest = client.latest_events().await;
                 let accounts = bridge_accounts(&client).await;
@@ -1123,6 +1144,7 @@ impl LoomClient {
                     let listening = cached.as_ref().is_some_and(|(_, active)| *active);
                     let cached = cached.filter(|_| !all && !touched.contains(&id));
                     let accounts = &accounts;
+                    let spaces = &spaces;
                     async move {
                         let listening = listening
                             || match latest {
@@ -1133,7 +1155,7 @@ impl LoomClient {
                             };
                         let row = match cached {
                             Some((row, _)) => row,
-                            None => summarize(&room, accounts).await,
+                            None => summarize_in(&room, accounts, spaces).await,
                         };
                         (id, row, listening)
                     }
@@ -3327,75 +3349,131 @@ async fn identity(
     }
 }
 
-/// The joined Matrix spaces that list `room` as a child. The space's own
-/// `m.space.child` decides, since anyone in a room can claim a parent from
-/// inside it.
-async fn spaces_listing(room: &matrix_sdk::Room) -> Vec<matrix_sdk::Room> {
-    let mut spaces = Vec::new();
-    for space in room.client().joined_rooms() {
-        if !space.is_space() || space.room_id() == room.room_id() {
-            continue;
-        }
-        use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as R;
-        let child = match space
-            .get_state_event(StateEventType::SpaceChild, room.room_id().as_str())
-            .await
-        {
-            Ok(Some(R::Sync(raw))) => raw.deserialize_as::<serde_json::Value>().ok(),
-            _ => None,
-        };
-        // A child without `via` has been removed from the space.
-        if child.is_some_and(|e| {
-            e["content"]["via"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty())
-        }) {
-            spaces.push(space);
+/// Every joined Matrix space with its name and the rooms it lists, read
+/// once and kept between room-list passes. Asking each space about each
+/// room cost a store read per space per room, and on the web every read is
+/// an IndexedDB round trip on the page's only thread (#100, #248).
+#[derive(Default)]
+struct Spaces(HashMap<OwnedRoomId, (Option<String>, std::collections::HashSet<OwnedRoomId>)>);
+
+impl Spaces {
+    async fn read(client: &Client) -> Self {
+        let mut spaces = Self::default();
+        let joined: Vec<_> = client
+            .joined_rooms()
+            .into_iter()
+            .filter(|r| r.is_space())
+            .map(|r| r.room_id().to_owned())
+            .collect();
+        spaces.refresh(client, &joined).await;
+        spaces
+    }
+
+    fn has(&self, id: &matrix_sdk::ruma::RoomId) -> bool {
+        self.0.contains_key(id)
+    }
+
+    /// Reads `ids` again: one store read for all of a space's children. A
+    /// space that was left, or a room that is no space, is dropped.
+    async fn refresh(&mut self, client: &Client, ids: &[OwnedRoomId]) {
+        for id in ids {
+            self.0.remove(id);
+            let Some(space) = client
+                .get_room(id)
+                .filter(|r| r.is_space() && r.state() == matrix_sdk::RoomState::Joined)
+            else {
+                continue;
+            };
+            use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as R;
+            let mut children = std::collections::HashSet::new();
+            // The space's own `m.space.child` decides, since anyone in a room
+            // can claim a parent from inside it.
+            for raw in space
+                .get_state_events(StateEventType::SpaceChild)
+                .await
+                .unwrap_or_default()
+            {
+                let R::Sync(raw) = raw else { continue };
+                let Ok(e) = raw.deserialize_as::<serde_json::Value>() else {
+                    continue;
+                };
+                // A child without `via` has been removed from the space.
+                if e["content"]["via"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+                    && let Some(Ok(child)) =
+                        e["state_key"].as_str().map(matrix_sdk::ruma::RoomId::parse)
+                    && child != *id
+                {
+                    children.insert(child);
+                }
+            }
+            let name = match space.cached_display_name() {
+                Some(n) => Some(n.to_string()),
+                None => space.display_name().await.ok().map(|n| n.to_string()),
+            };
+            self.0
+                .insert(id.clone(), (name.filter(|n| !n.is_empty()), children));
         }
     }
-    spaces
+
+    fn listing<'a>(
+        &'a self,
+        room: &'a matrix_sdk::ruma::RoomId,
+    ) -> impl Iterator<Item = &'a OwnedRoomId> {
+        self.0
+            .iter()
+            .filter(move |(_, (_, children))| children.contains(room))
+            .map(|(id, _)| id)
+    }
+
+    /// The Matrix space `room` sits in, by name; the first by name when it
+    /// sits in several. A room in a space inside a space belongs to the
+    /// outermost one, as a channel in a Discord category belongs to the
+    /// server (#248).
+    fn of(&self, room: &matrix_sdk::ruma::RoomId) -> Option<String> {
+        let direct: Vec<_> = self.listing(room).collect();
+        let mut outermost = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut climb = direct.clone();
+        while let Some(space) = climb.pop() {
+            if !seen.insert(space) {
+                continue;
+            }
+            let before = climb.len();
+            climb.extend(self.listing(space));
+            if climb.len() == before {
+                outermost.push(space);
+            }
+        }
+        // Spaces that only list each other have no outermost one.
+        if outermost.is_empty() {
+            outermost = direct;
+        }
+        outermost
+            .into_iter()
+            .filter_map(|space| self.0[space].0.clone())
+            .min()
+    }
 }
 
-/// The Matrix space `room` sits in, by name; the first by name when it sits
-/// in several. A room in a space inside a space belongs to the outermost
-/// one, as a channel in a Discord category belongs to the server (#248).
-async fn space_of(room: &matrix_sdk::Room) -> Option<String> {
-    let direct = spaces_listing(room).await;
-    let mut outermost = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut climb = direct.clone();
-    while let Some(space) = climb.pop() {
-        if !seen.insert(space.room_id().to_owned()) {
-            continue;
-        }
-        let above = spaces_listing(&space).await;
-        if above.is_empty() {
-            outermost.push(space);
-        } else {
-            climb.extend(above);
-        }
-    }
-    // Spaces that only list each other have no outermost one.
-    if outermost.is_empty() {
-        outermost = direct;
-    }
-    let mut names = Vec::new();
-    for space in outermost {
-        let name = match space.cached_display_name() {
-            Some(n) => n.to_string(),
-            None => match space.display_name().await {
-                Ok(n) => n.to_string(),
-                Err(_) => continue,
-            },
-        };
-        if !name.is_empty() {
-            names.push(name);
-        }
-    }
-    names.into_iter().min()
+/// A row that takes its `server` from a Matrix space: a room that is Matrix's
+/// own. A bridge's rooms sit in Beeper's per-account spaces, which are not
+/// communities, and a local bridge's row carries that bridge as its network.
+fn names_its_space(row: &RoomSummary) -> bool {
+    row.network == "matrix" && !row.is_direct && !row.is_space
 }
 
+#[cfg(test)]
 async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
+    summarize_in(room, accounts, &Spaces::read(&room.client()).await).await
+}
+
+async fn summarize_in(
+    room: &matrix_sdk::Room,
+    accounts: &serde_json::Value,
+    spaces: &Spaces,
+) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
     // latest event while the preview loaded.
@@ -3473,7 +3551,7 @@ async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> Roo
             && !is_direct
             && !room.is_space() =>
         {
-            space_of(room).await
+            spaces.of(room.room_id())
         }
         server => server,
     };
@@ -4839,7 +4917,7 @@ mod tests {
             tokio::time::timeout(wait, rx.recv()).await.unwrap(),
             Some(None)
         );
-        server
+        let second = server
             .mock_sync()
             .respond_with_code_and_json(
                 200,
@@ -4848,9 +4926,10 @@ mod tests {
                         "event_id": "$child", "origin_server_ts": 2, "content": {"via": ["loom.test"]}},
                 ]}}}}}),
             )
-            .mount()
+            .mount_as_scoped()
             .await;
         let response = client.sync_once(Default::default()).await.unwrap();
+        drop(second);
         // What the sync loop reports: the rooms in the response.
         let _ = loom.changes.send(super::Stale {
             all: false,
@@ -4859,6 +4938,25 @@ mod tests {
         while tokio::time::timeout(wait, rx.recv()).await.unwrap()
             != Some(Some("Garden Club".into()))
         {}
+        // Dropped from the space again: only the space changed, and the room
+        // loses the name without waiting for a full pass.
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s3", "rooms": {"join": {"!garden:loom.test": {"timeline": {"events": [
+                    {"type": "m.space.child", "state_key": "!seeds:loom.test", "sender": me,
+                        "event_id": "$dropped", "origin_server_ts": 3, "content": {}},
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        let response = client.sync_once(Default::default()).await.unwrap();
+        let _ = loom.changes.send(super::Stale {
+            all: false,
+            rooms: response.rooms.joined.keys().cloned().collect(),
+        });
+        while tokio::time::timeout(wait, rx.recv()).await.unwrap() != Some(None) {}
         loom.stop().await;
     }
 
