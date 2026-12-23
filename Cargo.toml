@@ -2,7 +2,7 @@
 # link preview server, so the core is tested with the versions the app ships.
 # Cargo reads patches and profiles only from here.
 [workspace]
-members = ["core", "app/rust", "preview"]
+members = ["core", "core/rust", "preview"]
 exclude = ["vendor"]
 resolver = "3"
 

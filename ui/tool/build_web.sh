@@ -21,10 +21,10 @@ else
   # 5.23 MB at zstd -19 (#13). Android's .so keeps the release profile in
   # Cargo.toml.
   export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
-  # app/ is a pub workspace member: its packages resolve from the root
+  # core/ is a pub workspace member: its packages resolve from the root
   # pubspec.lock and .dart_tool.
   (
-    cd ../app
+    cd ../core
     flutter_rust_bridge_codegen build-web --release --output "$stage" \
       --wasm-pack-rustup-toolchain "${LOOM_WASM_TOOLCHAIN:-nightly}" \
       --wasm-pack-rustflags '-C target-feature=+bulk-memory,+mutable-globals'

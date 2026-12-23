@@ -2,7 +2,7 @@
 """Writes the Rust crates Loom ships, with their licences, for the app's
 licences screen (#113): ui/assets/licenses/rust.json.
 
-The list is what `cargo tree` says app/rust is built from on any platform.
+The list is what `cargo tree` says core/rust is built from on any platform.
 `cargo metadata` fetches those crates' sources, so the licence texts are the
 ones the crates publish (LICENSE*, LICENCE*, COPYING*, NOTICE*). Identical texts are stored
 once. A crate that ships no licence file gets the standard text of each
@@ -23,7 +23,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "vendor"
-MANIFEST = ROOT / "app" / "rust" / "Cargo.toml"
+MANIFEST = ROOT / "core" / "rust" / "Cargo.toml"
 OUT = ROOT / "ui" / "assets" / "licenses" / "rust.json"
 PREFIXES = ("license", "licence", "copying", "notice")
 

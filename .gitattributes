@@ -1,11 +1,11 @@
 # Generated code: GitHub collapses it in diffs and leaves it out of the
 # language stats.
 
-# flutter_rust_bridge_codegen (app/flutter_rust_bridge.yaml): the Dart side
+# flutter_rust_bridge_codegen (core/flutter_rust_bridge.yaml): the Dart side
 # under dart_output, including the freezed parts it generates, and the Rust
 # side under rust_root.
-app/lib/src/rust/** linguist-generated=true
-app/rust/src/frb_generated*.rs linguist-generated=true
+core/lib/src/rust/** linguist-generated=true
+core/rust/src/frb_generated*.rs linguist-generated=true
 
 # build_runner (Riverpod providers, freezed) and other generated Dart.
 *.g.dart linguist-generated=true

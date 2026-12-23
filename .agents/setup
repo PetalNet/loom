@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares an Amp orb to analyze, test and serve ui/: the Flutter SDK that CI
-# pins, the Rust toolchains app/rust and CI's web build pin, pub packages, and
+# pins, the Rust toolchains core/rust and CI's web build pin, pub packages, and
 # first builds of the core, which take minutes cold: native for `flutter test`,
 # wasm for the web app in .amp/services.yaml.
 set -euo pipefail
@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 step() { printf '\n== %s (%s)\n' "$1" "$(date +%T)"; }
 
 flutter_version=$(sed -n 's/^  FLUTTER_VERSION: //p' .github/workflows/ci.yml)
-rust_version=$(sed -n 's/^channel = "\(.*\)"/\1/p' app/rust/rust-toolchain.toml)
+rust_version=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust/rust-toolchain.toml)
 flutter_home="$HOME/sdk/flutter"
 
 step "Flutter $flutter_version"
@@ -33,7 +33,7 @@ if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
     sh -s -- -y --profile minimal --default-toolchain "$rust_version"
 fi
 export PATH="$HOME/.cargo/bin:$flutter_home/bin:$PATH"
-(cd app/rust && rustup show active-toolchain >/dev/null)
+(cd core/rust && rustup show active-toolchain >/dev/null)
 
 wasm_toolchain=$(sed -n 's/^ *LOOM_WASM_TOOLCHAIN: //p' .github/workflows/ci.yml)
 wasm_pack_version=$(sed -n 's/.*cargo install --locked wasm-pack --version //p' .github/workflows/ci.yml)
