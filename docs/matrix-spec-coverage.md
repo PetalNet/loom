@@ -1,0 +1,184 @@
+# Matrix Client-Server spec coverage in Loom
+
+This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
+living copy of the audit first written in issue #260, which was checked against
+`1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
+
+**Summary.** Of 64 items, **26 are full, 20 partial and 18 missing** (the first
+audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
+text with HTML and Markdown, images, video, audio with an inline player, files,
+location, replies, edits with an "Edited" mark, reactions, redactions, public
+and private read receipts, typing in both directions, tags, marked-unread,
+undecryptable messages with key-backup rescue, self-verification with recovery,
+sign out, device management and profile editing. The gaps fall in three groups:
+
+- **Information the core has but the UI does not draw.** Emote and notice
+  styling, thread indicators, every state event, the room's encryption flag and
+  invites. `RoomEvents` still skips every `kind == "state"` entry
+  (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
+- **Room management that has no code at all.** Joining, leaving, inviting,
+  creating rooms, room settings, power levels, spaces, ignoring users, SSO
+  login and server search.
+- **Event types that show only a placeholder.** Polls, calls, stickers and live
+  location.
+
+## How to read the table
+
+"Rendered" means the timeline or inbox draws the item distinctly; the SDK
+merely parsing it does not count. Paths are relative to the repo root.
+Evidence names the file and the function or symbol, with a line number where
+one was checked at `e8b08c1`. The symbol is the reference that lasts; line
+numbers drift.
+
+Short names used in the Evidence column:
+
+| Short name | Path |
+|---|---|
+| core `lib.rs` | `core/src/lib.rs` |
+| core `actions.rs` | `core/src/actions.rs` |
+| core `account.rs` | `core/src/account.rs` |
+| bridge API | `core/rust/src/api/loom.rs` |
+| `session.dart` | `ui/lib/src/features/session/domain/session.dart` |
+| `room_events.dart` | `ui/lib/src/features/conversation/domain/room_events.dart` |
+| `conversation_page.dart` | `ui/lib/src/features/conversation/presentation/conversation_page.dart` |
+| `message_parts.dart` | `ui/lib/src/features/conversation/presentation/message_parts.dart` |
+| `html_body.dart` | `ui/lib/src/features/conversation/presentation/html_body.dart` |
+| `matrix_adapter.dart` | `ui/lib/src/features/networks/matrix_adapter.dart` |
+| `matrix_chat.dart` | `ui/lib/src/features/networks/matrix_chat.dart` |
+| `account_devices.dart` | `ui/lib/src/features/settings/presentation/account_devices.dart` |
+| `settings_page.dart` | `ui/lib/src/features/settings/presentation/settings_page.dart` |
+
+The "Since #260" column says what changed since the first audit; empty means
+the row's status is the same and only its references were refreshed.
+
+## Coverage
+
+| Item | Rendered | Sent | Status | Evidence | Notes | Issue | Since #260 |
+|---|---|---|---|---|---|---|---|
+| `m.text` | Yes | Yes | full | core `lib.rs:1881` `content_text` gives `"text"`; send core `lib.rs:1580` `send_text` through `markdown_message` (`lib.rs:1761`); UI `matrix_chat.dart` `send` | | | |
+| `m.notice` | Partial | No | partial | core `lib.rs:1886` gives `"notice"`; `Event.kind` now carries it (`session.dart:285`, `room_events.dart:242`) but nothing in `conversation_page.dart` reads `kind` for it | Still drawn exactly like a normal text bubble. Nothing sends notices. | #233 | The kind now reaches the UI; the styling is not built. |
+| `m.emote` | Partial | No | partial | core `lib.rs:1887` gives `"emote"`; carried in `Event.kind` as above, never drawn differently | The body shows without "* Name ..."; no `/me` command (no match for `/me` in `ui/lib`). | #233 | Same as notices. |
+| `m.image` | Yes | Yes | full | core `lib.rs:1986` `media_info`; `message_parts.dart:91` `MediaView.isTile`, lightbox in `ui/lib/src/features/media/presentation/lightbox.dart`; send core `actions.rs:391` `send_media` (width, height, size), UI `matrix_chat.dart:140` `media` | Captions shown. | #119, #159 (closed) | |
+| `m.video` | Yes | Yes | full | core `lib.rs:1986` `media_info` (duration, poster); send with duration, width and height in `send_media` | No thumbnail is generated on send (see the thumbnails row). | | |
+| `m.audio` (incl. voice / `org.matrix.msc3245.voice`) | Yes | Yes | full | Inline player `message_parts.dart:153` `AudioPlayerTile` (`ui/lib/src/features/media/presentation/audio_player.dart:76`), duration and received waveform from core `lib.rs:2079` `waveform_bars`; recordings go out as `AttachmentInfo::Voice` with a duration, core `actions.rs:963` `audio_metadata`, tested by `audio_metadata_survives_the_send_queue` | A sent voice note carries no waveform (`waveform: None` in `audio_metadata`), so the receiver's bars are flat. | #235 | Was partial: file chip, no player, no voice flag. |
+| `m.file` | Yes | Yes | full | core `media_info`; chip and download in `message_parts.dart` `MediaView` | | #92 (closed) | |
+| `m.location` | Yes | Yes | full | `geo_uri` in core `lib.rs` `entry` (`lib.rs:2324`); `conversation_page.dart:3573` `LocationCard`; send core `lib.rs:1606` `send_location`, UI `matrix_chat.dart:132` | | | |
+| Formatted body (`org.matrix.custom.html`) | Yes | Yes | partial | core `lib.rs:1785` `html_body`; renderer `html_body.dart:321-452` (b/i/u/s/code/pre/a/h1-6/blockquote/lists/hr/tables/spoilers); send `text_markdown` in `markdown_message` | Inline `<img>` shows only its alt text (`html_body.dart:438`). `data-mx-color` and `font` colours are not applied. Formatting is not limited per network: italic can still be sent into an SMS-only chat. | #29 (closed); #240, #402 | |
+| Edits (`m.replace`) | Yes | Yes | full | Send core `actions.rs` `ItemAction::Edit` (`tl.edit`), UI `matrix_chat.dart:99` `edit`; `edited` set in core `entry` (`lib.rs:2288`), carried in `Event.edited`, drawn as "Edited" under the bubble (`conversation_page.dart:3349`) | No edit history. | #234 (closed) | Was partial: no marker. |
+| Redactions | Yes | Yes | full | core `content_text` gives `"redacted"`; "Message removed" in `room_events.dart:204`; send core `actions.rs:206` `ItemAction::Redact`, UI `matrix_chat.dart:96` `remove` | The UI never passes a `reason`. "Delete for me" is a separate Loom feature. | | |
+| Reactions (`m.annotation`) | Yes | Yes | full | Aggregation in core `entry` (`lib.rs:2289-2300`); `ui/lib/src/features/conversation/presentation/tapback.dart`; send `ItemAction::React` (`toggle_reaction`), UI `matrix_chat.dart:82` `react` | Hidden on networks without reactions (`com.beeper.room_features`, core `lib.rs:3144` `reactions`). | #33, #35, #121 (closed); #69 (open, design) | |
+| Replies (`m.in_reply_to`, fallback stripping) | Yes | Yes | full | core `lib.rs:1934` `strip_reply_fallback`; `mx-reply` dropped at `html_body.dart:321`; quote built in core `entry`, drawn by `message_parts.dart:403` `ReplyQuoteView`; send `ItemAction::Reply` (`send_reply`) | Missing originals are fetched (core `lib.rs:2092` `fetch_replies`). | #32, #151, #122 (closed); #350 (open, connector) | |
+| Threads (`m.thread`) | No | No | missing | `thread_root` set in core `entry` (`lib.rs:2323`) and exposed on the bridge API (`loom.rs:183`), but `Event` has no thread field and the UI only compares it (`room_events.dart:140`); the timeline is the default `room.timeline()` (`lib.rs:1381`) | Thread replies show flat in the main timeline with no indicator or thread view; nothing sends `rel_type: m.thread`. | #31 (open, mocks only); #236 | |
+| Polls (`m.poll.*`, `org.matrix.msc3381.*`) | Placeholder | No | missing | core `lib.rs:1905` `MsgLikeKind::Poll` gives `"(poll)"` | Question, answers and votes not shown. Unverified: whether stable `m.poll.start` reaches the timeline at all. | #237 | |
+| Stickers (`m.sticker`) | Partial | No | partial | core `lib.rs:1904` gives `"sticker"` with the alt `body`; `media_info` only reads `as_message()` (`lib.rs:1989`), so stickers get no media | Shows as a text bubble with the sticker's alt text, not the image. | #238 | |
+| Mentions (`m.mentions`) | Partial | Yes | partial | Send core `markdown_message` (`Mentions::with_user_ids`, `lib.rs:1776`); autocomplete `ui/lib/src/features/composer/presentation/mentions.dart`; render `html_body.dart:349-362` | No highlight when you are mentioned; no `@room`. | #140 (closed, send); #239 | |
+| Encrypted events / UTDs | Yes | Yes | full | core `content_text` gives `"utd"`; "Unable to decrypt this message" with a lock (`room_events.dart:202`, `conversation_page.dart:3146`); key-backup rescue core `lib.rs:2801` `rescue_utds`; the SDK encrypts sends in encrypted rooms | | | |
+| `m.room.name` | Partial | No | partial | Current name in core `lib.rs:2983` `summarize`; change events become `"state"` (`lib.rs:1923-1925`) and are dropped at `room_events.dart:182` | Can't rename; renames are invisible. | #114 (closed, unnamed rooms); #241, #244 | |
+| `m.room.topic` | No | No | missing | no match for `topic` in `core/src`, `core/rust/src/api` or `ui/lib` | | #244 | |
+| `m.room.avatar` | Partial | No | partial | core `lib.rs:2938` (room avatar, DM-peer fallback) | Can't set; avatar changes are invisible. | #44, #45 (closed), #118 (open); #241, #244 | |
+| `m.room.member` (join/leave/invite/kick/ban/displayname/avatar) | Partial | No | partial | Core builds "X joined/left/was invited/was removed/was banned" (`lib.rs:1908-1921`) and "profile changed" (`lib.rs:1922`), but the UI drops `"state"` (`room_events.dart:182`) | Members are used for faces and mentions (core `lib.rs:1592` `mention_candidates`). No invite, kick or ban actions in the bridge API. If name-change notices are ever shown they must be opt-in. | #241, #245 | |
+| `m.room.power_levels` | No | No | missing | no match for `power_level` or `can_redact` in `core/src` or `ui/lib` | Not consulted before showing edit or delete either. | #245 | |
+| `m.room.encryption` | Partial | No | partial | `encrypted` flag core `lib.rs:3093`, only cached by the UI (`ui/lib/src/features/inbox/data/room_list.dart:56`); the SDK encrypts in encrypted rooms | No lock or "encrypted" indicator on a chat; can't enable; the enable event isn't shown. The review named this a high priority gap. | #241, #244, #414 | |
+| `m.room.tombstone` | No | No | missing | no match for `tombstone`, `successor` or `predecessor` | Upgraded rooms aren't followed or merged. | #246 | |
+| `m.room.join_rules` | No | No | missing | no match for `join_rule` | | #245 | |
+| `m.room.history_visibility` | No | No | missing | no match for `history_visibility` | | #245 | |
+| `m.room.canonical_alias` | Partial | No | partial | Only as a display-name source: core `lib.rs:2663`, SDK `cached_display_name` (`lib.rs:2913`) | Alias not shown, can't be set or joined. | #245 | |
+| `m.room.pinned_events` | No | No | missing | no match for `pinned_event` or `m.room.pinned` | "Pin" in Loom means the `m.favourite` tag, not pinned messages. | #247 | |
+| `m.room.create` (room types, spaces) | Partial | No | partial | `is_space` core `lib.rs:3106`; spaces left out of chats and people lists (`ui/lib/src/features/people/domain/people_book.dart:115`) | Only used to hide spaces. Channels come from Beeper's bridge metadata (`is_channel`, core `lib.rs:3051`, from `bridge_info`), not room types. | #42, #103 (open, Beeper channels); #248 | |
+| Read receipts `m.read` | Yes | Yes | full | Send core `actions.rs:255` `mark_read`, UI `matrix_adapter.dart:58` `markRead`; readers in core `entry` (`read_receipts`), drawn as reader faces and read state (`room_events.dart` `_event`) | | #34, #116 (closed) | |
+| `m.read.private` | No | Yes | full | `mark_read(private)` sends `ReceiptType::ReadPrivate` (core `actions.rs:273-290`); the "Private Matrix receipts" setting drives it, app wide (`settings_page.dart:398`) and per chat account (`ui/lib/src/features/settings/presentation/chat_accounts.dart:688`), read in `matrix_adapter.dart:60` and for notification "mark read" in `ui/lib/src/features/push/application/push.dart:1022` | Private receipts are never shown to anyone, by design. | #250 | Was missing: no Dart caller. |
+| Fully-read marker (`m.fully_read`) | No | Yes | partial | `mark_read` sets the marker with every read (core `actions.rs:281-290`), tested by `mark_read_falls_back_to_own_event_and_batches_peer_receipts` | The marker is never read back: `timeline_divider.dart` draws only start, network and day dividers, so there is no "new messages" line. | #250 | Was missing: the marker is now sent. |
+| Typing (`m.typing`) | Yes | Yes | full | Receive core `lib.rs:1533` `subscribe_typing`, typing bubble in `conversation_page.dart`; send core `actions.rs:298` `send_typing`, driven by `ui/lib/src/features/conversation/application/outgoing_typing.dart` and the typing setting (`settings_page.dart:393`) | | #24, #249 (closed) | Was partial: never sent. |
+| Presence | No | Partial | partial | core `account.rs:25` `set_ghost_presence` sets this account online or offline for Ghost Mode (`ui/lib/src/features/ghost/ghost_store.dart` `_presence`) | Other people's presence is never read or shown. | #251 | Was missing: own presence is now set. |
+| `m.tag` (`m.favourite`, `m.lowpriority`) | Yes | Yes | full | core `actions.rs:306` `set_favourite`, `actions.rs:357` `set_low_priority`; pin order core `lib.rs:3341` `apply_favourites_order` | | #115 (closed) | |
+| `m.direct` | Yes | No | partial | core `lib.rs:2931-2934` (`room.is_direct()` plus Beeper bridge overrides) | Read only: no way to start a Matrix DM or write `m.direct`. | #243 | |
+| `m.ignored_user_list` | No | No | missing | no match for `ignore_user` or `ignored_user` | | #252 | |
+| `m.marked_unread` / `com.famedly.marked_unread` | Yes | Yes | full | core `actions.rs:384` `mark_unread`; cleared in `mark_read` (`actions.rs:260`); `marked_unread` core `lib.rs:3104` | | | |
+| Push rules | Partial | Partial | partial | Room mute through `notification_settings` (core `actions.rs:365` `set_muted`); in-app notices follow push rules (core `actions.rs:704` `install_notice_handler`, test `in_app_notifications_follow_push_rules`) | No global, keyword or mention-rule settings on the server. | #253 | |
+| Spaces (`m.space.child` / `m.space.parent`) | No | No | missing | no match for `space_child`, `m.space` or `SpaceRoomList` | Spaces are only hidden (row above). | #42, #103 (Beeper channels only); #248 | |
+| Knocks | No | No | missing | Only `KnockAccepted` shown as "joined" text (core `lib.rs:1912`) | No knock, or accepting a knock. | #242 | |
+| Invites (accept/decline) | Partial | No | partial | Invited rooms listed (core `lib.rs:1051`), "Invite" preview (`lib.rs:3014`), `invite` flag (`lib.rs:3105`) | The UI reads `invite` only to leave such rooms out of group lists (`ui/lib/src/features/people/domain/group_people.dart:25`); no join or leave function in the bridge API. | #242 | |
+| Calls (`m.call.*`, MatrixRTC) | Placeholder | No | missing | Room-list fallback preview "Call" (core `lib.rs:2785`); timeline call events fall to `"(unsupported event)"` (`lib.rs:1926`) | Matrix calls are wanted, as a later feature. Today the call button only hands the phone number to the phone app. | #254, #397 | |
+| Key verification | Partial | Partial | partial | Self SAS: core `actions.rs:810-940`, one screen for it in `ui/lib/src/features/verification/presentation/verification_page.dart` with `verify_sheet.dart` | No verifying other users. | #48, #49, #415 (closed); #257, #414 | Device verification now has one screen (#415). |
+| Cross-signing / key backup / recovery | Partial | Partial | partial | core `lib.rs:1619` `recover`, UI `verification_page.dart:39` and `ui/lib/src/features/verification/presentation/onboarding.dart:133`; status core `lib.rs:1664` `e2ee_status` | `auto_enable_cross_signing: false`, `auto_enable_backups: false` (core `lib.rs:538-540`); no setup of a new recovery key or cross-signing. | #48 (closed); #257 | |
+| Authenticated media (v1.11) | Yes | Yes | full | core `actions.rs:602` `media_bytes` through SDK `get_media_content`, which uses `/v1/media` when the server supports it | Path inherited from the SDK; not runtime-verified here. | | |
+| Thumbnails | Partial | No | partial | Server thumbnail (crop) for plain sources only (core `actions.rs:610-619`); sender `thumbnail_source` used in `media_info` | Encrypted media always downloads the full file; `send_media` sets no thumbnail, so sent videos show a black play tile elsewhere. | #258 | |
+| Encrypted files (`EncryptedFile`) | Yes | Yes | full | Decrypt in `media_bytes`; encrypt through `send_attachment` and the send queue in `send_media` | | | |
+| Sync (v3 vs sliding) | Yes | n/a | full | v3 `sync_once` loop, core `lib.rs:805` `start_sync` and `lib.rs:366` | Sliding sync is not used: Beeper's sliding sync omits bridged rooms (comment at `lib.rs:801`). | #13 (open, perf); #14, #16 (closed) | The unused sliding-sync setup is gone. |
+| Login: password | Yes | n/a | full | core `lib.rs:559` `discover_login`, `lib.rs:734` `login_password`; UI `ui/lib/src/features/auth/presentation/login_page.dart` | Beeper email code signs in with a JWT (core `lib.rs:712` `login_jwt`). | | |
+| Login: SSO | No | n/a | missing | `discover_login` checks only `LoginType::Password` (core `lib.rs:586`) | | #255 | |
+| Login: `m.login.token` | No | n/a | missing | no match for `login_token` or `LoginToken` | No QR or token sign-in. | #255 | |
+| Room creation | n/a | No | missing | Only `create_test_room` (core `lib.rs:1688`), not in the bridge API | "New chat" in the inbox opens the people directory; it can open an existing Matrix chat but cannot create a room or DM. | #243 | |
+| Search | No | n/a | missing | Inbox search is client-side over names and previews (`ui/lib/src/features/inbox/presentation/inbox_page.dart:202-217`); `search` in `core/src` is only a comment | No `/search`, no in-chat search. | #256 | |
+| Notifications / push | Yes | n/a | full | Pusher (UnifiedPush) core `actions.rs:546` `set_pusher`; resolve `actions.rs:631` `notification`; Android conversation notifications with avatars, pictures and inline reply, and web notifications, in `ui/lib/src/features/push/application/push.dart` | | #123, #95 (closed) | Was partial: bare Android notifications, no web. |
+| Live location (MSC3489 beacons) | No | No | missing | `MsgLikeKind::LiveLocation` falls to `"(unsupported message)"` (core `lib.rs:1906`) | | #262 | |
+| Unread counts | Yes | n/a | full | `num_unread_messages` core `lib.rs:3092` | | | |
+| Back-pagination (`/messages`) | Yes | n/a | full | core `lib.rs:1571` `paginate_back`, UI `matrix_chat.dart:61` `older` | | #19 (closed); #100 (open, perf) | |
+| Send queue / txn IDs / local echo | Yes | Yes | full | core `lib.rs:2158` `send_label`, upload progress `lib.rs:2177`; retry and cancel in `item_action` (`actions.rs:123`) | | #20 (closed) | |
+| Logout / device management | Yes | Yes | full | core `account.rs:77` `account_devices`, `:92` `rename_session`, `:105` `revoke_session`, `:142` `logout_here`; UI `account_devices.dart` ("Sign out here" with a confirmation, "Sign out another device?") | | #259 (closed); #411, #412 (open, redesign) | Was missing. |
+| Own profile (displayname/avatar) | Yes | Yes | full | core `account.rs:40` `account_profile`, `:47` `update_display_name`, `:57` `update_avatar`; UI `account_devices.dart:232` and `:280` | | #259 (closed) | Was missing. |
+| URL previews | Yes | n/a | partial | Loom's own preview service, `ui/lib/src/features/media/data/link_preview_service.dart` | Doesn't use the spec's `/preview_url`; this is deliberate. | #172 (closed) | |
+| Draft sync | No | No | missing | Drafts are kept on the device only (`matrix_chat.dart:66` `save`); `draft` in `core/src` is only a comment | Sign out has to warn that unsent drafts are lost (`account_devices.dart:374`). | #413 | New row, from the 23 December review. |
+
+Non-spec extensions the code also handles (not counted): Beeper
+`com.beeper.message_send_status` (`core/src/bridged.rs`), `m.bridge` /
+`uk.half-shot.bridge` (core `lib.rs:2404` `bridge_info`), `com.beeper.inbox.done`
+archive (core `actions.rs:316` `set_archived`), `com.beeper.room_features`, and
+Loom's "Delete for me" account data `dev.petalnet.loom.hidden_events` (core
+`actions.rs:483` `hide_for_me`).
+
+## Child issues, checked against the code
+
+Finished, and closed on GitHub:
+
+- #234 edited marker
+- #249 sending typing
+- #259 logout, device list and profile editing
+- #415 one place for device verification
+
+Open on GitHub, but the code shows the original request is met:
+
+- #235 audio player and voice flag. The player, the duration and the
+  `org.matrix.msc3245.voice` flag are in. What is left comes from the
+  23 December addition: a sent voice note should carry the recorder's waveform.
+- #250 private read receipts and fully-read marker. The private receipt setting
+  works and the marker is sent. What is left is the "new messages" divider.
+
+Open, with only the plumbing done:
+
+- #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
+
+Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
+#244, #245, #246, #247, #248, #251 (only this account's own presence is set),
+#252, #253, #254, #255, #256, #257, #258, #262, #413, #414.
+
+## Rules from the 23 December review that apply to these rows
+
+- If something does not work, do not show it. No placeholder or greyed-out
+  controls for the missing rows.
+- Encryption and verification status should be much more prominent (#414).
+  Not knowing whether a chat is encrypted was named as a main reason to want
+  Loom.
+- Do not notify on every name change. Name-change notices, if they exist at
+  all, are opt-in (#241).
+- Sign out belongs at the top with the account information, as one full log
+  out, and still asks for confirmation (#411, #412).
+- Profile photo and display name are edited in the top profile header, like
+  the contact screen (#411).
+- Loom should detect what each bridge can and cannot do and apply those limits
+  everywhere, not only for reactions (#402).
+- Matrix calls are a later feature, not a forgotten one (#254).
+- One onboarding mode should let people use Loom as a plain chat app; toggles
+  decide how much of the Matrix and encryption surface is shown (#446).
+
+## Unverified, and how to check
+
+- **Stable polls:** whether stable `m.poll.start` reaches the timeline or is
+  dropped. Send a stable poll into a room and open it in Loom.
+- **Thread replies:** whether `send_reply` inside a thread keeps the `m.thread`
+  relation. Reply in Loom to a message inside a thread and inspect the event
+  in Element.
+- **Authenticated media:** marked full because the SDK picks the `/v1/media`
+  path; not tested against a live server.
+- **Voice notes in Element:** the voice flag is covered by a unit test on the
+  sent content, not by opening a Loom voice note in Element.
