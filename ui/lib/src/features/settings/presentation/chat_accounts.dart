@@ -24,9 +24,9 @@ import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
-import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
@@ -152,7 +152,8 @@ class ChatAccounts extends ConsumerWidget {
                     group.key.label,
                     leading: Mark(group.key, size: 36),
                     detail: "${_count(group.value.length)} · Choose an account",
-                    onTap: () => c.openPage<void>(_Assign(session, group.key)),
+                    onTap: () =>
+                        c.openPage<void>(AssignChats(session, group.key)),
                   ),
               ]),
               const SettingsNote(Symbols.help_rounded, noAccountNote),
@@ -174,8 +175,10 @@ class ChatAccounts extends ConsumerWidget {
   }
 }
 
-class _Assign extends HookConsumerWidget {
-  const new(this.session, this.network);
+/// Moves a network's chats to one of its accounts, a new local label, or
+/// back to what Loom detected.
+class AssignChats extends HookConsumerWidget {
+  const new(this.session, this.network, {super.key});
   final LoomSession session;
   final Network network;
   @override
@@ -206,6 +209,7 @@ class _Assign extends HookConsumerWidget {
     final text = useTextEditingController();
     final query = useState("");
     final nameError = useState<String?>(null);
+    final nameFocus = useFocusNode();
     final shown = rooms
         .where((r) => r.name.toLowerCase().contains(query.value))
         .toList();
@@ -215,8 +219,11 @@ class _Assign extends HookConsumerWidget {
       final fresh = target == "create";
       final clear = target == "clear";
       if (fresh && text.text.trim().isEmpty) {
-        // Said on the field itself (no snackbars or toasts, #56).
+        // Said on the field itself (no snackbars or toasts, #56). The field
+        // stays above the list, so this shows however far the chats have
+        // scrolled, and the cursor goes to it.
         nameError.value = "Enter an account name first.";
+        nameFocus.requestFocus();
         return;
       }
       final label = fresh
@@ -267,49 +274,57 @@ class _Assign extends HookConsumerWidget {
       body: SafeArea(
         child: Column(
           children: [
+            // Where the chats go stays put above the list: the button
+            // below acts on it, and its error has to be in view.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Column(
+                children: [
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: "Assign to"),
+                    items: [
+                      for (final id in destinations)
+                        DropdownMenuItem(
+                          value: id,
+                          child: Text(
+                            "${p.scopeName(id, network)} · ${originalAccount(id, network)}",
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      const DropdownMenuItem(
+                        value: "create",
+                        child: Text("New local account label"),
+                      ),
+                      const DropdownMenuItem(
+                        value: "clear",
+                        child: Text("Clear manual assignment"),
+                      ),
+                    ],
+                    onChanged: (v) => destination.value = v,
+                  ),
+                  if (destination.value == "create")
+                    TextField(
+                      controller: text,
+                      focusNode: nameFocus,
+                      onChanged: (_) => nameError.value = null,
+                      decoration: InputDecoration(
+                        labelText: "Account name",
+                        errorText: nameError.value,
+                      ),
+                      maxLength: 40,
+                    ),
+                ],
+              ),
+            ),
             Expanded(
               child: ListView.builder(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 itemCount: shown.length + 1,
                 itemBuilder: (_, i) {
                   if (i == 0) {
                     return Column(
                       children: [
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: "Assign to",
-                          ),
-                          items: [
-                            for (final id in destinations)
-                              DropdownMenuItem(
-                                value: id,
-                                child: Text(
-                                  "${p.scopeName(id, network)} · ${originalAccount(id, network)}",
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            const DropdownMenuItem(
-                              value: "create",
-                              child: Text("New local account label"),
-                            ),
-                            const DropdownMenuItem(
-                              value: "clear",
-                              child: Text("Clear manual assignment"),
-                            ),
-                          ],
-                          onChanged: (v) => destination.value = v,
-                        ),
-                        if (destination.value == "create")
-                          TextField(
-                            controller: text,
-                            onChanged: (_) => nameError.value = null,
-                            decoration: InputDecoration(
-                              labelText: "Account name",
-                              errorText: nameError.value,
-                            ),
-                            maxLength: 40,
-                          ),
                         TextField(
                           onChanged: (v) =>
                               query.value = v.trim().toLowerCase(),
@@ -608,7 +623,7 @@ class _AccountPage extends HookConsumerWidget {
                   "Review chat assignments",
                   detail: "${_count(count)} assigned",
                   leading: const Icon(Symbols.account_tree_rounded),
-                  onTap: () => c.openPage<void>(_Assign(session, network)),
+                  onTap: () => c.openPage<void>(AssignChats(session, network)),
                 ),
               SettingsRow(
                 "Reactions",
