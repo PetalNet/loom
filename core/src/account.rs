@@ -740,4 +740,359 @@ mod tests {
             (None, None, None)
         );
     }
+
+    #[tokio::test]
+    /// Other people's events carry what an ignored person said and did: the
+    /// message a reply quotes, and reactions (#252). Neither shows while
+    /// they are ignored, and both come back after.
+    async fn an_ignored_persons_words_and_reactions_leave_other_peoples_messages() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!lounge:loom.test");
+        let (pest, friend, dana) = ("@pest:loom.test", "@friend:loom.test", "@dana:loom.test");
+        let event = |id: &str, sender: &str, kind: &str, content: serde_json::Value| {
+            json!({"type":kind,"sender":sender,"event_id":id,
+                "origin_server_ts":1_700_000_000_000u64,"content":content})
+        };
+        let text = |id: &str, sender: &str, body: &str, reply: Option<&str>| {
+            let mut content = json!({"msgtype":"m.text","body":body});
+            if let Some(to) = reply {
+                content["m.relates_to"] = json!({"m.in_reply_to":{"event_id":to}});
+            }
+            event(id, sender, "m.room.message", content)
+        };
+        let react = |id: &str, sender: &str, to: &str, key: &str| {
+            let relation = json!({"rel_type":"m.annotation","event_id":to,"key":key});
+            event(id, sender, "m.reaction", json!({"m.relates_to":relation}))
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch":"one","rooms":{"join":{room.as_str():{"timeline":{"events":[
+                    text("$a", pest, "buy my coins", None),
+                    event("$p", pest, "m.room.message", json!({"msgtype":"m.image",
+                        "body":"coins.png","url":"mxc://loom.test/coins"})),
+                    text("$b", friend, "no thanks", Some("$a")),
+                    text("$c", friend, "nice chart", Some("$p")),
+                    text("$d", dana, "to friend", Some("$b")),
+                    text("$e", friend, "lunch?", None),
+                    react("$r1", pest, "$e", "no"),
+                    react("$r2", dana, "$e", "yes"),
+                    react("$r3", pest, "$e", "yes"),
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let _ = tx.send(items);
+        })
+        .await
+        .unwrap();
+        // (body, quote: (event, sender, body, has media), reactions by key)
+        type Shown = Vec<(
+            String,
+            Option<(String, Option<String>, Option<String>, bool)>,
+            Vec<(String, Vec<String>)>,
+        )>;
+        let shown = |items: Vec<crate::TimelineEntry>| -> Shown {
+            items
+                .into_iter()
+                .map(|i| {
+                    let mut reactions: Vec<_> = i.reactions.into_iter().collect();
+                    reactions.sort();
+                    let quote = i.reply.map(|q| {
+                        assert!(q.sender.is_some() || q.sender_name.is_none());
+                        (q.event_id, q.sender, q.body, q.media.is_some())
+                    });
+                    (i.body, quote, reactions)
+                })
+                .collect()
+        };
+        let mut until = async |want: &Shown| {
+            let mut last = Shown::new();
+            let found = tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(items) = rx.recv().await {
+                    last = shown(items);
+                    if last == *want {
+                        return;
+                    }
+                }
+                panic!("timeline stopped");
+            })
+            .await;
+            assert!(found.is_ok(), "showed {last:#?}\nnever {want:#?}");
+        };
+        let s = str::to_owned;
+        let quote = |id: &str, sender: &str, body: &str, media: bool| {
+            Some((s(id), Some(s(sender)), Some(s(body)), media))
+        };
+        let unavailable = |id: &str| Some((s(id), None, None, false));
+        let everything: Shown = vec![
+            (s("buy my coins"), None, vec![]),
+            (s("coins.png"), None, vec![]),
+            (
+                s("no thanks"),
+                quote("$a", pest, "buy my coins", false),
+                vec![],
+            ),
+            (s("nice chart"), quote("$p", pest, "Photo", true), vec![]),
+            (
+                s("to friend"),
+                quote("$b", friend, "no thanks", false),
+                vec![],
+            ),
+            (
+                s("lunch?"),
+                None,
+                vec![(s("no"), vec![s(pest)]), (s("yes"), vec![s(dana), s(pest)])],
+            ),
+        ];
+        until(&everything).await;
+
+        // Their own messages go; a reply to one keeps its quote's place, as
+        // for an original the timeline does not have, and their reactions
+        // are neither counted nor named.
+        let muted = json!({"ignored_users":{pest:{}}});
+        LoomClient::replace_ignored(&loom.ignored, &muted);
+        until(&vec![
+            (s("no thanks"), unavailable("$a"), vec![]),
+            (s("nice chart"), unavailable("$p"), vec![]),
+            (
+                s("to friend"),
+                quote("$b", friend, "no thanks", false),
+                vec![],
+            ),
+            (s("lunch?"), None, vec![(s("yes"), vec![s(dana)])]),
+        ])
+        .await;
+
+        LoomClient::replace_ignored(&loom.ignored, &json!({}));
+        until(&everything).await;
+        loom.stop().await;
+    }
+
+    #[test]
+    /// An ignored person is not among those who have read a message, and
+    /// this account's own quote, reaction and receipt always stay.
+    fn an_ignored_reader_is_not_named_and_this_account_always_is() {
+        let entry = |sender: &str| crate::TimelineEntry {
+            id: "1".into(),
+            sender: sender.into(),
+            sender_name: None,
+            sender_avatar: None,
+            body: "lunch?".into(),
+            ts: 1,
+            is_own: sender == "@me:loom.test",
+            kind: "text".into(),
+            send_state: None,
+            event_id: Some("$e".into()),
+            reply_to: Some("$a".into()),
+            edited: false,
+            reactions: [(
+                "yes".to_owned(),
+                vec!["@pest:loom.test".to_owned(), "@me:loom.test".to_owned()],
+            )]
+            .into(),
+            my_reactions: vec!["yes".into()],
+            reaction_states: Default::default(),
+            reaction_bridge: Default::default(),
+            tapbacks: Default::default(),
+            delivery: None,
+            bridge_status: None,
+            edit_status: None,
+            redaction_status: None,
+            read_by: vec!["@pest:loom.test".into(), "@me:loom.test".into()],
+            read_receipts: ["@pest:loom.test", "@me:loom.test", "@dana:loom.test"]
+                .map(|u| crate::ReadReceipt {
+                    user_id: u.into(),
+                    ts: Some(2),
+                })
+                .into(),
+            media: None,
+            reply: Some(crate::ReplyQuote {
+                event_id: "$a".into(),
+                sender: Some("@me:loom.test".into()),
+                sender_name: Some("Me".into()),
+                body: Some("mine".into()),
+                media: None,
+            }),
+            thread_root: None,
+            geo_uri: None,
+            html: None,
+        };
+        // A list another client wrote may name this account.
+        let muted = ["@pest:loom.test", "@me:loom.test"]
+            .map(str::to_owned)
+            .into();
+        let hidden = ["$gone".to_owned()].into();
+        let mut gone = entry("@dana:loom.test");
+        gone.event_id = Some("$gone".into());
+        let shown = crate::shown(
+            [
+                entry("@pest:loom.test"),
+                entry("@dana:loom.test"),
+                entry("@me:loom.test"),
+                gone,
+            ]
+            .into_iter(),
+            &hidden,
+            &muted,
+            "@me:loom.test",
+        );
+        assert_eq!(
+            shown.iter().map(|e| e.sender.as_str()).collect::<Vec<_>>(),
+            ["@dana:loom.test", "@me:loom.test"]
+        );
+        for e in shown {
+            assert_eq!(e.reactions["yes"], ["@me:loom.test"]);
+            assert_eq!(e.read_by, ["@me:loom.test"]);
+            assert_eq!(
+                e.read_receipts
+                    .iter()
+                    .map(|r| r.user_id.as_str())
+                    .collect::<Vec<_>>(),
+                ["@me:loom.test", "@dana:loom.test"]
+            );
+            let quote = e.reply.unwrap();
+            assert_eq!(quote.sender_name.as_deref(), Some("Me"));
+            assert_eq!(quote.body.as_deref(), Some("mine"));
+        }
+    }
+
+    #[tokio::test]
+    /// An ignored person is not shown typing.
+    async fn an_ignored_person_is_not_shown_typing() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!lounge:loom.test");
+        let joined = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch":"one","rooms":{"join":{room.as_str():{}}}}),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(joined);
+        LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users":{"@pest:loom.test":{}}}),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_typing(room.as_str(), move |typers| {
+            let _ = tx.send(typers.into_iter().map(|t| t.user_id).collect::<Vec<_>>());
+            true
+        })
+        .await
+        .unwrap();
+        assert!(rx.recv().await.unwrap().is_empty());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch":"two","rooms":{"join":{room.as_str():{"ephemeral":{"events":[
+                    {"type":"m.typing","content":{"user_ids":["@pest:loom.test","@friend:loom.test"]}},
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let typing = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(typing, ["@friend:loom.test"]);
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    /// Nothing an ignored person sends notifies: not a push that reaches
+    /// the device, and not a message synced while the app is open.
+    async fn an_ignored_persons_message_does_not_notify() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users":{"@pest:loom.test":{}}}),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_notifications(move |_, event, _| {
+            let _ = tx.send(event);
+        })
+        .await;
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0);
+        let msg = move |id: &str, sender: &str| {
+            json!({"type":"m.room.message","event_id":id,"sender":sender,"room_id":"!lounge:loom.test",
+                "origin_server_ts":now + 5000,"content":{"msgtype":"m.text","body":id}})
+        };
+        let own = json!({"type":"m.room.member","state_key":me,"sender":me,"event_id":"$own",
+            "origin_server_ts":1,"content":{"membership":"join"}});
+        let rules = json!({"type":"m.push_rules","content":{"global":{
+            "underride":[{"rule_id":".m.rule.message","default":true,"enabled":true,"actions":["notify"],
+                "conditions":[{"kind":"event_match","key":"type","pattern":"m.room.message"}]}],
+        }}});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch":"one","account_data":{"events":[rules]},
+                    "rooms":{"join":{"!lounge:loom.test":{"state":{"events":[own]},"timeline":{"events":[
+                        msg("$coins", "@pest:loom.test"),
+                        msg("$lunch", "@friend:loom.test"),
+                    ]}}}}}),
+            )
+            .mount()
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(".*/rooms/.*/event/.*"))
+            .respond_with(move |request: &Request| {
+                let pest = request.url.path().contains("coins");
+                ResponseTemplate::new(200).set_body_json(if pest {
+                    msg("$coins", "@pest:loom.test")
+                } else {
+                    msg("$lunch", "@friend:loom.test")
+                })
+            })
+            .mount(server.server())
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let mut got = Vec::new();
+        while let Ok(Some(event)) =
+            tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv()).await
+        {
+            got.push(event);
+        }
+        assert_eq!(got, ["$lunch"]);
+        // A push for each reaches the device: only the friend's is shown.
+        assert!(matches!(
+            loom.notification("!lounge:loom.test", "$lunch")
+                .await
+                .unwrap(),
+            crate::actions::PushResult::Message { .. }
+        ));
+        assert!(matches!(
+            loom.notification("!lounge:loom.test", "$coins")
+                .await
+                .unwrap(),
+            crate::actions::PushResult::Filtered
+        ));
+        loom.stop().await;
+    }
 }

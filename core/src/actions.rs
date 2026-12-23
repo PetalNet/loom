@@ -660,6 +660,12 @@ impl LoomClient {
         if Some(parsed.sender()) == self.client().user_id() {
             return Ok(PushResult::Filtered);
         }
+        // The server may push what an ignored person sent, or have queued
+        // it before they were ignored (#252).
+        self.show_ignored().await;
+        if self.ignored.borrow().contains(parsed.sender().as_str()) {
+            return Ok(PushResult::Filtered);
+        }
         Ok(push_result(&room, &parsed).await)
     }
 
@@ -713,9 +719,12 @@ impl LoomClient {
     async fn install_notice_handler(&self) {
         let since = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0);
         let on = self.notices.clone();
+        self.show_ignored().await;
+        let ignored = self.ignored.clone();
         self.client()
             .register_notification_handler(move |n, room, client| {
                 let on = on.clone();
+                let ignored = ignored.clone();
                 async move {
                     use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent as E;
                     // Invites arrive stripped; only timeline messages notify here.
@@ -727,6 +736,7 @@ impl LoomClient {
                     // while the app was closed; that is not new.
                     if on.receiver_count() == 0
                         || Some(parsed.sender()) == client.user_id()
+                        || ignored.borrow().contains(parsed.sender().as_str())
                         || u64::from(parsed.origin_server_ts().0) < since
                     {
                         return;
