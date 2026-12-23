@@ -22,9 +22,12 @@ int _photoPx(double size, double dpr) =>
 /// crop thumbnail arrives, then a short cross-fade to the photo.
 ///
 /// A larger photo shows the cheap one first: while its own bytes load it
-/// wears the 96 px thumbnail the lists already have (and the [shownAt]
-/// size, when given), stretched, and the sharp photo fades in over that.
-/// So nothing that is already cached ever waits behind [fallback] (#405).
+/// wears the 96 px thumbnail (or the [shownAt] size, when given) if that is
+/// already in memory when it first shows, stretched, and the sharp photo
+/// fades in over that. So nothing that is already cached ever waits behind
+/// [fallback] (#405). It never downloads a stand-in, and never swaps to one
+/// that turns up later: that would be two requests and two swaps for one
+/// photo.
 class MatrixPhoto extends HookConsumerWidget {
   const new({
     required this.session,
@@ -49,7 +52,6 @@ class MatrixPhoto extends HookConsumerWidget {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(c) ?? 2;
     final px = _photoPx(size, dpr);
     Uint8List? bytes;
-    Uint8List? cheap;
     if (contactPhotoField(src) case final field?) {
       bytes = ref.watch(
         addressBookProvider(session).select((book) => book.photoField(field)),
@@ -61,27 +63,37 @@ class MatrixPhoto extends HookConsumerWidget {
       });
       bytes = ref.watch(photo).value;
       if (bytes?.isEmpty ?? false) bytes = null;
-      if (bytes == null) {
-        // The best smaller version that is ready, largest first.
-        final smaller = {
-          if (shownAt case final at?) _photoPx(at, dpr),
-          96,
-        }.where((side) => side < px).toList()..sort((a, b) => b - a);
-        for (final side in smaller) {
-          final ready = ref
-              .watch(
-                mediaBytesProvider(session, src, width: side, height: side),
-              )
-              .value;
-          if (cheap == null && ready != null && ready.isNotEmpty) cheap = ready;
-        }
-      }
     }
     final key = "$src@$px";
-    // The stand-in stays under the sharp photo while that fades in.
-    final held = useRef<(String, Uint8List)?>(null);
-    if (cheap != null) held.value = (key, cheap);
-    final low = held.value?.$1 == key ? held.value!.$2 : null;
+    // The best smaller version already in memory, largest first.
+    Uint8List? standIn() {
+      if (bytes != null || src == null || contactPhotoField(src) != null) {
+        return null;
+      }
+      final smaller = {
+        if (shownAt case final at?) _photoPx(at, dpr),
+        96,
+      }.where((side) => side < px).toList()..sort((a, b) => b - a);
+      for (final side in smaller) {
+        final small = mediaBytesProvider(
+          session,
+          src,
+          width: side,
+          height: side,
+        );
+        // Only one something else already asked for: reading a provider
+        // that does not exist would start the download.
+        if (!ref.read(small.exists)) continue;
+        final ready = ref.read(small).value;
+        if (ready != null && ready.isNotEmpty) return ready;
+      }
+      return null;
+    }
+
+    // Picked once, when this photo first shows, and kept under the sharp
+    // photo while that fades in.
+    // ignore_keys: standIn, key
+    final low = useMemoized(standIn, [key]);
     // Already loaded when this source first showed here: no fade, so
     // scrolling back never flickers.
     // ignore_keys: bytes, key

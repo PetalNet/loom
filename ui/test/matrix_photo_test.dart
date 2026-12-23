@@ -98,6 +98,81 @@ void main() {
     },
   );
 
+  // The stand-in is only ever bytes already in memory. Asking for the
+  // thumbnail as well doubled every large avatar's requests, and one that
+  // landed late made a second swap: letter, blurry, sharp.
+  testWidgets(
+    "a large photo with no thumbnail in memory asks only for itself",
+    (
+      t,
+    ) async {
+      final session = _Tiered();
+      await t.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: MatrixPhoto(
+              session: session,
+              source: "a",
+              size: 200,
+              fallback: const Text("L"),
+            ),
+          ),
+        ),
+      );
+      await t.pump(const Duration(seconds: 1));
+      check(session.sides).length.equals(1);
+      check(session.sides.single).isGreaterThan(96);
+      check(find.byType(Image).evaluate()).isEmpty();
+
+      session.large.complete(_pixel);
+      await t.pumpAndSettle();
+      check(session.sides).length.equals(1);
+      check(find.byType(Image).evaluate()).length.equals(1);
+      check(find.text("L").evaluate()).isEmpty();
+    },
+  );
+
+  testWidgets("a thumbnail that arrives after a large photo showed is not "
+      "swapped in", (t) async {
+    final session = _SlowThumbnail();
+    Widget app({required bool large}) => ProviderScope(
+      child: MaterialApp(
+        home: Column(
+          children: [
+            MatrixPhoto(
+              session: session,
+              source: "a",
+              size: 28,
+              fallback: const Text("S"),
+            ),
+            if (large)
+              MatrixPhoto(
+                session: session,
+                source: "a",
+                size: 200,
+                fallback: const Text("L"),
+              ),
+          ],
+        ),
+      ),
+    );
+    await t.pumpWidget(app(large: false));
+    await t.pumpWidget(app(large: true));
+    await t.pump();
+    check(find.byType(Image).evaluate()).isEmpty();
+
+    session.small.complete(_pixel);
+    await t.pumpAndSettle();
+    // The row has its photo; the large one still waits for its own.
+    check(find.byType(Image).evaluate()).length.equals(1);
+    check(find.text("L").evaluate()).length.equals(1);
+
+    session.large.complete(_pixel);
+    await t.pumpAndSettle();
+    check(find.byType(Image).evaluate()).length.equals(2);
+    check(find.text("L").evaluate()).isEmpty();
+  });
+
   // #287: every avatar stayed in memory for the life of the process. One
   // shown again within 30 s comes from memory; one gone longer is freed.
   testWidgets("a photo off screen for 30 s is freed, sooner is kept", (
@@ -220,6 +295,20 @@ class _Tiered extends MockLoom {
     sides.add(width ?? 0);
     return (width ?? 0) > 96 ? large.future : Future.syncValue(_pixel);
   }
+}
+
+/// Both sizes wait until completed.
+class _SlowThumbnail extends MockLoom {
+  final small = Completer<List<int>>();
+  final large = Completer<List<int>>();
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) => (width ?? 0) > 96 ? large.future : small.future;
 }
 
 class _ControlledDownloads extends MockLoom {
