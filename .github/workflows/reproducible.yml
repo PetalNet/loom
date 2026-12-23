@@ -1,0 +1,133 @@
+name: Reproducible builds
+
+# Builds the web release and the arm64 APK twice from nothing, in places that
+# share no path and with different job counts, and fails when a file differs.
+# It is apart from ci.yml, whose runs the deployment and the F-Droid importer
+# read, so it never delays or blocks a release.
+on:
+  pull_request:
+    paths:
+      - core/**
+      - app/**
+      - ui/android/**
+      - ui/packages/**
+      - ui/tool/**
+      - ui/web/**
+      - pubspec.lock
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/reproducible.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        include:
+          - place: here
+            jobs: 4
+          - place: some/where/else
+            jobs: 3
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # The version is the first-parent count at this SHA.
+          path: ${{ matrix.place }}/loom
+
+      # The NDK, the Rust targets and Gradle outgrow the runner's free space.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The versions come from ci.yml, so both workflows build with the same.
+      - name: Prepare Flutter, Rust and the Android SDK
+        run: |
+          home="$GITHUB_WORKSPACE/${{ matrix.place }}/home"
+          mkdir -p "$home"
+          export CARGO_HOME="$home/cargo" RUSTUP_HOME="$home/rustup"
+          cd "${{ matrix.place }}/loom"
+          pinned() { sed -n "s/^ *$1: //p" .github/workflows/ci.yml; }
+          tool() { sed -n "s/.*cargo install --locked $1 --version //p" .github/workflows/ci.yml; }
+          flutter=$(pinned FLUTTER_VERSION)
+          curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${flutter}-stable.tar.xz" | tar -xJ -C "$home"
+          rustup toolchain install "$(pinned LOOM_WASM_TOOLCHAIN)" --profile minimal --component rust-src --target wasm32-unknown-unknown
+          (cd app/rust && rustup toolchain install)
+          for name in wasm-pack flutter_rust_bridge_codegen; do
+            version=$(tool "$name")
+            (cd app/rust && cargo install --locked "$name" --version "$version")
+          done
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' ui/android/app/build.gradle.kts)
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$manager" --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
+          "$manager" 'platform-tools' 'platforms;android-37.0' 'build-tools;36.1.0' "ndk;$ndk" >/dev/null
+          {
+            echo "CARGO_HOME=$CARGO_HOME"
+            echo "RUSTUP_HOME=$RUSTUP_HOME"
+            echo "PUB_CACHE=$home/pub"
+            echo "GRADLE_USER_HOME=$home/gradle"
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$home/flutter/bin" "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Build the web release and the APK
+        working-directory: ${{ matrix.place }}/loom/ui
+        run: |
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          dart tool/build_web.dart
+          mv build/web "$RUNNER_TEMP/web"
+          n=$(git rev-list --first-parent --count HEAD)
+          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
+
+      # The APK is signed with this machine's own debug key, in a block that
+      # is not one of its files. unzip lists the files in their order.
+      - name: List what was built
+        run: |
+          apk="${{ matrix.place }}/loom/ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          mkdir "$RUNNER_TEMP/built" "$RUNNER_TEMP/apk"
+          unzip -q "$apk" -d "$RUNNER_TEMP/apk"
+          unzip -v "$apk" | sed 1d > "$RUNNER_TEMP/built/apk-entries.txt"
+          for tree in web apk; do
+            (cd "$RUNNER_TEMP/$tree" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/built/$tree.txt"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: built-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/built
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: built-*
+      - name: Compare the two builds
+        run: diff -r built-0 built-1
