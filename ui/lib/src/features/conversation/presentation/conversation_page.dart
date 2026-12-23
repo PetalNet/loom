@@ -87,6 +87,7 @@ import "../application/outgoing_typing.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
 import "../domain/sender_label.dart";
+import "bar_glass.dart";
 import "body_text.dart";
 import "bubble_style.dart";
 import "chat_visuals.dart";
@@ -611,8 +612,13 @@ class _ConversationState extends ConsumerState<Conversation> {
   final GlobalKey _body = GlobalKey();
   final GlobalKey _timelineArea = GlobalKey();
 
-  /// The eased edge above the controls, which the newest message clears.
+  /// The gap the newest message keeps above the controls.
   static const _edge = 8.0;
+
+  /// The message bar, and how far its top is below the controls' top (a send
+  /// label or an error row can sit above it). Null where there is no bar.
+  final GlobalKey _bar = GlobalKey();
+  double? _barTop;
 
   void _measureUnder() {
     final body = _body.currentContext?.findRenderObject() as RenderBox?;
@@ -628,7 +634,18 @@ class _ConversationState extends ConsumerState<Conversation> {
         .globalToLocal(area.localToGlobal(Offset(0, area.size.height)))
         .dy;
     final under = body.size.height - bottom;
-    if ((under - _under).abs() > .5) setState(() => _under = under);
+    final bar = _bar.currentContext?.findRenderObject() as RenderBox?;
+    final barTop = bar == null || !bar.hasSize
+        ? null
+        : body.globalToLocal(bar.localToGlobal(Offset.zero)).dy - bottom;
+    if ((under - _under).abs() > .5 ||
+        (barTop == null) != (_barTop == null) ||
+        ((barTop ?? 0) - (_barTop ?? 0)).abs() > .5) {
+      setState(() {
+        _under = under;
+        _barTop = barTop;
+      });
+    }
   }
 
   /// Newest event seen; only a newer one (not older history) lights the dot.
@@ -2439,16 +2456,24 @@ class _ConversationState extends ConsumerState<Conversation> {
                         ),
                         if (s.hasValue && !s.hasError) ...[
                           const ScrollEdgeFade(extent: 20),
-                          // History eases out above the controls and on under them,
-                          // always, with no threshold to pop in at (Eli 12-05,
-                          // #155; Beeper). At rest it lies over empty background,
-                          // so the newest message is never covered.
-                          // The ramp runs on 12 px under the controls' top edge, so
-                          // history meets the composer half-faded, as in Beeper,
-                          // rather than stopping short of it.
+                          // History fades through the message bar (#392): the
+                          // ramp starts where messages meet the bar and ends
+                          // partway down it, and the bar's own glass thins to
+                          // match, so there is no line at the bar's edge. A
+                          // send label above the bar is inside the ramp, which
+                          // then starts just above it, in the gap the newest
+                          // message keeps. The ramp is there always, with no
+                          // threshold to pop in at (#155), and at rest it
+                          // never covers the newest message.
                           ScrollEdgeFade(
-                            extent: _under + _edge,
-                            clearance: math.max(0, _under - 12),
+                            extent: _under + math.min(_barTop ?? _edge, _edge),
+                            clearance: math.max(
+                              0,
+                              _under -
+                                  (_barTop == null
+                                      ? 12
+                                      : _barTop! + barFadeDepth),
+                            ),
                             overhang: _under,
                             bottom: true,
                           ),
@@ -2675,6 +2700,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               // empty, otherwise send). It spans the timeline column, like
               // the message list above it (Eli 12-05).
               SizedBox(
+                key: _bar,
                 width: double.infinity,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),

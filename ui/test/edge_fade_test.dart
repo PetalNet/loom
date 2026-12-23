@@ -4,6 +4,7 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/scroll_edge_fade.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/bar_glass.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -71,7 +72,7 @@ void main() {
     );
     check(t.getRect(top).top).equals(t.getRect(list).top);
 
-    // History runs on under the composer (Eli 12-05, #155), and the edge is
+    // History runs on under the composer (Eli 12-05, #155), and the fade is
     // there at rest, not only once scrolled up: nothing pops in.
     final composer = t.getRect(find.byType(TextField));
     check(t.getRect(list).bottom).isGreaterThan(composer.bottom);
@@ -103,6 +104,100 @@ void main() {
     await t.pumpAndSettle();
     check(top).findsOne();
     check(t.getRect(bottom)).equals(rest);
+  });
+
+  // #392: the fade starts where messages meet the message bar and ends
+  // partway down it; it used to finish at the bar's edge and leave a line.
+  for (final id in ["milo", "ines"]) {
+    testWidgets("history fades through the message bar ($id)", (t) async {
+      final session = MockLoom();
+      final person = session.book.contacts.firstWhere((p) => p.id == id);
+      await show(
+        t,
+        session,
+        Conversation(
+          session: session,
+          person: person,
+          initialRoom: person.routes.first.roomId,
+          tick: () {},
+        ),
+      );
+      final list = find.byWidgetPredicate(
+        (w) => w is CustomScrollView && w.reverse,
+      );
+      final bar = t.getRect(
+        find
+            .ancestor(
+              of: find.byType(BarGlass),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      check(bar.height).equals(48);
+      final ramp = t.getRect(bottom);
+      final fade =
+          (t.widget<DecoratedBox>(bottom).decoration as BoxDecoration).gradient!
+              as LinearGradient;
+      // Nothing is faded above the controls. With the bar on top the ramp
+      // starts at the bar's own edge; a send label above it is inside the
+      // ramp, never over full-strength history.
+      if (person.routes.length == 1) {
+        check(ramp.top).equals(bar.top);
+      } else {
+        check(ramp.top).isLessThan(bar.top);
+      }
+      check(fade.colors.last.a).equals(0);
+      // History is gone a fixed way into the bar, before its bottom edge.
+      final gone = ramp.bottom - fade.stops!.first * ramp.height;
+      check(gone).isCloseTo(bar.top + barFadeDepth, .01);
+      check(gone).isLessThan(bar.bottom);
+      check(ramp.bottom).equals(t.getRect(list).bottom);
+
+      // The bar is glass over that stretch: blurred, thinned at the top
+      // edge but never transparent, and solid where the ramp ends.
+      check(
+        find.descendant(
+          of: find.byType(BarGlass),
+          matching: find.byType(BackdropFilter),
+        ),
+      ).findsOne();
+      final glass = barGlassColors(const Color(0xFF202020));
+      check(glass.first.a).isGreaterThan(.5);
+      check(glass.first.a).isLessThan(1);
+      check(glass.last.a).equals(1);
+      for (var i = 1; i < glass.length; i++) {
+        check(glass[i].a).isGreaterOrEqual(glass[i - 1].a);
+      }
+
+      // A drag that starts on the faded stretch belongs to the bar, not to
+      // the history showing through it.
+      final scroll = t.widget<CustomScrollView>(list).controller!;
+      if (id == "ines") scroll.jumpTo(120);
+      await t.pumpAndSettle();
+      final before = scroll.offset;
+      await t.dragFrom(bar.topCenter + const Offset(0, 6), const Offset(0, 60));
+      await t.pumpAndSettle();
+      check(scroll.offset).equals(before);
+      if (id == "ines") check(before).equals(120);
+    });
+  }
+
+  testWidgets("high contrast makes the message bar solid", (t) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(highContrast: true),
+          child: BarGlass(child: SizedBox(height: 48)),
+        ),
+      ),
+    );
+    check(find.byType(BackdropFilter)).findsNothing();
+    check(
+      find.descendant(
+        of: find.byType(BarGlass),
+        matching: find.byType(ColoredBox),
+      ),
+    ).findsOne();
   });
 
   testWidgets(

@@ -3,6 +3,7 @@ import "dart:math" as math;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "bar_glass.dart";
 import "bubble_style.dart";
 
 const _messageWidth = 480.0;
@@ -104,14 +105,13 @@ Widget messageBubble(
   );
 }
 
+/// The message bar: one Material 3 surfaceContainer pill. History fades
+/// through its top edge (#392), so its fill is [BarGlass], not a flat colour.
 Widget composerSurface(BuildContext c, {required Widget child}) => Container(
   constraints: const BoxConstraints(minHeight: 48),
-  decoration: BoxDecoration(
-    color: Theme.of(c).colorScheme.surfaceContainer,
-    borderRadius: BorderRadius.circular(24),
-  ),
+  decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
   clipBehavior: Clip.antiAlias,
-  child: child,
+  child: BarGlass(child: child),
 );
 Widget composerField(
   BuildContext c, {
