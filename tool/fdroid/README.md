@@ -11,8 +11,9 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
 1. Run local checks from the repo root:
 
    ```sh
-   python3 -B -m unittest discover -v -s tool/fdroid
-   bash -n ui/tool/build_apk.sh
+   flutter pub get
+   dart test tool/fdroid
+   flutter analyze
    git diff --check
    ```
 
@@ -29,14 +30,20 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
 
    Review `metadata/dev.petalnet.loom_ui_shell.yml`: keep its signing-key pin and description. If `CurrentVersionCode`/`CurrentVersion` explicitly pin the bootstrap release, resolve that pin before enabling unattended updates; this importer does not rewrite metadata.
 
-3. Copy **only** `tool/fdroid/import_loom.py` from the reviewed revision to a stable location outside the served directory. As the same account (set `reviewed` to the transferred file's absolute path):
+3. Compile `tool/fdroid/import_loom.dart` from the reviewed revision, on Linux with the deploy host's CPU architecture:
 
    ```sh
-   install -Dm644 "$reviewed" /srv/fdroid/bin/import_loom.py
+   dart compile exe tool/fdroid/import_loom.dart -o import_loom
+   ```
+
+   Copy **only** that file to a stable location outside the served directory. The deploy host needs no Dart SDK, but it does need `flock`, `sha256sum` and GNU `ln`. As the same account (set `reviewed` to the transferred file's absolute path):
+
+   ```sh
+   install -Dm755 "$reviewed" /srv/fdroid/bin/import_loom
    # Identify the FIRST main push containing the new workflow (including failed
    # attempts). Use its workflow run number, NOT its run ID or APK build number.
    gh run list -R PetalNet/loom-core -w android.yml -b main -e push --json number,headSha,url   # --first-run stays android.yml's
-   python3 /srv/fdroid/bin/import_loom.py import-pending --first-run "$FIRST_RUN" --check
+   /srv/fdroid/bin/import_loom import-pending --first-run "$FIRST_RUN" --check
    ```
 
    Set `FIRST_RUN` to the number you identified; keep that same number for every invocation. This explicitly excludes earlier spike-only successes that had no UI artifact. `--check` downloads and verifies outstanding releases without placing APKs, running `fdroid update` or advancing state. It takes the lock and removes temporary files on exit. Check the reported run SHAs, packages, codes and hashes before enabling writes.
@@ -51,11 +58,11 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
    adb shell dumpsys package dev.petalnet.loom_ui_shell | grep -E 'version(Code|Name)='
    ```
 
-6. For recurring delivery, add this entry to the **same account's** crontab (ensure cron's `PATH` includes `gh` and `python3`, its HOME resolves the existing `gh` credentials, and cron mail or logs are monitored):
+6. For recurring delivery, add this entry to the **same account's** crontab (ensure cron's `PATH` includes `gh`, its HOME resolves the existing `gh` credentials, and cron mail or logs are monitored):
 
    ```cron
    # Replace NUMBER with the numeric FIRST_RUN from installation.
-   */15 * * * * python3 /srv/fdroid/bin/import_loom.py import-pending --first-run NUMBER
+   */15 * * * * /srv/fdroid/bin/import_loom import-pending --first-run NUMBER
    ```
 
    The importer defaults to `/srv/fdroid`, `/srv/android-sdk/build-tools/35.0.0` and `/srv/jdk21`. If the store, build tools or JDK 21 live elsewhere on your host, set `LOOM_FDROID_STORE`, `LOOM_FDROID_TOOLS` and `LOOM_FDROID_JDK` on the cron line (and in the shell for the installation checks above).

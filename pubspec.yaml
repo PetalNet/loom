@@ -8,9 +8,13 @@ environment:
 
 workspace:
   - contacts
-  - app
+  - core
   - ui
   - ui/packages/loom_conversations
+
+# For the tests beside the scripts in tool/.
+dev_dependencies:
+  test: ^1.32.0
 
 # A workspace takes overrides only here. unifiedpush_linux 1.1 pulls
 # window_manager -> nativeapi, whose native assets need GTK on the build host
