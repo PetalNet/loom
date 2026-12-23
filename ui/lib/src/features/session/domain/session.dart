@@ -389,6 +389,11 @@ Network? _network(String id) => switch (id) {
 String onAnotherDevice(String network) =>
     "${networkOf(network).label} messages are on another device";
 
+/// Why that room is empty here, under [onAnotherDevice] on the chat page.
+const localBridgeLine =
+    "This chat uses a local bridge. Open it on the device that runs the "
+    "bridge to read it.";
+
 /// Some bridges put HTML-escaped text in the plain `body` (Google Chat sends
 /// `&lt;name@x&gt;`). Decode the five XML entities once, `&amp;` last, so a
 /// literal "&amp;lt;" stays "&lt;".

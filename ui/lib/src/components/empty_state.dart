@@ -4,10 +4,12 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 
 /// Empty state (stock3, 10): a 96 dp tonal circle with an icon, a title
-/// saying what the screen is, and one line saying how to fill it.
+/// saying what the screen is, and one line saying how to fill it. A [mark]
+/// (a network's logo) takes the icon's place when the state is about one.
 class EmptyState extends StatelessWidget {
-  const new(this.icon, this.title, this.line, {super.key});
+  const new(this.icon, this.title, this.line, {this.mark, super.key});
   final IconData icon;
+  final Widget? mark;
   final String title;
   final String line;
 
@@ -29,7 +31,8 @@ class EmptyState extends StatelessWidget {
                   color: s.surfaceContainerHigh,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, size: 40, color: s.onSurfaceVariant),
+                alignment: Alignment.center,
+                child: mark ?? Icon(icon, size: 40, color: s.onSurfaceVariant),
               ),
               const SizedBox(height: 24),
               Text(
@@ -59,6 +62,7 @@ class EmptyState extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<IconData>("icon", icon))
+      ..add(DiagnosticsProperty<Widget?>("mark", mark))
       ..add(StringProperty("title", title))
       ..add(StringProperty("line", line));
   }

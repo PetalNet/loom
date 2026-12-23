@@ -39,6 +39,7 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
+import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/rounded_menu_item.dart";
@@ -140,6 +141,9 @@ class Conversation extends ConsumerStatefulWidget {
       ..add(ObjectFlagProperty<VoidCallback>.has("tick", tick));
   }
 }
+
+/// A bridge protocol's network. The chat's own `networkOf` takes a room.
+Network _bridgeNetwork(String protocol) => networkOf(protocol);
 
 class _ConversationState extends ConsumerState<Conversation> {
   late Endpoint route = widget.person.routes.firstWhere(
@@ -2339,6 +2343,16 @@ class _ConversationState extends ConsumerState<Conversation> {
                               // Loaded back to the room's start with nothing to
                               // show (#330, Eli 12-10).
                               if (list.isEmpty && atStart && !paging) {
+                                // An on-device bridge keeps its messages on
+                                // the device that runs it (#146).
+                                if (local != null) {
+                                  return EmptyState(
+                                    Symbols.devices_rounded,
+                                    onAnotherDevice(local),
+                                    localBridgeLine,
+                                    mark: Mark(_bridgeNetwork(local), size: 48),
+                                  );
+                                }
                                 return const EmptyState(
                                   Symbols.chat_bubble_rounded,
                                   "No messages yet",

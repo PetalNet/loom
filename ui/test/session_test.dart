@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/components/ago.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/empty_state.dart";
 import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
@@ -247,6 +248,49 @@ class _EmptyChat extends MockLoom {
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
       Stream.value(const []);
+}
+
+/// Theo's DM as a Beeper on-device Google Voice room: nothing on the server.
+class _LocalChat extends _EmptyChat {
+  @override
+  Stream<List<RoomSummary>> rooms() {
+    final id = book.contacts
+        .firstWhere((p) => p.id == "theo")
+        .routes
+        .first
+        .roomId;
+    return super.rooms().map(
+      (all) => [
+        for (final r in all)
+          if (r.id != id)
+            r
+          else
+            RoomSummary(
+              id: r.id,
+              name: r.name,
+              encrypted: r.encrypted,
+              unread: r.unread,
+              lastRead: false,
+              previewSettled: true,
+              network: "gvoice",
+              dmIdentifiers: const [],
+              isDirect: true,
+              markedUnread: false,
+              invite: false,
+              isSpace: false,
+              isChannel: false,
+              isBridgeBot: false,
+              favourite: false,
+              lowPriority: false,
+              muted: false,
+              archived: false,
+              faces: const [],
+              reactions: true,
+              localBridge: "gvoice",
+            ),
+      ],
+    );
+  }
 }
 
 /// Theo's DM with a long history that new messages keep arriving in.
@@ -754,6 +798,43 @@ void main() {
     );
     await tester.pumpAndSettle();
     check(find.text("No messages yet")).findsOne();
+  });
+  // #146: an on-device bridge's room is not an empty chat; it says where the
+  // messages are, with the network's name and logo.
+  testWidgets("a local bridge chat says its messages are elsewhere", (
+    tester,
+  ) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    final s = _LocalChat();
+    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(s)],
+        child: MaterialApp(
+          home: Conversation(session: s, person: dm, tick: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    check(find.text("No messages yet")).findsNothing();
+    final state = find.byType(EmptyState);
+    check(
+      find.descendant(
+        of: state,
+        matching: find.text("Google Voice messages are on another device"),
+      ),
+    ).findsOne();
+    check(
+      find.descendant(of: state, matching: find.textContaining("local bridge")),
+    ).findsOne();
+    check(
+      tester
+          .widget<Mark>(find.descendant(of: state, matching: find.byType(Mark)))
+          .net,
+    ).equals(Network.voice);
   });
   // Eli 12-08: most of Homelab showed "Couldn't show this message". Rows
   // that arrived after the chat opened were cached with the newer-rows
