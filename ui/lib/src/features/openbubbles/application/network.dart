@@ -631,6 +631,45 @@ class OpenBubblesNetwork extends ChangeNotifier {
     }
   }
 
+  /// Signing out of Loom signs iMessage out of this phone too. The worker
+  /// ends, then its Apple sign-in, registration, saved messages and imported
+  /// history are erased. Throws when the phone can't confirm that, so the
+  /// sign-out can be retried. The imported engine is not account data and
+  /// stays. Nothing is sent to Apple or any chat.
+  Future<void> signOut() async {
+    if (_closed || !localAndroid) return;
+    _stoppedByUser = true;
+    _pendingResume = false;
+    _reconnect?.cancel();
+    _poll?.cancel();
+    try {
+      await pauseIMessageBackground();
+    } on Object {
+      // The erase below stops delivery itself and fails if it can't.
+    }
+    if (await _channel.invokeMethod<bool>("signOut") != true) {
+      throw StateError("iMessage is still signed in");
+    }
+    // A request cut off by the stop reports a missing worker. Let it land
+    // first so it can't overwrite the signed-out state.
+    for (var i = 0; busy && i < 100; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    ++_revision;
+    await _store.save(null);
+    if (_closed) return;
+    _poll?.cancel();
+    backup = null;
+    historyFailed = false;
+    chats.clear();
+    state = const {};
+    _scope = null;
+    _lastResponse = null;
+    _attempts = 0;
+    error = null;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _closed = true;

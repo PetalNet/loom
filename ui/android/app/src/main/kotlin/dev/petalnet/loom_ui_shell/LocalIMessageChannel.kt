@@ -7,6 +7,7 @@ import android.os.Looper
 import dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import org.json.JSONObject
@@ -49,6 +50,19 @@ class LocalIMessageChannel(private val activity: Activity) {
             }, 2_000)
         }
 
+        // Confined to io, after the worker process has ended. Unsaved rows
+        // are dropped, never flushed. Removes the Apple sign-in, registration
+        // and Mac identity, staged and live history and media, and every
+        // login's snapshot. The imported engine is not account data and stays.
+        private fun erase(app: Context) {
+            history = null
+            refreshRequired = false
+            val state = File(app.noBackupFilesDir, "local-bridges/openbubbles")
+            state.deleteRecursively()
+            check(!state.exists())
+            AndroidLiveSnapshots(app).clearAll()
+        }
+
         // Serialized with ordinary UI requests. No Activity or Flutter engine
         // is retained while the user is away. This path only saves messages.
         private fun persist(app: Context, owner: OpenBubblesBroker, value: String) {
@@ -88,6 +102,23 @@ class LocalIMessageChannel(private val activity: Activity) {
                     if (enabled == null || owner == null) result.success(false)
                     else owner.background(enabled).whenComplete { running, error ->
                         result.success(error == null && running == true)
+                    }
+                    return@setMethodCallHandler
+                }
+                if (call.method == "signOut") {
+                    // Signing out of Loom covers iMessage. Success means the
+                    // worker is gone and nothing of the login is left here.
+                    val owner = broker
+                    owner?.background(false)
+                    (owner?.stop() ?: CompletableFuture.completedFuture(Unit)).whenComplete { _, failure ->
+                        if (failure != null) {
+                            activity.runOnUiThread { result.error("worker_unavailable", null, null) }
+                        } else io.execute {
+                            val erased = runCatching { erase(app) }.isSuccess
+                            activity.runOnUiThread {
+                                if (erased) result.success(true) else result.error("erase_failed", null, null)
+                            }
+                        }
                     }
                     return@setMethodCallHandler
                 }

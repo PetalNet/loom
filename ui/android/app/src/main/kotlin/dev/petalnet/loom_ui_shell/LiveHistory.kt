@@ -53,6 +53,12 @@ internal class AndroidLiveSnapshots(context: Context) : LiveSnapshots {
         check(!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists())
     }
 
+    /** Sign-out: every login's snapshot and key, whichever scope wrote it. */
+    fun clearAll() {
+        val name = Regex("^loom-live-([0-9a-f]{32})(\\.bak|\\.new)?$")
+        dir.list().orEmpty().mapNotNull { name.find(it)?.groupValues?.get(1) }.toSet().forEach(::clear)
+    }
+
     override fun read(scope: String): JSONArray {
         val file = file(scope)
         val stream = try {

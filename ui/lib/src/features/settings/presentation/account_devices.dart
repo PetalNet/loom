@@ -49,6 +49,19 @@ bool isAccountCache(String key, String user) =>
 bool isAccountDraft(String key, String user) =>
     key.startsWith("draft.[${jsonEncode(user)},");
 
+/// What the one sign-out confirmation says. Signing out is a full log out of
+/// Loom on this device, so it names everything that goes: [apple] where
+/// iMessage runs on this phone, and unsent drafts only while there are some.
+String signOutNote({required bool apple, required int text, int? media}) => [
+  "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
+  "Make sure you can recover your encrypted history first.",
+  if (text > 0 || media != 0)
+    [
+      if (text > 0) "Text drafts: $text",
+      if (media != 0) "Media drafts: ${media ?? "unknown"}",
+    ].join("\n"),
+].join("\n\n");
+
 /// How the header's one sync indicator reads.
 enum _Sync { synced, syncing, attention }
 
@@ -187,7 +200,7 @@ class _Devices extends ConsumerState<AccountDevices> {
       await fn();
     } on Object {
       _info = _remoteDone
-          ? "Signed out on the server. Local cleanup failed. Retry before signing in again."
+          ? "You’re signed out, but some data is still on this device. Finish signing out before you sign in again."
           : "Couldn’t confirm the change. Try again.";
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -259,6 +272,8 @@ class _Devices extends ConsumerState<AccountDevices> {
     final opened = ref.read(cacheSealProvider)?.opened;
     final owner = ref.read(accountProvider.notifier);
     final login = _session;
+    final apple = localAndroid && !ref.read(offlinePreviewProvider);
+    final local = ref.read(openBubblesProvider);
     final router = GoRouter.maybeOf(context);
     final nav = Navigator.of(context);
     // An account with nothing stored for it on this device (the offline
@@ -291,12 +306,11 @@ class _Devices extends ConsumerState<AccountDevices> {
       }
       if (!mounted ||
           !await context.confirm(
-            title: "Sign out?",
+            title: "Sign out of Loom?",
             action: "Sign out",
             icon: Symbols.logout_rounded,
             subject: Text(user),
-            note:
-                "This clears this login’s Matrix cache, keys, pending work and unsent drafts on this device. Make sure you can recover encrypted history.\n\nText drafts: $text\nMedia drafts: ${media ?? "unknown"}\n\nLocal iMessage history and its engine stay on this phone.",
+            note: signOutNote(apple: apple, text: text, media: media),
           )) {
         return;
       }
@@ -319,6 +333,9 @@ class _Devices extends ConsumerState<AccountDevices> {
       }
     }
     await clearAccountPush();
+    // One sign-out covers every account chats come through. iMessage has no
+    // server step: its login and messages only exist on this phone.
+    if (apple) await local.signOut();
     await MediaDrafts.discardAll();
     await ref.read(transcriptsProvider)?.clear();
     await purgeSettings(user);

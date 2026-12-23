@@ -76,7 +76,34 @@ Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
 }
 
 void main() {
-  test("Matrix cleanup selects only that login and leaves iMessage alone", () {
+  test("the sign-out confirmation is one full log out", () {
+    final plain = signOutNote(apple: false, text: 0, media: 0);
+    check(plain).contains("signed out of everything in Loom on this device");
+    for (final gone in [
+      "Matrix",
+      "iMessage",
+      "drafts:",
+      "stay on this phone",
+    ]) {
+      check(plain).not((it) => it.contains(gone));
+    }
+    // iMessage is named only where it runs, and never as something left behind.
+    final phone = signOutNote(apple: true, text: 0, media: 0);
+    check(phone).contains("including iMessage on this phone");
+    check(phone).not((it) => it.contains("stay"));
+    // Drafts are counted only while some would be lost.
+    check(
+      signOutNote(apple: false, text: 2, media: 0),
+    ).endsWith("Text drafts: 2");
+    check(
+      signOutNote(apple: false, text: 0, media: 3),
+    ).endsWith("Media drafts: 3");
+    check(
+      signOutNote(apple: false, text: 1),
+    ).endsWith("Text drafts: 1\nMedia drafts: unknown");
+  });
+
+  test("cache cleanup selects only that login’s keys", () {
     const user = "@me:example.org";
     for (final key in [
       "cache.rooms.$user",
@@ -186,14 +213,18 @@ void main() {
       await t.pumpAndSettle();
     }
     // Counting media drafts reads the disk, which fake time can't wait on.
-    for (var i = 0; i < 40 && find.text("Sign out?").evaluate().isEmpty; i++) {
+    for (
+      var i = 0;
+      i < 40 && find.text("Sign out of Loom?").evaluate().isEmpty;
+      i++
+    ) {
       await t.runAsync(() => Future<void>.delayed(Durations.short2));
       await t.pumpAndSettle();
     }
-    check(find.text("Sign out?").evaluate()).length.equals(1);
+    check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
     await t.tap(find.text("Cancel"));
     await t.pumpAndSettle();
-    check(find.text("Sign out?").evaluate()).isEmpty();
+    check(find.text("Sign out of Loom?").evaluate()).isEmpty();
     check(find.text("Wren Okafor").evaluate()).length.equals(1);
   });
 

@@ -19,6 +19,18 @@ Android Keystore namespace are separate from the Matrix client. The worker opera
 live messaging need device testing. The bridge never automatically resends
 an uncertain operation. Submission is separate from delivery and read receipts.
 
+## Signing out
+
+iMessage belongs to the main Loom account on the phone. Signing out of Loom
+(**Settings → Account & devices → Sign out**) signs iMessage out too, after
+one confirmation: the worker ends, then the Apple sign-in, registration, Mac
+identity, live and recovered history, media and the imported backup are
+erased from this phone. The imported engine file is not account data and
+stays, so the next account does not have to import it again. Sign-out is
+local: it does not contact Apple, whose servers drop the registration when
+it lapses. **Stop connection** remains the way to pause iMessage without
+signing out.
+
 ## Android delivery
 
 A registered local account receives in the background by default. Manage
