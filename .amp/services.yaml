@@ -1,6 +1,12 @@
-# Services every Amp orb runs: .agents/resume starts them. After an edit,
-# `amp orb service restart web` serves the change in about 40 s. After a Rust
-# edit it takes about 100 s, so Amp first reports NOT RESPONDING (it waits 60 s).
+# Services every Amp orb runs: .agents/resume starts them. After a Dart edit,
+# `kill -USR1 "$(cat /tmp/loom-web.pid)"` hot reloads the open page in about 1 s
+# and keeps its state; USR2 hot restarts it, for changes to main() or
+# initializers. Analyze first: a reload that hits a compile error breaks every
+# later one ("Could not find summary for library") until a service restart.
+# `amp orb service logs web` ends with "Reloaded application" when it worked.
+# After a broken reload, or a pubspec, asset or web/ edit, run
+# `amp orb service restart web`: it takes about 40 s. After a Rust edit it takes
+# about 100 s, so Amp first reports NOT RESPONDING (it waits 60 s).
 services:
   web:
     cwd: ui
@@ -8,7 +14,7 @@ services:
     command: >-
       dart tool/build_web_core.dart &&
       exec flutter run -d web-server --web-hostname 0.0.0.0 --web-port "$PORT"
-      --no-web-resources-cdn
+      --no-web-resources-cdn --pid-file /tmp/loom-web.pid
     health: /
     portal:
       title: Loom
