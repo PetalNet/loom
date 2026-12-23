@@ -31,7 +31,7 @@ class _DelayedVerification implements DeviceVerification {
       throw StateError("Unexpected request");
 
   @override
-  Future<UserTrust> userTrust({required String userId}) =>
+  Future<UserTrust> trustOf({required String userId}) =>
       throw StateError("Unexpected lookup");
 
   @override

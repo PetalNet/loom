@@ -290,7 +290,7 @@ class LiveSession
       ready.then((h) => h.requestUserVerification(userId: userId));
 
   @override
-  Future<UserTrust> userTrust({required String userId}) =>
+  Future<UserTrust> trustOf({required String userId}) =>
       ready.then((h) => h.userTrust(userId: userId));
 
   @override

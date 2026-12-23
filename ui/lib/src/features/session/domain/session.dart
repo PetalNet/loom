@@ -424,7 +424,7 @@ abstract interface class DeviceVerification {
   Future<String> requestUserVerification({required String userId});
 
   /// Whether [userId] is verified, and whether this device can verify them.
-  Future<UserTrust> userTrust({required String userId});
+  Future<UserTrust> trustOf({required String userId});
   Future<VerificationSnapshot> verificationState({required String flowId});
 
   /// ConfirmMatch must come from a person comparing all three numbers, never

@@ -72,7 +72,7 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
   @override
   Future<String?> incomingVerification() async => incoming;
   @override
-  Future<UserTrust> userTrust({required String userId}) async =>
+  Future<UserTrust> trustOf({required String userId}) async =>
       trust[userId] ?? const UserTrust(verified: false, canVerify: false);
   @override
   Future<String> requestUserVerification({required String userId}) async {

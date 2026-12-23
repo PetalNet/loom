@@ -27,7 +27,7 @@ class VerifyPersonCard extends HookWidget {
     final v = session.verification;
     final user = person?.userId;
     final first = useMemoized(
-      () => v == null || user == null ? null : v.userTrust(userId: user),
+      () => v == null || user == null ? null : v.trustOf(userId: user),
       [v, user],
     );
     // Asked again after a compare, which is what changes the answer.
@@ -64,7 +64,7 @@ class VerifyPersonCard extends HookWidget {
                       : () async {
                           await c.showVerification(v, person: p);
                           if (c.mounted) {
-                            again.value = v.userTrust(userId: p.userId);
+                            again.value = v.trustOf(userId: p.userId);
                           }
                         },
                   child: Padding(
