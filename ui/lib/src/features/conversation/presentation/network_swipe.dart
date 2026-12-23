@@ -4,11 +4,12 @@ import "dart:ui" show lerpDouble;
 import "package:flutter/foundation.dart";
 import "package:flutter/gestures.dart";
 import "package:flutter/rendering.dart";
-import "package:flutter/services.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/preferences.dart";
 
 /// The space kept between the label sliding out and the one sliding in.
 const _gap = 16.0;
@@ -68,7 +69,7 @@ class NetworkSwipe {
 /// it follows the finger and the network being swiped to slides in beside it,
 /// fading up as it nears; past half way a tick says letting go will switch.
 /// The label's box never changes height, so nothing around it moves.
-class NetworkSwipeLabel extends StatefulWidget {
+class NetworkSwipeLabel extends ConsumerStatefulWidget {
   const new({
     required this.swipe,
     required this.routes,
@@ -92,7 +93,7 @@ class NetworkSwipeLabel extends StatefulWidget {
   final bool locked;
 
   @override
-  State<NetworkSwipeLabel> createState() => _NetworkSwipeLabelState();
+  ConsumerState<NetworkSwipeLabel> createState() => _NetworkSwipeLabelState();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -109,7 +110,7 @@ class NetworkSwipeLabel extends StatefulWidget {
   }
 }
 
-class _NetworkSwipeLabelState extends State<NetworkSwipeLabel>
+class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
     with SingleTickerProviderStateMixin {
   late final _settle = AnimationController(vsync: this);
 
@@ -223,7 +224,7 @@ class _NetworkSwipeLabelState extends State<NetworkSwipeLabel>
     final armed = at.to != null && at.p >= _commit;
     if (armed != _armed) {
       _armed = armed;
-      unawaited(HapticFeedback.selectionClick());
+      ref.read(preferencesProvider.notifier).tick();
     }
   }
 

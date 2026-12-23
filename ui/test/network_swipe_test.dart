@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -11,8 +12,12 @@ import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
-  Future<void> open(WidgetTester t, {bool still = false}) async {
-    SharedPreferences.setMockInitialValues({});
+  Future<void> open(
+    WidgetTester t, {
+    bool still = false,
+    bool haptics = true,
+  }) async {
+    SharedPreferences.setMockInitialValues({"preferences.haptics": haptics});
     final store = await SharedPreferences.getInstance();
     final session = MockLoom();
     final person = session.book.contacts.firstWhere((p) => p.id == "ines");
@@ -153,6 +158,43 @@ void main() {
     check(current(t)).equals(target);
     check(find.byTooltip("Keyboard").evaluate()).isEmpty();
   });
+
+  for (final haptics in [true, false]) {
+    testWidgets("the half-way tick follows the haptics setting ($haptics)", (
+      t,
+    ) async {
+      var ticks = 0;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == "HapticFeedback.vibrate") ticks++;
+          return null;
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await open(t, haptics: haptics);
+      final (_, dir) = other(t);
+      final before = current(t);
+      ticks = 0;
+      final g = await t.startGesture(t.getCenter(box));
+      await g.moveBy(Offset(dir * 20, 0));
+      // Past half way, then back short of it.
+      await g.moveBy(Offset(dir * 200, 0));
+      await t.pump();
+      check(ticks).equals(haptics ? 1 : 0);
+      await g.moveBy(Offset(-dir * 200, 0));
+      await t.pump();
+      check(ticks).equals(haptics ? 2 : 0);
+      await g.up();
+      await t.pumpAndSettle();
+      check(current(t)).equals(before);
+    });
+  }
 
   testWidgets("letting go early springs back and keeps the network", (t) async {
     await open(t);
