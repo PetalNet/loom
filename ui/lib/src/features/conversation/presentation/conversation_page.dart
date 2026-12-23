@@ -2382,23 +2382,28 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                   chips,
                                                   _shownRoom,
                                                 ).typers;
-                                                if (typers.isEmpty) {
-                                                  return const SliverToBoxAdapter();
-                                                }
                                                 return SliverPadding(
                                                   padding: edge,
                                                   sliver: SliverToBoxAdapter(
-                                                    // Each typer's own face, even when
-                                                    // they sent the message above (Eli
-                                                    // 12-09: "I don't know who's typing").
-                                                    child: _TypingBubble(
-                                                      face: group
-                                                          ? _TypingFaces(
-                                                              session: widget
-                                                                  .session,
-                                                              typers: typers,
-                                                            )
-                                                          : null,
+                                                    // It closes as the message
+                                                    // it gave way to opens, one
+                                                    // motion (#25).
+                                                    child: ArrivalSlot(
+                                                      child: typers.isEmpty
+                                                          ? null
+                                                          // Each typer's own face, even when
+                                                          // they sent the message above (Eli
+                                                          // 12-09: "I don't know who's typing").
+                                                          : _TypingBubble(
+                                                              face: group
+                                                                  ? _TypingFaces(
+                                                                      session: widget
+                                                                          .session,
+                                                                      typers:
+                                                                          typers,
+                                                                    )
+                                                                  : null,
+                                                            ),
                                                     ),
                                                   ),
                                                 );

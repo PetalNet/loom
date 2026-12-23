@@ -132,3 +132,89 @@ class _MessageArrivalState extends State<MessageArrival>
     );
   }
 }
+
+/// Something that comes and goes at the newest end of the chat, such as the
+/// typing bubble: it opens and closes on the same curve and over the same
+/// time as a [MessageArrival], so when a message lands as the typing bubble
+/// leaves, the two are one motion and the chat never drops by the bubble's
+/// height first (#25).
+///
+/// What is there when the chat opens shows at once, as does everything
+/// under reduced motion.
+class ArrivalSlot extends StatefulWidget {
+  const new({required this.child, super.key});
+
+  /// Null for nothing.
+  final Widget? child;
+
+  @override
+  State<ArrivalSlot> createState() => _ArrivalSlotState();
+}
+
+class _ArrivalSlotState extends State<ArrivalSlot>
+    with SingleTickerProviderStateMixin {
+  late final _move = AnimationController(
+    vsync: this,
+    duration: arrivalMotion,
+    value: 1,
+  );
+  late final Animation<double> _eased = CurvedAnimation(
+    parent: _move,
+    curve: Easing.standard,
+  );
+
+  /// What is shown: the last child, kept while it closes.
+  late Widget? _shown = widget.child;
+  late bool _closing = widget.child == null;
+
+  @override
+  void didUpdateWidget(ArrivalSlot old) {
+    super.didUpdateWidget(old);
+    final child = widget.child;
+    if (child != null) _shown = child;
+    final closing = child == null;
+    if (closing == _closing) return;
+    _closing = closing;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _move.value = 1;
+      if (closing) _shown = null;
+      return;
+    }
+    // Turned round part-way, it goes back from where it is.
+    _move.forward(from: 1 - _move.value).whenCompleteOrCancel(() {
+      if (mounted && _closing && _move.isCompleted) {
+        setState(() => _shown = null);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _shown;
+    if (shown == null) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: _move,
+      builder: (_, child) {
+        // The same widgets moving and at rest, so the child keeps its state.
+        final rest = _move.isCompleted && !_closing;
+        final open = _closing ? 1 - _eased.value : _eased.value;
+        return ClipRect(
+          clipBehavior: rest ? Clip.none : Clip.hardEdge,
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: rest ? null : open,
+            child: Opacity(opacity: rest ? 1 : open, child: child),
+          ),
+        );
+      },
+      // Leaving, it is no longer there to a screen reader.
+      child: ExcludeSemantics(excluding: _closing, child: shown),
+    );
+  }
+}

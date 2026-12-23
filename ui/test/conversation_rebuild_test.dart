@@ -73,6 +73,8 @@ void main() {
     ]);
     await t.pump();
     await t.pump();
+    // The bubble eases open, and later shut (#25).
+    await t.pump(const Duration(milliseconds: 300));
     check(
       find.textContaining(RegExp("typing", caseSensitive: false)).evaluate(),
     ).isNotEmpty();
@@ -83,6 +85,8 @@ void main() {
     }
     session.changes.add(const []);
     await t.pump();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
     await t.pump();
     check(
       find.textContaining(RegExp("typing", caseSensitive: false)).evaluate(),

@@ -153,4 +153,82 @@ void main() {
     check(first).isGreaterThan(30);
     check(heightOf(t, easing)).equals(first);
   });
+
+  // The typing bubble used to vanish in one frame as the message it gave
+  // way to started opening from nothing: a drop, then a glide.
+  testWidgets("what leaves as a message arrives closes with it", (t) async {
+    Widget page({required bool typing, Arrival? arrival}) => MaterialApp(
+      home: Align(
+        alignment: Alignment.bottomCenter,
+        child: Column(
+          key: const Key("chat"),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 40),
+            if (arrival != null)
+              MessageArrival(
+                key: const Key("row"),
+                arrival: arrival,
+                child: const SizedBox(height: 120),
+              ),
+            ArrivalSlot(child: typing ? const SizedBox(height: 48) : null),
+          ],
+        ),
+      ),
+    );
+    final chat = find.byKey(const Key("chat"));
+    await t.pumpWidget(page(typing: true));
+    // There when the chat opened: shown at once.
+    check(t.getSize(chat).height).equals(88);
+
+    await t.pumpWidget(page(typing: false, arrival: Arrival()));
+    final heights = <double>[t.getSize(chat).height];
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      heights.add(t.getSize(chat).height);
+    }
+    await t.pumpAndSettle();
+    // No drop on the first frame, and then it only grows.
+    check(heights.first).isCloseTo(88, .01);
+    for (var i = 1; i < heights.length; i++) {
+      check(heights[i]).isGreaterOrEqual(heights[i - 1] - .01);
+    }
+    check(t.getSize(chat).height).equals(160);
+
+    // Typing again opens the slot gradually, and stopping closes it.
+    await t.pumpWidget(page(typing: true, arrival: Arrival()..expire()));
+    await t.pump(const Duration(milliseconds: 60));
+    check(t.getSize(chat).height).isGreaterThan(160);
+    check(t.getSize(chat).height).isLessThan(208);
+    await t.pumpAndSettle();
+    check(t.getSize(chat).height).equals(208);
+    await t.pumpWidget(page(typing: false, arrival: Arrival()..expire()));
+    await t.pump(const Duration(milliseconds: 60));
+    check(t.getSize(chat).height).isLessThan(208);
+    check(t.getSize(chat).height).isGreaterThan(160);
+    await t.pumpAndSettle();
+    check(t.getSize(chat).height).equals(160);
+  });
+
+  testWidgets("reduced motion swaps the slot at once", (t) async {
+    Widget page({required bool typing}) => MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: Align(
+          child: Column(
+            key: const Key("slot"),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ArrivalSlot(child: typing ? const SizedBox(height: 48) : null),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.pumpWidget(page(typing: false));
+    await t.pumpWidget(page(typing: true));
+    check(t.getSize(find.byKey(const Key("slot"))).height).equals(48);
+    await t.pumpWidget(page(typing: false));
+    check(t.getSize(find.byKey(const Key("slot"))).height).equals(0);
+  });
 }
