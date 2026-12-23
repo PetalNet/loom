@@ -26,9 +26,8 @@ import "../../../components/touch_hold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/timeline.dart";
-import "../../conversation/presentation/conversation_page.dart"
-    show Conversation;
 import "../../conversation/presentation/message_parts.dart";
+import "../../conversation/presentation/open_chat.dart";
 import "../../conversation/presentation/reaction_people.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../media/presentation/shared_media.dart";
@@ -53,7 +52,10 @@ Future<void> openContactProfile(
   LoomSession session,
   Contact contact,
 ) async {
-  await context.openPage<void>(_Profile(session, contact));
+  await context.openPage<void>(
+    _Profile(session, contact),
+    screen: Screen("profile", screenIds(contact)),
+  );
 }
 
 /// Opens the profile of the account [userId], as tapped in a list of people
@@ -89,6 +91,7 @@ Future<void> openAccountProfile(
             ),
             account: (userId: userId, avatar: avatar),
           ),
+    screen: Screen("profile", card != null ? screenIds(card) : {userId}),
   );
 }
 
@@ -636,17 +639,8 @@ class _ProfileState extends ConsumerState<_Profile> {
         );
     final newestRoute = sortedRoutes.firstOrNull;
 
-    void openChat(Endpoint route) {
-      unawaited(
-        context.openPage<void>(
-          Conversation(
-            session: widget.session,
-            person: p,
-            initialRoom: route.roomId,
-            tick: ref.read(preferencesProvider.notifier).tick,
-          ),
-        ),
-      );
+    void openRoute(Endpoint route) {
+      openChat(context, widget.session, p, room: route.roomId);
     }
 
     Future<void> startTarget(NewChatTarget target) async {
@@ -660,14 +654,7 @@ class _ProfileState extends ConsumerState<_Profile> {
             .where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
         if (created == null) return;
-        await context.openPage<void>(
-          Conversation(
-            session: widget.session,
-            person: created,
-            initialRoom: room,
-            tick: ref.read(preferencesProvider.notifier).tick,
-          ),
-        );
+        openChat(context, widget.session, created, room: room);
       } finally {
         target.release();
       }
@@ -890,7 +877,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             foregroundColor: cs.onSurface,
                           ),
                           onPressed: newestRoute != null
-                              ? () => openChat(newestRoute.route)
+                              ? () => openRoute(newestRoute.route)
                               : targets.isNotEmpty
                               ? () => unawaited(startTarget(targets.first))
                               : null,
@@ -1001,7 +988,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                   channels[i].displayValue,
                                 ),
                               ),
-                              onOpenRoute: openChat,
+                              onOpenRoute: openRoute,
                               onEdit: openEdit,
                               onUnlinkRoute: (item) =>
                                   unawaited(_confirmUnlink(book, id, item)),
@@ -1017,7 +1004,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                           canUnlink &&
                                           book.sources[item.route.roomId] !=
                                               null,
-                                      onOpenChat: openChat,
+                                      onOpenChat: openRoute,
                                     ),
                                   ),
                             ),
@@ -1137,17 +1124,11 @@ class _ProfileState extends ConsumerState<_Profile> {
                                       ),
                                     ],
                                   );
-                              unawaited(
-                                context.openPage<void>(
-                                  Conversation(
-                                    session: widget.session,
-                                    person: groupContact,
-                                    initialRoom: g.id,
-                                    tick: ref
-                                        .read(preferencesProvider.notifier)
-                                        .tick,
-                                  ),
-                                ),
+                              openChat(
+                                context,
+                                widget.session,
+                                groupContact,
+                                room: g.id,
                               );
                             },
                           ),

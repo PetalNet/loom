@@ -41,6 +41,24 @@ BorderRadius menuItemRadius({bool first = false, bool last = false}) =>
       bottom: Radius.circular(last ? 12 : 4),
     );
 
+/// Names what a page shows, such as one person's profile, for
+/// [LoomContext.openPage] to keep it open only once.
+@immutable
+class Screen {
+  const new(this.kind, this.ids);
+  final String kind;
+
+  /// Every id the subject goes by. Two screens are the same when they share
+  /// one.
+  final Set<String> ids;
+
+  bool sameAs(Screen other) =>
+      kind == other.kind && ids.any(other.ids.contains);
+}
+
+/// The pages each navigator has open that name their [Screen].
+final _screens = Expando<List<(Route<Object?>, Screen)>>();
+
 /// Theme and layout facts read from a context, such as `c.muted`.
 extension LoomContext on BuildContext {
   bool get dark => Theme.of(this).brightness == Brightness.dark;
@@ -66,8 +84,13 @@ extension LoomContext on BuildContext {
   bool get isWide => MediaQuery.sizeOf(this).width >= wide;
 
   /// Pushes [page] with Loom's fade-and-scale route.
-  Future<T?> openPage<T>(Widget page) => Navigator.of(this).push<T>(
-    PageRouteBuilder<T>(
+  ///
+  /// A page that names its [screen] is only ever open once: an earlier page
+  /// of the same screen leaves the stack as this one opens, so going back
+  /// never passes through a screen twice (#391).
+  Future<T?> openPage<T>(Widget page, {Screen? screen}) {
+    final nav = Navigator.of(this);
+    final route = PageRouteBuilder<T>(
       transitionDuration: MediaQuery.disableAnimationsOf(this)
           ? Duration.zero
           : const Duration(milliseconds: 220),
@@ -83,8 +106,24 @@ extension LoomContext on BuildContext {
           child: child,
         ),
       ),
-    ),
-  );
+    );
+    final pushed = nav.push<T>(route);
+    if (screen != null) {
+      final open = _screens[nav] ??= [];
+      // The earlier page is under the one that opened this, so it leaves
+      // unseen.
+      for (final (old, shown) in open.toList()) {
+        if (!old.isActive) {
+          open.remove((old, shown));
+        } else if (shown.sameAs(screen)) {
+          open.remove((old, shown));
+          nav.removeRoute(old);
+        }
+      }
+      open.add((route, screen));
+    }
+    return pushed;
+  }
 }
 
 /// A person's colour for their name, quotes and fallback avatars.

@@ -18,7 +18,6 @@ import "package:flutter/foundation.dart"
         StringProperty;
 import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter_hooks/flutter_hooks.dart";
-import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -42,8 +41,8 @@ import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/presentation/body_text.dart";
-import "../../conversation/presentation/conversation_page.dart";
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
+import "../../conversation/presentation/open_chat.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
@@ -201,29 +200,7 @@ class Inbox extends HookConsumerWidget {
 
     void open(Contact p, {String? room}) {
       ref.read(preferencesProvider.notifier).tick();
-      if (GoRouter.maybeOf(c) case final router?) {
-        router.go(
-          Uri(pathSegments: ["", "room", room ?? p.routes.first.roomId])
-              .toString(),
-        );
-        return;
-      }
-      // Phones select too, so widening the window keeps this chat open.
-      ref.read(selectedChatProvider.notifier).open((
-        personId: p.id,
-        roomId: room,
-      ));
-      if (c.isWide) return;
-      unawaited(
-        c.openPage<void>(
-          Conversation(
-            session: session,
-            person: p,
-            initialRoom: room,
-            tick: ref.read(preferencesProvider.notifier).tick,
-          ),
-        ),
-      );
+      openChat(c, session, p, room: room);
     }
 
     void directory(String title) {
