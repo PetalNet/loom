@@ -56,7 +56,6 @@ enum _TopAction {
   shareContact,
   toggleSaved,
   sharedMedia,
-  chatSettings,
 }
 
 enum _ChannelKind { phone, handle, email }
@@ -973,13 +972,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                     ),
                   ],
 
-                  // Asymmetric M3 Bento Grid (Media | Ghost + Chat).
+                  // Media beside the Ghost toggle. Chat settings is the gear up top.
                   if (p.routes.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     _ContactBentoGrid(
                       session: widget.session,
                       person: p,
-                      newestRoute: newestRoute!.route,
                     ),
                   ],
 
@@ -1078,7 +1076,6 @@ class _ProfileState extends ConsumerState<_Profile> {
             left: 8,
             right: 8,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 frostedCircle(
                   IconButton(
@@ -1087,6 +1084,26 @@ class _ProfileState extends ConsumerState<_Profile> {
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ),
+                const Spacer(),
+                // Every setting of this chat, where it is seen at a glance.
+                if (newestRoute != null) ...[
+                  frostedCircle(
+                    IconButton(
+                      tooltip: "Chat settings",
+                      icon: const Icon(Symbols.settings_rounded),
+                      onPressed: () => unawaited(
+                        context.openPage<void>(
+                          RouteSettingsPage(
+                            session: widget.session,
+                            person: p,
+                            selected: newestRoute.route.roomId,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 frostedCircle(
                   PopupMenuButton<_TopAction>(
                     tooltip: "More options",
@@ -1115,18 +1132,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                               SharedMediaPage(p, widget.session),
                             ),
                           );
-                        case _TopAction.chatSettings:
-                          if (newestRoute != null) {
-                            unawaited(
-                              context.openPage<void>(
-                                RouteSettingsPage(
-                                  session: widget.session,
-                                  person: p,
-                                  selected: newestRoute.route.roomId,
-                                ),
-                              ),
-                            );
-                          }
                       }
                     },
                     itemBuilder: (c) {
@@ -1151,16 +1156,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 children: [
                                   Icon(Symbols.photo_library_rounded, size: 19),
                                   Text("Shared media"),
-                                ],
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: _TopAction.chatSettings,
-                              child: Row(
-                                spacing: 12,
-                                children: [
-                                  Icon(Symbols.tune_rounded, size: 19),
-                                  Text("Chat settings"),
                                 ],
                               ),
                             ),
@@ -1675,12 +1670,10 @@ class _ContactBentoGrid extends ConsumerWidget {
   const new({
     required this.session,
     required this.person,
-    required this.newestRoute,
   });
 
   final LoomSession session;
   final Contact person;
-  final Endpoint newestRoute;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1775,7 +1768,7 @@ class _ContactBentoGrid extends ConsumerWidget {
               ),
             ),
 
-          // Right: Ghost toggle + Chat settings, side by side without media.
+          // Right: Ghost toggle, the full width when there is no media.
           Expanded(
             flex: 100,
             child: Flex(
@@ -1908,76 +1901,6 @@ class _ContactBentoGrid extends ConsumerWidget {
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Material(
-                    color: cs.surfaceContainer,
-                    borderRadius: BorderRadius.circular(22),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => unawaited(
-                        context.openPage<void>(
-                          RouteSettingsPage(
-                            session: session,
-                            person: person,
-                            selected: newestRoute.roomId,
-                          ),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 13,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          spacing: 8,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Icon(
-                                  Symbols.tune_rounded,
-                                  size: 21,
-                                  color: cs.tertiary,
-                                ),
-                                Icon(
-                                  Symbols.chevron_right_rounded,
-                                  size: 18,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ],
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 2,
-                              children: [
-                                Text(
-                                  "Chat",
-                                  style: type(
-                                    14.5,
-                                    FontWeight.w600,
-                                    cs.onSurface,
-                                  ),
-                                ),
-                                Text(
-                                  "Alerts & mute",
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type(
-                                    12,
-                                    FontWeight.w400,
-                                    cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -1991,8 +1914,7 @@ class _ContactBentoGrid extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person))
-      ..add(DiagnosticsProperty<Endpoint>("newestRoute", newestRoute));
+      ..add(DiagnosticsProperty<Contact>("person", person));
   }
 }
 

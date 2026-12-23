@@ -182,10 +182,11 @@ void main() {
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
 
-      // Hero & Action dock (Chat also appears in the bento tile).
+      // Hero & Action dock. Chat is the dock button only; the settings tile
+      // of the same name is gone (#406).
       check(find.text("Maya Linden")).findsOne();
       check(find.text("Call")).findsOne();
-      check(find.text("Chat")).findsExactly(2);
+      check(find.text("Chat")).findsOne();
       check(find.text("Networks")).findsOne();
 
       // Phone number is deduplicated once with both network chips underneath.
@@ -203,11 +204,28 @@ void main() {
       check(find.text("Groups in common")).findsOne();
       check(find.text("Weekend Plans")).findsOne();
 
-      // No shared media, so no media card: Ghost and Chat sit side by side.
+      // No shared media, so no media card.
       check(find.text("Media")).findsNothing();
       check(find.text("No media yet")).findsNothing();
-      check(t.getTopLeft(find.text("Silent reads & typing")).dy)
-          .equals(t.getTopLeft(find.text("Alerts & mute")).dy);
+
+      // #406: Chat settings is a gear in the top bar, level with Back and
+      // the menu, and it is the page's only way in: the tile is gone.
+      check(find.text("Alerts & mute")).findsNothing();
+      final gear = find.byTooltip("Chat settings");
+      check(gear).findsOne();
+      check(t.getCenter(gear).dy)
+          .equals(t.getCenter(find.byTooltip("Back")).dy);
+      check(t.getCenter(gear).dy)
+          .equals(t.getCenter(find.byTooltip("More options")).dy);
+      check(t.getCenter(gear).dx)
+          .isLessThan(t.getCenter(find.byTooltip("More options")).dx);
+      await t.tap(gear);
+      await t.pumpAndSettle();
+      check(find.byType(RouteSettingsPage)).findsOne();
+      // Ghost Mode has one control for a contact, and it is not in here.
+      check(find.textContaining("Ghost Mode for")).findsNothing();
+      await t.pageBack();
+      await t.pumpAndSettle();
 
       // Ghost bento tile toggles in-place with zero snackbar.
       check(find.text("Ghost")).findsOne();
