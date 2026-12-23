@@ -20,7 +20,6 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/identity.dart";
-import "../../../components/network_mark.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/conversation_page.dart"
@@ -39,6 +38,7 @@ import "../domain/people_book.dart";
 import "contact_edit_page.dart";
 import "contact_link_page.dart";
 import "contact_media_viewer.dart";
+import "start_chat_card.dart";
 
 Future<void> openContactProfile(
   BuildContext context,
@@ -1049,65 +1049,9 @@ class _ProfileState extends ConsumerState<_Profile> {
                   // Start a chat on additional connected networks.
                   if (person && targets.isNotEmpty) ...[
                     const SizedBox(height: 12),
-                    Material(
-                      color: cs.surfaceContainer,
-                      borderRadius: BorderRadius.circular(22),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(15, 12, 15, 14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 10,
-                          children: [
-                            Text(
-                              "Start a chat",
-                              style: type(
-                                12.5,
-                                FontWeight.w600,
-                                cs.onSurfaceVariant,
-                              ),
-                            ),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final target in targets)
-                                  Material(
-                                    color: cs.surfaceContainerHigh,
-                                    borderRadius: BorderRadius.circular(16),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: InkWell(
-                                      onTap: () =>
-                                          unawaited(startTarget(target)),
-                                      child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          8,
-                                          6,
-                                          12,
-                                          6,
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          spacing: 7,
-                                          children: [
-                                            Mark(target.service, size: 18),
-                                            Text(
-                                              target.service.label,
-                                              style: type(
-                                                12.5,
-                                                FontWeight.w500,
-                                                cs.onSurface,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                    StartChatCard(
+                      targets: targets,
+                      onStart: (target) => unawaited(startTarget(target)),
                     ),
                   ],
 
@@ -1847,52 +1791,52 @@ class _ContactBentoGrid extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          // Left: Media mosaic tile.
-          Expanded(
-            flex: 115,
-            child: Material(
-              color: cs.surfaceContainer,
-              borderRadius: BorderRadius.circular(24),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => unawaited(
-                  context.openPage<void>(SharedMediaPage(person, session)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(13),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    spacing: 10,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            "Media",
-                            style: type(14.5, FontWeight.w600, cs.onSurface),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 2,
+          // Left: Media mosaic tile, only when there is media to show.
+          if (mediaCount > 0)
+            Expanded(
+              flex: 115,
+              child: Material(
+                color: cs.surfaceContainer,
+                borderRadius: BorderRadius.circular(24),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => unawaited(
+                    context.openPage<void>(SharedMediaPage(person, session)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      spacing: 10,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              "Media",
+                              style: type(14.5, FontWeight.w600, cs.onSurface),
                             ),
-                            decoration: BoxDecoration(
-                              color: cs.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(99),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                "$mediaCount",
+                                style: type(
+                                  12,
+                                  FontWeight.w600,
+                                  cs.primary,
+                                ).merge(figures),
+                              ),
                             ),
-                            child: Text(
-                              "$mediaCount",
-                              style: type(
-                                12,
-                                FontWeight.w600,
-                                cs.primary,
-                              ).merge(figures),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (mediaCount > 0)
+                          ],
+                        ),
                         _MediaMosaic(
                           session: session,
                           previewIds: previewPhotos
@@ -1900,48 +1844,20 @@ class _ContactBentoGrid extends ConsumerWidget {
                               .map((e) => e.key)
                               .toList(),
                           liveMedia: liveMedia.take(4).toList(),
-                        )
-                      else
-                        Expanded(
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 116),
-                            decoration: BoxDecoration(
-                              color: cs.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            alignment: Alignment.center,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 6,
-                              children: [
-                                Icon(
-                                  Symbols.photo_library_rounded,
-                                  size: 26,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                                Text(
-                                  "No media yet",
-                                  style: type(
-                                    12,
-                                    FontWeight.w500,
-                                    cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-          // Right: Ghost toggle (top) + Chat settings (bottom).
+          // Right: Ghost toggle + Chat settings, side by side without media.
           Expanded(
             flex: 100,
-            child: Column(
+            child: Flex(
+              direction: mediaCount > 0 ? Axis.vertical : Axis.horizontal,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
               children: [
                 Expanded(

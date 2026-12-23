@@ -191,6 +191,13 @@ void main() {
       check(find.text("Groups in common")).findsOne();
       check(find.text("Weekend Plans")).findsOne();
 
+      // No shared media, so no media card: Ghost and Chat sit side by side.
+      check(find.text("Media")).findsNothing();
+      check(find.text("No media yet")).findsNothing();
+      check(
+        t.getTopLeft(find.text("Silent reads & typing")).dy,
+      ).equals(t.getTopLeft(find.text("Alerts & mute")).dy);
+
       // Ghost bento tile toggles in-place with zero snackbar.
       check(find.text("Ghost")).findsOne();
       check(find.text("Off")).findsOne();
