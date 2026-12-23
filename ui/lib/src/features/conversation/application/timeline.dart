@@ -1,9 +1,9 @@
 import "dart:async";
 import "dart:collection";
-import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/provider_utils.dart";
@@ -13,6 +13,7 @@ import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "../data/event_cache.dart";
 import "../domain/room_events.dart";
 
@@ -42,20 +43,20 @@ class Timeline extends _$Timeline {
     ref.retainSessionFor(session, _chatGrace);
     final me = session.userId();
     final adapter = ref.watch(networkRegistryProvider(session)).forRoom(roomId);
+    // The same choice the live timeline is built with (#241).
+    final roomChanges = ref.watch(
+      controlProvider(session).select(
+        (p) => p.value(roomChangesKey, false, scope: roomScope(roomId)),
+      ),
+    );
     if (ref.watch(cacheStorageProvider) case final storage?
         when !adapter.deviceOnly) {
       persist(
         storage,
         key: "timeline.$me.$roomId",
         options: offlineCache,
-        encode: (events) => jsonEncode([
-          for (final e in events.reversed.take(60).toList().reversed)
-            eventToJson(e),
-        ]),
-        decode: (raw) => [
-          for (final m in jsonDecode(raw) as List)
-            eventFromJson(m as Map<String, Object?>),
-        ].lock,
+        encode: timelineToCache,
+        decode: (raw) => timelineFromCache(raw, roomChanges: roomChanges),
       );
     }
     return adapter.timeline(ref, roomId);

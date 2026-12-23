@@ -3,6 +3,7 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/data/event_cache.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -62,19 +63,50 @@ void main() {
     check(events.map((e) => e.body)).deepEquals(["Before", "After"]);
   });
 
-  test("turned on, each is a system line and an empty one is still left out", () {
-    final events = RoomEvents("@me:x", "!room:x", roomChanges: true)(
+  test(
+    "turned on, each is a system line and an empty one is still left out",
+    () {
+      final events = RoomEvents("@me:x", "!room:x", roomChanges: true)(
+        _timeline(),
+      );
+      check(events.map((e) => e.body)).deepEquals([
+        "Before",
+        for (final (_, _, body) in _changes) body,
+        "After",
+      ]);
+      check(
+        events.where((e) => isRoomChange(e.kind)).map((e) => e.delivery),
+      ).every((d) => d.equals(Delivery.system));
+      check(events.where((e) => isRoomChange(e.kind)).length).equals(5);
+    },
+  );
+
+  test("turned off, lines already in the offline cache are left out", () {
+    final shown = RoomEvents("@me:x", "!room:x", roomChanges: true)(
       _timeline(),
     );
-    check(events.map((e) => e.body)).deepEquals([
-      "Before",
-      for (final (_, _, body) in _changes) body,
-      "After",
-    ]);
+    final cache = timelineToCache(shown);
     check(
-      events.where((e) => isRoomChange(e.kind)).map((e) => e.delivery),
+      timelineFromCache(cache, roomChanges: false).map((e) => e.body),
+    ).deepEquals(["Before", "After"]);
+    final kept = timelineFromCache(cache, roomChanges: true);
+    check(kept.map((e) => e.body)).deepEquals(shown.map((e) => e.body));
+    check(
+      kept.where((e) => isRoomChange(e.kind)).map((e) => e.delivery),
     ).every((d) => d.equals(Delivery.system));
-    check(events.where((e) => isRoomChange(e.kind)).length).equals(5);
+  });
+
+  test("the offline cache keeps the newest 60 events", () {
+    final cache = timelineToCache(
+      RoomEvents("@me:x", "!room:x")([
+        for (var i = 0; i < 70; i++)
+          _entry(String.fromCharCode(0x100 + i), "text", "Line $i"),
+      ]),
+    );
+    final events = timelineFromCache(cache, roomChanges: false);
+    check(events.length).equals(60);
+    check(events.first.body).equals("Line 10");
+    check(events.last.body).equals("Line 69");
   });
 
   test("the setting shows and hides them in an open chat", () async {

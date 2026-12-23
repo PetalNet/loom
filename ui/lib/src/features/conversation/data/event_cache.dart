@@ -1,4 +1,29 @@
+import "dart:convert";
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+
 import "../../session/domain/session.dart";
+import "../domain/room_events.dart" show isRoomChange;
+
+/// A timeline's newest 60 events, as the offline cache keeps them.
+String timelineToCache(Iterable<Event> events) {
+  final all = events.toList();
+  return jsonEncode([
+    for (final e in all.skip(all.length > 60 ? all.length - 60 : 0))
+      eventToJson(e),
+  ]);
+}
+
+/// A cached timeline. A cache written while room changes were shown still
+/// holds their lines; with [roomChanges] off they are left out here too,
+/// or they would be drawn until the first live snapshot, and for good
+/// offline (#241).
+IList<Event> timelineFromCache(String raw, {required bool roomChanges}) => [
+  for (final m in jsonDecode(raw) as List)
+    if (eventFromJson(m as Map<String, Object?>) case final e
+        when roomChanges || !isRoomChange(e.kind))
+      e,
+].lock;
 
 Map<String, Object?> eventToJson(Event e) => {
   "id": e.id,
