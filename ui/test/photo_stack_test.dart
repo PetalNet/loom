@@ -1,11 +1,14 @@
 import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/foundation.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/photo_stack.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_arrival.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/photo_stack.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
@@ -13,6 +16,20 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+/// The chat's messages, which a test adds to as if they came in.
+class _Feed extends Notifier<IList<Event>> {
+  new(this._seed);
+  final IList<Event> _seed;
+
+  @override
+  IList<Event> build() => _seed;
+  void show(List<Event> events) => state = events.toIList();
+}
+
+final _feed = NotifierProvider<_Feed, IList<Event>>(
+  () => _Feed(const IListConst([])),
+);
 
 /// #399: photos sent close together draw as one stack, as in Beeper; photos
 /// sent apart stay separate messages.
@@ -156,10 +173,11 @@ void main() {
       ProviderScope(
         overrides: [
           ...previewOverrides(session),
+          _feed.overrideWith(() => _Feed(events.toIList())),
           mergedConversationProvider(
             session,
             person.id,
-          ).overrideWithValue(AsyncData(events.toIList())),
+          ).overrideWith((ref) => AsyncData(ref.watch(_feed))),
         ],
         child: MaterialApp(
           home: Conversation(
@@ -173,6 +191,16 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  /// More messages come in to the open chat.
+  void arrive(WidgetTester t, List<Event> events) => ProviderScope.containerOf(
+    t.element(find.byType(Conversation)),
+  ).read(_feed.notifier).show(events);
+
+  final cells = find.descendant(
+    of: find.byType(PhotoStack),
+    matching: find.byType(MediaView),
+  );
 
   testWidgets("three photos sent together are one stack", (t) async {
     await show(t, [
@@ -252,5 +280,226 @@ void main() {
     ]);
     check(find.byType(PhotoStack).evaluate()).length.equals(1);
     check(find.textContaining("🌊").evaluate()).isNotEmpty();
+  });
+
+  // The bubble is narrower than a tile may be on a phone (70% of the screen
+  // against 72%), and the stack used to be laid out for the tile's width
+  // and lose its right edge.
+  for (final count in [2, 3, 4, 6]) {
+    testWidgets("a stack of $count fits its bubble on a phone", (t) async {
+      t.view.physicalSize = const Size(412, 900);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await show(t, [
+        for (var i = 0; i < count; i++) event("p$i", i * 2),
+      ], size: const Size(412, 900));
+      final block = t.getRect(find.byType(PhotoStack));
+      check(block.width).isLessOrEqual(412 * .70 + .01);
+      final boxes = [
+        for (final e in cells.evaluate()) t.getRect(find.byWidget(e.widget)),
+      ];
+      for (final box in boxes) {
+        check(box.left).isGreaterOrEqual(block.left - .01);
+        check(box.right).isLessOrEqual(block.right + .01);
+      }
+      check(boxes.map((r) => r.right).reduce((a, b) => a > b ? a : b))
+          .isCloseTo(block.right, .01);
+      // The top row's two photos are as wide as each other.
+      if (count != 3) check(boxes[0].width).isCloseTo(boxes[1].width, .01);
+    });
+  }
+
+  testWidgets("a photo joins a stack in one motion", (t) async {
+    final first = [event("hello", 0, photo: false), event("a", 100)];
+    await show(t, first);
+    final tile = t.getRect(find.byType(MediaView));
+    double above() => t.getRect(find.text("hello")).top;
+    final rest = above();
+
+    // The second photo comes in: the lone tile's row folds away and a new
+    // row draws both. It starts as exactly the tile that was there.
+    arrive(t, [...first, event("b", 103)]);
+    await t.pump();
+    check(find.byType(PhotoStack).evaluate()).length.equals(1);
+    check(t.getRect(find.byType(PhotoStack))).equals(tile);
+    check(
+      t.getRect(
+        find.descendant(
+          of: find.byType(PhotoStack),
+          matching: find.byKey(ValueKey((room, "a"))),
+        ),
+      ),
+    ).equals(tile);
+    check(above()).isCloseTo(rest, .01);
+
+    final heights = <double>[];
+    final tops = <double>[];
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      heights.add(t.getSize(find.byType(PhotoStack)).height);
+      tops.add(above());
+    }
+    await t.pumpAndSettle();
+    final block = t.getRect(find.byType(PhotoStack));
+    check(block.height).isLessThan(tile.height);
+    check(heights.last).equals(block.height);
+    // The block only ever shrinks towards its new size, a little a frame,
+    // and what is above follows it.
+    final step = (tile.height - block.height) * .34;
+    for (var i = 1; i < heights.length; i++) {
+      check(heights[i]).isLessOrEqual(heights[i - 1] + .01);
+      check(heights[i - 1] - heights[i]).isLessThan(step);
+      check((tops[i] - tops[i - 1]).abs()).isLessThan(step);
+    }
+    final boxes = [
+      for (final e in cells.evaluate()) t.getRect(find.byWidget(e.widget)),
+    ];
+    check(boxes).length.equals(2);
+    check(boxes[0].width).isCloseTo(boxes[1].width, .01);
+
+    // A third: from the two-up layout to the three-up one, again from
+    // where it stood.
+    arrive(t, [...first, event("b", 103), event("c", 106)]);
+    await t.pump();
+    check(t.getRect(find.byType(PhotoStack))).equals(block);
+    await t.pumpAndSettle();
+    check(cells.evaluate()).length.equals(3);
+    check(t.getSize(find.byType(PhotoStack)).height)
+        .isGreaterThan(block.height);
+  });
+
+  testWidgets("reduced motion shows a joined photo at once", (t) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final first = [event("hello", 0, photo: false), event("a", 100)];
+    await show(t, first);
+    arrive(t, [...first, event("b", 103)]);
+    await t.pump();
+    final size = t.getSize(find.byType(PhotoStack));
+    await t.pumpAndSettle();
+    check(t.getSize(find.byType(PhotoStack))).equals(size);
+    check(size.height).isCloseTo((size.width - stackGap) / 2, .01);
+  });
+
+  testWidgets("a stack says it is sending while any of its photos is", (
+    t,
+  ) async {
+    await show(t, [
+      event("hello", 0, photo: false),
+      event("a", 100, own: true, delivery: Delivery.queued),
+      event("b", 103, own: true),
+    ]);
+    check(find.byType(PhotoStack).evaluate()).length.equals(1);
+    check(find.text("Sending…").evaluate()).length.equals(1);
+  });
+
+  testWidgets("a mouse acts on the photo it is over", (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await show(t, [
+        event("hello", 0, photo: false),
+        event("a", 100),
+        event("b", 103),
+        event("c", 106),
+      ], size: const Size(900, 800));
+      final menu = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == "_MessageMenu",
+      );
+      // The widget is private to its file; read the message it is for.
+      // ignore: avoid_dynamic_calls
+      String menuFor() => (t.widget(menu) as dynamic).event.id as String;
+
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(t.getCenter(cells.first));
+      await t.pumpAndSettle();
+      // More is beside the stack: the pointer leaves the photo for it.
+      final block = t.getRect(find.byType(PhotoStack));
+      final more = find.byElementPredicate(
+        (e) =>
+            e.widget is IconButton &&
+            (e.widget as IconButton).tooltip == "More" &&
+            block.inflate(400).contains(t.getCenter(find.byWidget(e.widget))) &&
+            t.getCenter(find.byWidget(e.widget)).dy > block.top &&
+            t.getCenter(find.byWidget(e.widget)).dy < block.bottom,
+      );
+      await mouse.moveTo(t.getCenter(more));
+      await t.pump();
+      await mouse.down(t.getCenter(more));
+      await mouse.up();
+      await t.pumpAndSettle();
+      check(menuFor()).equals("a");
+      t.state<NavigatorState>(find.byType(Navigator)).pop();
+      await t.pumpAndSettle();
+
+      // A right click is for the photo under it too.
+      await t.tap(
+        cells.at(1),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await t.pumpAndSettle();
+      check(menuFor()).equals("b");
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets("the aim follows the mouse, and a finger, and lets go", (
+    t,
+  ) async {
+    final photos = [event("a", 100), event("b", 103)];
+    final aim = StackAim();
+    addTearDown(aim.dispose);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: PhotoStack(
+              session: session,
+              photos: photos,
+              aim: aim,
+              arrival: Arrival(joined: 1)..expire(),
+              onOpen: (_) {},
+              onMenu: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(aim.photo).isNull();
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: const Offset(700, 500));
+    await mouse.moveTo(t.getCenter(cells.at(1)));
+    await t.pump();
+    check(aim.photo?.id).equals("b");
+    check(aim.hovered?.id).equals("b");
+    // Off the stack it still means that photo, until the row says the
+    // mouse has left.
+    await mouse.moveTo(const Offset(700, 500));
+    await t.pump();
+    check(aim.photo?.id).equals("b");
+    aim.clear();
+    check(aim.photo).isNull();
+
+    // A finger means the photo it came down on, which is not marked, and a
+    // touch anywhere else forgets it.
+    final finger = await t.startGesture(t.getCenter(cells.first));
+    await finger.moveBy(const Offset(40, 0));
+    check(aim.photo?.id).equals("a");
+    check(aim.hovered).isNull();
+    await finger.up();
+    await t.pumpAndSettle();
+    check(aim.photo?.id).equals("a");
+    final away = await t.startGesture(const Offset(700, 500));
+    check(aim.photo).isNull();
+    await away.up();
+    await t.pumpAndSettle();
   });
 }

@@ -6,13 +6,17 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        FlagProperty,
         IterableProperty,
         ObjectFlagProperty;
-import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter/gestures.dart"
+    show GestureBinding, PointerDeviceKind, PointerDownEvent, PointerEvent;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../shared/browser_menu.dart";
 import "../../session/domain/session.dart";
+import "message_arrival.dart";
 import "message_parts.dart";
 
 /// A stack shows at most this many photos; the last one counts the rest.
@@ -61,15 +65,99 @@ List<Rect> stackLayout(int count, double width) {
   }
 }
 
+/// A photo's place in a stack, and its own rounding there.
+typedef _Cell = ({Rect box, BorderRadius shape});
+
+/// The shown photos' cells for a stack of [count] in a box [width] wide,
+/// and the size of the whole block. One photo is the lone tile it was
+/// before a second joined it, at [lone].
+(List<_Cell>, Size) _cells(int count, double width, Size lone) {
+  final boxes = count < 2
+      ? [Offset.zero & lone]
+      : stackLayout(count, width);
+  final size = count < 2
+      ? lone
+      : Size(width, boxes.fold<double>(0, (h, r) => math.max(h, r.bottom)));
+  // A corner on the block's own outline is as round as a lone tile's; one
+  // that meets another photo is nearly square.
+  Radius corner({required bool outer}) => Radius.circular(outer ? 20 : 4);
+  return (
+    [
+      for (final box in boxes)
+        () {
+          final left = box.left < 1;
+          final top = box.top < 1;
+          final right = box.right > size.width - 1;
+          final bottom = box.bottom > size.height - 1;
+          return (
+            box: box,
+            shape: BorderRadius.only(
+              topLeft: corner(outer: left && top),
+              topRight: corner(outer: right && top),
+              bottomLeft: corner(outer: left && bottom),
+              bottomRight: corner(outer: right && bottom),
+            ),
+          );
+        }(),
+    ],
+    size,
+  );
+}
+
+/// Which photo of a stack the pointer means, for what acts on the whole row
+/// (the hover buttons, a swipe to reply): the photo the mouse was last over,
+/// or the one a finger came down on. Without one, the row means its newest
+/// photo.
+class StackAim extends ChangeNotifier {
+  Event? _photo;
+  BuildContext? _cell;
+  int? _touch;
+  bool _mouse = false;
+
+  /// The photo meant, while its cell is still on screen.
+  Event? get photo => (_cell?.mounted ?? false) ? _photo : null;
+
+  /// That photo's cell, to anchor a menu to.
+  BuildContext? get cell => (_cell?.mounted ?? false) ? _cell : null;
+
+  /// The photo under the mouse, which the stack marks.
+  Event? get hovered => _mouse ? photo : null;
+
+  void _point(Event photo, BuildContext cell, {int? touch}) {
+    _photo = photo;
+    _cell = cell;
+    _touch = touch;
+    _mouse = touch == null;
+    notifyListeners();
+  }
+
+  /// The mouse left the row.
+  void clear() {
+    if (_photo == null) return;
+    _photo = null;
+    _cell = null;
+    _touch = null;
+    _mouse = false;
+    notifyListeners();
+  }
+}
+
 /// Two or more photos or videos as one rounded block. Each opens on a tap
-/// and takes its own long press, so a reaction or a reply still goes to the
-/// photo under the finger.
-class PhotoStack extends StatelessWidget {
+/// and takes its own long press or right click, so a reaction or a reply
+/// still goes to the photo under the finger or the pointer.
+///
+/// A photo that comes in while the stack is on screen joins it in one
+/// motion (#399, #25): the photos already there glide to their new places
+/// and the block changes size with them, while the new photo fades in where
+/// they make room. Reduced motion shows the new layout at once.
+class PhotoStack extends StatefulWidget {
   const new({
     required this.session,
     required this.photos,
     required this.onOpen,
     required this.onMenu,
+    this.arrival,
+    this.aim,
     super.key,
   }) : assert(photos.length > 1, "one photo is a tile, not a stack");
   final LoomSession session;
@@ -83,6 +171,15 @@ class PhotoStack extends StatelessWidget {
   /// The message menu for one photo, anchored to its cell.
   final void Function(Event photo, BuildContext cell) onMenu;
 
+  /// Set when the stack's newest photos came in on this frame.
+  final Arrival? arrival;
+
+  /// Told which photo the pointer means.
+  final StackAim? aim;
+
+  @override
+  State<PhotoStack> createState() => _PhotoStackState();
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
@@ -95,102 +192,257 @@ class PhotoStack extends StatelessWidget {
           "onMenu",
           onMenu,
         ),
-      );
+      )
+      ..add(FlagProperty("arrival", value: arrival != null, ifTrue: "joining"))
+      ..add(DiagnosticsProperty<StackAim?>("aim", aim));
+  }
+}
+
+class _PhotoStackState extends State<PhotoStack>
+    with SingleTickerProviderStateMixin {
+  /// Runs while new photos join; null for a stack that shows settled.
+  AnimationController? _join;
+  late final Animation<double> _move;
+  late final Animation<double> _fade;
+
+  /// How many photos the stack had before the new ones.
+  int _before = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    final arrival = widget.arrival;
+    if (arrival == null ||
+        arrival.joined < 1 ||
+        arrival.joined >= widget.photos.length ||
+        !arrival.take()) {
+      return;
+    }
+    _before = widget.photos.length - arrival.joined;
+    final join = _join = AnimationController(
+      vsync: this,
+      duration: arrivalMotion,
+    );
+    // The same motion as a message easing in, so the chat moves one way.
+    _move = CurvedAnimation(parent: join, curve: Easing.standard);
+    _fade = CurvedAnimation(
+      parent: join,
+      curve: const Interval(0, .7, curve: Easing.standardDecelerate),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final join = _join;
+    if (join == null || join.isCompleted) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      join.value = 1;
+    } else if (!join.isAnimating) {
+      join.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhotoStack old) {
+    super.didUpdateWidget(old);
+    // Another count than the one the motion was for: show it settled.
+    if (old.photos.length != widget.photos.length) _join?.value = 1;
+  }
+
+  @override
+  void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    _join?.dispose();
+    super.dispose();
+  }
+
+  /// A finger that comes down anywhere but on the photo last touched no
+  /// longer means that photo. Cells hear a touch before this does.
+  void _onPointer(PointerEvent event) {
+    final aim = widget.aim;
+    if (aim == null ||
+        event is! PointerDownEvent ||
+        event.kind == PointerDeviceKind.mouse ||
+        aim._mouse ||
+        aim._touch == event.pointer) {
+      return;
+    }
+    aim.clear();
   }
 
   @override
   Widget build(BuildContext c) {
-    final width = MediaView.tileWidth(c);
-    final cells = stackLayout(photos.length, width);
-    final height = cells.fold<double>(0, (h, r) => math.max(h, r.bottom));
-    final more = photos.length - cells.length;
-    final line = Theme.of(c).colorScheme.outlineVariant;
-    // A corner on the stack's own outline is as round as a lone tile's; one
-    // that meets another photo is nearly square.
-    Radius corner({required bool outer}) => Radius.circular(outer ? 20 : 4);
-    return SizedBox(
-      width: width,
-      height: height,
-      child: Stack(
-        children: [
-          for (final (i, box) in cells.indexed)
-            Positioned.fromRect(
-              rect: box,
-              child: () {
-                final photo = photos[i];
-                final left = box.left < 1;
-                final top = box.top < 1;
-                final right = box.right > width - 1;
-                final bottom = box.bottom > height - 1;
-                final shape = BorderRadius.only(
-                  topLeft: corner(outer: left && top),
-                  topRight: corner(outer: right && top),
-                  bottomLeft: corner(outer: left && bottom),
-                  bottomRight: corner(outer: right && bottom),
-                );
-                final hidden = i == cells.length - 1 ? more : 0;
-                return Semantics(
-                  button: true,
-                  label: hidden > 0
-                      ? "Photo ${i + 1} of ${photos.length}, "
-                            "and $hidden more"
-                      : "Photo ${i + 1} of ${photos.length}",
-                  child: Builder(
-                    builder: (cell) => GestureDetector(
-                      // A finger's hold, as on a bubble; a mouse uses the
-                      // row's own menu.
+    final photos = widget.photos;
+    final join = _join;
+    return LayoutBuilder(
+      builder: (c, limits) {
+        // Never wider than the bubble it sits in, which on a phone is a
+        // little narrower than a tile may be.
+        final width = math.min(MediaView.tileWidth(c), limits.maxWidth);
+        final first = MediaView.tileSize(c, photos.first.media!);
+        final lone = first.width > width
+            ? first * (width / first.width)
+            : first;
+        final (cells, size) = _cells(photos.length, width, lone);
+        final more = photos.length - cells.length;
+        if (join == null || join.isCompleted) {
+          return _block(c, cells, cells, size, 1, 1, more, more);
+        }
+        final (from, fromSize) = _cells(_before, width, lone);
+        final moreBefore = math.max(0, _before - from.length);
+        return AnimatedBuilder(
+          animation: join,
+          builder: (c, _) => _block(
+            c,
+            from,
+            cells,
+            Size.lerp(fromSize, size, _move.value)!,
+            _move.value,
+            _fade.value,
+            moreBefore,
+            more,
+          ),
+        );
+      },
+    );
+  }
+
+  /// The block with each photo [t] of the way from its cell in [from] to
+  /// its cell in [to]; a photo with no cell in [from] is new, and is [fade]
+  /// of the way in. [moreBefore] and [more] count the photos not shown.
+  Widget _block(
+    BuildContext c,
+    List<_Cell> from,
+    List<_Cell> to,
+    Size size,
+    double t,
+    double fade,
+    int moreBefore,
+    int more,
+  ) {
+    final photos = widget.photos;
+    final aim = widget.aim;
+    final scheme = Theme.of(c).colorScheme;
+    Widget cell(int i) {
+      final photo = photos[i];
+      final fresh = i >= from.length;
+      final box = fresh ? to[i].box : Rect.lerp(from[i].box, to[i].box, t)!;
+      final shape = fresh
+          ? to[i].shape
+          : BorderRadius.lerp(from[i].shape, to[i].shape, t)!;
+      final hidden = i == to.length - 1 ? more : 0;
+      Widget framed(BuildContext cell, double marked) => ClipRRect(
+        borderRadius: shape,
+        // The same hairline as a lone tile, on each photo's own shape;
+        // heavier and in the accent on the photo the mouse means.
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: Color.lerp(scheme.outlineVariant, scheme.primary, marked)!,
+              width: 1 + marked,
+            ),
+            borderRadius: shape,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MediaView(
+                key: ValueKey((photo.roomId, photo.id)),
+                session: widget.session,
+                media: photo.media!,
+                cell: to[i].box.size,
+                onOpen: () => widget.onOpen(photo),
+              ),
+              if (hidden > 0)
+                IgnorePointer(
+                  child: Opacity(
+                    // The count comes in with the photo that made it.
+                    opacity: moreBefore > 0 ? 1 : fade,
+                    child: ColoredBox(
+                      color: const Color(0x99000000),
+                      child: Center(
+                        child: Text(
+                          "+$hidden",
+                          style: type(22, FontWeight.w600, Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      return Positioned.fromRect(
+        key: ValueKey(photo.id),
+        rect: box,
+        child: Opacity(
+          opacity: fresh ? fade : 1,
+          child: Semantics(
+            button: true,
+            label: hidden > 0
+                ? "Photo ${i + 1} of ${photos.length}, "
+                      "and $hidden more"
+                : "Photo ${i + 1} of ${photos.length}",
+            child: Builder(
+              builder: (cell) => MouseRegion(
+                onEnter: (_) => aim?._point(photo, cell),
+                child: Listener(
+                  onPointerDown: (e) {
+                    if (e.kind != PointerDeviceKind.mouse) {
+                      aim?._point(photo, cell, touch: e.pointer);
+                    }
+                  },
+                  child: GestureDetector(
+                    // A right click opens this photo's menu, not the
+                    // row's, which is its newest photo's; and Loom's, not
+                    // the browser's too.
+                    onSecondaryTapDown: (_) => skipBrowserMenu(),
+                    onSecondaryTap: () => widget.onMenu(photo, cell),
+                    child: GestureDetector(
+                      // A finger's hold, as on a bubble.
                       supportedDevices: const {
                         PointerDeviceKind.touch,
                         PointerDeviceKind.stylus,
                         PointerDeviceKind.invertedStylus,
                         PointerDeviceKind.unknown,
                       },
-                      onLongPress: () => onMenu(photo, cell),
-                      child: ClipRRect(
-                        borderRadius: shape,
-                        // The same hairline as a lone tile, on each photo's
-                        // own shape.
-                        child: DecoratedBox(
-                          position: DecorationPosition.foreground,
-                          decoration: BoxDecoration(
-                            border: Border.all(color: line),
-                            borderRadius: shape,
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              MediaView(
-                                key: ValueKey((photo.roomId, photo.id)),
-                                session: session,
-                                media: photo.media!,
-                                cell: box.size,
-                                onOpen: () => onOpen(photo),
-                              ),
-                              if (hidden > 0)
-                                IgnorePointer(
-                                  child: ColoredBox(
-                                    color: const Color(0x99000000),
-                                    child: Center(
-                                      child: Text(
-                                        "+$hidden",
-                                        style: type(
-                                          22,
-                                          FontWeight.w600,
-                                          Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                      onLongPress: () => widget.onMenu(photo, cell),
+                      child: aim == null
+                          ? framed(cell, 0)
+                          : ListenableBuilder(
+                              listenable: aim,
+                              builder: (_, _) => TweenAnimationBuilder<double>(
+                                tween: Tween(
+                                  end: aim.hovered == photo ? 1 : 0,
                                 ),
-                            ],
-                          ),
-                        ),
-                      ),
+                                duration: c.motion,
+                                builder: (_, marked, _) =>
+                                    framed(cell, marked),
+                              ),
+                            ),
                     ),
                   ),
-                );
-              }(),
+                ),
+              ),
             ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox.fromSize(
+      size: size,
+      child: Stack(
+        // It clips: a photo still on its way overhangs the block as it
+        // changes size.
+        children: [
+          // New photos lie under the ones making room for them.
+          for (var i = from.length; i < to.length; i++) cell(i),
+          for (var i = 0; i < from.length; i++) cell(i),
         ],
       ),
     );

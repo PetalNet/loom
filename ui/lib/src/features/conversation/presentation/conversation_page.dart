@@ -86,6 +86,7 @@ import "../application/members.dart";
 import "../application/outgoing_typing.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
+import "../domain/photo_stack.dart";
 import "../domain/sender_label.dart";
 import "bar_glass.dart";
 import "body_text.dart";
@@ -178,6 +179,13 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Messages that came in on this frame, which their rows ease in (#25).
   final _arrivals = <(String, String), Arrival>{};
 
+  /// Photos that came in on this frame and join a stack already on screen
+  /// (#399), by the stack's row: the stack plays those itself.
+  final _joins = <(String, String), Arrival>{};
+
+  /// Which photo of a stack the pointer means, by the stack's row.
+  final _aims = <(String, String), StackAim>{};
+
   void _noteArrivals(IList<Event>? prev, IList<Event> next) {
     if (prev == null) return;
     (String, String) key(Event e) => (e.roomId, e.id);
@@ -186,18 +194,38 @@ class _ConversationState extends ConsumerState<Conversation> {
       next.map(key).toList(),
     );
     if (keys.isEmpty) return;
-    final rows = ref.read(
-      timelineRowsProvider(
-        widget.session,
-        widget.person.id,
-        room: _shownRoom,
-      ),
-    );
+    // Worked out from the new list itself: the rows derived from it are not
+    // yet rebuilt when this hears of it.
+    final list = next.unlockView;
+    final at = {
+      for (final (i, e) in list.indexed)
+        if (keys.contains(key(e))) i,
+    };
+    // An earlier photo of a stack takes no room: the stack's row, which
+    // came in with it, shows it.
+    final folded = <int>{};
+    // New photos joining ones already on screen, by the stack's row. That
+    // row is not new, so the stack moves them in itself (#399).
+    final joins = <int, int>{};
+    for (final MapEntry(key: first, value: count) in photoStacks(
+      list,
+    ).entries) {
+      final last = first + count - 1;
+      if (!at.contains(last)) continue;
+      final joined = [
+        for (var i = first; i <= last; i++)
+          if (at.contains(i)) i,
+      ];
+      folded.addAll(joined.where((i) => i != last));
+      if (joined.length < count) joins[last] = joined.length;
+    }
     final arrived = [
-      for (final k in keys)
-        // A photo joining a stack changes a row already on screen: the
-        // stack shows that itself (#399).
-        if ((rows[k]?.stack?.length ?? 1) < 2) _arrivals[k] = Arrival(),
+      for (final i in at)
+        if (!folded.contains(i))
+          if (joins[i] case final joined?)
+            _joins[key(list[i])] = Arrival(joined: joined)
+          else
+            _arrivals[key(list[i])] = Arrival(),
     ];
     // A row not built on the frame its message came in on is below the
     // fold: scrolled to later, it is already history.
@@ -206,6 +234,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         a.expire();
       }
       _arrivals.removeWhere((_, a) => arrived.contains(a));
+      _joins.removeWhere((_, a) => arrived.contains(a));
     });
   }
 
@@ -1105,6 +1134,12 @@ class _ConversationState extends ConsumerState<Conversation> {
           ? list.length - 1
           : math.min(_splitIndex, list.length - 1);
     }
+    // A photo that joins the split row's stack takes that row's place
+    // (#399): the split goes with it, so the stack changes size above the
+    // anchor and what is on screen never waits a frame to be re-pinned.
+    while (i + 1 < list.length && stacksWith(list[i], list[i + 1])) {
+      i++;
+    }
     _splitKey = (list[i].roomId, list[i].id);
     return _splitIndex = i;
   }
@@ -1143,6 +1178,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           (e.roomId, e.id): _rows[(e.roomId, e.id)] ?? GlobalKey(),
     };
     _pillFaces.removeWhere((key, _) => !_rows.containsKey(key));
+    _aims.removeWhere((key, _) => !_rows.containsKey(key));
     _rowWidgets.removeWhere(
       (key, _) => key.$2 != _shownRoom || !_rows.containsKey(key.$1),
     );
@@ -3224,6 +3260,8 @@ class _ConversationState extends ConsumerState<Conversation> {
     // An earlier photo of a stack: the stack's last row draws it (#399).
     if (r.folded) return SizedBox.shrink(key: _rows[key]);
     final stack = r.stack;
+    // What acts on the whole row goes to the photo the pointer means.
+    final aim = stack == null ? null : _aims[key] ??= StackAim();
     // Who wrote what (stock2 5-7, Beeper): the name above the first bubble
     // of a run, the face beside its last.
     final face = !own && r.groupRoom;
@@ -3323,15 +3361,17 @@ class _ConversationState extends ConsumerState<Conversation> {
                 e: e,
                 child: SwipeToReply(
                   own: own,
-                  onReply: () => startReply(e),
+                  onReply: () => startReply(aim?.photo ?? e),
                   child: Builder(
                     builder: (bubble) => _HoverActions(
                       own: own,
                       onReact: r.reactions == false
                           ? null
-                          : (at) => openEmoji(e, at: at),
-                      onReply: () => startReply(e),
-                      onMore: () => react(e, bubble),
+                          : (at) => openEmoji(aim?.photo ?? e, at: at),
+                      onReply: () => startReply(aim?.photo ?? e),
+                      onMore: () =>
+                          react(aim?.photo ?? e, aim?.cell ?? bubble),
+                      onLeave: aim?.clear,
                       child: GestureDetector(
                         // A finger's hold; a mouse's
                         // press-and-drag selects text.
@@ -3368,6 +3408,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   : PhotoStack(
                                       session: widget.session,
                                       photos: stack.unlockView,
+                                      arrival: _joins[key],
+                                      aim: aim,
                                       onOpen: (photo) =>
                                           unawaited(openLightbox(photo)),
                                       onMenu: (photo, cell) =>
@@ -3431,7 +3473,12 @@ class _ConversationState extends ConsumerState<Conversation> {
                     0,
                   ),
                   child: DeliveryLine(
-                    event: e,
+                    // A stack is still sending while any photo in it is.
+                    event:
+                        stack
+                            ?.where((m) => m.delivery == Delivery.queued)
+                            .firstOrNull ??
+                        e,
                     readers: [for (final x in r.readers) x.receipt],
                     names: (id) => names[id]?.name ?? id,
                     face: (id, size) => _SenderFace(
@@ -5098,8 +5145,12 @@ class _HoverActions extends HookWidget {
     required this.onReply,
     required this.onMore,
     required this.child,
+    this.onLeave,
   });
   final bool own;
+
+  /// The mouse left the row.
+  final VoidCallback? onLeave;
 
   /// Gets the React button's global rect, for the picker to open beside.
   /// Null where the network takes no reactions (#35).
@@ -5147,7 +5198,10 @@ class _HoverActions extends HookWidget {
     );
     return MouseRegion(
       onEnter: (_) => hover.value = true,
-      onExit: (_) => hover.value = false,
+      onExit: (_) {
+        hover.value = false;
+        onLeave?.call();
+      },
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -5168,7 +5222,8 @@ class _HoverActions extends HookWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onMore", onMore));
+      ..add(ObjectFlagProperty<VoidCallback>.has("onMore", onMore))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
   }
 }
 

@@ -130,6 +130,19 @@ IMap<RowKey, TimelineRow> timelineRows(
     return (expanded: open, delivery: delivery, retry: retry);
   }
 
+  // What sits under a stack of photos is what would sit under any of them:
+  // the earlier ones take no room, so a "Sending…" or a read face of theirs
+  // shows under the stack.
+  RowFooter stackFooter(Iterable<Event> photos) {
+    final each = photos.map(footer).toList();
+    final expanded = each.any((f) => f.expanded);
+    return (
+      expanded: expanded,
+      delivery: !expanded && each.any((f) => f.delivery),
+      retry: each.last.retry,
+    );
+  }
+
   // Each stacked photo's index to where its stack starts and how many
   // photos it holds.
   final stacks = {
@@ -147,19 +160,31 @@ IMap<RowKey, TimelineRow> timelineRows(
         // what is above that photo.
         final from = leads ? stack.$1 : i;
         final prev = from > 0 ? list[from - 1] : null;
+        // The message above may itself be a stack.
+        final prevStack = stacks[from - 1];
         final reply = replies[key]!;
         return (
           event: e,
           prev: prev,
           next: i + 1 < list.length ? list[i + 1] : null,
-          below: footer(e),
-          above: prev == null ? null : footer(prev),
+          below: members == null ? footer(e) : stackFooter(members),
+          above: prev == null
+              ? null
+              : prevStack == null
+              ? footer(prev)
+              : stackFooter(list.sublist(prevStack.$1, from)),
           line: reply.line,
           loop: reply.loop,
           original: reply.original,
           originalAbove: reply.originalAbove,
           originalOlder: reply.originalOlder,
-          readers: readers.at[key] ?? const IListConst<RowReader>([]),
+          // A stack shows the faces of whoever stopped reading at any of
+          // its photos, since the earlier photos have no row of their own.
+          readers: members == null
+              ? readers.at[key] ?? const IListConst<RowReader>([])
+              : [
+                  for (final m in members) ...?readers.at[(m.roomId, m.id)],
+                ].toIList(),
           read: annotations?.readTime(e.roomId, e.id) ?? e.readAt,
           flash:
               view.flash == key ||

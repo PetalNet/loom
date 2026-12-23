@@ -32,11 +32,24 @@ Set<K> arrivedKeys<K>(List<K> prev, List<K> next) {
 /// row scrolled away and built again later, or first built after the frame
 /// the message came in on, appears settled.
 class Arrival {
+  new({this.joined = 0});
+
+  /// For a stack of photos (#399): how many of its newest photos came in
+  /// just now and join the ones already on screen. The stack plays that;
+  /// its row does not open from nothing.
+  final int joined;
   bool _spent = false;
 
   /// The frame the message came in on is over: a row built from now on is
   /// history, not an arrival.
   void expire() => _spent = true;
+
+  /// True once, for the widget that plays this arrival; false from then on
+  /// and after [expire].
+  bool take() {
+    if (_spent) return false;
+    return _spent = true;
+  }
 }
 
 /// Eases a newly arrived message row in: the row opens from nothing while
@@ -72,8 +85,7 @@ class _MessageArrivalState extends State<MessageArrival>
   void initState() {
     super.initState();
     final arrival = widget.arrival;
-    if (arrival == null || arrival._spent) return;
-    arrival._spent = true;
+    if (arrival == null || !arrival.take()) return;
     final open = _open = AnimationController(
       vsync: this,
       duration: arrivalMotion,
