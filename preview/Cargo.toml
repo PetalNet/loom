@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Link previews for Loom, fetched server-side so clients never contact the linked site"
 license = "UPL-1.0"
-repository = "https://github.com/petalnet/loom-core"
+repository = "https://github.com/PetalNet/loom"
 publish = false
 
 [dependencies]

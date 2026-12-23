@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Loom, a unified chat client.">
   <!-- The versioned Rust core, filled in by tool/build_web.dart. -->
-  <meta name="loom-core" content="">
+  <meta name="loom" content="">
   <meta name="theme-color" content="#0a0a0a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -80,7 +80,7 @@
     {
       // Restore needs the core immediately. For a fresh login, give Dart
       // and skwasm the bandwidth first, then warm the core while typing.
-      const early = document.querySelector('meta[name="loom-core"]').content;
+      const early = document.querySelector('meta[name="loom"]').content;
       let earlyModule;
       function warmCore() {
         if (!early) return;

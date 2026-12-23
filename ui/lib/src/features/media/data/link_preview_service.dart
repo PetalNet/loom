@@ -1,4 +1,4 @@
-// Link previews from the loom-preview service (loom-core preview/, #172):
+// Link previews from the loom-preview service (loom preview/, #172):
 // the service fetches the page and its image, never the device. The web
 // build finds it at its own origin under /_preview/, behind the same gate
 // as the app; other builds need --dart-define=LOOM_PREVIEW_URL=<base>/.

@@ -21,7 +21,7 @@ async function install(respond) {
   vm.runInNewContext(source, {
     URL,
     self: {
-      location: new URL("https://example.org/loom-core/sw.js?renderer=skwasm.wasm"),
+      location: new URL("https://example.org/loom/sw.js?renderer=skwasm.wasm"),
       registration: { active: null },
       addEventListener: (type, handler) => (handlers[type] = handler),
     },

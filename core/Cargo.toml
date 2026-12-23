@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.96"
 description = "UI-agnostic Matrix client core for Loom, over matrix-sdk and matrix-sdk-ui"
 license = "UPL-1.0"
-repository = "https://github.com/petalnet/loom-core"
+repository = "https://github.com/PetalNet/loom"
 publish = false
 
 [dependencies]
