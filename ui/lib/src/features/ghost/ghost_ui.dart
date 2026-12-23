@@ -7,7 +7,6 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         DoubleProperty,
-        FlagProperty,
         IntProperty,
         IterableProperty,
         StringProperty;
@@ -19,7 +18,6 @@ import "../../app/theme.dart";
 import "../../shared/clock.dart";
 import "../people/application/people.dart";
 import "../session/domain/session.dart";
-import "../settings/application/preferences.dart";
 import "ghost_store.dart";
 
 export "ghost_store.dart";
@@ -79,102 +77,6 @@ class _GhostLabel extends ConsumerWidget {
       ..add(IntProperty("until", until))
       ..add(StringProperty("suffix", suffix))
       ..add(DiagnosticsProperty<TextStyle>("style", style));
-  }
-}
-
-/// The inbox's Ghost button: a tap flips Everywhere with a haptic tick and
-/// morphs the icon into a tonal pill; a long press, or a tap on the pill's
-/// timer, opens the compact popover.
-class GhostButton extends ConsumerWidget {
-  const new({required this.session, this.roomy = true, super.key});
-  final LoomSession session;
-
-  /// Whether there is width for the pill's label.
-  final bool roomy;
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final (:global, :until, :chats) = ref.watch(
-      ghostProvider(session).select(
-        (g) => (
-          global: g.isGlobalActive,
-          until: g.globalUntil,
-          chats: g.activeChats.isNotEmpty,
-        ),
-      ),
-    );
-    final cs = Theme.of(c).colorScheme;
-    final pill = global && roomy;
-    final fg = global || chats ? cs.onSecondaryContainer : cs.onSurfaceVariant;
-    void toggle() {
-      ref.read(preferencesProvider.notifier).tick();
-      unawaited(
-        ref
-            .read(ghostProvider(session))
-            .toggleGlobal()
-            .catchError((Object _) {}),
-      );
-    }
-
-    return Semantics(
-      button: true,
-      toggled: global,
-      label: "Ghost Mode everywhere",
-      child: Tooltip(
-        message: global ? "Turn off Ghost Mode" : "Ghost Mode",
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: toggle,
-          onLongPress: () => showGhostPopover(c, session),
-          onSecondaryTap: () => showGhostPopover(c, session),
-          child: AnimatedContainer(
-            duration: _effect,
-            curve: Curves.easeOutCubic,
-            height: 36,
-            constraints: BoxConstraints(
-              minWidth: 36,
-              maxWidth: pill ? 132 : 36,
-            ),
-            padding: EdgeInsets.symmetric(horizontal: pill ? 10 : 0),
-            decoration: BoxDecoration(
-              color: global || chats
-                  ? cs.secondaryContainer
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Symbols.visibility_off_rounded,
-                  size: 20,
-                  fill: global ? 1 : 0,
-                  color: fg,
-                ),
-                if (pill) ...[
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: _GhostLabel(
-                      until,
-                      style: type(13, FontWeight.w600, fg),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(FlagProperty("roomy", value: roomy, ifTrue: "roomy"));
   }
 }
 

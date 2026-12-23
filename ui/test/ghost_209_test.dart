@@ -330,19 +330,23 @@ void main() {
   );
 
   testWidgets(
-    "the inbox button toggles Everywhere; its popover lists chats by name",
+    "the inbox has no Ghost button; the popover lists chats by name",
     (t) async {
       final container = await _inbox(t);
       final session = container.read(accountProvider).requireValue!;
       final ghost = container.read(ghostProvider(session));
-      await t.tap(find.byTooltip("Ghost Mode"));
+      // Ghost Mode everywhere lives in Settings only (#387).
+      check(find.byTooltip("Ghost Mode")).findsNothing();
+      await ghost.setGlobal(ghostForever);
       await t.pumpAndSettle();
-      check(ghost.isGlobalActive).isTrue();
-      check(find.byType(Dialog)).findsNothing();
-      check(find.text("Ghost")).findsOne();
-      await t.tap(find.byTooltip("Turn off Ghost Mode"));
+      check(find.byTooltip("Turn off Ghost Mode")).findsNothing();
+      check(find.text("Ghost")).findsNothing();
+      await t.tap(find.byTooltip("Search"));
       await t.pumpAndSettle();
-      check(ghost.isGlobalActive).isFalse();
+      check(find.byTooltip("Turn off Ghost Mode")).findsNothing();
+      await t.tap(find.byTooltip("Back"));
+      await t.pumpAndSettle();
+      await ghost.setGlobal(null);
 
       final people = container.read(contactsProvider(session));
       final a = people.first;
@@ -350,7 +354,7 @@ void main() {
       await ghost.setChat(a.id, ghostForever);
       await ghost.setChat(b.id, ghostForever);
       await t.pumpAndSettle();
-      await t.longPress(find.byTooltip("Ghost Mode"));
+      unawaited(showGhostPopover(t.element(find.byTooltip("Search")), session));
       await t.pumpAndSettle();
       for (final label in ["15m", "1h", "Tomorrow", "∞", "Clear all"]) {
         check(find.text(label)).findsOne();

@@ -73,9 +73,17 @@ String pinLabel(String name, {required bool direct}) {
 }
 
 class Inbox extends HookConsumerWidget {
-  const new({required this.session, super.key, this.search = false});
+  const new({
+    required this.session,
+    super.key,
+    this.search = false,
+    this.initialFilter,
+  });
   final LoomSession session;
   final bool search;
+
+  /// The search folder to open on, such as "Archive"; "All" when null.
+  final String? initialFilter;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -97,7 +105,7 @@ class Inbox extends HookConsumerWidget {
       ),
     );
     final accountFilter = useState<String?>(null);
-    final filter = useState(search ? "All" : "Chats");
+    final filter = useState(search ? initialFilter ?? "All" : "Chats");
     final query = useState("");
     final sidebarSelection = SelectedSidebarChat.maybeOf(c);
     final selectedPersonId = !c.isWide
@@ -183,6 +191,7 @@ class Inbox extends HookConsumerWidget {
         ].lock;
       }),
     );
+    final archived = data.where((r) => r.folder == Folder.archive).length;
     final visible = data
         .where(
           (r) =>
@@ -504,7 +513,8 @@ class Inbox extends HookConsumerWidget {
                     ),
                     Expanded(
                       child: TextField(
-                        autofocus: true,
+                        // Opened on a folder, the list comes first.
+                        autofocus: initialFilter == null,
                         onChanged: (v) => query.value = v.trim(),
                         style: type(
                           16,
@@ -522,7 +532,6 @@ class Inbox extends HookConsumerWidget {
                         ),
                       ),
                     ),
-                    GhostButton(session: session, roomy: false),
                     // Not mocked yet: the toolbar has no avatar (o.png), so
                     // account and settings sit in the search pill.
                     IconButton(
@@ -575,6 +584,36 @@ class Inbox extends HookConsumerWidget {
                     ),
 
                   if (!search) const SliverToBoxAdapter(child: NewVersionBar()),
+                  // Archived chats, one tap from the inbox (#424).
+                  if (!search && archived > 0)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                        child: ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          leading: Icon(
+                            Symbols.archive_rounded,
+                            size: 20,
+                            color: c.muted,
+                          ),
+                          title: const Text("Archived"),
+                          trailing: Text(
+                            "$archived",
+                            style: type(13, FontWeight.w500, c.muted),
+                          ),
+                          onTap: () => c.openPage<void>(
+                            Inbox(
+                              session: session,
+                              search: true,
+                              initialFilter: "Archive",
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (search)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -951,7 +990,6 @@ class Inbox extends HookConsumerWidget {
                   bottom: 18,
                   child: _Toolbar(
                     selected: filter.value,
-                    session: session,
                     onSearch: () =>
                         c.openPage<void>(Inbox(session: session, search: true)),
                     onSelect: (name) {
@@ -975,7 +1013,8 @@ class Inbox extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<bool>("search", search));
+      ..add(DiagnosticsProperty<bool>("search", search))
+      ..add(StringProperty("initialFilter", initialFilter));
   }
 }
 
@@ -1470,13 +1509,11 @@ class _Toolbar extends StatelessWidget {
   const new({
     required this.selected,
     required this.onSearch,
-    required this.session,
     required this.onSelect,
     required this.onNewChat,
   });
   final String selected;
   final VoidCallback onSearch;
-  final LoomSession session;
   final ValueChanged<String> onSelect;
   final VoidCallback onNewChat;
 
@@ -1501,16 +1538,14 @@ class _Toolbar extends StatelessWidget {
       maxLines: 1,
     )..layout();
     // The selected window fits its label: 14 dp, the icon, 7 dp, the label
-    // and 14 dp. Everything else in the row takes 195 dp: the pill's 7 dp
-    // edges, Search, a 36 dp Ghost button, the divider, the other window
-    // with its gap, this window's gap and the New chat button.
+    // and 14 dp. Everything else in the row takes 159 dp: the pill's 7 dp
+    // edges, Search, the divider, the other window with its gap, this
+    // window's gap and the New chat button.
     final chip = (56 + painter.width).ceilToDouble();
     painter.dispose();
     return LayoutBuilder(
       builder: (c, limits) {
-        final labelled = limits.maxWidth >= 195 + chip;
-        // A Ghost Mode countdown widens the Ghost button by up to 96 dp.
-        final roomy = limits.maxWidth >= 195 + (labelled ? chip : 38) + 96;
+        final labelled = limits.maxWidth >= 159 + chip;
         return SizedBox(
           height: 52,
           child: Row(
@@ -1535,10 +1570,6 @@ class _Toolbar extends StatelessWidget {
                           onPressed: onSearch,
                           icon: const Icon(Symbols.search_rounded, size: 21),
                         ),
-                      ),
-                      GhostButton(
-                        session: session,
-                        roomy: roomy,
                       ),
                       Container(
                         width: 1,
@@ -1639,7 +1670,6 @@ class _Toolbar extends StatelessWidget {
     properties
       ..add(StringProperty("selected", selected))
       ..add(ObjectFlagProperty<VoidCallback>.has("onSearch", onSearch))
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
       ..add(ObjectFlagProperty<VoidCallback>.has("onNewChat", onNewChat));
   }
