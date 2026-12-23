@@ -314,7 +314,7 @@ void main() {
 
   group("rejects", () {
     for (final (key, value) in [
-      ("head_repository", {"full_name": "fork/loom-core"}),
+      ("head_repository", {"full_name": "fork/loom"}),
       ("path", ".github/workflows/other.yml"),
     ]) {
       test("$key $value", () async {

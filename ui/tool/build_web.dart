@@ -101,8 +101,8 @@ Future<void> build(String stage) async {
   });
   // Let the page start compiling the core before Dart asks for it (#13).
   replaceIn("index.html", {
-    '<meta name="loom-core" content="">':
-        '<meta name="loom-core" content="pkg/$revision/$stem">',
+    '<meta name="loom" content="">':
+        '<meta name="loom" content="pkg/$revision/$stem">',
   });
   // flutter.js.map describes the standalone loader, not the assembled bootstrap.
   final bootstrap = File("$site/flutter_bootstrap.js");
