@@ -205,6 +205,7 @@ class _Assign extends HookConsumerWidget {
     final destination = useState<String?>(null);
     final text = useTextEditingController();
     final query = useState("");
+    final nameError = useState<String?>(null);
     final shown = rooms
         .where((r) => r.name.toLowerCase().contains(query.value))
         .toList();
@@ -214,9 +215,8 @@ class _Assign extends HookConsumerWidget {
       final fresh = target == "create";
       final clear = target == "clear";
       if (fresh && text.text.trim().isEmpty) {
-        ScaffoldMessenger.of(c).showSnackBar(
-          const SnackBar(content: Text("Enter an account name first.")),
-        );
+        // Said on the field itself (no snackbars or toasts, #56).
+        nameError.value = "Enter an account name first.";
         return;
       }
       final label = fresh
@@ -303,8 +303,10 @@ class _Assign extends HookConsumerWidget {
                         if (destination.value == "create")
                           TextField(
                             controller: text,
-                            decoration: const InputDecoration(
+                            onChanged: (_) => nameError.value = null,
+                            decoration: InputDecoration(
                               labelText: "Account name",
+                              errorText: nameError.value,
                             ),
                             maxLength: 40,
                           ),
