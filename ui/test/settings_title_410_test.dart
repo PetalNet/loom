@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/collapsing_title.dart";
@@ -128,6 +129,28 @@ void main() {
 
     await _drag(t, 55);
     check(_offset(t)).isLessThan(_travel);
+    await t.pumpAndSettle();
+    check(_offset(t)).equals(_travel);
+  });
+
+  testWidgets("A mouse wheel or trackpad is never pulled back by the settle", (
+    t,
+  ) async {
+    await _settings(t);
+    final pointer = TestPointer(1, PointerDeviceKind.mouse)
+      ..hover(t.getCenter(find.text("Appearance")));
+    // Small steps, each one ending its own scroll short of half way.
+    for (final at in [6.0, 12.0, 18.0]) {
+      await t.sendEventToBinding(pointer.scroll(const Offset(0, 6)));
+      await t.pump();
+      check(_offset(t)).equals(at);
+      await t.pump(const Duration(milliseconds: 50));
+      check(_offset(t)).equals(at);
+    }
+    await t.pumpAndSettle();
+    check(_offset(t)).equals(18);
+    // A finger still settles afterwards.
+    await _drag(t, 40);
     await t.pumpAndSettle();
     check(_offset(t)).equals(_travel);
   });

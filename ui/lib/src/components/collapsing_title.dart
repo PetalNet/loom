@@ -9,9 +9,9 @@ import "package:material_ui/material_ui.dart";
 /// position, and is never drawn twice or faded in on a timer.
 ///
 /// The bar collapses the same way whatever is below it. A page too short to
-/// scroll still scrolls by the bar's own travel, and a scroll that stops part
-/// way settles to fully open or fully collapsed, as Material's own top bars
-/// do.
+/// scroll still scrolls by the bar's own travel, and a touch scroll that stops
+/// part way settles to fully open or fully collapsed, as Material's own top
+/// bars do. A mouse wheel or trackpad leaves the page where it put it.
 class CollapsingTitleScrollView extends StatefulWidget {
   const new({
     required this.title,
@@ -50,11 +50,23 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
     super.dispose();
   }
 
-  bool _ended(ScrollEndNotification end) {
-    final at = end.metrics.pixels;
-    if (end.depth != 0 || at <= 0 || at >= CollapsingTitleScrollView.travel) {
-      return false;
+  // Whether the scroll under way was started by a finger. A mouse wheel or
+  // trackpad ends a scroll with every event it sends, so settling after
+  // those would pull the page back between one event and the next.
+  bool _touch = false;
+
+  bool _scrolled(ScrollNotification scroll) {
+    if (scroll.depth != 0) return false;
+    if (scroll is ScrollStartNotification) {
+      _touch = scroll.dragDetails != null;
+    } else if (scroll is ScrollEndNotification && _touch) {
+      _settle(scroll.metrics.pixels);
     }
+    return false;
+  }
+
+  void _settle(double at) {
+    if (at <= 0 || at >= CollapsingTitleScrollView.travel) return;
     final to = at < CollapsingTitleScrollView.travel / 2
         ? 0.0
         : CollapsingTitleScrollView.travel;
@@ -73,7 +85,6 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
       }
     });
     WidgetsBinding.instance.scheduleFrame();
-    return false;
   }
 
   @override
@@ -86,8 +97,8 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
       color: ink ?? theme.colorScheme.onSurface,
       fontWeight: FontWeight.w500,
     );
-    return NotificationListener<ScrollEndNotification>(
-      onNotification: _ended,
+    return NotificationListener<ScrollNotification>(
+      onNotification: _scrolled,
       child: CustomScrollView(
         controller: _scroll,
         slivers: [
