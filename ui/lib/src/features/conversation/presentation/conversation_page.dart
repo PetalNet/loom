@@ -615,7 +615,41 @@ class _ConversationState extends ConsumerState<Conversation> {
     } else {
       draft.text = saved.text;
       _reply ??= saved.reply;
+      final ticket = _draftTickets[room] = Object();
+      unawaited(_takeNewer(room, adapter, saved.text, _reply, ticket));
     }
+  }
+
+  /// Swaps in a newer draft from beyond this device, unless the composer has
+  /// been touched since it opened on [text] and [reply].
+  Future<void> _takeNewer(
+    String room,
+    ChatAdapter adapter,
+    String text,
+    Event? reply,
+    Object ticket,
+  ) async {
+    final ChatDraft? newer;
+    try {
+      newer = await adapter.newerDraft(_drafts, room);
+    } on Object {
+      return;
+    }
+    if (newer == null ||
+        !mounted ||
+        route.roomId != room ||
+        _draftTickets[room] != ticket ||
+        draft.text != text ||
+        !identical(_reply, reply) ||
+        editing != null ||
+        uploading ||
+        _hasMedia) {
+      return;
+    }
+    setState(() {
+      draft.text = newer!.text;
+      _reply = newer.reply;
+    });
   }
 
   /// Unread count across this person's rooms when the chat opened (the

@@ -64,11 +64,20 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<bool> older(String room) =>
       session.paginateBack(roomId: room, count: 30);
   @override
-  Future<ChatDraft> load(RoomDrafts cache, String room) async {
+  ChatDraft load(RoomDrafts cache, String room) => cache.read(room);
+
+  // The account's copy waits on the session, which on a cold start is still
+  // restoring long after the chat has opened from the cache.
+  @override
+  Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async {
+    final shown = cache.read(room);
     final draft = await cache.pull(session, room);
     // A draft that couldn't reach the account earlier gets another try.
     unawaited(syncDraft(cache, room).catchError((Object _) {}));
-    return draft;
+    return draft.text == shown.text &&
+            draft.reply?.eventId == shown.reply?.eventId
+        ? null
+        : draft;
   }
 
   @override

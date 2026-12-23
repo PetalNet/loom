@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
@@ -17,6 +18,15 @@ import "package:shared_preferences/shared_preferences.dart";
 class _Account extends MockLoom {
   bool reachable = true;
   int writes = 0;
+
+  /// While set and unfinished, the account's copy can't be read yet.
+  Completer<void>? restoring;
+  @override
+  Future<String?> readDraft({required String roomId}) async {
+    await restoring?.future;
+    return await super.readDraft(roomId: roomId);
+  }
+
   @override
   Future<void> writeDraft({required String roomId, required String data}) {
     if (!reachable) throw StateError("Device verification required");
@@ -82,6 +92,44 @@ void main() {
     check(drafts.read(room).text).equals("");
     check(store.getKeys().where((k) => k.startsWith("draft."))).isEmpty();
   });
+
+  test(
+    "clearing it elsewhere keeps text here that never reached the account",
+    () async {
+      account.reachable = false;
+      drafts.write(room, "A long reply about the allotment rota", null);
+      await check(drafts.push(account, room)).throws<StateError>();
+      elsewhere("");
+      check(
+        (await drafts.pull(account, room)).text,
+      ).equals("A long reply about the allotment rota");
+      check(
+        drafts.read(room).text,
+      ).equals("A long reply about the allotment rota");
+      check(drafts.unsynced).equals(1);
+      // It then goes out as the newest copy, so other devices take it.
+      account.reachable = true;
+      await drafts.push(account, room);
+      await wipeDevice();
+      check(
+        (await drafts.pull(account, room)).text,
+      ).equals("A long reply about the allotment rota");
+    },
+  );
+
+  test(
+    "a draft from elsewhere joins unsynced text here instead of replacing it",
+    () async {
+      account.reachable = false;
+      drafts.write(room, "Bring the folding chairs", null);
+      elsewhere("Is Thursday still good?");
+      const both = "Bring the folding chairs\nIs Thursday still good?";
+      check((await drafts.pull(account, room)).text).equals(both);
+      // Asking again adds nothing more.
+      check((await drafts.pull(account, room)).text).equals(both);
+      check(drafts.unsynced).equals(1);
+    },
+  );
 
   test("newer typing here beats the account's older copy", () async {
     drafts.write(room, "First thought", null);
@@ -224,5 +272,104 @@ void main() {
     check(
       tester.widget<TextField>(field).controller!.text,
     ).equals("Bring the folding chairs and a tarp");
+  });
+
+  testWidgets(
+    "a saved draft is there on the first frame while the account is slow",
+    (tester) async {
+      final p = account.book.contacts.firstWhere((p) => p.id == "theo");
+      final chat = p.routes.single.roomId;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      // The account holds an older copy and answers late, as it does while
+      // the session is still restoring after a cold start.
+      account.accountDrafts[chat] = jsonEncode({
+        "text": "Bring the",
+        "reply": null,
+        "ts": 1,
+      });
+      account.restoring = Completer<void>();
+      drafts.write(chat, "Bring the folding chairs", null);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            deviceSettingsProvider.overrideWithValue(store),
+            ...previewOverrides(account),
+          ],
+          child: MaterialApp(
+            home: Conversation(
+              session: account,
+              person: p,
+              initialRoom: chat,
+              tick: () {},
+            ),
+          ),
+        ),
+      );
+      final field = find.byType(TextField);
+      check(
+        tester.widget<TextField>(field).controller!.text,
+      ).equals("Bring the folding chairs");
+
+      // Typing before the account answers builds on the saved draft.
+      await tester.enterText(field, "Bring the folding chairs, please");
+      await tester.pump(const Duration(milliseconds: 400));
+      account.restoring!.complete();
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+      check(
+        tester.widget<TextField>(field).controller!.text,
+      ).equals("Bring the folding chairs, please");
+      check(account.accountDrafts[chat]!).contains("chairs, please");
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    },
+  );
+
+  testWidgets("a newer draft from the account replaces an untouched one", (
+    tester,
+  ) async {
+    final p = account.book.contacts.firstWhere((p) => p.id == "theo");
+    final chat = p.routes.single.roomId;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    drafts.write(chat, "Bring the folding chairs", null);
+    await drafts.push(account, chat);
+    account.accountDrafts[chat] = jsonEncode({
+      "text": "Bring the folding chairs and a tarp",
+      "reply": null,
+      "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+    });
+    account.restoring = Completer<void>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(store),
+          ...previewOverrides(account),
+        ],
+        child: MaterialApp(
+          home: Conversation(
+            session: account,
+            person: p,
+            initialRoom: chat,
+            tick: () {},
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(TextField);
+    check(
+      tester.widget<TextField>(field).controller!.text,
+    ).equals("Bring the folding chairs");
+    account.restoring!.complete();
+    await tester.pumpAndSettle();
+    check(
+      tester.widget<TextField>(field).controller!.text,
+    ).equals("Bring the folding chairs and a tarp");
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 }

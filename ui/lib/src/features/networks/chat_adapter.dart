@@ -44,6 +44,12 @@ abstract class ChatAdapter {
   FutureOr<ChatDraft> load(RoomDrafts cache, String room);
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
 
+  /// A draft kept beyond this device that should replace what [load] gave,
+  /// or null where there is none. It may take as long as the network does,
+  /// so the chat opens on [load]'s answer and only swaps this in while the
+  /// composer is still as it was opened.
+  Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async => null;
+
   /// Sends a saved draft on to wherever this network keeps drafts beyond
   /// this device. Called once typing has paused and on leaving the chat.
   Future<void> syncDraft(RoomDrafts cache, String room);

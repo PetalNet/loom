@@ -25,7 +25,8 @@ typedef _Entry = ({
 /// working copy so typing never waits on the network; [push] and [pull] keep
 /// it in step with the copy that travels with the Matrix account (#413), so a
 /// draft opens on the account's other devices and survives signing out. The
-/// newer of the two copies wins.
+/// newer of the two copies wins, except that text typed here which never
+/// reached the account is never dropped for it.
 class RoomDrafts {
   const new(this.prefs, this.user);
   final SharedPreferences? prefs;
@@ -147,7 +148,9 @@ class RoomDrafts {
   }
 
   /// The room's draft after taking the account's copy where that is newer:
-  /// typed on another device, or cleared there by sending it.
+  /// typed on another device, or cleared there by sending it. Waits on the
+  /// session, so nothing that shows the draft should wait on this; [read]
+  /// answers at once.
   Future<({String text, Event? reply})> pull(
     LoomSession session,
     String room,
@@ -163,6 +166,26 @@ class RoomDrafts {
     }
     final mine = _entry(room);
     if (theirs == null || theirs.ts <= (mine?.ts ?? -1)) return read(room);
+    if (mine != null && !mine.synced && !_empty(mine)) {
+      // What was typed here never reached the account, so the account's
+      // copy was written without knowing about it and can't stand in for
+      // it. Keep this text, add theirs after it if it says something else,
+      // and date the result after both so it goes out as the newest.
+      final text = _empty(theirs) || mine.text.contains(theirs.text)
+          ? mine.text
+          : mine.text.isEmpty
+          ? theirs.text
+          : "${mine.text}\n${theirs.text}";
+      final reply = mine.reply ?? theirs.reply;
+      _store(room, (
+        text: text,
+        reply: reply,
+        ts: theirs.ts + 1,
+        synced: false,
+        remote: true,
+      ));
+      return (text: text, reply: reply);
+    }
     if (_empty(theirs)) {
       _remove(room);
     } else {
