@@ -285,6 +285,55 @@ void main() {
     check(find.text("Combine networks").evaluate()).isEmpty();
   });
 
+  // A page a settings page opens itself, such as one chat account.
+  for (final width in [390.0, 1100.0]) {
+    testWidgets("The system back step closes only the page a settings page "
+        "opened, at $width wide", (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 844);
+      addTearDown(t.view.reset);
+      final session = _Logins();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(session),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => TextButton(
+                  onPressed: () =>
+                      c.openPage<void>(SettingsPage(session: session)),
+                  child: const Text("Open settings"),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _tap(t, "Open settings");
+      await _tap(t, "Chat accounts");
+      final accounts = find.widgetWithText(AppBar, "Chat accounts");
+      check(accounts.evaluate()).isNotEmpty();
+      await t.tap(find.byType(SettingsRow).first);
+      await t.pumpAndSettle();
+      check(accounts.evaluate()).isEmpty();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      // One step: back on Chat accounts, still in Settings.
+      check(accounts.evaluate()).isNotEmpty();
+      check(find.text("Open settings").evaluate()).isEmpty();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      if (width < 600) {
+        check(find.text("Search settings").evaluate()).isNotEmpty();
+        check(accounts.evaluate()).isEmpty();
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+      }
+      check(find.text("Open settings").evaluate()).isNotEmpty();
+      check(find.text("Search settings").evaluate()).isEmpty();
+    });
+  }
+
   testWidgets("A linked page slides in over the page the link was on", (
     t,
   ) async {

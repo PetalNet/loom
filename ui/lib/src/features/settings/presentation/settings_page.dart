@@ -198,12 +198,6 @@ class SettingsPage extends HookConsumerWidget {
           : trail.value.sublist(0, at + 1);
     }
 
-    void back() {
-      if (trail.value.isNotEmpty) {
-        trail.value = trail.value.sublist(0, trail.value.length - 1);
-      }
-    }
-
     // Leaving by the bar's arrow or a swipe has already removed the page.
     void removed(Page<Object?> gone) {
       final at = switch (gone.key) {
@@ -545,10 +539,13 @@ class SettingsPage extends HookConsumerWidget {
     final direct = !wide && initialPage != null;
     // Opened straight onto one page: that page is all of Settings.
     if (direct && shown.length == 1) return detail(shown.single);
+    // Picking from the list beside the pages swaps them at once; only a
+    // link moves.
+    final stack = useMemoized(GlobalKey<NavigatorState>.new, [
+      if (wide) shown.first,
+    ]);
     final pages = Navigator(
-      // Picking from the list beside the pages swaps them at once; only a
-      // link moves.
-      key: wide ? ValueKey(shown.first) : null,
+      key: stack,
       pages: [
         if (!wide && !direct)
           MaterialPage<void>(key: const ValueKey(0), child: menu),
@@ -563,11 +560,11 @@ class SettingsPage extends HookConsumerWidget {
       ],
       onDidRemovePage: removed,
     );
-    return PopScope(
-      canPop: wide || direct ? shown.length == 1 : shown.isEmpty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) back();
-      },
+    // The system back step closes whatever is on top here, a page a
+    // settings page opened itself included, one at a time. With only the
+    // first page left it leaves Settings.
+    return NavigatorPopHandler<Object?>(
+      onPopWithResult: (_) => stack.currentState?.maybePop(),
       child: wide
           ? Scaffold(
               body: Row(
