@@ -598,20 +598,24 @@ impl LoomClient {
     }
 
     /// Downloads (and decrypts) media from a `MediaInfo.source`. With a size
-    /// and an unencrypted source, asks the server for a thumbnail instead.
+    /// and an unencrypted source, asks the server for a thumbnail instead: a
+    /// square is cropped to fill it, any other box holds the whole image.
     pub async fn media_bytes(
         &self,
         source: &str,
         thumbnail: Option<(u32, u32)>,
     ) -> Result<Vec<u8>> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
+        use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
         use matrix_sdk::ruma::events::room::MediaSource;
         let source: MediaSource = serde_json::from_str(source).context("media source")?;
         let format = match (&source, thumbnail) {
             (MediaSource::Plain(_), Some((w, h))) => {
-                // Crop, so square avatars fill their circle at the size asked.
+                // Square avatars fill their circle at the size asked; photos
+                // in a chat keep their shape.
+                let method = if w == h { Method::Crop } else { Method::Scale };
                 MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
-                    matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method::Crop,
+                    method,
                     w.into(),
                     h.into(),
                 ))

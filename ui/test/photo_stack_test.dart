@@ -49,6 +49,7 @@ void main() {
     Delivery? delivery,
     String kind = "text",
     Map<String, List<String>> reactions = const {},
+    String? unsized,
   }) => (
     id: id,
     roomId: room,
@@ -60,13 +61,15 @@ void main() {
     readAt: null,
     media: photo
         ? MediaInfo(
-            source: MockLoom.photos.keys.elementAt(
-              seconds % MockLoom.photos.length,
-            ),
+            source:
+                unsized ??
+                MockLoom.photos.keys.elementAt(
+                  seconds % MockLoom.photos.length,
+                ),
             filename: "$id.jpg",
             mimetype: "image/jpeg",
-            width: 512,
-            height: 512,
+            width: unsized == null ? 512 : null,
+            height: unsized == null ? 512 : null,
             caption: caption,
           )
         : null,
@@ -384,6 +387,77 @@ void main() {
     check(cells.evaluate()).length.equals(3);
     check(t.getSize(find.byType(PhotoStack)).height)
         .isGreaterThan(block.height);
+  });
+
+  /// Lets a photo download and decode, without moving the clock.
+  Future<void> load(WidgetTester t) async {
+    for (var i = 0; i < 5; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+  }
+
+  testWidgets("a photo sent without a size eases to its shape, and a stack "
+      "starts from there", (t) async {
+    // 640 by 360, so its placeholder's 4:3 is too tall.
+    final first = [
+      event("hello", 0, photo: false),
+      event("a", 100, unsized: "launch"),
+    ];
+    await show(t, first);
+    Rect tile() => t.getRect(find.byType(MediaView));
+    double above() => t.getRect(find.text("hello")).bottom;
+    final before = tile();
+    final gap = before.top - above();
+    check(before.width / before.height).isCloseTo(4 / 3, .02);
+
+    await load(t);
+    final heights = [before.height];
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      heights.add(tile().height);
+      // The newest edge stays put and what is above comes along.
+      check(tile().bottom).isCloseTo(before.bottom, .01);
+      check(tile().top - above()).isCloseTo(gap, .01);
+    }
+    final after = tile();
+    check(after.width / after.height).isCloseTo(16 / 9, .02);
+    final step = (before.height - after.height) * .34;
+    for (var i = 1; i < heights.length; i++) {
+      check(heights[i]).isLessOrEqual(heights[i - 1] + .01);
+      check(heights[i - 1] - heights[i]).isLessThan(step);
+    }
+
+    arrive(t, [...first, event("b", 103)]);
+    await t.pump();
+    check(t.getRect(find.byType(PhotoStack))).equals(after);
+  });
+
+  testWidgets("a photo crossfades in from its placeholder", (t) async {
+    await show(t, [event("a", 100)]);
+    final picture = find.descendant(
+      of: find.byType(MediaView),
+      matching: find.byType(Opacity),
+    );
+    double shown() => t.widget<Opacity>(picture).opacity;
+    await load(t);
+    check(shown()).equals(0);
+    await t.pump(const Duration(milliseconds: 140));
+    check(shown()).isCloseTo(.5, .1);
+    await t.pumpAndSettle();
+    check(shown()).equals(1);
+  });
+
+  testWidgets("reduced motion shows a photo's own shape at once", (t) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await show(t, [event("a", 100, unsized: "launch")]);
+    await load(t);
+    final size = t.getSize(find.byType(MediaView));
+    check(size.width / size.height).isCloseTo(16 / 9, .02);
   });
 
   testWidgets("reduced motion shows a joined photo at once", (t) async {

@@ -11,6 +11,7 @@ import "package:flutter/foundation.dart"
         ObjectFlagProperty;
 import "package:flutter/gestures.dart"
     show GestureBinding, PointerDeviceKind, PointerDownEvent, PointerEvent;
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
@@ -148,7 +149,7 @@ class StackAim extends ChangeNotifier {
 /// motion (#399, #25): the photos already there glide to their new places
 /// and the block changes size with them, while the new photo fades in where
 /// they make room. Reduced motion shows the new layout at once.
-class PhotoStack extends StatefulWidget {
+class PhotoStack extends ConsumerStatefulWidget {
   const new({
     required this.session,
     required this.photos,
@@ -176,7 +177,7 @@ class PhotoStack extends StatefulWidget {
   final StackAim? aim;
 
   @override
-  State<PhotoStack> createState() => _PhotoStackState();
+  ConsumerState<PhotoStack> createState() => _PhotoStackState();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -196,7 +197,7 @@ class PhotoStack extends StatefulWidget {
   }
 }
 
-class _PhotoStackState extends State<PhotoStack>
+class _PhotoStackState extends ConsumerState<PhotoStack>
     with SingleTickerProviderStateMixin {
   /// Runs while new photos join; null for a stack that shows settled.
   AnimationController? _join;
@@ -205,6 +206,10 @@ class _PhotoStackState extends State<PhotoStack>
 
   /// How many photos the stack had before the new ones.
   int _before = 0;
+
+  /// The lone tile the stack grew from. Kept from the first build, so a
+  /// photo whose own shape comes in with its bytes cannot jerk the motion.
+  Size? _tile;
 
   @override
   void initState() {
@@ -274,12 +279,17 @@ class _PhotoStackState extends State<PhotoStack>
   Widget build(BuildContext c) {
     final photos = widget.photos;
     final join = _join;
+    final first = _tile ??= MediaView.tileSize(
+      c,
+      ref,
+      widget.session,
+      photos.first.media!,
+    );
     return LayoutBuilder(
       builder: (c, limits) {
         // Never wider than the bubble it sits in, which on a phone is a
         // little narrower than a tile may be.
         final width = math.min(MediaView.tileWidth(c), limits.maxWidth);
-        final first = MediaView.tileSize(c, photos.first.media!);
         final lone = first.width > width
             ? first * (width / first.width)
             : first;

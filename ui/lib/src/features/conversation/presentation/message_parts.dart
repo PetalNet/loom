@@ -35,6 +35,7 @@ import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_text.dart";
 import "body_text.dart";
+import "message_arrival.dart";
 
 /// Names a voice note on this device, apart from any other login's.
 String _noteId(LoomSession session, MediaInfo media) =>
@@ -116,10 +117,8 @@ class MediaView extends HookConsumerWidget {
     return "${d.inHours}:$m:$s";
   }
 
-  bool get _visual =>
-      sticker ||
-      (media.mimetype ?? "").startsWith("image/") ||
-      media.thumbnail != null;
+  static bool _hasPicture(MediaInfo m) =>
+      (m.mimetype ?? "").startsWith("image/") || m.thumbnail != null;
 
   /// Images and video posters stand alone as rounded tiles, not in bubbles.
   static bool isTile(MediaInfo m) =>
@@ -131,15 +130,36 @@ class MediaView extends HookConsumerWidget {
   static double tileWidth(BuildContext c) =>
       math.min<double>(360, MediaQuery.sizeOf(c).width * .72);
 
-  /// The tile's size from the sender's info.w/h: at most 72% of the width
-  /// and 360 dp tall, keeping the aspect so nothing is cropped and the
-  /// placeholder already has the final size.
-  static Size tileSize(BuildContext c, MediaInfo m) {
+  /// What a tile downloads: the thumbnail, else the photo itself. The box is
+  /// not square, so the server scales the photo down instead of cropping it.
+  static ({String source, int? width, int? height}) _shown(MediaInfo m) =>
+      switch (m.thumbnail) {
+        final thumbnail? => (source: thumbnail, width: null, height: null),
+        null => (source: m.source, width: 1200, height: 900),
+      };
+
+  static MediaPixelsProvider _pixels(LoomSession session, MediaInfo m) {
+    final (:source, :width, :height) = _shown(m);
+    return mediaPixelsProvider(session, source, width: width, height: height);
+  }
+
+  /// The tile's size: at most 72% of the width and 360 dp tall, in the shape
+  /// of the picture itself. Until that has loaded, the sender's info.w/h
+  /// stands in, so the placeholder usually has the final size already. Only a
+  /// picture beyond 1:3 or 4:1 is cropped, to keep a tile that can be tapped.
+  static Size tileSize(
+    BuildContext c,
+    WidgetRef ref,
+    LoomSession session,
+    MediaInfo m,
+  ) {
     final maxW = tileWidth(c);
+    final pixels = _hasPicture(m) ? ref.watch(_pixels(session, m)).value : null;
     final aspect = switch ((m.width, m.height)) {
-      (final w?, final h?) when w > 0 && h > 0 => (w / h).clamp(.5, 4.0),
+      _ when pixels != null => pixels.aspectRatio,
+      (final w?, final h?) when w > 0 && h > 0 => w / h,
       _ => 4 / 3,
-    };
+    }.clamp(1 / 3, 4.0);
     var w = maxW;
     var h = w / aspect;
     if (h > 360) {
@@ -161,21 +181,24 @@ class MediaView extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final size = sticker ? stickerSize(media) : cell ?? tileSize(c, media);
     // A photo that arrives while its chat is open can fail its first
     // download; retry after 2, 4 and 8 s, then on a tap, instead of
     // keeping the broken tile until the chat is reopened.
     final attempt = useState(0);
+    final visual = sticker || _hasPicture(media);
+    final (:source, :width, :height) = _shown(media);
     final photo = mediaBytesProvider(
       session,
-      media.thumbnail ?? media.source,
-      width: media.thumbnail == null ? 800 : null,
-      height: media.thumbnail == null ? 800 : null,
+      source,
+      width: width,
+      height: height,
     );
-    final data = _visual ? ref.watch(photo) : null;
+    final data = visual ? ref.watch(photo) : null;
     void retry() {
       attempt.value++;
-      ref.invalidate(photo);
+      ref
+        ..invalidate(photo)
+        ..invalidate(_pixels(session, media));
     }
 
     // Not while a retry is loading: it keeps the error it replaces.
@@ -255,10 +278,32 @@ class MediaView extends HookConsumerWidget {
       );
     }
     final video = (media.mimetype ?? "").startsWith("video/");
-    // A grid cell and a photo in a stack are both cropped to fill.
-    final fit = grid || cell != null ? BoxFit.cover : BoxFit.contain;
+    // A tonal block, at the final size when the sender gave the right one.
+    final blank = Theme.of(c).colorScheme.surfaceContainerHigh;
+    // The block stays until the picture is decoded, then the two crossfade
+    // as the tile eases to its shape. One already decoded shows at once.
+    Widget picture(Uint8List data) => Image.memory(
+      data,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      frameBuilder: (c, child, frame, sync) => sync
+          ? child
+          : TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: frame == null ? 0 : 1),
+              duration: MediaQuery.disableAnimationsOf(c)
+                  ? Duration.zero
+                  : arrivalMotion,
+              builder: (_, shown, child) => ColoredBox(
+                // It leaves in the second half, under a picture that mostly
+                // covers it, so what is behind the tile never flashes.
+                color: blank.withValues(alpha: math.min(1, 2 - 2 * shown)),
+                child: Opacity(opacity: shown, child: child),
+              ),
+              child: child,
+            ),
+    );
     final content = switch (data) {
-      _ when !_visual => GestureDetector(
+      _ when !visual => GestureDetector(
         onTap: () {
           onTap?.call();
           onOpen?.call();
@@ -297,7 +342,7 @@ class MediaView extends HookConsumerWidget {
             // Videos show their poster with a play mark, and keep the
             // message menu: the browser's would save the poster.
             if (video) ...[
-              Image.memory(data, fit: fit, gaplessPlayback: true),
+              picture(data),
               if (!grid)
                 Center(
                   child: Container(
@@ -317,7 +362,7 @@ class MediaView extends HookConsumerWidget {
             ] else
               NativeImage(
                 bytes: data,
-                child: Image.memory(data, fit: fit, gaplessPlayback: true),
+                child: picture(data),
               ),
           ],
         ),
@@ -325,15 +370,14 @@ class MediaView extends HookConsumerWidget {
       _ when failed => GestureDetector(
         onTap: retry,
         child: ColoredBox(
-          color: Theme.of(c).colorScheme.surfaceContainerHigh,
+          color: blank,
           child: const Center(child: Icon(Symbols.broken_image_rounded)),
         ),
       ),
       // Nothing behind a sticker: it is a cut-out, and its space is
       // already held.
       _ when sticker => const SizedBox.expand(),
-      // A tonal block at the final size: no layout jump when it loads.
-      _ => ColoredBox(color: Theme.of(c).colorScheme.surfaceContainerHigh),
+      _ => ColoredBox(color: blank),
     };
     if (grid) {
       return ClipRRect(
@@ -380,11 +424,12 @@ class MediaView extends HookConsumerWidget {
         ),
       );
     }
-    final tile = SizedBox(
+    Widget sized(Size size, Widget? child) => SizedBox(
       width: size.width,
-      child: AspectRatio(aspectRatio: size.aspectRatio, child: content),
+      child: AspectRatio(aspectRatio: size.aspectRatio, child: child),
     );
-    if (sticker || cell != null) return tile;
+    if (sticker) return sized(stickerSize(media), content);
+    if (cell case final cell?) return sized(cell, content);
     // A hairline on the tile's own shape, so a near-black photo in dark mode
     // or a near-white one in light still reads as a photo (Eli 12-08), while
     // photos stay rounded media, not bubble wrapped (Parker 12-04).
@@ -396,7 +441,12 @@ class MediaView extends HookConsumerWidget {
           border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
           borderRadius: BorderRadius.circular(radius),
         ),
-        child: tile,
+        child: TileSizeBuilder(
+          session: session,
+          media: media,
+          builder: (_, size, child) => sized(size, child),
+          child: content,
+        ),
       ),
     );
   }
@@ -433,6 +483,44 @@ class MediaView extends HookConsumerWidget {
         ),
       ),
     ),
+  );
+}
+
+/// Builds with [MediaView.tileSize], and eases to the picture's own shape
+/// when it loads with another one than the sender gave, over the same motion
+/// as an arriving message, so the messages above glide. A tile first built
+/// with its shape known, and reduced motion, show it at once.
+class TileSizeBuilder extends ConsumerWidget {
+  const new({
+    required this.session,
+    required this.media,
+    required this.builder,
+    required this.child,
+    super.key,
+  });
+  final LoomSession session;
+  final MediaInfo media;
+  final ValueWidgetBuilder<Size> builder;
+  final Widget child;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<MediaInfo>("media", media))
+      ..add(
+        ObjectFlagProperty<ValueWidgetBuilder<Size>>.has("builder", builder),
+      );
+  }
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) => TweenAnimationBuilder<Size?>(
+    tween: SizeTween(end: MediaView.tileSize(c, ref, session, media)),
+    duration: MediaQuery.disableAnimationsOf(c) ? Duration.zero : arrivalMotion,
+    curve: Easing.standard,
+    builder: (c, size, child) => builder(c, size!, child),
+    child: child,
   );
 }
 

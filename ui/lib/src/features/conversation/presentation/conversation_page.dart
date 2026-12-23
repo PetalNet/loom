@@ -3704,14 +3704,19 @@ class _ConversationState extends ConsumerState<Conversation> {
           // The caption is its own ordinary bubble under the tile.
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
-            Container(
-              constraints: BoxConstraints(
-                maxWidth: math.max(220, MediaView.tileSize(c, media).width),
-              ),
-              padding: bubblePadding,
-              decoration: BoxDecoration(
-                color: own ? _sent(c) : _received(c),
-                borderRadius: BorderRadius.circular(20),
+            TileSizeBuilder(
+              session: widget.session,
+              media: media,
+              builder: (c, tile, child) => Container(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(220, tile.width),
+                ),
+                padding: bubblePadding,
+                decoration: BoxDecoration(
+                  color: own ? _sent(c) : _received(c),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: child,
               ),
               child: selectable(Text(cap, style: bodyStyle)),
             ),

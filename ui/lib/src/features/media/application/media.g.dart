@@ -160,6 +160,117 @@ final class MediaBytesFamily extends $Family
   String toString() => r'mediaBytesProvider';
 }
 
+/// The pixel size of the image [mediaBytes] loads for the same arguments, as
+/// it is painted. Senders may leave their size out (iMessage always does) or
+/// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+/// to has its final shape before it loads again.
+
+@ProviderFor(mediaPixels)
+final mediaPixelsProvider = MediaPixelsFamily._();
+
+/// The pixel size of the image [mediaBytes] loads for the same arguments, as
+/// it is painted. Senders may leave their size out (iMessage always does) or
+/// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+/// to has its final shape before it loads again.
+
+final class MediaPixelsProvider
+    extends $FunctionalProvider<AsyncValue<Size>, Size, FutureOr<Size>>
+    with $FutureModifier<Size>, $FutureProvider<Size> {
+  /// The pixel size of the image [mediaBytes] loads for the same arguments, as
+  /// it is painted. Senders may leave their size out (iMessage always does) or
+  /// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+  /// to has its final shape before it loads again.
+  MediaPixelsProvider._({
+    required MediaPixelsFamily super.from,
+    required (LoomSession, String, {int? width, int? height}) super.argument,
+  }) : super(
+         retry: noRetry,
+         name: r'mediaPixelsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$mediaPixelsHash();
+
+  @override
+  String toString() {
+    return r'mediaPixelsProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<Size> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Size> create(Ref ref) {
+    final argument =
+        this.argument as (LoomSession, String, {int? width, int? height});
+    return mediaPixels(
+      ref,
+      argument.$1,
+      argument.$2,
+      width: argument.width,
+      height: argument.height,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is MediaPixelsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$mediaPixelsHash() => r'd855b24ce1100aa27bbfa40ae8cc1ee09683508e';
+
+/// The pixel size of the image [mediaBytes] loads for the same arguments, as
+/// it is painted. Senders may leave their size out (iMessage always does) or
+/// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+/// to has its final shape before it loads again.
+
+final class MediaPixelsFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<Size>,
+          (LoomSession, String, {int? width, int? height})
+        > {
+  MediaPixelsFamily._()
+    : super(
+        retry: noRetry,
+        name: r'mediaPixelsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The pixel size of the image [mediaBytes] loads for the same arguments, as
+  /// it is painted. Senders may leave their size out (iMessage always does) or
+  /// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+  /// to has its final shape before it loads again.
+
+  MediaPixelsProvider call(
+    LoomSession session,
+    String source, {
+    int? width,
+    int? height,
+  }) => MediaPixelsProvider._(
+    argument: (session, source, width: width, height: height),
+    from: this,
+  );
+
+  @override
+  String toString() => r'mediaPixelsProvider';
+}
+
 /// The preview service's card for a link, kept like [mediaBytes].
 
 @ProviderFor(linkPreview)

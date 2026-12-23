@@ -168,6 +168,8 @@ abstract interface class LoomSession {
   });
 
   /// Downloaded and decrypted bytes for `MediaInfo.source` or `.thumbnail`.
+  /// With a size, a homeserver may send a thumbnail: cropped for a square,
+  /// else the whole image scaled to fit.
   /// Complete [cancellation] to abort a load that is no longer needed.
   Future<List<int>> mediaBytes({
     required String source,

@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 import "dart:io" show Platform;
+import "dart:ui" as ui;
 
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
@@ -99,6 +100,31 @@ class _LateMedia extends MockLoom {
     return base64Decode(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     );
+  }
+}
+
+Future<Uint8List> _png(int width, int height) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawColor(Colors.teal, BlendMode.src);
+  final image = await recorder.endRecording().toImage(width, height);
+  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return png!.buffer.asUint8List();
+}
+
+class _Picture extends MockLoom {
+  new(this.png);
+  final Uint8List png;
+  int fetches = 0;
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async {
+    fetches++;
+    return png;
   }
 }
 
@@ -592,6 +618,59 @@ void main() {
     check(tester.getSize(find.byType(MediaView))).equals(const Size(160, 120));
     await tester.tap(find.byIcon(Symbols.play_arrow_rounded));
     check(opened).isTrue();
+  });
+  testWidgets("a photo's tile takes the shape of the photo itself", (
+    tester,
+  ) async {
+    // The test view is 800 wide, so a tile is at most 360 by 360.
+    for (final (name, pixels, claimed, tile) in [
+      ("no size, as from iMessage", (90, 200), null, const Size(162, 360)),
+      ("a wrong size", (200, 100), (300, 400), const Size(360, 180)),
+      ("too tall to tap uncropped", (20, 200), null, const Size(120, 360)),
+    ]) {
+      final s = _Picture(
+        (await tester.runAsync(() => _png(pixels.$1, pixels.$2)))!,
+      );
+      Widget app({required bool shown}) => ProviderScope(
+        key: ValueKey(name),
+        child: MaterialApp(
+          home: Center(
+            child: shown
+                ? MediaView(
+                    session: s,
+                    media: MediaInfo(
+                      source: name,
+                      filename: "photo.png",
+                      mimetype: "image/png",
+                      width: claimed?.$1,
+                      height: claimed?.$2,
+                    ),
+                  )
+                : null,
+          ),
+        ),
+      );
+      Size size() => tester.getSize(find.byType(MediaView));
+      await tester.pumpWidget(app(shown: true));
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      check(because: name, size()).equals(tile);
+
+      // Scrolled away until its bytes are gone, then back: the placeholder
+      // has the photo's shape, so the chat does not jump.
+      await tester.pumpWidget(app(shown: false));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpWidget(app(shown: true));
+      check(because: name, find.byType(Image)).findsNothing();
+      check(because: name, size()).equals(tile);
+      await tester.pump();
+      check(because: name, s.fetches).equals(2);
+    }
   });
   testWidgets(
     "a photo whose download fails retries without reopening the chat",

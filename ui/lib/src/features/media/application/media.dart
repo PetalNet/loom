@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:collection";
 import "dart:typed_data";
 
+import "package:flutter/painting.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/http.dart";
@@ -72,6 +73,55 @@ Future<Uint8List> mediaBytes(
       // Hand the slot straight to the waiter; newcomers must not take it.
       pool.waiting.removeFirst().complete();
     }
+  }
+}
+
+/// The pixel size of the image [mediaBytes] loads for the same arguments, as
+/// it is painted. Senders may leave their size out (iMessage always does) or
+/// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
+/// to has its final shape before it loads again.
+@Riverpod(retry: noRetry)
+Future<Size> mediaPixels(
+  Ref ref,
+  LoomSession session,
+  String source, {
+  int? width,
+  int? height,
+}) async {
+  // Closed after the load, so keeping the size does not keep the bytes.
+  final load = ref.listen(
+    mediaBytesProvider(session, source, width: width, height: height).future,
+    (_, _) {},
+  );
+  final Uint8List bytes;
+  try {
+    bytes = await load.read();
+  } finally {
+    load.close();
+  }
+  // The same key as Image.memory's, so the photo is decoded once for both.
+  final stream = MemoryImage(bytes).resolve(ImageConfiguration.empty);
+  final size = Completer<Size>();
+  final listener = ImageStreamListener(
+    (image, _) {
+      if (!size.isCompleted) {
+        size.complete(
+          Size(image.image.width.toDouble(), image.image.height.toDouble()),
+        );
+      }
+      image.dispose();
+    },
+    onError: (e, s) {
+      if (!size.isCompleted) size.completeError(e, s);
+    },
+  );
+  stream.addListener(listener);
+  try {
+    final pixels = await size.future;
+    if (ref.mounted) ref.keepAlive();
+    return pixels;
+  } finally {
+    stream.removeListener(listener);
   }
 }
 
