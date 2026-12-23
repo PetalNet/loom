@@ -73,17 +73,9 @@ String pinLabel(String name, {required bool direct}) {
 }
 
 class Inbox extends HookConsumerWidget {
-  const new({
-    required this.session,
-    super.key,
-    this.search = false,
-    this.initialFilter,
-  });
+  const new({required this.session, super.key, this.search = false});
   final LoomSession session;
   final bool search;
-
-  /// The search folder to open on, such as "Archive"; "All" when null.
-  final String? initialFilter;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -105,7 +97,7 @@ class Inbox extends HookConsumerWidget {
       ),
     );
     final accountFilter = useState<String?>(null);
-    final filter = useState(search ? initialFilter ?? "All" : "Chats");
+    final filter = useState(search ? "All" : "Chats");
     final query = useState("");
     final sidebarSelection = SelectedSidebarChat.maybeOf(c);
     final selectedPersonId = !c.isWide
@@ -191,7 +183,6 @@ class Inbox extends HookConsumerWidget {
         ].lock;
       }),
     );
-    final archived = data.where((r) => r.folder == Folder.archive).length;
     final visible = data
         .where(
           (r) =>
@@ -513,8 +504,7 @@ class Inbox extends HookConsumerWidget {
                     ),
                     Expanded(
                       child: TextField(
-                        // Opened on a folder, the list comes first.
-                        autofocus: initialFilter == null,
+                        autofocus: true,
                         onChanged: (v) => query.value = v.trim(),
                         style: type(
                           16,
@@ -584,36 +574,6 @@ class Inbox extends HookConsumerWidget {
                     ),
 
                   if (!search) const SliverToBoxAdapter(child: NewVersionBar()),
-                  // Archived chats, one tap from the inbox (#424).
-                  if (!search && archived > 0)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                        child: ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          leading: Icon(
-                            Symbols.archive_rounded,
-                            size: 20,
-                            color: c.muted,
-                          ),
-                          title: const Text("Archived"),
-                          trailing: Text(
-                            "$archived",
-                            style: type(13, FontWeight.w500, c.muted),
-                          ),
-                          onTap: () => c.openPage<void>(
-                            Inbox(
-                              session: session,
-                              search: true,
-                              initialFilter: "Archive",
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                   if (search)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -928,6 +888,7 @@ class Inbox extends HookConsumerWidget {
                         key: ValueKey(r.contact.id),
                         left: leftSwipe,
                         right: rightSwipe,
+                        archived: r.folder == Folder.archive,
                         run: (action) => unawaited(swipe(r, action)),
                         child: GhostRowEffect(
                           session: session,
@@ -1013,8 +974,7 @@ class Inbox extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<bool>("search", search))
-      ..add(StringProperty("initialFilter", initialFilter));
+      ..add(DiagnosticsProperty<bool>("search", search));
   }
 }
 

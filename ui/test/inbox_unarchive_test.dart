@@ -1,0 +1,49 @@
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+void main() {
+  testWidgets("the Archive swipe takes an archived chat back out", (t) async {
+    final session = MockLoom();
+    final container = ProviderContainer(
+      overrides: [...previewOverrides(session)],
+    );
+    addTearDown(container.dispose);
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(home: Inbox(session: session, search: true)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await container.read(controlProvider(session)).set("swipe.left", "archive");
+    await t.tap(find.widgetWithText(ChoiceChip, "Archive"));
+    await t.pumpAndSettle();
+    // The sample account has one archived chat.
+    final row = find.byKey(const ValueKey("alex"));
+    check(row).findsOne();
+    check(t.widget<SwipeRow>(row).archived).isTrue();
+
+    // Part way, the action shows as Unarchive.
+    final drag = await t.startGesture(t.getCenter(row));
+    await drag.moveBy(const Offset(-30, 0));
+    await drag.moveBy(const Offset(-30, 0));
+    await t.pump();
+    check(find.byTooltip("Unarchive")).findsOne();
+    check(find.byIcon(Symbols.unarchive_rounded)).findsOne();
+    await drag.moveBy(const Offset(-60, 0));
+    await drag.up();
+    await t.pumpAndSettle();
+
+    check(row).findsNothing();
+    check(find.text("Nothing archived")).findsOne();
+  });
+}

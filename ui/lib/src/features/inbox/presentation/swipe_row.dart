@@ -1,10 +1,15 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, EnumProperty, ObjectFlagProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        EnumProperty,
+        ObjectFlagProperty;
 import "package:flutter/gestures.dart"
     show DragStartBehavior, PointerDeviceKind;
 import "package:flutter/semantics.dart" show CustomSemanticsAction;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
@@ -20,6 +25,7 @@ class SwipeRow extends HookWidget {
     required this.left,
     required this.right,
     required this.run,
+    this.archived = false,
     super.key,
   });
   final Widget child;
@@ -27,8 +33,14 @@ class SwipeRow extends HookWidget {
   final SwipeChoice right;
   final ValueChanged<SwipeChoice> run;
 
+  /// The row's chat is archived, so the Archive swipe takes it back out.
+  final bool archived;
+
   @override
   Widget build(BuildContext c) {
+    String label(SwipeChoice a) =>
+        archived && a == SwipeChoice.archive ? "Unarchive" : a.label;
+
     final offset = useState<double>(0);
     final dragging = useState(false);
     final amount = offset.value;
@@ -64,10 +76,10 @@ class SwipeRow extends HookWidget {
       child: Semantics(
         customSemanticsActions: {
           if (left != SwipeChoice.none)
-            CustomSemanticsAction(label: "Swipe left · ${left.label}"): () =>
+            CustomSemanticsAction(label: "Swipe left · ${label(left)}"): () =>
                 trigger(left),
           if (right != SwipeChoice.none)
-            CustomSemanticsAction(label: "Swipe right · ${right.label}"): () =>
+            CustomSemanticsAction(label: "Swipe right · ${label(right)}"): () =>
                 trigger(right),
         },
         child: GestureDetector(
@@ -110,9 +122,13 @@ class SwipeRow extends HookWidget {
                           child: IconButton.filledTonal(
                             tooltip: choice == SwipeChoice.setup
                                 ? "Set up swipe actions"
-                                : choice.label,
+                                : label(choice),
                             onPressed: () => trigger(choice),
-                            icon: Icon(choice.icon),
+                            icon: Icon(
+                              archived && choice == SwipeChoice.archive
+                                  ? Symbols.unarchive_rounded
+                                  : choice.icon,
+                            ),
                           ),
                         ),
                       ),
@@ -141,6 +157,7 @@ class SwipeRow extends HookWidget {
     properties
       ..add(EnumProperty<SwipeChoice>("left", left))
       ..add(EnumProperty<SwipeChoice>("right", right))
+      ..add(DiagnosticsProperty<bool>("archived", archived))
       ..add(ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("run", run));
   }
 }
