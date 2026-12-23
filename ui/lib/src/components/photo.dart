@@ -191,3 +191,43 @@ class AccountPhoto extends HookWidget {
       ..add(DoubleProperty("size", size));
   }
 }
+
+/// The way into Settings: this account's photo inside a ring, the way
+/// Google apps mark their account button, so the picture reads as a control
+/// and not as decoration. [AccountPhoto] alone stays plain wherever the
+/// photo is not a button.
+class AccountButton extends StatelessWidget {
+  const new({required this.session, required this.onPressed, super.key});
+  final LoomSession session;
+  final VoidCallback onPressed;
+
+  /// The ring's outer width: a 28 dp photo, a 2 dp gap and the 2 dp ring.
+  static const double extent = 36;
+
+  @override
+  Widget build(BuildContext c) => IconButton(
+    tooltip: "Account and Settings",
+    onPressed: onPressed,
+    // The stock 8 dp padding would squash the ring inside a 48 dp bar.
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+    icon: Container(
+      width: extent,
+      height: extent,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: Theme.of(c).colorScheme.primary, width: 2),
+      ),
+      child: AccountPhoto(session: session, size: extent - 8),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed));
+  }
+}

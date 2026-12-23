@@ -778,15 +778,12 @@ class Inbox extends HookConsumerWidget {
                                   ),
                                   // Not mocked yet: the toolbar has no avatar
                                   // (o.png), so account and settings sit in
-                                  // the search pill.
-                                  IconButton(
-                                    tooltip: "Account and Settings",
+                                  // the search pill. Ringed so it reads as
+                                  // a button (#408).
+                                  AccountButton(
+                                    session: session,
                                     onPressed: () => c.openSettings(
                                       SettingsPage(session: session),
-                                    ),
-                                    icon: AccountPhoto(
-                                      session: session,
-                                      size: 24,
                                     ),
                                   ),
                                 ],
