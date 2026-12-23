@@ -1,5 +1,6 @@
 import "dart:async";
 import "dart:convert";
+import "dart:math" as math;
 
 import "package:crypto/crypto.dart";
 import "package:flutter/foundation.dart";
@@ -44,6 +45,7 @@ class NoteTranscript extends ChangeNotifier {
   final int? durationMs;
   Future<Uint8List> Function() _load;
   final List<Word> _words = [];
+  Uint8List? _levels;
   NotePhase _phase = NotePhase.loading;
   int _viewers = 0;
   bool _asked = false;
@@ -51,6 +53,21 @@ class NoteTranscript extends ChangeNotifier {
   /// Only ever grows, so shown text never changes.
   List<Word> get words => _words;
   NotePhase get phase => _phase;
+
+  /// How loud each tenth of a second is, once all of it has been heard.
+  Uint8List? get levels => _phase == NotePhase.done ? _levels : null;
+
+  void _hear(Levels heard) {
+    // Resuming a note saved before levels were kept: the start is unknown,
+    // and must not look like silence.
+    if (_levels == null && heard.from > 0) return;
+    final before = _levels ?? Uint8List(0);
+    final end = heard.from + heard.values.length;
+    // A resumed run hears a few seconds again.
+    _levels = Uint8List(end > before.length ? end : before.length)
+      ..setAll(0, before)
+      ..setAll(heard.from, heard.values);
+  }
 
   void _set(NotePhase phase) {
     _phase = phase;
@@ -87,6 +104,9 @@ class Transcripts extends ChangeNotifier {
 
   /// Longer notes wait to be asked for.
   static const int _autoLimitMs = 15 * 60 * 1000;
+
+  /// Finished notes kept in memory after they scroll away.
+  static const _atHand = 30;
 
   final SpeechPlatform _platform;
   final SharedPreferences? _prefs;
@@ -212,6 +232,7 @@ class Transcripts extends ChangeNotifier {
     for (final note in _notes.values) {
       note
         .._words.clear()
+        .._levels = null
         .._asked = false
         .._set(NotePhase.idle);
     }
@@ -228,15 +249,30 @@ class Transcripts extends ChangeNotifier {
     final key = "${sha256.convert(utf8.encode(id))}";
     final note = (_notes[key] ??= NoteTranscript._(key, load, durationMs))
       .._load = load;
-    if (note._viewers++ == 0 && _ready) unawaited(_restore(note));
+    if (note._viewers++ == 0 && _ready && note._phase != NotePhase.done) {
+      unawaited(_restore(note));
+    }
     return note;
   }
 
   void leave(NoteTranscript note) {
     if (--note._viewers > 0) return;
-    // Work already started finishes unless another note wants the engine.
-    if (note != _current) _notes.remove(note.key);
     note._asked = false;
+    // Work already started finishes unless another note wants the engine.
+    if (note != _current) _put(note);
+  }
+
+  /// Puts away a note nothing shows. Finished ones stay at hand, so scrolling
+  /// back shows their text from the first frame.
+  void _put(NoteTranscript note) {
+    _notes.remove(note.key);
+    if (note._phase != NotePhase.done) return;
+    _notes[note.key] = note;
+    final spare = [
+      for (final other in _notes.values)
+        if (other._viewers == 0 && other._phase == NotePhase.done) other.key,
+    ];
+    spare.take(math.max(0, spare.length - _atHand)).forEach(_notes.remove);
   }
 
   /// Someone wants this one now: it goes ahead of the others.
@@ -271,6 +307,7 @@ class Transcripts extends ChangeNotifier {
       note._words
         ..clear()
         ..addAll(saved.words);
+      note._levels = saved.levels;
     }
     note._set(
       saved != null && saved.complete ? NotePhase.done : _waiting(note),
@@ -366,7 +403,7 @@ class Transcripts extends ChangeNotifier {
     } finally {
       _current = null;
       _cancel = null;
-      if (note._viewers == 0) _notes.remove(note.key);
+      if (note._viewers == 0) _put(note);
       done.complete();
       _next();
     }
@@ -410,6 +447,7 @@ class Transcripts extends ChangeNotifier {
                   _timing = timing;
                   notifyListeners();
                 }
+                if (part.levels case final heard?) note._hear(heard);
                 if (part.words.isEmpty) return;
                 note._words.addAll(part.words);
                 // Several times a second is as fast as anyone reads.
@@ -456,7 +494,11 @@ class Transcripts extends ChangeNotifier {
     try {
       await _platform.store.save(
         note.key,
-        encodeTranscript(note._words, complete: complete),
+        encodeTranscript(
+          note._words,
+          complete: complete,
+          levels: note._levels,
+        ),
       );
     } on Object {
       // Still on screen; worked out again next time.

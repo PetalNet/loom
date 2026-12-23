@@ -45,18 +45,14 @@ void main() {
     check(await draft.file.readAsBytes()).deepEquals([1, 2, 3]);
   });
 
-  testWidgets("audio loads on demand, retries and keeps download available", (
-    t,
-  ) async {
+  testWidgets("audio loads on demand and retries", (t) async {
     var loads = 0;
-    var downloads = 0;
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: AudioPlayerTile(
             mime: "audio/mp4",
             durationMs: 61000,
-            onDownload: () => downloads++,
             load: () async {
               loads++;
               throw StateError("private error");
@@ -66,7 +62,8 @@ void main() {
       ),
     );
     check(loads).equals(0);
-    check(find.text("1:01").evaluate().length).equals(1);
+    // Once to read, once unseen to hold the width.
+    check(find.text("1:01").hitTestable().evaluate()).isNotEmpty();
     await t.tap(find.byTooltip("Play audio"));
     await t.pumpAndSettle();
     check(loads).equals(1);
@@ -74,7 +71,5 @@ void main() {
     await t.tap(find.byTooltip("Retry audio"));
     await t.pumpAndSettle();
     check(loads).equals(2);
-    await t.tap(find.byTooltip("Save audio"));
-    check(downloads).equals(1);
   });
 }

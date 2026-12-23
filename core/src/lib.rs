@@ -222,6 +222,9 @@ pub struct MediaInfo {
     pub caption: Option<String>,
     /// A video's or audio clip's length, from its `info.duration`.
     pub duration_ms: Option<u64>,
+    /// A voice note's loudness over time, if its event has it: one hex digit
+    /// per bar, the loudest `f`. A string, so equal media compare equal in Dart.
+    pub waveform: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2050,6 +2053,13 @@ fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
         _ => None,
     }
     .map(|d| d.as_millis() as u64);
+    let waveform = match msg.msgtype() {
+        MessageType::Audio(a) => a.audio.as_ref().and_then(|d| {
+            let levels: Vec<u64> = d.waveform.iter().map(|a| a.get().into()).collect();
+            waveform_bars(&levels)
+        }),
+        _ => None,
+    };
     Some(MediaInfo {
         source,
         thumbnail,
@@ -2060,7 +2070,22 @@ fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
         size,
         caption,
         duration_ms,
+        waveform,
     })
+}
+
+/// The loudest level in each of at most 64 equal stretches, as a hex digit
+/// relative to the loudest of all. None if there is nothing to draw.
+fn waveform_bars(levels: &[u64]) -> Option<String> {
+    let loudest = levels.iter().copied().max().filter(|m| *m > 0)?;
+    let bars = levels.len().min(64);
+    (0..bars)
+        .map(|i| {
+            let part = &levels[i * levels.len() / bars..(i + 1) * levels.len() / bars];
+            let level = part.iter().copied().max().unwrap_or(0);
+            char::from_digit((level * 15).div_ceil(loudest) as u32, 16)
+        })
+        .collect()
 }
 
 /// Asks the SDK once for each replied-to event the timeline doesn't have.
@@ -3521,6 +3546,26 @@ mod tests {
 
     fn ev(v: serde_json::Value) -> TimelineEvent {
         TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
+    }
+
+    #[test]
+    fn waveforms_become_a_few_bars() {
+        assert_eq!(super::waveform_bars(&[]), None);
+        assert_eq!(super::waveform_bars(&[0, 0]), None);
+        assert_eq!(
+            super::waveform_bars(&[0, 512, 1024]).as_deref(),
+            Some("08f")
+        );
+        // Levels relative to the loudest, whatever scale the sender used.
+        assert_eq!(super::waveform_bars(&[0, 5, 10]).as_deref(), Some("08f"));
+        let mut long = vec![1; 640];
+        long[325] = 100;
+        let bars = super::waveform_bars(&long).unwrap();
+        assert_eq!(bars.len(), 64);
+        assert_eq!(bars.find('f'), Some(32));
+        let odd = super::waveform_bars(&(1..=100).collect::<Vec<_>>()).unwrap();
+        assert_eq!(odd.len(), 64);
+        assert!(odd.ends_with('f'));
     }
 
     #[test]

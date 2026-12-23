@@ -1,20 +1,31 @@
 import "dart:convert";
+import "dart:math" as math;
+import "dart:typed_data";
 
 /// A word and when it is said, in milliseconds from the start of the note.
 typedef Word = ({String text, int start, int end});
 
 /// What the device keeps for a note. An unfinished one resumes from its last
-/// word.
-typedef SavedTranscript = ({List<Word> words, bool complete});
+/// word. The levels draw its waveform; ones saved before there were any have
+/// none.
+typedef SavedTranscript = ({
+  List<Word> words,
+  Uint8List? levels,
+  bool complete,
+});
 
-String encodeTranscript(List<Word> words, {required bool complete}) =>
-    jsonEncode({
-      "v": 1,
-      "done": complete,
-      "w": [
-        for (final w in words) [w.text, w.start, w.end],
-      ],
-    });
+String encodeTranscript(
+  List<Word> words, {
+  required bool complete,
+  Uint8List? levels,
+}) => jsonEncode({
+  "v": 1,
+  "done": complete,
+  "w": [
+    for (final w in words) [w.text, w.start, w.end],
+  ],
+  if (levels != null) "p": base64Encode(levels),
+});
 
 /// Null for anything this version can't read: the note is worked out again.
 SavedTranscript? decodeTranscript(String json) {
@@ -27,6 +38,10 @@ SavedTranscript? decodeTranscript(String json) {
           if (w case [final String text, final int start, final int end])
             (text: text, start: start, end: end),
       ],
+      levels: switch (m["p"]) {
+        final String levels => base64Decode(levels),
+        _ => null,
+      },
       complete: m["done"] == true,
     );
   } on Object {
@@ -68,6 +83,42 @@ class WordBuilder {
 
   /// The last word, once nothing more is coming.
   List<Word> flush() => [if (_text.isNotEmpty) _word(_last + 400)];
+}
+
+/// Works out how loud each tenth of a second is while the audio goes by.
+class LevelMeter {
+  new(this.fromMs) : _next = fromMs ~/ 100;
+  final int fromMs;
+  int _next;
+  double _sum = 0;
+  int _count = 0;
+  final _values = BytesBuilder();
+
+  void add(Int16List samples, int rate) {
+    final each = math.max(1, rate ~/ 10);
+    for (final sample in samples) {
+      _sum += sample * sample;
+      if (++_count == each) _end();
+    }
+  }
+
+  void _end() {
+    // The square root lifts quiet speech clear of silence.
+    final loud = math.sqrt(math.sqrt(_sum / _count) / 32768);
+    _values.addByte((loud * 255).round().clamp(0, 255));
+    _sum = 0;
+    _count = 0;
+  }
+
+  /// What was heard since the last call, or null for nothing new.
+  ({int from, Uint8List values})? take({bool last = false}) {
+    if (last && _count > 0) _end();
+    if (_values.isEmpty) return null;
+    final from = _next;
+    final values = _values.takeBytes();
+    _next += values.length;
+    return (from: from, values: values);
+  }
 }
 
 /// The word being said at [ms]: the last one that has started, or -1.

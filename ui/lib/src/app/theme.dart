@@ -18,6 +18,9 @@ const figures = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
+/// M3 Expressive's bouncy spring, near enough: goes past the end and back.
+const springy = Cubic(.34, 1.56, .64, 1);
+
 /// M3's expanded width class: from here on the inbox and the conversation sit
 /// side by side. Narrower windows (phones, or a desktop browser resized narrow
 /// for testing) get the phone UI.
@@ -40,6 +43,9 @@ extension LoomContext on BuildContext {
   Duration get motion => MediaQuery.disableAnimationsOf(this)
       ? Duration.zero
       : const Duration(milliseconds: 180);
+
+  /// For [springy] changes of shape, which need time to settle.
+  Duration get springMotion => motion * 2;
 
   /// At least [wide]: the inbox and the conversation side by side.
   bool get isWide => MediaQuery.sizeOf(this).width >= wide;
