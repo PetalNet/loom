@@ -130,8 +130,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Privacy & security",
         detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
-        aliases:
-            "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
+        aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
       ),
       (
         id: "appearance",

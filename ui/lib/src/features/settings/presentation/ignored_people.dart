@@ -68,7 +68,12 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
                 for (final user in value)
                   Padding(
                     key: ValueKey(user),
-                    padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 8, 10),
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      16,
+                      10,
+                      8,
+                      10,
+                    ),
                     child: Row(
                       spacing: 12,
                       children: [
