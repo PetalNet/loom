@@ -227,6 +227,115 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Dark appearance").evaluate()).isNotEmpty();
   });
+  // #449: a link from one settings page into another.
+  testWidgets("Back from a linked page returns to the page the link was on", (
+    t,
+  ) async {
+    await _settings(t);
+    await _tap(t, "Chats");
+    await _tap(t, "Read receipts");
+    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    await t.tap(find.byTooltip("Back"));
+    // Part-way through, Chats is what sits behind, never the Settings menu.
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Search settings").evaluate()).isEmpty();
+    await t.pumpAndSettle();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Private Matrix receipts").evaluate()).isEmpty();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("Search settings").evaluate()).isNotEmpty();
+  });
+
+  testWidgets("The system back step leaves a linked page the same way", (
+    t,
+  ) async {
+    await _settings(t);
+    await _tap(t, "Chats");
+    await _tap(t, "Read receipts");
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(find.text("Search settings").evaluate()).isNotEmpty();
+    check(find.text("Combine networks").evaluate()).isEmpty();
+  });
+
+  testWidgets("A linked page slides in over the page the link was on", (
+    t,
+  ) async {
+    await _settings(t);
+    await _tap(t, "Chats");
+    await t.tap(find.text("Read receipts"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    await t.pumpAndSettle();
+    check(find.text("Combine networks").evaluate()).isEmpty();
+  });
+
+  testWidgets("On a wide window a linked page has a way back", (t) async {
+    await _settings(t, width: 1100);
+    // Pages picked from the list have nothing to go back to.
+    check(find.byTooltip("Back").evaluate()).isEmpty();
+    await _tap(t, "Chats");
+    check(find.byTooltip("Back").evaluate()).isEmpty();
+    await _tap(t, "Read receipts");
+    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    check(find.byTooltip("Back").evaluate()).length.equals(1);
+    await t.tap(find.byTooltip("Back"));
+    await t.pumpAndSettle();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Private Matrix receipts").evaluate()).isEmpty();
+    check(find.byTooltip("Back").evaluate()).isEmpty();
+    // Picking from the list starts over: no trail left behind.
+    await _tap(t, "Swipe actions");
+    check(find.byTooltip("Back").evaluate()).length.equals(1);
+    await _tap(t, "Appearance");
+    check(find.text("Dark appearance").evaluate()).isNotEmpty();
+    check(find.byTooltip("Back").evaluate()).isEmpty();
+  });
+
+  testWidgets("Settings opened from the app keeps its own way out", (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final session = _Logins();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (c) => TextButton(
+                onPressed: () =>
+                    c.openPage<void>(SettingsPage(session: session)),
+                child: const Text("Open settings"),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _tap(t, "Open settings");
+    check(find.byTooltip("Back").evaluate()).length.equals(1);
+    await _tap(t, "Chats");
+    await _tap(t, "Read receipts");
+    for (final shown in ["Combine networks", "Search settings"]) {
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.text(shown).evaluate()).isNotEmpty();
+    }
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("Open settings").evaluate()).isNotEmpty();
+    check(find.text("Search settings").evaluate()).isEmpty();
+  });
+
   testWidgets("Back restores Settings search", (t) async {
     await _settings(t);
     await t.enterText(find.byType(TextField).first, "invisible");

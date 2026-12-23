@@ -46,8 +46,10 @@ class SettingsPage extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final wide = c.isWide;
-    final page = useState<String?>(initialPage);
-    final history = useMemoized(() => <String?>[]);
+    // The pages open above the Settings list, oldest first. A link from one
+    // page into another adds to it, so Back returns to the page the link was
+    // on (#449).
+    final trail = useState<List<String>>([?initialPage]);
     final search = useTextEditingController();
     final query = useState("");
     final prefs = ref.watch(preferencesProvider);
@@ -175,22 +177,49 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ],
     ];
+    // A row in the Settings list starts a new trail.
+    void pick(String id) => trail.value = [id];
+    // A link on a page. A page already on the trail is returned to, not
+    // opened a second time, so no Back step passes through it twice.
     void open(String id) {
-      if (!wide && page.value != id) history.add(page.value);
-      page.value = id;
+      final at = trail.value.indexOf(id);
+      trail.value = at < 0
+          ? [...trail.value, id]
+          : trail.value.sublist(0, at + 1);
     }
 
-    final active = page.value ?? (wide ? "account" : null);
+    void back() {
+      if (trail.value.isNotEmpty) {
+        trail.value = trail.value.sublist(0, trail.value.length - 1);
+      }
+    }
+
+    // Leaving by the bar's arrow or a swipe has already removed the page.
+    void removed(Page<Object?> gone) {
+      final at = switch (gone.key) {
+        ValueKey<String>(:final value) => trail.value.indexOf(value),
+        _ => -1,
+      };
+      if (at >= 0 && c.mounted) trail.value = trail.value.sublist(0, at);
+    }
+
+    final shown = wide && trail.value.isEmpty ? const ["account"] : trail.value;
+    final leaves = ModalRoute.of(c)?.canPop ?? false;
     final needle = query.value.trim().toLowerCase();
     const startsSection = {"chats", "privacy"};
     final matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
+    // The list marks the page on show, or the one a deeper page hangs off.
+    final marked = shown.reversed.firstWhere(
+      (id) => matches.any((i) => i.id == id),
+      orElse: () => "",
+    );
     final theme = Theme.of(c);
     final colors = theme.colorScheme;
     final text = theme.textTheme;
     Widget category(_Category item, {required bool start, required bool end}) {
-      final selected = wide && active == item.id;
+      final selected = wide && marked == item.id;
       final (fill, ink) = switch (item.id) {
         "account" ||
         "networks" => (colors.primaryContainer, colors.onPrimaryContainer),
@@ -240,7 +269,7 @@ class SettingsPage extends HookConsumerWidget {
                     color: colors.onSurfaceVariant,
                     size: 20,
                   ),
-            onTap: () => open(item.id),
+            onTap: () => pick(item.id),
           ),
         ),
       );
@@ -252,6 +281,12 @@ class SettingsPage extends HookConsumerWidget {
           slivers: [
             SliverAppBar.medium(
               title: const Text("Settings"),
+              // On a phone this list sits under the open pages, so it names
+              // its own way out of Settings.
+              automaticallyImplyLeading: false,
+              leading: leaves
+                  ? BackButton(onPressed: () => Navigator.maybePop(c))
+                  : null,
               actions: [
                 // Not a button: "Account & devices" is the first row below.
                 AccountPhoto(session: session, size: 34),
@@ -312,7 +347,6 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    if (active == null) return menu;
     Widget section(String name, List<Widget> children) => Scaffold(
       appBar: AppBar(title: Text(name)),
       body: SafeArea(
@@ -322,7 +356,7 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    Widget detail() => switch (active) {
+    Widget detail(String active) => switch (active) {
       "account" when kDebugMode && preview => section("Account & devices", [
         SettingsGroup("Preview", [
           SettingsRow(
@@ -481,39 +515,37 @@ class SettingsPage extends HookConsumerWidget {
         ]),
       ]),
     };
-    final panel = KeyedSubtree(key: ValueKey(active), child: detail());
-    if (wide) {
-      return Scaffold(
-        body: Row(
-          children: [
-            SizedBox(width: 340, child: menu),
-            const VerticalDivider(width: 1),
-            Expanded(child: panel),
-          ],
-        ),
-      );
-    }
-    final direct = initialPage == active;
-    void back() {
-      page.value = history.isEmpty ? null : history.removeLast();
-    }
-
-    if (direct) return panel;
+    final direct = !wide && initialPage != null;
+    // Opened straight onto one page: that page is all of Settings.
+    if (direct && shown.length == 1) return detail(shown.single);
+    final pages = Navigator(
+      // Picking from the list beside the pages swaps them at once; only a
+      // link moves.
+      key: wide ? ValueKey(shown.first) : null,
+      pages: [
+        if (!wide && !direct)
+          MaterialPage<void>(key: const ValueKey(0), child: menu),
+        for (final id in shown)
+          MaterialPage<void>(key: ValueKey(id), child: detail(id)),
+      ],
+      onDidRemovePage: removed,
+    );
     return PopScope(
-      canPop: false,
+      canPop: wide || direct ? shown.length == 1 : shown.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) back();
       },
-      child: Navigator(
-        key: ValueKey(active),
-        pages: [
-          MaterialPage<void>(child: menu),
-          MaterialPage<void>(key: ValueKey(active), child: panel),
-        ],
-        onDidRemovePage: (_) {
-          if (c.mounted) back();
-        },
-      ),
+      child: wide
+          ? Scaffold(
+              body: Row(
+                children: [
+                  SizedBox(width: 340, child: menu),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: pages),
+                ],
+              ),
+            )
+          : pages,
     );
   }
 
