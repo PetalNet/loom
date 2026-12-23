@@ -1231,5 +1231,25 @@ mod read_tests {
             };
             assert_eq!(body.as_deref(), Some(expected));
         }
+        // #241: a room change is never a notification, whoever makes it and
+        // whether or not the timeline shows it.
+        let changes = [
+            json!({"type": "m.room.member", "state_key": "@bob:loom.test",
+                "content": {"membership": "join", "displayname": "Bobby"},
+                "unsigned": {"prev_content": {"membership": "join", "displayname": "Bob"}}}),
+            json!({"type": "m.room.name", "state_key": "", "content": {"name": "Plans"}}),
+            json!({"type": "m.room.topic", "state_key": "", "content": {"topic": "Friday"}}),
+        ];
+        for mut change in changes {
+            change["sender"] = json!("@bob:loom.test");
+            change["event_id"] = json!("$s");
+            change["origin_server_ts"] = json!(100);
+            let parsed: matrix_sdk::ruma::events::AnySyncTimelineEvent =
+                serde_json::from_value(change).unwrap();
+            assert!(matches!(
+                super::push_result(&room, &parsed).await,
+                super::PushResult::Filtered
+            ));
+        }
     }
 }

@@ -165,14 +165,26 @@ int? _uploadPercent(TimelineEntry entry) {
   return value != null && value >= 0 && value <= 100 ? value : null;
 }
 
+/// The preference that shows room changes in a chat (#241), off unless the
+/// user turns it on.
+const roomChangesKey = "roomChanges";
+
+/// Whether [kind] is a room change: someone joined, left or changed their
+/// name, or the chat's own name, topic, photo or rules changed.
+bool isRoomChange(String kind) => kind.startsWith("state");
+
 /// A room's events from its timeline snapshots. Each snapshot is mostly the
 /// last one again, so an entry that didn't change keeps its old event
 /// without being mapped again, and its row is reused rather than rebuilt
 /// (#100).
 class RoomEvents {
-  new(this.me, this.roomId);
+  new(this.me, this.roomId, {this.roomChanges = false});
   final String me;
   final String roomId;
+
+  /// Whether joins, renames and other room changes become system lines
+  /// (#241). Off, they are left out as if they never happened.
+  final bool roomChanges;
   var _last = <String, (TimelineEntry, Event)>{};
 
   List<Event> call(List<TimelineEntry> entries) {
@@ -180,7 +192,10 @@ class RoomEvents {
     final next = <String, (TimelineEntry, Event)>{};
     final events = <Event>[];
     for (final e in entries) {
-      if (e.kind == "state") continue;
+      // A room change with nothing to say has no body, and never a line.
+      if (isRoomChange(e.kind) && (!roomChanges || e.body.trim().isEmpty)) {
+        continue;
+      }
       final was = last[e.id];
       final event = was != null && _sameEntry(was.$1, e)
           ? was.$2

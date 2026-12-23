@@ -281,7 +281,10 @@ typedef Event = ({
   /// The core's kind: "text", "notice", "emote", "image", "file", "state",
   /// "redacted", "utd" and so on; emotes and notices draw differently (#233).
   /// A call is "call_voice", "call_video" or "call", and its body is the
-  /// whole line to show (#254).
+  /// whole line to show (#254). A room change is "state_join",
+  /// "state_leave", "state_profile", "state_room" or "state_lock", also with
+  /// its whole line as the body; it is here only when the user turned room
+  /// changes on (#241).
   String kind,
 
   /// Whether the sender edited it since sending (#234).

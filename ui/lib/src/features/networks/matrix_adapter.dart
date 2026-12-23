@@ -40,7 +40,18 @@ class MatrixAdapter implements NetworkAdapter {
       ref.watch(roomListProvider(session));
   @override
   Stream<IList<Event>> timeline(Ref ref, String id) {
-    final events = RoomEvents(session.userId(), id);
+    // Room changes are drawn only for who asked for them (#241); a chat
+    // can inherit the choice from its account or the app.
+    final roomChanges = ref.watch(
+      controlProvider(session).select(
+        (p) => p.value(roomChangesKey, false, scope: roomScope(id)),
+      ),
+    );
+    final events = RoomEvents(
+      session.userId(),
+      id,
+      roomChanges: roomChanges,
+    );
     return session
         .timeline(roomId: id)
         .map((entries) => events(entries).lockUnsafe);

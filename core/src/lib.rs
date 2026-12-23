@@ -13,6 +13,7 @@ pub mod beeper;
 pub mod bridged;
 pub mod calls;
 mod contacts;
+pub mod state;
 
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
@@ -258,7 +259,10 @@ pub struct TimelineEntry {
     pub ts: u64,
     pub is_own: bool,
     /// "text", "notice", "emote", "image", "video", "audio", "file",
-    /// "sticker", "utd" (unable to decrypt), "redacted", "state", "other",
+    /// "sticker", "utd" (unable to decrypt), "redacted", "other", a room
+    /// change, whose `body` is its whole line: "state_join", "state_leave",
+    /// "state_profile", "state_room" or "state_lock" ("state" with an empty
+    /// body is one with nothing to say, which gets no line; #241),
     /// or a call, whose `body` is its whole line: "call_voice", "call_video"
     /// or "call" (the events do not say which).
     pub kind: String,
@@ -1912,24 +1916,15 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
             MsgLikeKind::Poll(_) => ("other".into(), "(poll)".into()),
             _ => ("other".into(), "(unsupported message)".into()),
         },
-        TimelineItemContent::MembershipChange(m) => ("state".into(), {
-            use matrix_sdk_ui::timeline::MembershipChange as C;
-            let who = m.display_name().unwrap_or_else(|| m.user_id().to_string());
-            let what = match m.change() {
-                Some(C::Joined | C::InvitationAccepted | C::KnockAccepted) => "joined",
-                Some(C::Left) => "left",
-                Some(C::Invited) => "was invited",
-                Some(C::Kicked | C::KickedAndBanned) => "was removed",
-                Some(C::Banned) => "was banned",
-                Some(C::InvitationRejected | C::InvitationRevoked) => "declined",
-                _ => "updated membership",
-            };
-            format!("{who} {what}")
-        }),
-        TimelineItemContent::ProfileChange(_) => ("state".into(), "profile changed".into()),
-        TimelineItemContent::OtherState(s) => {
-            ("state".into(), format!("{:?}", s.content().event_type()))
+        // A few words for where there is no sender to name; `state_text`
+        // writes the timeline's line.
+        TimelineItemContent::MembershipChange(_) | TimelineItemContent::ProfileChange(_) => {
+            ("state".into(), state::title("m.room.member").into())
         }
+        TimelineItemContent::OtherState(s) => (
+            "state".into(),
+            state::title(&s.content().event_type().to_string()).into(),
+        ),
         // The room list's words for a call; `call_text` writes the line.
         TimelineItemContent::CallInvite => {
             let media = calls::Media::Unknown;
@@ -1962,6 +1957,80 @@ fn rtc_media(c: &TimelineItemContent) -> calls::Media {
             Consensus::None => None,
         });
     calls::Media::of_intent(call_intent.as_ref().or(running).map(|i| i.as_str()))
+}
+
+/// A room change's entry kind and timeline line (#241), or None when the
+/// item is not one. A change with nothing to say is "state" with an empty
+/// body, which is never drawn.
+fn state_text(
+    ev: &matrix_sdk_ui::timeline::EventTimelineItem,
+    me: Option<&matrix_sdk::ruma::UserId>,
+) -> Option<(String, String)> {
+    use matrix_sdk_ui::timeline::MembershipChange as C;
+    use state::{Member, Who};
+    let actor = profile_name(ev.sender_profile()).unwrap_or_else(|| ev.sender().to_string());
+    let actor = Who {
+        name: &actor,
+        me: ev.is_own(),
+    };
+    let line = match ev.content() {
+        TimelineItemContent::MembershipChange(m) => {
+            let name = m.display_name().unwrap_or_else(|| m.user_id().to_string());
+            let target = Who {
+                name: &name,
+                me: me == Some(m.user_id()),
+            };
+            let change = match m.change() {
+                Some(C::Joined | C::InvitationAccepted) => Some(Member::Joined),
+                Some(C::Left) => Some(Member::Left),
+                Some(C::Invited) => Some(Member::Invited),
+                Some(C::Kicked) => Some(Member::Removed),
+                Some(C::Banned | C::KickedAndBanned) => Some(Member::Banned),
+                Some(C::Unbanned) => Some(Member::Unbanned),
+                Some(C::InvitationRejected) => Some(Member::Declined),
+                Some(C::InvitationRevoked) => Some(Member::Uninvited),
+                Some(C::Knocked) => Some(Member::Knocked),
+                Some(C::KnockAccepted) => Some(Member::KnockAccepted),
+                Some(C::KnockRetracted) => Some(Member::KnockRetracted),
+                Some(C::KnockDenied) => Some(Member::KnockDenied),
+                // Nothing changed, or what did could not be worked out.
+                Some(C::None | C::Error | C::NotImplemented) | None => None,
+            };
+            change.map(|c| state::member_line(c, &actor, &target))
+        }
+        TimelineItemContent::ProfileChange(p) => {
+            let name = p.displayname_change();
+            // They go by the name they had, so the line says who it was.
+            let was = name
+                .and_then(|c| c.old.clone())
+                .unwrap_or_else(|| actor.name.to_owned());
+            let who = Who {
+                name: &was,
+                me: me == Some(p.user_id()),
+            };
+            state::profile_line(
+                &who,
+                name.map(|c| (c.old.as_deref(), c.new.as_deref())),
+                p.avatar_url_change().map(|c| c.new.is_some()),
+            )
+        }
+        TimelineItemContent::OtherState(s) => ev
+            .original_json()
+            .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+            .and_then(|json| {
+                state::room_line(
+                    &s.content().event_type().to_string(),
+                    &json["content"],
+                    &actor,
+                )
+            }),
+        TimelineItemContent::FailedToParseState { .. } => None,
+        _ => return None,
+    };
+    Some(match line {
+        Some((kind, line)) => (kind.as_str().into(), line),
+        None => ("state".into(), String::new()),
+    })
 }
 
 /// A call's entry kind and timeline line (#254), or None when the item is
@@ -2304,7 +2373,9 @@ fn entry(
     calls: &Calls,
 ) -> Option<TimelineEntry> {
     let ev = item.as_event()?;
-    let (kind, body) = call_text(ev, me, calls).unwrap_or_else(|| content_text(ev.content()));
+    let (kind, body) = call_text(ev, me, calls)
+        .or_else(|| state_text(ev, me))
+        .unwrap_or_else(|| content_text(ev.content()));
     let send_state = ev.send_state().map(send_label);
     let event_id = ev.event_id().map(ToString::to_string).unwrap_or_default();
     let mut reaction_states = HashMap::new();
@@ -5596,6 +5667,107 @@ mod tests {
             got = items
                 .into_iter()
                 .filter(|e| e.kind.starts_with("call"))
+                .map(|e| (e.kind, e.body))
+                .collect();
+            if got == want {
+                break;
+            }
+        }
+        stop.cancel();
+        loom.stop().await;
+        assert_eq!(got, want);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// #241: room changes reach the timeline as whole sentences with a kind
+    /// for their icon, and one with nothing to say has an empty body so it
+    /// is never drawn.
+    async fn room_changes_are_timeline_sentences() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let noor = "@noor:loom.test";
+        let sam = "@sam:loom.test";
+        let member = |id: &str,
+                      sender: &str,
+                      user: &str,
+                      content: serde_json::Value,
+                      prev: Option<serde_json::Value>,
+                      ts: u64| {
+            let mut e = json!({"type": "m.room.member", "state_key": user, "sender": sender,
+                "event_id": id, "origin_server_ts": ts, "content": content});
+            if let Some(prev) = prev {
+                e["unsigned"] = json!({"prev_content": prev});
+            }
+            e
+        };
+        let joined = |name: &str| json!({"membership": "join", "displayname": name});
+        let state = |id: &str, kind: &str, sender: &str, content: serde_json::Value, ts: u64| {
+            json!({"type": kind, "state_key": "", "sender": sender, "event_id": id,
+                "origin_server_ts": ts, "content": content})
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {"!changes:loom.test": {
+                "state": {"events": [
+                    member("$me", &me, &me, joined("Me"), None, 1),
+                    member("$noor", noor, noor, joined("Noor"), None, 2),
+                ]},
+                "timeline": {"events": [
+                    member("$invite", noor, sam,
+                        json!({"membership": "invite", "displayname": "Sam"}), None, 10),
+                    member("$join", sam, sam, joined("Sam"),
+                        Some(json!({"membership": "invite", "displayname": "Sam"})), 20),
+                    member("$rename", noor, noor, joined("Nour"), Some(joined("Noor")), 30),
+                    state("$name", "m.room.name", &me, json!({"name": "Book club"}), 40),
+                    state("$topic", "m.room.topic", noor, json!({"topic": "Chapter 4"}), 50),
+                    state("$rules", "m.room.join_rules", noor, json!({"join_rule": "invite"}), 60),
+                    state("$levels", "m.room.power_levels", noor, json!({"users": {}}), 70),
+                    member("$kick", noor, sam, json!({"membership": "leave"}),
+                        Some(joined("Sam")), 80),
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let stop = super::SubscriptionStop::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline_until("!changes:loom.test", stop.clone(), move |items| {
+            tx.send(items).is_ok()
+        })
+        .await
+        .unwrap();
+        let want: Vec<(String, String)> = [
+            // A sender goes by the name they have now, as on their messages.
+            ("state_join", "Nour invited Sam"),
+            ("state_join", "Sam joined"),
+            ("state_profile", "Noor changed their name to Nour"),
+            ("state_room", "You named the chat \u{201c}Book club\u{201d}"),
+            (
+                "state_room",
+                "Nour set the topic to \u{201c}Chapter 4\u{201d}",
+            ),
+            ("state_lock", "Nour made this chat invite only"),
+            // Permissions have no sentence: no line, never the event type.
+            ("state", ""),
+            ("state_leave", "Nour removed Sam"),
+        ]
+        .into_iter()
+        .map(|(k, b)| (k.to_owned(), b.to_owned()))
+        .collect();
+        let mut got = Vec::new();
+        // Names arrive a snapshot after the events do.
+        while let Ok(Some(items)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            got = items
+                .into_iter()
+                .filter(|e| e.kind.starts_with("state"))
                 .map(|e| (e.kind, e.body))
                 .collect();
             if got == want {

@@ -16,6 +16,7 @@ import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../auth/presentation/login_page.dart";
 import "../../conversation/application/outgoing_typing.dart";
+import "../../conversation/domain/room_events.dart" show roomChangesKey;
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../push/application/push.dart" show pushSupported;
@@ -101,7 +102,7 @@ class SettingsPage extends HookConsumerWidget {
         detail: "Swipes and reactions",
         icon: Symbols.forum_rounded,
         aliases:
-            "combined combine networks split conversation gestures double tap",
+            "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes",
       ),
       (
         id: "notifications",
@@ -411,6 +412,16 @@ class SettingsPage extends HookConsumerWidget {
             "Read receipts",
             detail: "Privacy & security",
             onTap: () => open("privacy", row: "Private Matrix receipts"),
+          ),
+        ]),
+        SettingsGroup("In a chat", [
+          SettingsRow(
+            "Show chat changes",
+            detail:
+                "Who joined or left, new names and photos, and changes to the chat itself, as quiet lines between messages. These never notify.",
+            value: controls.value(roomChangesKey, false),
+            onChanged: (enabled) =>
+                controls.set(roomChangesKey, enabled ? true : null),
           ),
         ]),
         const SettingsGroup("Read behavior", [

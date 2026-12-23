@@ -15,6 +15,8 @@ void main() {
   // and tapping the row did nothing.
   for (final (page, title, key, initial) in [
     ("chats", "Combine networks", "combined", true),
+    // #241: room changes in a chat are off until asked for.
+    ("chats", "Show chat changes", "roomChanges", false),
     ("privacy", "Private Matrix receipts", "privateReceipts", false),
   ]) {
     testWidgets("$title has a working switch before it is ever changed", (
