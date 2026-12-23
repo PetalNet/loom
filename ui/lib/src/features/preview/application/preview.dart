@@ -4,6 +4,7 @@ import "package:material_symbols_icons/symbols.dart";
 
 import "../../../components/avatar.dart";
 import "../../../shared/storage.dart";
+import "../../auth/application/sign_in.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../data/mock_session.dart";
@@ -16,9 +17,10 @@ import "../data/mock_session.dart";
 final preview = ValueNotifier<MockLoom?>(null);
 
 /// What the offline preview and tests swap in: the fixture session, its
-/// address book and photos, and no device cache.
+/// sign-in, address book and photos, and no device cache.
 List<Override> previewOverrides(MockLoom session) => [
   accountProvider.overrideWithBuild((_, _) => session),
+  signInProvider.overrideWithValue(MockSignIn()),
   cacheStorageProvider.overrideWithValue(null),
   avatarArtProvider.overrideWithValue(const (
     photos: {

@@ -1,12 +1,19 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/auth/application/sign_in.dart";
 import "package:loom_ui_shell/src/features/auth/presentation/login_page.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
   testWidgets("an error shows on the field it is about", (t) async {
-    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
     Future<void> submit() async {
       await t.tap(find.text("Open inbox"));
       await t.pumpAndSettle();
@@ -27,7 +34,9 @@ void main() {
   testWidgets("a malformed full Matrix ID is caught before the lookup", (
     t,
   ) async {
-    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
     const malformed = "Enter your full Matrix ID, like @you:example.org";
     for (final (user, error) in [
       ("@eli", malformed),
@@ -50,7 +59,9 @@ void main() {
   testWidgets("the password can be shown and hidden, even after an error", (
     t,
   ) async {
-    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
     bool hidden() =>
         t.widget<EditableText>(find.byType(EditableText).last).obscureText;
 
@@ -73,7 +84,9 @@ void main() {
     // Tall enough to keep the link on screen below the homeserver field.
     await t.binding.setSurfaceSize(const Size(420, 900));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
     final link = find.text("Use a Beeper email instead");
     bool offered() => link.evaluate().isNotEmpty;
     Future<void> enter(int field, String text) async {
@@ -119,7 +132,9 @@ void main() {
   testWidgets("a full Matrix ID needs no homeserver, a bare username does", (
     t,
   ) async {
-    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
     bool shows(String text) => find.text(text).evaluate().isNotEmpty;
 
     check(shows("Homeserver")).isFalse();
@@ -136,4 +151,100 @@ void main() {
       check(because: user, shows("Password")).isTrue();
     }
   });
+
+  testWidgets("the page signs in through the injected service", (t) async {
+    final signIn = _Scripted();
+    LoomSession? opened;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [signInProvider.overrideWithValue(signIn)],
+        child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
+      ),
+    );
+    // No passwords: the emailed code is the whole page.
+    check(find.text("Matrix ID").evaluate()).isEmpty();
+    check(find.text("Use a Matrix password instead").evaluate()).isEmpty();
+    check(find.text("Nothing is sent from here.").evaluate()).isNotEmpty();
+    await t.enterText(find.byType(TextField).first, "nora@example.org");
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    check(signIn.asked).equals("nora@example.org");
+    check(find.text("Code sent to nora@example.org").evaluate()).isNotEmpty();
+    check(find.text("The code is 222222.").evaluate()).isNotEmpty();
+    await t.enterText(find.byType(TextField).first, "222222");
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(opened).isNotNull().identicalTo(signIn.account);
+  });
+
+  testWidgets("the offline preview supplies its own sign-in and its words", (
+    t,
+  ) async {
+    LoomSession? opened;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
+      ),
+    );
+    check(
+      find.text("UI preview. No email will be sent.").evaluate(),
+    ).isNotEmpty();
+    await t.enterText(find.byType(TextField).first, "avery@example.org");
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    check(find.text("Use 123456 in this preview.").evaluate()).isNotEmpty();
+    await t.enterText(find.byType(TextField).first, "999999");
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(find.text("Use preview code 123456.").evaluate()).isNotEmpty();
+    check(opened).isNull();
+    await t.enterText(find.byType(TextField).first, "123456");
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(opened).isA<MockLoom>();
+  });
+
+  testWidgets("the app's own sign-in says nothing about a preview", (t) async {
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
+    check(find.textContaining("preview").evaluate()).isEmpty();
+    check(find.text("Matrix ID").evaluate()).isNotEmpty();
+  });
+}
+
+class _Scripted implements SignIn {
+  final account = MockLoom();
+  String? asked;
+
+  @override
+  bool get passwords => false;
+  @override
+  String? note({required bool codeSent}) =>
+      codeSent ? "The code is 222222." : "Nothing is sent from here.";
+  @override
+  Future<({String homeserver, bool password})> discover({
+    required String user,
+    String homeserver = "",
+  }) => throw UnimplementedError();
+  @override
+  Future<LoomSession> password({
+    required String homeserver,
+    required String user,
+    required String password,
+  }) => throw UnimplementedError();
+  @override
+  Future<String> requestCode(String email) async {
+    asked = email;
+    return "request";
+  }
+
+  @override
+  Future<LoomSession> code({
+    required String request,
+    required String code,
+  }) async => request == "request" && code == "222222"
+      ? account
+      : throw const FormatException("Wrong code");
 }

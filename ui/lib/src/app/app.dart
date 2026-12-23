@@ -211,7 +211,6 @@ class _AccountHome extends HookConsumerWidget {
         ? const Splash()
         : session == null
         ? LoginPage(
-            live: true,
             initialError: account.hasError
                 ? "Couldn't open your saved session. Sign in to continue."
                 : null,

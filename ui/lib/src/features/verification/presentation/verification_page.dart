@@ -88,7 +88,7 @@ class _VerificationState extends State<VerificationPage> {
           }
           final data = s.requireData;
           final verification = widget.session.verification;
-          final live = verification != null;
+          final canVerify = verification != null;
           // Nobody has set encryption up for this account, so there is no
           // other device to ask and no recovery key to enter: only making
           // one can work. A verified device whose account has keys but no
@@ -139,9 +139,7 @@ class _VerificationState extends State<VerificationPage> {
               ),
               const SizedBox(height: 16),
               Text(
-                !live
-                    ? "Preview device"
-                    : fresh && !hasKey
+                canVerify && fresh && !hasKey
                     ? "Encryption isn't set up"
                     : (data.deviceVerified
                           ? "Device verified"
@@ -152,7 +150,7 @@ class _VerificationState extends State<VerificationPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
                 child: Text(
-                  live && fresh && !hasKey
+                  canVerify && fresh && !hasKey
                       ? "Set up recovery to keep your encrypted chats when "
                             "you change devices, and to verify people."
                       : data.deviceVerified
@@ -172,7 +170,7 @@ class _VerificationState extends State<VerificationPage> {
                   detail: data.crossSigningComplete ? "Ready" : "Not set up",
                 ),
               ]),
-              if (live && canSetUp)
+              if (canVerify && canSetUp)
                 SettingsGroup("Recovery", [
                   body([
                     FilledButton(
@@ -203,7 +201,7 @@ class _VerificationState extends State<VerificationPage> {
                     ),
                   ]),
                 ]),
-              if (live) ...[
+              if (canVerify) ...[
                 if (!fresh)
                   SettingsGroup("Verify this device", [
                     body([

@@ -274,6 +274,9 @@ class LiveSession
   DeviceVerification get verification => this;
 
   @override
+  bool get receivesPushes => true;
+
+  @override
   Future<List<int>?> historyProgress() async =>
       await resolved?.historyProgress();
 

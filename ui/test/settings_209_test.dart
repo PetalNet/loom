@@ -61,6 +61,15 @@ Future<void> _settings(WidgetTester tester, {double width = 390}) async {
 }
 
 Future<void> _tap(WidgetTester tester, String text) async {
+  // The test font is wide enough to wrap the menu's details, which can put
+  // its last rows below the fold.
+  if (find.text(text).evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      find.text(text),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
   await tester.tap(find.text(text).first);
   await tester.pumpAndSettle();
 }
@@ -483,6 +492,11 @@ void main() {
     check(find.byType(Switch).evaluate().length).equals(2);
     await t.pageBack();
     await t.pumpAndSettle();
+    await t.scrollUntilVisible(
+      find.textContaining("System · Haptics"),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     check(find.textContaining("System · Haptics").evaluate()).isNotEmpty();
   });
 

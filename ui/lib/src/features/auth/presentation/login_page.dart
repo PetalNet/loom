@@ -1,23 +1,21 @@
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
         ObjectFlagProperty,
         StringProperty,
         kDebugMode;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
 import "../../../shared/debug.dart";
-import "../../preview/data/mock_session.dart"
-    show beeperLogin, beeperRequestCode;
-import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../verification/presentation/onboarding.dart";
+import "../application/sign_in.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.
 enum SignInStep { password, requestCode, code }
@@ -81,32 +79,22 @@ final _beeperServer = RegExp(
   caseSensitive: false,
 );
 
-/// Sign-in. Live: a password on any homeserver, found from a full Matrix ID
-/// through `.well-known`, or Beeper's emailed code when the user picks it,
-/// offered for a Beeper server or an email address in place of the Matrix ID.
-/// Preview: the Beeper code screen with the fixed code 123456, no email sent.
-class LoginPage extends HookWidget {
-  const new({
-    super.key,
-    this.live = false,
-    this.initialError,
-    this.onSession,
-    this.onPreview,
-  });
-  final bool live;
+/// Sign-in through the injected [SignIn]: a password on any homeserver, found
+/// from a full Matrix ID through `.well-known`, or Beeper's emailed code when
+/// the user picks it, offered for a Beeper server or an email address in
+/// place of the Matrix ID. A [SignIn] without passwords gets the code alone.
+class LoginPage extends HookConsumerWidget {
+  const new({super.key, this.initialError, this.onSession, this.onPreview});
   final String? initialError;
   final ValueChanged<LoomSession>? onSession;
 
   /// Starts the offline preview. Debug builds only.
   final VoidCallback? onPreview;
 
-  /// Always true outside debug builds, which compiles the preview's sign-in
-  /// and its fixture account out of them.
-  bool get _live => !kDebugMode || live;
-
   @override
-  Widget build(BuildContext c) {
-    final beeper = useState(!_live);
+  Widget build(BuildContext c, WidgetRef ref) {
+    final signIn = ref.watch(signInProvider);
+    final beeper = useState(!signIn.passwords);
     final server = useTextEditingController();
     final user = useTextEditingController();
     final password = useTextEditingController();
@@ -139,11 +127,12 @@ class LoginPage extends HookWidget {
     /// The homeserver URL to sign [account] in to. A server typed in the
     /// visible homeserver field wins over the Matrix ID's.
     Future<String> discover(String account) async {
-      final found =
-          await LiveSession.discover(
+      final found = await signIn
+          .discover(
             user: typedServer.isEmpty ? account : "",
             homeserver: typedServer,
-          ).catchError((Object e, StackTrace stack) {
+          )
+          .catchError((Object e, StackTrace stack) {
             if (c.mounted) lookupFailed.value = account;
             Error.throwWithStackTrace(e, stack);
           });
@@ -196,7 +185,7 @@ class LoginPage extends HookWidget {
           if (!c.mounted) return;
           field = password;
           await done(
-            await LiveSession.password(
+            await signIn.password(
               homeserver: homeserver,
               user: account,
               password: password.text,
@@ -206,22 +195,17 @@ class LoginPage extends HookWidget {
           if (!_email.hasMatch(email.text.trim())) {
             throw const FormatException("Enter an email address");
           }
-          final id = _live
-              ? await LiveSession.requestCode(email.text.trim())
-              : await beeperRequestCode(email: email.text.trim());
+          final id = await signIn.requestCode(email.text.trim());
           if (c.mounted) {
             FocusScope.of(c).unfocus();
             request.value = id;
           }
         } else {
           await done(
-            _live
-                ? await LiveSession.login(request.value!, code.text.trim())
-                : await beeperLogin(
-                    dataDir: "preview",
-                    request: request.value!,
-                    code: code.text,
-                  ),
+            await signIn.code(
+              request: request.value!,
+              code: code.text.trim(),
+            ),
           );
         }
       } on FormatException catch (e) {
@@ -328,7 +312,7 @@ class LoginPage extends HookWidget {
                   const SizedBox(height: 8),
                   Text(
                     verify
-                        ? "${_live ? "Code sent to" : "Preview code for"} ${email.text.trim()}"
+                        ? "Code sent to ${email.text.trim()}"
                         : beeper.value
                         ? "Continue with your Beeper email address."
                         : "Use your Matrix account.",
@@ -406,7 +390,9 @@ class LoginPage extends HookWidget {
                       },
                       child: const Text("Change email"),
                     ),
-                  if (_live && !verify && (beeper.value || offerBeeper))
+                  if (signIn.passwords &&
+                      !verify &&
+                      (beeper.value || offerBeeper))
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -439,21 +425,15 @@ class LoginPage extends HookWidget {
                       onPressed: busy.value ? null : onPreview,
                       child: const Text("Explore offline preview"),
                     ),
-                  if (!_live)
+                  if (signIn.note(codeSent: verify) case final note?)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Symbols.science_rounded,
-                          size: 16,
-                          color: c.muted,
-                        ),
+                        Icon(Symbols.info_rounded, size: 16, color: c.muted),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            verify
-                                ? "Use 123456 in this preview."
-                                : "UI preview. No email will be sent.",
+                            note,
                             style: type(13, FontWeight.w400, c.muted),
                           ),
                         ),
@@ -472,7 +452,6 @@ class LoginPage extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<bool>("live", live))
       ..add(StringProperty("initialError", initialError))
       ..add(
         ObjectFlagProperty<ValueChanged<LoomSession>?>.has(

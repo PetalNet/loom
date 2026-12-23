@@ -341,6 +341,14 @@ class _Devices extends ConsumerState<AccountDevices> {
     final login = _session;
     final router = GoRouter.maybeOf(context);
     final nav = Navigator.of(context);
+    // An account without a server or anything stored for it on this device
+    // (the offline preview's) has nothing to review or clear: it only ends.
+    if (login is! LiveSession) {
+      owner.signedOut(login);
+      if (nav.mounted) nav.popUntil((route) => route.isFirst);
+      router?.go("/");
+      return;
+    }
     if (!_remoteDone) {
       final book = ref.read(addressBookProvider(login));
       if (book.pending) {
@@ -588,14 +596,13 @@ class _Devices extends ConsumerState<AccountDevices> {
                       const SettingsRow("Loading devices…"),
                   ]),
               ],
-              if (real)
-                SettingsGroup(null, [
-                  SettingsRow(
-                    _remoteDone ? "Retry local cleanup" : "Sign out here",
-                    detail: "Review drafts and cached Matrix data",
-                    onTap: _busy ? null : logout,
-                  ),
-                ]),
+              SettingsGroup(null, [
+                SettingsRow(
+                  _remoteDone ? "Retry local cleanup" : "Sign out here",
+                  detail: real ? "Review drafts and cached Matrix data" : null,
+                  onTap: _busy ? null : logout,
+                ),
+              ]),
             ],
           ),
         ),

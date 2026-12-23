@@ -71,6 +71,10 @@ abstract interface class LoomSession {
   /// preview).
   DeviceVerification? get verification;
 
+  /// Whether this account can be woken by pushes, so signing in to it
+  /// registers this device for them. False for the offline preview.
+  bool get receivesPushes;
+
   /// Chats decrypted so far while history recovers, as `[done, total]`, or
   /// null when nothing is recovering.
   Future<List<int>?> historyProgress();

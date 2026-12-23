@@ -4,27 +4,52 @@ import "dart:typed_data";
 import "package:flutter/services.dart" show rootBundle;
 import "package:http/http.dart" as http;
 
+import "../../auth/application/sign_in.dart";
 import "../../people/domain/people_book.dart";
 import "../../session/domain/session.dart";
 
-String? _request;
-LoomSession? _session;
-Future<String> beeperRequestCode({required String email}) async =>
-    _request = "preview-${DateTime.now().microsecondsSinceEpoch}";
-Future<LoomSession> beeperLogin({
-  required String dataDir,
-  required String request,
-  required String code,
-}) async {
-  if (request != _request || code != "123456") {
-    throw const FormatException("Use preview code 123456.");
-  }
-  _request = null;
-  return _session = MockLoom(typingDemo: true);
-}
+/// The offline preview's sign-in: the emailed-code screen with the fixed
+/// code 123456. Nothing is sent, and it opens a fresh fixture account.
+final class MockSignIn implements SignIn {
+  String? _request;
 
-Future<LoomSession?> restoreSession({required String dataDir}) async =>
-    _session;
+  @override
+  bool get passwords => false;
+
+  @override
+  String? note({required bool codeSent}) => codeSent
+      ? "Use 123456 in this preview."
+      : "UI preview. No email will be sent.";
+
+  @override
+  Future<({String homeserver, bool password})> discover({
+    required String user,
+    String homeserver = "",
+  }) async => throw UnsupportedError("The preview has no homeserver.");
+
+  @override
+  Future<LoomSession> password({
+    required String homeserver,
+    required String user,
+    required String password,
+  }) async => throw UnsupportedError("The preview has no passwords.");
+
+  @override
+  Future<String> requestCode(String email) async =>
+      _request = "preview-${DateTime.now().microsecondsSinceEpoch}";
+
+  @override
+  Future<LoomSession> code({
+    required String request,
+    required String code,
+  }) async {
+    if (request != _request || code != "123456") {
+      throw const FormatException("Use preview code 123456.");
+    }
+    _request = null;
+    return MockLoom(typingDemo: true);
+  }
+}
 
 class MockLoom implements LoomSession, EventAnnotations {
   new({DateTime? now, this.typingDemo = false, this.spaces = const {}}) {
@@ -946,10 +971,12 @@ class MockLoom implements LoomSession, EventAnnotations {
   @override
   Future<RecoverySetup> setupRecovery({String? password}) async =>
       throw UnsupportedError("Recovery is unavailable in preview.");
-  // The preview has no other devices, no history to recover, no sync to
-  // hold back and nothing to notify about.
+  // The preview has no other devices, no pushes, no history to recover, no
+  // sync to hold back and nothing to notify about.
   @override
   DeviceVerification? get verification => null;
+  @override
+  bool get receivesPushes => false;
   @override
   Future<List<int>?> historyProgress() async => null;
   @override

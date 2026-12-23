@@ -48,8 +48,7 @@ class Account extends _$Account {
   }
 
   void replace(LoomSession next) {
-    // The preview's fixture sessions can't receive pushes.
-    if (!ref.read(offlinePreviewProvider)) {
+    if (next.receivesPushes) {
       unawaited(startPush().catchError((Object _) => false));
     }
     if (identical(next, state.value)) return;

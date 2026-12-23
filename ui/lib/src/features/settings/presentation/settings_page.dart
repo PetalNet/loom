@@ -1,9 +1,5 @@
 import "package:flutter/foundation.dart"
-    show
-        DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
-        StringProperty,
-        kDebugMode;
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -14,7 +10,6 @@ import "../../../app/theme.dart";
 import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
-import "../../auth/presentation/login_page.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../conversation/domain/room_events.dart" show roomChangesKey;
 import "../../ghost/ghost_ui.dart";
@@ -22,7 +17,6 @@ import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
-import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
@@ -71,7 +65,6 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    final preview = kDebugMode && ref.watch(offlinePreviewProvider);
     final sync = ref.watch(syncStatusProvider(session)).value;
     final typing = ref.watch(typingPreferenceProvider);
     final ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
@@ -85,9 +78,7 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "account",
         title: "Account & devices",
-        detail: preview
-            ? "Preview sign-in"
-            : "Profile, sessions and verification",
+        detail: "Profile, sessions and verification",
         icon: Symbols.manage_accounts_rounded,
         aliases: "profile avatar edit rename revoke logout sign out recovery devices trust matrix push ntfy unifiedpush delivery retry registration",
       ),
@@ -367,21 +358,6 @@ class SettingsPage extends HookConsumerWidget {
       ),
     );
     Widget detail(String active) => switch (active) {
-      "account" when kDebugMode && preview => section("Account & devices", [
-        SettingsGroup("Preview", [
-          SettingsRow(
-            "Preview sign-in",
-            detail: "Beeper email code",
-            onTap: () async {
-              final s = await c.openPage<LoomSession>(const LoginPage());
-              if (s != null && c.mounted) {
-                ref.read(accountProvider.notifier).replace(s);
-              }
-            },
-          ),
-          SettingsRow("Device verification", onTap: () => open("verification")),
-        ]),
-      ]),
       "account" => AccountDevices(session: session),
       "networks" => ChatAccounts(session: session),
       "delivery" => BackgroundDeliveryPage(session: session),

@@ -1486,18 +1486,14 @@ void main() {
     },
   );
   test("preview code must match the active request", () async {
-    final id = await beeperRequestCode(email: "avery@example.org");
+    final signIn = MockSignIn();
+    final id = await signIn.requestCode("avery@example.org");
     await check(
-      beeperLogin(dataDir: "preview", request: id, code: "999999"),
+      signIn.code(request: id, code: "999999"),
     ).throws<FormatException>();
-    final s = await beeperLogin(
-      dataDir: "preview",
-      request: id,
-      code: "123456",
-    );
-    check(await restoreSession(dataDir: "preview")).identicalTo(s);
+    check(await signIn.code(request: id, code: "123456")).isA<MockLoom>();
     await check(
-      beeperLogin(dataDir: "preview", request: id, code: "123456"),
+      signIn.code(request: id, code: "123456"),
     ).throws<FormatException>();
   });
 }
