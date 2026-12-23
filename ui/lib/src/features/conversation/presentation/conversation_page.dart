@@ -100,6 +100,7 @@ import "message_menu.dart";
 import "message_parts.dart";
 import "message_text.dart";
 import "network_chips.dart";
+import "network_swipe.dart";
 import "photo_stack.dart";
 import "reaction_people.dart";
 import "select_text.dart";
@@ -276,6 +277,10 @@ class _ConversationState extends ConsumerState<Conversation> {
     pill: (m) => _MentionPill(session: widget.session, mention: m),
   );
   final _typing = OutgoingTyping();
+
+  /// The sideways swipe between networks, on the Send via label and, while
+  /// the box is empty, anywhere on the message bar (#389).
+  late final _swipe = NetworkSwipe(draft);
   late final AppLifecycleListener _typingLifecycle;
 
   int _composerEpoch = 0;
@@ -1572,6 +1577,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     _stopPageListener();
     _stopAttachments();
     unawaited(recorder.dispose());
+    _swipe.dispose();
     draft.dispose();
     field.dispose();
     _tapTimeout?.cancel();
@@ -2085,6 +2091,12 @@ class _ConversationState extends ConsumerState<Conversation> {
       12 - MediaQuery.paddingOf(c).bottom,
     );
     final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
+    // pickRoute refuses a switch during these, so the swipe is off as well.
+    final canSwitch = editing == null && !uploading && !recording && !capturing;
+    // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
+    // and nothing staged that a switch would drop.
+    final wideSwipe =
+        canSwitch && p.routes.length > 1 && picks.isEmpty && voice == null;
     // Only what this chat reads from its own rooms, so another room's
     // update (a message elsewhere, its unread count) leaves it alone.
     final rooms = ref.watch(
@@ -2801,6 +2813,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                     // rebuilds when one changes, not with every snapshot.
                     child: Consumer(
                       builder: (_, ref, _) => _SendLabel(
+                        swipe: _swipe,
+                        locked: !canSwitch,
+                        wide: wideSwipe,
                         names: names,
                         routes: chips,
                         current: route,
@@ -2836,6 +2851,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
                   child: composerSurface(
                     c,
+                    swipe: wideSwipe ? _swipe : null,
                     // With a hardware keyboard, Enter sends and Shift+Enter
                     // adds a line.
                     child: CallbackShortcuts(
@@ -4313,15 +4329,26 @@ class _JumpPill extends StatelessWidget {
 /// label (hold3, locked 22:14, "YES THAT"), with the current network under
 /// the thumb; releasing off the list cancels. A tap opens the same list and
 /// leaves it open to click, which is the Send via sheet on desktop and web;
-/// a horizontal swipe steps through the chips.
+/// a horizontal swipe steps through the chips, on the label always and on
+/// the strip beside it while [wide].
 class _SendLabel extends HookWidget {
   const new({
+    required this.swipe,
+    required this.locked,
+    required this.wide,
     required this.names,
     required this.routes,
     required this.current,
     required this.last,
     required this.onPick,
   });
+  final NetworkSwipe swipe;
+
+  /// No switching right now (an edit, an upload): the swipe does nothing.
+  final bool locked;
+
+  /// The whole strip swipes, not only the label, while the box is empty.
+  final bool wide;
   final Map<String, String> names;
   final List<Endpoint> routes;
   final Endpoint current;
@@ -4338,7 +4365,6 @@ class _SendLabel extends HookWidget {
     final portal = useMemoized(OverlayPortalController.new);
     final link = useMemoized(LayerLink.new);
     final hover = useState<int?>(null);
-    final drag = useState<double>(0);
     // Opened by a tap: stays until a row is picked or a tap outside.
     final sticky = useState(false);
     // The picker must not move under a held finger on live delivery.
@@ -4358,31 +4384,25 @@ class _SendLabel extends HookWidget {
       if (route != null && route.roomId != current.roomId) onPick(route);
     }
 
-    void step(int by) {
-      final i = routes.indexWhere((r) => r.roomId == current.roomId);
-      if (i < 0) return;
-      final next = routes[(i + by).clamp(0, routes.length - 1)];
-      if (next != current) onPick(next);
-    }
-
-    final label = Row(
+    Widget labelOf(Endpoint r) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        routeMark(c, current, 16),
+        routeMark(c, r, 16),
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            names[current.roomId] ?? routeName(c, current),
+            names[r.roomId] ?? routeName(c, r),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: type(13, FontWeight.w600, ink(current.network)),
+            style: type(13, FontWeight.w600, ink(r.network)),
           ),
         ),
         if (routes.length > 1)
           Icon(Symbols.unfold_more_rounded, size: 16, color: c.muted),
       ],
     );
-    return CompositedTransformTarget(
+    final label = labelOf(current);
+    final anchored = CompositedTransformTarget(
       link: link,
       child: OverlayPortal(
         controller: portal,
@@ -4466,11 +4486,11 @@ class _SendLabel extends HookWidget {
                 PointerDeviceKind.stylus,
                 PointerDeviceKind.invertedStylus,
               },
-              onHorizontalDragStart: (_) => drag.value = 0,
-              onHorizontalDragUpdate: (d) => drag.value += d.delta.dx,
-              onHorizontalDragEnd: (_) {
-                if (drag.value.abs() > 24) step(drag.value < 0 ? 1 : -1);
-              },
+              // The label swipes whatever is in the box (#389).
+              onHorizontalDragStart: (_) => swipe.start(),
+              onHorizontalDragUpdate: (d) => swipe.update(d.delta.dx),
+              onHorizontalDragEnd: (d) => swipe.end(d.primaryVelocity ?? 0),
+              onHorizontalDragCancel: swipe.cancel,
               onLongPressStart: (_) {
                 if (routes.length < 2) return;
                 frozen.value = stack;
@@ -4514,13 +4534,31 @@ class _SendLabel extends HookWidget {
                         hover.value = null;
                         portal.show();
                       },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 28),
-                  child: label,
+                child: NetworkSwipeLabel(
+                  swipe: swipe,
+                  routes: routes,
+                  current: current,
+                  onPick: onPick,
+                  locked: locked,
+                  builder: labelOf,
                 ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+    // The strip is as wide as the bar, so a swipe can start beside the label
+    // as well as on it.
+    return NetworkSwipeArea(
+      swipe: swipe,
+      enabled: wide,
+      child: SizedBox(
+        width: double.infinity,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          heightFactor: 1,
+          child: anchored,
         ),
       ),
     );
@@ -4530,6 +4568,9 @@ class _SendLabel extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DiagnosticsProperty<NetworkSwipe>("swipe", swipe))
+      ..add(DiagnosticsProperty<bool>("locked", locked))
+      ..add(DiagnosticsProperty<bool>("wide", wide))
       ..add(DiagnosticsProperty<Map<String, String>>("names", names))
       ..add(IterableProperty<Endpoint>("routes", routes))
       ..add(DiagnosticsProperty<Endpoint>("current", current))

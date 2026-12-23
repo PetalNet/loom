@@ -5,6 +5,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "bar_glass.dart";
 import "bubble_style.dart";
+import "network_swipe.dart";
 
 const _messageWidth = 480.0;
 
@@ -89,11 +90,19 @@ Widget messageBubble(
 
 /// The message bar: one Material 3 surfaceContainer pill. History fades
 /// through its top edge (#392), so its fill is [BarGlass], not a flat colour.
-Widget composerSurface(BuildContext c, {required Widget child}) => Container(
+/// With [swipe], a sideways drag anywhere on it switches network while the
+/// box is empty (#389).
+Widget composerSurface(
+  BuildContext c, {
+  required Widget child,
+  NetworkSwipe? swipe,
+}) => Container(
   constraints: const BoxConstraints(minHeight: 48),
   decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
   clipBehavior: Clip.antiAlias,
-  child: BarGlass(child: child),
+  child: BarGlass(
+    child: NetworkSwipeArea(swipe: swipe, enabled: swipe != null, child: child),
+  ),
 );
 Widget composerField(
   BuildContext c, {
