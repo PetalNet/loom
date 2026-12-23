@@ -1,3 +1,5 @@
+import "dart:ui" show lerpDouble;
+
 import "package:flutter/foundation.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -15,8 +17,7 @@ class SettingsGroup extends StatelessWidget {
     final s = theme.colorScheme;
     // The rounded ends belong to the first and last rows on show.
     bool on(Widget r) => r is! SettingsReveal || r.show;
-    final first = rows.indexWhere(on);
-    final last = rows.lastIndexWhere(on);
+    final moves = rows.any((r) => r is SettingsReveal);
     // The rows a link into this page came for (#421): the whole group when
     // the link names its heading, otherwise the row with that title.
     final link = c.dependOnInheritedWidgetOfExactType<_HighlightScope>();
@@ -33,13 +34,15 @@ class SettingsGroup extends StatelessWidget {
             });
     final lead = rows.lastIndexWhere(lit);
     final reduce = MediaQuery.disableAnimationsOf(c);
-    Widget surface(int i, Widget r) {
+    // [above] and [below] run from 0, nothing on show on that side of the
+    // row, to 1.
+    Widget surface(int i, Widget r, double above, double below) {
       Widget material(Color color) => Material(
         color: color,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(i == first ? 22 : 5),
-            bottom: Radius.circular(i == last ? 22 : 5),
+            top: Radius.circular(lerpDouble(22, 5, above)!),
+            bottom: Radius.circular(lerpDouble(22, 5, below)!),
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -59,6 +62,29 @@ class SettingsGroup extends StatelessWidget {
       return i == lead
           ? _BringIntoView(still: reduce, tint: link.tint, child: tinted)
           : tinted;
+    }
+
+    Widget row(int i, Widget r) {
+      final above = rows.take(i).any(on) ? 1.0 : 0.0;
+      final below = rows.skip(i + 1).any(on) ? 1.0 : 0.0;
+      Widget spaced(double above, double below) => Padding(
+        padding: EdgeInsets.only(top: 2 * above),
+        child: surface(i, r, above, below),
+      );
+      if (!moves) return spaced(above, below);
+      // A neighbour that slides open or shut takes this row's rounded end
+      // and gap with it, on the same clock as its slide.
+      return _reveal(
+        r,
+        last: below == 0,
+        TweenAnimationBuilder<Offset>(
+          tween: Tween(end: Offset(above, below)),
+          duration: reduce ? Duration.zero : _slide,
+          curve: _curve,
+          builder: (_, ends, _) => spaced(ends.dx, ends.dy),
+        ),
+        still: reduce,
+      );
     }
 
     return Center(
@@ -83,15 +109,7 @@ class SettingsGroup extends StatelessWidget {
                     ),
                   ),
                 ),
-              for (final (i, r) in rows.indexed)
-                _reveal(
-                  c,
-                  r,
-                  Padding(
-                    padding: EdgeInsets.only(top: i == first ? 0 : 2),
-                    child: surface(i, r),
-                  ),
-                ),
+              for (final (i, r) in rows.indexed) row(i, r),
             ],
           ),
         ),
@@ -99,22 +117,29 @@ class SettingsGroup extends StatelessWidget {
     );
   }
 
+  static const _slide = Duration(milliseconds: 200);
+  static const Curve _curve = Curves.easeInOutCubicEmphasized;
+
   /// A [SettingsReveal] row opens and closes with its surface and gap, so
-  /// the rows below move with it.
-  static Widget _reveal(BuildContext c, Widget row, Widget surface) {
+  /// the rows below move with it. The [last] row of a group opens from under
+  /// the row above, so the group keeps its rounded end the whole way.
+  static Widget _reveal(
+    Widget row,
+    Widget surface, {
+    required bool last,
+    required bool still,
+  }) {
     if (row is! SettingsReveal) return surface;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: row.show ? 1 : 0),
-      duration: MediaQuery.disableAnimationsOf(c)
-          ? Duration.zero
-          : const Duration(milliseconds: 200),
-      curve: Curves.easeInOutCubicEmphasized,
+      duration: still ? Duration.zero : _slide,
+      curve: _curve,
       child: surface,
       builder: (_, t, child) => t == 0
           ? const SizedBox.shrink()
           : ClipRect(
               child: Align(
-                alignment: Alignment.topCenter,
+                alignment: last ? Alignment.bottomCenter : Alignment.topCenter,
                 heightFactor: t,
                 child: Opacity(opacity: t, child: child),
               ),

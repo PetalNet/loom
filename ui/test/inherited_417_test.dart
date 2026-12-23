@@ -175,4 +175,75 @@ void main() {
     check(find.text("Only this account")).findsNothing();
     await t.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets("a way back that is the last row of its group opens and shuts "
+      "without the rounded end jumping", (t) async {
+    final show = ValueNotifier(false);
+    addTearDown(show.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: show,
+            builder: (_, on, _) => ListView(
+              children: [
+                SettingsGroup(null, [
+                  const SettingsRow("Quiet hours"),
+                  SettingsRow("Lamp sounds", value: on, onChanged: (_) {}),
+                  SettingsReveal(
+                    show: on,
+                    child: SettingsRow("Use the app setting", onTap: () {}),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    BorderRadius ends(String row) =>
+        ((t
+                        .widget<Material>(
+                          find
+                              .ancestor(
+                                of: find.text(row),
+                                matching: find.byType(Material),
+                              )
+                              .first,
+                        )
+                        .shape!)
+                    as RoundedRectangleBorder)
+                .borderRadius
+            as BorderRadius;
+    const reset = "Use the app setting";
+    check(ends("Lamp sounds").bottomLeft.x).equals(22);
+    for (final open in [true, false]) {
+      show.value = open;
+      await t.pump();
+      // The first frame is where it was: nothing has jumped yet.
+      check(ends("Lamp sounds").bottomLeft.x).equals(open ? 22 : 5);
+      await t.pump(const Duration(milliseconds: 100));
+      // Part way, the row above is part way between its two shapes and the
+      // sliding row carries the group's rounded end at its bottom edge.
+      check(ends("Lamp sounds").bottomLeft.x)
+        ..isGreaterThan(5)
+        ..isLessThan(22);
+      check(ends(reset).bottomLeft.x).equals(22);
+      check(ends(reset).topLeft.x).equals(5);
+      final clip = find.ancestor(
+        of: find.text(reset),
+        matching: find.byType(ClipRect),
+      );
+      check(t.getRect(clip.first).bottom).isCloseTo(
+        t.getRect(find.widgetWithText(SettingsRow, reset)).bottom,
+        0.01,
+      );
+      // The rows that do not change keep their shape.
+      check(ends("Quiet hours").topLeft.x).equals(22);
+      check(ends("Quiet hours").bottomLeft.x).equals(5);
+      await t.pumpAndSettle();
+      check(ends("Lamp sounds").bottomLeft.x).equals(open ? 5 : 22);
+      check(find.text(reset).evaluate().length).equals(open ? 1 : 0);
+    }
+  });
 }
