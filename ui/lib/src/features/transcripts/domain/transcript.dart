@@ -1,0 +1,82 @@
+import "dart:convert";
+
+/// A word and when it is said, in milliseconds from the start of the note.
+typedef Word = ({String text, int start, int end});
+
+/// What the device keeps for a note. An unfinished one resumes from its last
+/// word.
+typedef SavedTranscript = ({List<Word> words, bool complete});
+
+String encodeTranscript(List<Word> words, {required bool complete}) =>
+    jsonEncode({
+      "v": 1,
+      "done": complete,
+      "w": [
+        for (final w in words) [w.text, w.start, w.end],
+      ],
+    });
+
+/// Null for anything this version can't read: the note is worked out again.
+SavedTranscript? decodeTranscript(String json) {
+  try {
+    final m = jsonDecode(json) as Map<String, Object?>;
+    if (m["v"] != 1) return null;
+    return (
+      words: [
+        for (final w in m["w"]! as List)
+          if (w case [final String text, final int start, final int end])
+            (text: text, start: start, end: end),
+      ],
+      complete: m["done"] == true,
+    );
+  } on Object {
+    return null;
+  }
+}
+
+/// Joins the model's word pieces into whole words. A word comes out only once
+/// the next one starts, so nothing already shown ever changes.
+class WordBuilder {
+  final _text = StringBuffer();
+  int _start = 0;
+  int _last = 0;
+
+  List<Word> add(Iterable<({String piece, int at})> pieces) => [
+    for (final (:piece, :at) in pieces) ...?_next(piece, at),
+  ];
+
+  List<Word>? _next(String piece, int at) {
+    final starts = piece.startsWith(" ") || piece.startsWith("▁");
+    final text = piece.replaceAll("▁", " ").trim();
+    final done = starts && _text.isNotEmpty ? [_word(at)] : null;
+    if (text.isEmpty) return done;
+    if (_text.isEmpty) _start = at;
+    _text.write(text);
+    _last = at;
+    return done;
+  }
+
+  Word _word(int until) {
+    final word = (
+      text: _text.toString(),
+      start: _start,
+      end: until.clamp(_start, _last + 400),
+    );
+    _text.clear();
+    return word;
+  }
+
+  /// The last word, once nothing more is coming.
+  List<Word> flush() => [if (_text.isNotEmpty) _word(_last + 400)];
+}
+
+/// The word being said at [ms]: the last one that has started, or -1.
+int wordAt(List<Word> words, int ms) {
+  var low = 0;
+  var high = words.length;
+  while (low < high) {
+    final mid = (low + high) >> 1;
+    words[mid].start <= ms ? low = mid + 1 : high = mid;
+  }
+  return low - 1;
+}
