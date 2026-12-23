@@ -167,8 +167,9 @@ class PhotoStack extends ConsumerStatefulWidget {
   /// Opens the photo in the lightbox.
   final ValueChanged<Event> onOpen;
 
-  /// The message menu for one photo, anchored to its cell.
-  final void Function(Event photo, BuildContext cell) onMenu;
+  /// The message menu for one photo: at a right-click's pointer, or for a
+  /// hold, null, lifting its cell.
+  final void Function(Event photo, BuildContext cell, Offset? pointer) onMenu;
 
   /// Set when the stack's newest photos came in on this frame.
   final Arrival? arrival;
@@ -187,7 +188,7 @@ class PhotoStack extends ConsumerStatefulWidget {
       ..add(IterableProperty<String>("photos", photos.map((e) => e.id)))
       ..add(ObjectFlagProperty<ValueChanged<Event>>.has("onOpen", onOpen))
       ..add(
-        ObjectFlagProperty<void Function(Event, BuildContext)>.has(
+        ObjectFlagProperty<void Function(Event, BuildContext, Offset?)>.has(
           "onMenu",
           onMenu,
         ),
@@ -409,7 +410,8 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
                     // row's, which is its newest photo's; and Loom's, not
                     // the browser's too.
                     onSecondaryTapDown: (_) => skipBrowserMenu(),
-                    onSecondaryTap: () => widget.onMenu(photo, cell),
+                    onSecondaryTapUp: (d) =>
+                        widget.onMenu(photo, cell, d.globalPosition),
                     child: GestureDetector(
                       // A finger's hold, as on a bubble.
                       supportedDevices: const {
@@ -418,7 +420,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
                         PointerDeviceKind.invertedStylus,
                         PointerDeviceKind.unknown,
                       },
-                      onLongPress: () => widget.onMenu(photo, cell),
+                      onLongPress: () => widget.onMenu(photo, cell, null),
                       child: aim == null
                           ? framed(cell, 0)
                           : ListenableBuilder(

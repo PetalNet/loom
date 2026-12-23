@@ -10,6 +10,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/touch_hold.dart";
 import "../../session/domain/session.dart";
 
 /// One emoji's reactions on a bubble: everyone who reacted, who reacted first,
@@ -154,83 +155,85 @@ class _ReactionPill extends StatelessWidget {
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onInspect,
-        onLongPress: onInspect,
-        onSecondaryTap: onInspect,
-        child: Semantics(
-          button: true,
-          onTapHint: "Show who reacted",
-          onLongPressHint: "Show who reacted",
-          label:
-              "$label ${entry.count}${mine ? ", yours, ${s ?? "sent"}" : ""}",
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            height: 28,
-            padding: EdgeInsets.only(
-              left: 8,
-              right: faces.isEmpty && entry.count <= 1 ? 8 : 7,
-            ),
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: BorderRadius.circular(14),
-              border: mine
-                  ? Border.all(
-                      color: (failed ? cs.error : cs.primary).withValues(
-                        alpha: 0.45,
+      child: TouchHold(
+        onHold: onInspect,
+        child: GestureDetector(
+          onTap: onInspect,
+          onSecondaryTap: onInspect,
+          child: Semantics(
+            button: true,
+            onTapHint: "Show who reacted",
+            onLongPressHint: "Show who reacted",
+            label:
+                "$label ${entry.count}${mine ? ", yours, ${s ?? "sent"}" : ""}",
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              height: 28,
+              padding: EdgeInsets.only(
+                left: 8,
+                right: faces.isEmpty && entry.count <= 1 ? 8 : 7,
+              ),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(14),
+                border: mine
+                    ? Border.all(
+                        color: (failed ? cs.error : cs.primary).withValues(
+                          alpha: 0.45,
+                        ),
+                      )
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 5,
+                children: [
+                  Opacity(
+                    opacity: sending ? 0.5 : 1,
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                        fontFamily: emojiFamily,
+                        fontSize: 15,
+                        height: 1.05,
                       ),
-                    )
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 5,
-              children: [
-                Opacity(
-                  opacity: sending ? 0.5 : 1,
-                  child: Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: emojiFamily,
-                      fontSize: 15,
-                      height: 1.05,
                     ),
                   ),
-                ),
-                if (faces.isNotEmpty)
-                  SizedBox(
-                    width: _faceSize + _faceStep * (faces.length - 1),
-                    height: _faceSize,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        for (final (i, id) in faces.indexed)
-                          Positioned(
-                            left: i * _faceStep,
-                            top: 0,
-                            child: Container(
-                              width: _faceSize,
-                              height: _faceSize,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: fill, width: 1.5),
-                              ),
-                              child: ClipOval(
-                                child: avatar != null
-                                    ? avatar!(id, _faceSize - 3)
-                                    : _MiniInitial(id, size: _faceSize - 3),
+                  if (faces.isNotEmpty)
+                    SizedBox(
+                      width: _faceSize + _faceStep * (faces.length - 1),
+                      height: _faceSize,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          for (final (i, id) in faces.indexed)
+                            Positioned(
+                              left: i * _faceStep,
+                              top: 0,
+                              child: Container(
+                                width: _faceSize,
+                                height: _faceSize,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: fill, width: 1.5),
+                                ),
+                                child: ClipOval(
+                                  child: avatar != null
+                                      ? avatar!(id, _faceSize - 3)
+                                      : _MiniInitial(id, size: _faceSize - 3),
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                if (entry.count > 1)
-                  Text(
-                    "${entry.count}",
-                    style: type(12, FontWeight.w600, ink).merge(figures),
-                  ),
-              ],
+                  if (entry.count > 1)
+                    Text(
+                      "${entry.count}",
+                      style: type(12, FontWeight.w600, ink).merge(figures),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

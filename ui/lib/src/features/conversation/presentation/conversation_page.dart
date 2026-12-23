@@ -1780,9 +1780,10 @@ class _ConversationState extends ConsumerState<Conversation> {
               ?.reactions ??
           true);
 
-  /// Long-press on a bubble: the locked menu (longpress3). Delete asks first
-  /// with the locked confirm dialog (confirm2, L1).
-  Future<void> react(Event e, BuildContext bubble) async {
+  /// Long-press on a bubble: the locked menu (longpress3). A mouse gets a
+  /// context menu beside [at]. Delete asks first with the locked confirm
+  /// dialog (confirm2, L1).
+  Future<void> react(Event e, BuildContext bubble, {Rect? at}) async {
     widget.tick();
     final box = bubble.findRenderObject()! as RenderBox;
     final own = e.delivery != Delivery.received;
@@ -1796,6 +1797,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       session: widget.session,
       own: own,
       from: from,
+      at: at,
       reactions: _reacts(e),
       reply: adapter.canReply(e),
       // An edit would send its "* Name" line back as ordinary text.
@@ -2126,9 +2128,10 @@ class _ConversationState extends ConsumerState<Conversation> {
               final active = chatOn || globalOn;
               return [
                 const RoundedMenuItem(
+                  first: true,
                   value: _HeaderMenuAction.media,
                   child: Row(
-                    spacing: 12,
+                    spacing: 8,
                     children: [
                       Icon(Symbols.photo_library_rounded, size: 20),
                       Text("Shared media"),
@@ -2138,7 +2141,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 RoundedMenuItem(
                   value: _HeaderMenuAction.ghost,
                   child: Row(
-                    spacing: 12,
+                    spacing: 8,
                     children: [
                       Icon(
                         Symbols.visibility_off_rounded,
@@ -2177,9 +2180,10 @@ class _ConversationState extends ConsumerState<Conversation> {
                   ),
                 ),
                 const RoundedMenuItem(
+                  last: true,
                   value: _HeaderMenuAction.settings,
                   child: Row(
-                    spacing: 12,
+                    spacing: 8,
                     children: [
                       Icon(Symbols.tune_rounded, size: 20),
                       Text("Chat settings"),
@@ -3416,7 +3420,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
                       onReply: () => startReply(aim?.photo ?? e),
-                      onMore: () => react(aim?.photo ?? e, aim?.cell ?? bubble),
+                      onMore: (at) => react(
+                        aim?.photo ?? e,
+                        aim?.cell ?? bubble,
+                        at: at,
+                      ),
                       onLeave: aim?.clear,
                       child: GestureDetector(
                         // A finger's hold; a mouse's
@@ -3432,7 +3440,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                           onTap: () => _tapBubble(e),
                           // Loom's menu, not the browser's too.
                           onSecondaryTapDown: (_) => skipBrowserMenu(),
-                          onSecondaryTap: () => react(e, bubble),
+                          onSecondaryTapUp: (d) => react(
+                            e,
+                            bubble,
+                            at: d.globalPosition & Size.zero,
+                          ),
                           child: _linked(
                             e,
                             own,
@@ -3449,7 +3461,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       c,
                                       e,
                                       own,
-                                      onMenu: () => react(e, bubble),
+                                      onMenu: (p) => react(
+                                        e,
+                                        bubble,
+                                        at: p & Size.zero,
+                                      ),
                                     )
                                   : PhotoStack(
                                       session: widget.session,
@@ -3458,8 +3474,16 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       aim: aim,
                                       onOpen: (photo) =>
                                           unawaited(openLightbox(photo)),
-                                      onMenu: (photo, cell) =>
-                                          unawaited(react(photo, cell)),
+                                      onMenu: (photo, cell, pointer) =>
+                                          unawaited(
+                                            react(
+                                              photo,
+                                              cell,
+                                              at: pointer == null
+                                                  ? null
+                                                  : pointer & Size.zero,
+                                            ),
+                                          ),
                                     ),
                             ),
                           ),
@@ -3666,7 +3690,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     BuildContext c,
     Event e,
     bool own, {
-    required VoidCallback onMenu,
+    required ValueChanged<Offset> onMenu,
   }) {
     final scheme = Theme.of(c).colorScheme;
     Widget selectable(Widget text) =>
@@ -5229,7 +5253,9 @@ class _HoverActions extends HookWidget {
   /// Null where the network takes no reactions (#35).
   final ValueChanged<Rect>? onReact;
   final VoidCallback onReply;
-  final VoidCallback onMore;
+
+  /// Gets the More button's global rect, for the menu to open beside.
+  final ValueChanged<Rect> onMore;
   final Widget child;
 
   @override
@@ -5239,14 +5265,20 @@ class _HoverActions extends HookWidget {
     // On a phone the bar never shows, and the room it keeps would narrow
     // every bubble (Parker 12-08).
     if (!c.canHover) return child;
-    Widget action(IconData icon, String tip, VoidCallback onTap) => IconButton(
-      tooltip: tip,
-      onPressed: onTap,
-      iconSize: 18,
-      visualDensity: VisualDensity.compact,
-      style: IconButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-      icon: Icon(icon),
-    );
+    Widget action(IconData icon, String tip, ValueChanged<Rect> onTap) =>
+        Builder(
+          builder: (b) => IconButton(
+            tooltip: tip,
+            onPressed: () {
+              final box = b.findRenderObject()! as RenderBox;
+              onTap(box.localToGlobal(Offset.zero) & box.size);
+            },
+            iconSize: 18,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
+            icon: Icon(icon),
+          ),
+        );
     final bar = AnimatedOpacity(
       opacity: hover.value ? 1 : 0,
       duration: c.motion,
@@ -5256,14 +5288,8 @@ class _HoverActions extends HookWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (onReact case final react?)
-              Builder(
-                builder: (b) =>
-                    action(Symbols.add_reaction_rounded, "React", () {
-                      final box = b.findRenderObject()! as RenderBox;
-                      react(box.localToGlobal(Offset.zero) & box.size);
-                    }),
-              ),
-            action(Symbols.reply_rounded, "Reply", onReply),
+              action(Symbols.add_reaction_rounded, "React", react),
+            action(Symbols.reply_rounded, "Reply", (_) => onReply()),
             action(Symbols.more_vert_rounded, "More", onMore),
           ],
         ),
@@ -5295,7 +5321,7 @@ class _HoverActions extends HookWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onMore", onMore))
+      ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
   }
 }

@@ -495,12 +495,29 @@ void main() {
         event("b", 103),
         event("c", 106),
       ], size: const Size(900, 800));
-      final menu = find.byWidgetPredicate(
-        (w) => w.runtimeType.toString() == "_MessageMenu",
+      // Copy tells which photo the menu is for: a photo's body is its ID.
+      var copied = "";
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == "Clipboard.setData") {
+            final data = call.arguments as Map<Object?, Object?>;
+            copied = data["text"]! as String;
+          }
+          return null;
+        },
       );
-      // The widget is private to its file; read the message it is for.
-      // ignore: avoid_dynamic_calls
-      String menuFor() => (t.widget(menu) as dynamic).event.id as String;
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      Future<String> menuFor() async {
+        await t.tap(find.widgetWithText(MenuItemButton, "Copy"));
+        await t.pumpAndSettle();
+        return copied;
+      }
 
       final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
@@ -522,9 +539,7 @@ void main() {
       await mouse.down(t.getCenter(more));
       await mouse.up();
       await t.pumpAndSettle();
-      check(menuFor()).equals("a");
-      t.state<NavigatorState>(find.byType(Navigator)).pop();
-      await t.pumpAndSettle();
+      check(await menuFor()).equals("a");
 
       // A right click is for the photo under it too.
       await t.tap(
@@ -533,7 +548,7 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await t.pumpAndSettle();
-      check(menuFor()).equals("b");
+      check(await menuFor()).equals("b");
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -557,7 +572,7 @@ void main() {
               aim: aim,
               arrival: Arrival(joined: 1)..expire(),
               onOpen: (_) {},
-              onMenu: (_, _) {},
+              onMenu: (_, _, _) {},
             ),
           ),
         ),

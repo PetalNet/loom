@@ -28,8 +28,8 @@ class MessageText extends HookWidget {
   /// A click that selected nothing.
   final VoidCallback onTap;
 
-  /// A right-click with nothing selected here.
-  final VoidCallback onMenu;
+  /// A right-click with nothing selected here, at its global position.
+  final ValueChanged<Offset> onMenu;
   final Widget child;
 
   @override
@@ -37,7 +37,7 @@ class MessageText extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onMenu", onMenu));
+      ..add(ObjectFlagProperty<ValueChanged<Offset>>.has("onMenu", onMenu));
   }
 
   @override
@@ -69,7 +69,7 @@ class MessageText extends HookWidget {
           skipBrowserMenu();
           // Off the selection, so the browser can't select a word under it.
           focus.unfocus();
-          onMenu();
+          onMenu(p.position);
         }
       },
       // A drag selects instead of clicking.

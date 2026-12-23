@@ -88,7 +88,8 @@ void main() {
           tester.element(find.byType(Scaffold)),
           event: _event(own: own),
           own: own,
-          from: const Rect.fromLTWH(20, 300, 160, 40),
+          // High enough for the menu to show Ignore outside More.
+          from: const Rect.fromLTWH(20, 120, 160, 40),
           ignore: ignore,
         ).then((choice) => picked = choice),
       );

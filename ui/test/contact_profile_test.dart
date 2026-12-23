@@ -3,6 +3,8 @@ import "dart:convert";
 import "dart:typed_data";
 
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart"
+    show PointerDeviceKind, kSecondaryMouseButton;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -234,6 +236,26 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("On")).findsOne();
       check(find.byType(SnackBar)).findsNothing();
+
+      // A mouse right-clicks for Ghost Mode's timers; holding does nothing.
+      final hold = await t.startGesture(
+        t.getCenter(find.text("Ghost")),
+        kind: PointerDeviceKind.mouse,
+      );
+      await t.pump(const Duration(seconds: 1));
+      check(find.byType(ChoiceChip)).findsNothing();
+      await hold.cancel();
+      await hold.removePointer();
+      await t.pumpAndSettle();
+      await t.tap(
+        find.text("Ghost"),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await t.pumpAndSettle();
+      check(find.byType(ChoiceChip)).findsAtLeast(1);
+      await t.tapAt(const Offset(4, 4));
+      await t.pumpAndSettle();
 
       // Long-pressing a network chip opens anchored menu -> Unlink confirmation AlertDialog.
       await t.longPress(find.text("Google Messages"));

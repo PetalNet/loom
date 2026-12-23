@@ -282,6 +282,10 @@ void main() {
   testWidgets(
     "swipe and chat menu flip one flag in place on the row, with no snackbar",
     (t) async {
+      // Tall enough for the menu to show Ghost Mode outside More.
+      t.view.physicalSize = const Size(800, 1000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
       final container = await _inbox(t);
       final session = container.read(accountProvider).requireValue!;
       final ghost = container.read(ghostProvider(session));

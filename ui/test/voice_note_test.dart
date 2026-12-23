@@ -371,6 +371,10 @@ void main() {
     });
 
     testWidgets("the long-press menu saves the audio", (t) async {
+      // Tall enough for the menu to show Save audio outside More.
+      t.view.physicalSize = const Size(800, 1000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
       await open(t);
       await t.longPress(find.text("Show text"));
       await t.pumpAndSettle();

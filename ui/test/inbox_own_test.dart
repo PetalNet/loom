@@ -1,10 +1,15 @@
 import "package:checks/checks.dart";
-import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter/gestures.dart"
+    show PointerDeviceKind, kSecondaryMouseButton;
 import "package:flutter/rendering.dart" show RenderParagraph;
+import "package:flutter/services.dart" show LogicalKeyboardKey;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart"
+    show MenuSurface;
+import "package:loom_ui_shell/src/features/conversation/presentation/message_text.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
@@ -107,7 +112,7 @@ void main() {
     check(chip("Darkroom")).findsOne();
   });
 
-  testWidgets("a mouse gets a row's actions and menu on hover", (
+  testWidgets("a right-click opens a plain chat menu at the pointer", (
     t,
   ) async {
     t.view.physicalSize = const Size(1280, 800);
@@ -120,15 +125,178 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final row = t.getCenter(find.text("Remy Diaz"));
-    check(find.byTooltip("More")).findsNothing();
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    // Holding the mouse's main button is no long press.
+    for (final name in ["Theo", "Remy Diaz"]) {
+      final hold = await t.startGesture(
+        t.getCenter(find.text(name)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await t.pump(const Duration(seconds: 1));
+      check(find.text("Mute")).findsNothing();
+      await hold.cancel();
+      await hold.removePointer();
+      await t.pumpAndSettle();
+    }
+    final mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
     await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(row);
+    // A pin in the grid, then a row in the list.
+    for (final (name, pin) in [("Theo", "Unpin"), ("Remy Diaz", "Pin")]) {
+      final at = t.getCenter(find.text(name));
+      await mouse.moveTo(at);
+      await t.pumpAndSettle();
+      check(find.byTooltip("More")).findsNothing();
+      await mouse.down(at);
+      await mouse.up();
+      await t.pumpAndSettle();
+      final item = find.widgetWithText(MenuItemButton, pin);
+      check(item).findsOne();
+      check((t.getTopLeft(item) - at).distance).isLessThan(16);
+      check(find.byType(BackdropFilter)).findsNothing();
+      check(find.text("Move to Low")).findsNothing();
+      await mouse.moveTo(t.getCenter(find.text("More")));
+      await t.pumpAndSettle();
+      check(find.text("Move to Low")).findsOne();
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      check(item).findsNothing();
+    }
+    // Choosing an action runs it: Remy joins the pins.
+    final at = t.getCenter(find.text("Remy Diaz"));
+    await mouse.moveTo(at);
+    await mouse.down(at);
+    await mouse.up();
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip("More"));
+    await t.tap(find.widgetWithText(MenuItemButton, "Pin"));
     await t.pumpAndSettle();
-    check(find.text("Mute")).findsOne();
+    check(find.byType(MenuItemButton)).findsNothing();
+    check(
+      find.descendant(
+        of: find.byType(SliverGrid),
+        matching: find.textContaining("Remy"),
+      ),
+    ).findsOne();
+  });
+
+  group("a held item stays where it was", () {
+    Future<void> app(WidgetTester t, Size size) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(MockLoom())],
+          child: const LoomApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    /// Holds [text], then opens More, checking on every frame that its lifted
+    /// copy stays on the original and the menu stays on the screen beside it.
+    /// [paged] is whether More opens in the menu's place.
+    Future<void> holds(
+      WidgetTester t,
+      Finder text, {
+      required bool above,
+      required bool paged,
+    }) async {
+      final at = t.getRect(text);
+      final screen = t.view.physicalSize.height;
+      final menu = find.byType(MenuSurface);
+      void still() {
+        for (final r in [t.getRect(text.first), t.getRect(text.last)]) {
+          check((r.topLeft - at.topLeft).distance).isLessThan(.01);
+          check((r.bottomRight - at.bottomRight).distance).isLessThan(.01);
+        }
+        final m = t.getRect(menu);
+        check(m.top).isGreaterOrEqual(16);
+        check(m.bottom).isLessOrEqual(screen - 16);
+        above
+            ? check(m.bottom).isLessThan(at.top)
+            : check(m.top).isGreaterThan(at.bottom);
+      }
+
+      final finger = await t.startGesture(at.center);
+      for (var i = 0; i < 60 && menu.evaluate().isEmpty; i++) {
+        check(t.getRect(text)).equals(at);
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      check(text).findsExactly(2);
+      for (var i = 0; i < 20; i++) {
+        still();
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: menu, matching: find.text("More")));
+      await t.pump();
+      for (var i = 0; i < 20; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+        still();
+      }
+      await t.pumpAndSettle();
+      check(find.text("Back").evaluate().length).equals(paged ? 1 : 0);
+    }
+
+    testWidgets("a chat, with its menu below", (t) async {
+      await app(t, const Size(412, 1000));
+      await holds(t, find.text("Remy Diaz"), above: false, paged: false);
+    });
+
+    testWidgets("a chat near the bottom, with its menu above", (t) async {
+      await app(t, const Size(412, 560));
+      await holds(t, find.text("Remy Diaz"), above: true, paged: true);
+      check(find.text("Ghost Mode")).findsNothing();
+      check(find.text("Move to Low")).findsOne();
+    });
+
+    testWidgets("a chat whose menu fits neither side, with more in More", (
+      t,
+    ) async {
+      await app(t, const Size(412, 640));
+      await t.longPress(find.text("Lev Novak"));
+      await t.pumpAndSettle();
+      check(find.text("Archive")).findsOne();
+      check(find.text("Ghost Mode")).findsNothing();
+      await t.tap(find.text("More"));
+      await t.pumpAndSettle();
+      check(find.text("Archive")).findsNothing();
+      check(find.text("Ghost Mode")).findsOne();
+      check(find.text("Move to Low")).findsOne();
+      check(
+        t
+            .getRect(find.byType(MenuSurface))
+            .overlaps(t.getRect(find.text("Lev Novak").last)),
+      ).isFalse();
+      await t.tap(find.text("Back"));
+      await t.pumpAndSettle();
+      check(find.text("Archive")).findsOne();
+      check(find.text("Ghost Mode")).findsNothing();
+    });
+
+    testWidgets("a last message, with its menu above its reactions", (
+      t,
+    ) async {
+      await app(t, const Size(412, 840));
+      await t.tap(find.text("Remy Diaz"));
+      await t.pumpAndSettle();
+      final texts = find.descendant(
+        of: find.byType(MessageText),
+        matching: find.byType(RichText),
+      );
+      final last = texts
+          .evaluate()
+          .map((e) => (e.widget as RichText).text.toPlainText())
+          .last;
+      await holds(t, find.text(last), above: true, paged: false);
+      final bar = t.getRect(find.byTooltip("React 👍"));
+      check(bar.top).isGreaterThan(t.getRect(find.byType(MenuSurface)).bottom);
+      check(bar.bottom).isLessThan(t.getRect(find.text(last).last).top);
+    });
   });
 
   testWidgets("rows and pins grow to fit large text", (t) async {

@@ -83,7 +83,7 @@ class _ChannelsView extends HookConsumerWidget {
   final ValueChanged<ThreadRow> onOpen;
 
   /// Opens the hold menu for a pinned chip at [BuildContext].
-  final void Function(BuildContext, ThreadRow) onPinMenu;
+  final void Function(BuildContext, ThreadRow, Offset? pointer) onPinMenu;
 
   /// Sends every one of these chats to Channels.
   final ValueChanged<List<ThreadRow>> onMoveAll;
@@ -332,7 +332,8 @@ class _ChannelsView extends HookConsumerWidget {
                         unread: pin.row.unread > 0,
                         selected: selectedId == pin.contact.id,
                         onTap: () => onOpen(pin.row),
-                        onMenu: (chip) => onPinMenu(chip, pin.row),
+                        onMenu: (chip, pointer) =>
+                            onPinMenu(chip, pin.row, pointer),
                       ),
                   ],
                 ),
@@ -458,7 +459,7 @@ class _ChannelsView extends HookConsumerWidget {
       )
       ..add(ObjectFlagProperty<ValueChanged<ThreadRow>>.has("onOpen", onOpen))
       ..add(
-        ObjectFlagProperty<void Function(BuildContext, ThreadRow)>.has(
+        ObjectFlagProperty<void Function(BuildContext, ThreadRow, Offset?)>.has(
           "onPinMenu",
           onPinMenu,
         ),
@@ -703,8 +704,9 @@ class _PinChip extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
-  /// Opens the hold menu from the chip's [BuildContext].
-  final ValueChanged<BuildContext> onMenu;
+  /// Opens the menu from the chip's [BuildContext]: at a right-click's
+  /// global position, or null for a hold.
+  final void Function(BuildContext, Offset? pointer) onMenu;
 
   @override
   Widget build(BuildContext c) {
@@ -716,43 +718,46 @@ class _PinChip extends StatelessWidget {
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: Builder(
-          builder: (chip) => InkWell(
-            onTap: onTap,
-            onLongPress: () => onMenu(chip),
-            onSecondaryTap: () => onMenu(chip),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 8,
-                children: [
-                  Avatar(contact, size: 24, badges: false),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Text(
-                      contact.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(
-                        14,
-                        unread ? FontWeight.w700 : FontWeight.w500,
-                        cs.onSurface,
-                      ),
-                    ),
-                  ),
-                  if (unread)
-                    Semantics(
-                      label: "Unread",
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          shape: BoxShape.circle,
+          builder: (chip) => TouchHold(
+            onHold: () => onMenu(chip, null),
+            child: InkWell(
+              onTap: onTap,
+              onSecondaryTapDown: (_) => skipBrowserMenu(),
+              onSecondaryTapUp: (d) => onMenu(chip, d.globalPosition),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    Avatar(contact, size: 24, badges: false),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: Text(
+                        contact.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(
+                          14,
+                          unread ? FontWeight.w700 : FontWeight.w500,
+                          cs.onSurface,
                         ),
                       ),
                     ),
-                ],
+                    if (unread)
+                      Semantics(
+                        label: "Unread",
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: cs.primary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -770,7 +775,10 @@ class _PinChip extends StatelessWidget {
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
-        ObjectFlagProperty<ValueChanged<BuildContext>>.has("onMenu", onMenu),
+        ObjectFlagProperty<void Function(BuildContext, Offset?)>.has(
+          "onMenu",
+          onMenu,
+        ),
       );
   }
 }

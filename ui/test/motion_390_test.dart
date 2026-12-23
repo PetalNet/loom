@@ -7,6 +7,7 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/unfold.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -17,6 +18,7 @@ void main() {
     WidgetTester t, {
     Size size = const Size(420, 900),
     bool still = false,
+    MockLoom? session,
   }) async {
     SharedPreferences.setMockInitialValues({});
     t.view.physicalSize = size;
@@ -24,7 +26,7 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(
       ProviderScope(
-        overrides: [...previewOverrides(MockLoom())],
+        overrides: [...previewOverrides(session ?? MockLoom())],
         child: still
             ? Builder(
                 builder: (c) => MediaQuery(
@@ -137,7 +139,7 @@ void main() {
   });
 
   testWidgets("More unfolds inside the chat menu", (t) async {
-    await app(t);
+    await app(t, size: const Size(420, 1000));
     await t.longPress(find.text("Remy Diaz"));
     await t.pumpAndSettle();
     final menu = find
@@ -169,7 +171,13 @@ void main() {
   });
 
   testWidgets("a row's hover actions fade over its time", (t) async {
-    await app(t, size: const Size(1280, 800));
+    final session = MockLoom();
+    await app(t, size: const Size(1280, 800), session: session);
+    // The swipe actions are what a row offers a mouse.
+    await ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+    ).read(controlProvider(session)).set("swipe.left", "archive");
+    await t.pumpAndSettle();
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(find.text("Remy Diaz")));

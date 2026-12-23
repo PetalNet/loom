@@ -6,6 +6,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        FlagProperty,
         IterableProperty,
         ObjectFlagProperty;
 import "package:flutter/services.dart";
@@ -13,6 +14,8 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/context_menu.dart";
+import "../../../components/unfold.dart";
 import "../../session/domain/session.dart";
 import "body_blocks.dart";
 import "bubble_style.dart";
@@ -117,11 +120,15 @@ class PlainBubble extends StatelessWidget {
   }
 }
 
+/// A message's menu. From a mouse it is a context menu beside [at], a
+/// right-click's point or the bounds of the button pressed; from a hold,
+/// null, it is the lifted bubble's.
 Future<MessageChoice?> showMessageMenu(
   BuildContext context, {
   required Event event,
   required bool own,
   required Rect from,
+  Rect? at,
 
   /// For the inline images in the message shown above the menu.
   LoomSession? session,
@@ -138,30 +145,89 @@ Future<MessageChoice?> showMessageMenu(
   bool save = false,
   bool moreReactions = true,
   List<String> shortcuts = quickReactions,
-}) => showGeneralDialog<MessageChoice>(
-  context: context,
-  barrierDismissible: true,
-  barrierLabel: "Close message menu",
-  barrierColor: Colors.transparent,
-  transitionDuration: context.motion,
-  pageBuilder: (c, _, _) => _MessageMenu(
-    event: event,
-    session: session,
-    own: own,
-    from: from,
-    hide: hide,
-    ignore: ignore,
-    reply: reply,
-    edit: edit,
-    delete: delete,
-    save: save,
-    moreReactions: moreReactions,
-    reactions: reactions,
-    shortcuts: shortcuts,
-  ),
-  transitionBuilder: (c, a, _, child) =>
-      FadeTransition(opacity: a, child: child),
-);
+}) async {
+  final entries = <MenuEntry<MessageAction>>[
+    if (reply)
+      const MenuEntry(Symbols.reply_rounded, "Reply", MessageAction.reply),
+    if (own && edit)
+      const MenuEntry(Symbols.edit_rounded, "Edit", MessageAction.edit),
+    const MenuEntry(Symbols.content_copy_rounded, "Copy", MessageAction.copy),
+    if (save)
+      const MenuEntry(
+        Symbols.download_rounded,
+        "Save audio",
+        MessageAction.save,
+      ),
+    if (own && delete)
+      const MenuEntry(
+        Symbols.delete_rounded,
+        "Delete",
+        MessageAction.delete,
+        danger: true,
+      )
+    else if (!own && hide)
+      const MenuEntry(
+        Symbols.delete_rounded,
+        "Delete for me",
+        MessageAction.hide,
+        danger: true,
+      ),
+    if (!own && ignore)
+      const MenuEntry(
+        Symbols.block_rounded,
+        "Ignore this person",
+        MessageAction.ignore,
+        danger: true,
+      ),
+  ];
+  const more = <MenuEntry<MessageAction>>[
+    MenuEntry(Symbols.forward_rounded, "Forward", null),
+    MenuEntry(Symbols.push_pin_rounded, "Pin", null),
+    MenuEntry(Symbols.check_circle_rounded, "Select", null),
+    MenuEntry(Symbols.info_rounded, "Info", null),
+  ];
+  if (at != null) {
+    final picked = await showContextMenu(
+      context,
+      label: "Message menu",
+      at: at,
+      entries: [
+        if (reactions)
+          const MenuEntry(
+            Symbols.add_reaction_rounded,
+            "React",
+            MessageAction.moreReactions,
+          ),
+        ...entries,
+      ],
+      more: more,
+    );
+    if (picked == MessageAction.copy) {
+      await Clipboard.setData(ClipboardData(text: event.body));
+    }
+    return picked;
+  }
+  return await showGeneralDialog<MessageChoice>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: "Close message menu",
+    barrierColor: Colors.transparent,
+    transitionDuration: context.motion,
+    pageBuilder: (c, _, _) => _MessageMenu(
+      event: event,
+      session: session,
+      own: own,
+      from: from,
+      entries: entries,
+      more: more,
+      moreReactions: moreReactions,
+      reactions: reactions,
+      shortcuts: shortcuts,
+    ),
+    transitionBuilder: (c, a, _, child) =>
+        FadeTransition(opacity: a, child: child),
+  );
+}
 
 class _MessageMenu extends StatefulWidget {
   const new({
@@ -169,12 +235,8 @@ class _MessageMenu extends StatefulWidget {
     required this.session,
     required this.own,
     required this.from,
-    required this.hide,
-    required this.ignore,
-    required this.reply,
-    required this.edit,
-    required this.delete,
-    required this.save,
+    required this.entries,
+    required this.more,
     required this.moreReactions,
     required this.reactions,
     required this.shortcuts,
@@ -183,12 +245,8 @@ class _MessageMenu extends StatefulWidget {
   final LoomSession? session;
   final bool own;
   final Rect from;
-  final bool hide;
-  final bool ignore;
-  final bool reply;
-  final bool edit;
-  final bool delete;
-  final bool save;
+  final List<MenuEntry<MessageAction>> entries;
+  final List<MenuEntry<MessageAction>> more;
   final bool moreReactions;
   final bool reactions;
   final List<String> shortcuts;
@@ -205,20 +263,14 @@ class _MessageMenu extends StatefulWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(IterableProperty<String>("shortcuts", shortcuts))
-      ..add(DiagnosticsProperty<bool>("hide", hide))
-      ..add(DiagnosticsProperty<bool>("ignore", ignore))
-      ..add(DiagnosticsProperty<bool>("reply", reply))
-      ..add(DiagnosticsProperty<bool>("edit", edit))
-      ..add(DiagnosticsProperty<bool>("delete", delete))
-      ..add(DiagnosticsProperty<bool>("save", save))
+      ..add(IterableProperty<MenuEntry<MessageAction>>("entries", entries))
+      ..add(IterableProperty<MenuEntry<MessageAction>>("more", more))
       ..add(DiagnosticsProperty<bool>("moreReactions", moreReactions))
       ..add(DiagnosticsProperty<bool>("reactions", reactions));
   }
 }
 
 class _MessageMenuState extends State<_MessageMenu> {
-  bool more = false;
-
   /// Copy confirms on its own row, then the menu closes (no toasts).
   bool copied = false;
 
@@ -251,184 +303,111 @@ class _MessageMenuState extends State<_MessageMenu> {
   @override
   Widget build(BuildContext c) {
     final s = Theme.of(c).colorScheme;
-    final size = MediaQuery.sizeOf(c);
     final own = widget.own;
     void pick(MessageChoice v) => Navigator.pop(c, v);
 
-    final rows = <Widget>[
-      if (widget.reply)
-        MenuRow(
-          Symbols.reply_rounded,
-          "Reply",
-          () => pick(MessageAction.reply),
-        ),
-      if (own && widget.edit)
-        MenuRow(Symbols.edit_rounded, "Edit", () => pick(MessageAction.edit)),
-      if (copied)
-        MenuRow(Symbols.check_rounded, "Copied", () {}, done: true)
-      else
-        MenuRow(
-          Symbols.content_copy_rounded,
-          "Copy",
-          () => unawaited(copyAll()),
-          onHold: hold,
-        ),
-      if (widget.save)
-        MenuRow(
-          Symbols.download_rounded,
-          "Save audio",
-          () => pick(MessageAction.save),
-        ),
-      if (own && widget.delete)
-        MenuRow(
-          Symbols.delete_rounded,
-          "Delete",
-          () => pick(MessageAction.delete),
-          danger: true,
-        )
-      else if (!own && widget.hide)
-        MenuRow(
-          Symbols.delete_rounded,
-          "Delete for me",
-          () => pick(MessageAction.hide),
-          danger: true,
-        ),
-      if (!own && widget.ignore)
-        MenuRow(
-          Symbols.block_rounded,
-          "Ignore this person",
-          () => pick(MessageAction.ignore),
-          danger: true,
-        ),
-      MenuRow(
-        Symbols.more_horiz_rounded,
-        "More",
-        () => setState(() => more = !more),
-        trailing: more
-            ? Symbols.expand_less_rounded
-            : Symbols.expand_more_rounded,
-      ),
-      if (more) ...[
-        Container(
-          height: 1,
-          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          color: s.outlineVariant,
-        ),
-        const MenuRow(Symbols.forward_rounded, "Forward", null),
-        const MenuRow(Symbols.push_pin_rounded, "Pin", null),
-        const MenuRow(Symbols.check_circle_rounded, "Select", null),
-        const MenuRow(Symbols.info_rounded, "Info", null),
-      ],
-    ];
+    MenuRow row(
+      MenuEntry<MessageAction> e, {
+      bool first = false,
+      bool last = false,
+    }) {
+      final copy = e.value == MessageAction.copy;
+      if (copy && copied) {
+        return MenuRow(
+          Symbols.check_rounded,
+          "Copied",
+          () {},
+          done: true,
+          first: first,
+          last: last,
+        );
+      }
+      return MenuRow(
+        e.icon,
+        e.label,
+        switch (e.value) {
+          null => null,
+          MessageAction.copy => () => unawaited(copyAll()),
+          final action => () => pick(action),
+        },
+        danger: e.danger,
+        onHold: copy ? hold : null,
+        first: first,
+        last: last,
+      );
+    }
+
     const pill = [
       BoxShadow(color: Color(0x59000000), blurRadius: 6, offset: Offset(0, 2)),
     ];
-    final group = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: own
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        if (select case final sel?)
-          SelectPill(sel, onDone: () => Navigator.pop(c))
-        else if (widget.reactions)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: BoxDecoration(
-              color: s.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(28),
-              boxShadow: pill,
+    final reactions = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: s.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: pill,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          for (final r in widget.shortcuts)
+            _Cell(
+              label: "React $r",
+              onTap: () => pick(ReactWith(r)),
+              child: Text(
+                r,
+                style: const TextStyle(
+                  fontFamily: emojiFamily,
+                  fontSize: 24,
+                  height: 1,
+                ),
+              ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 2,
-              children: [
-                for (final r in widget.shortcuts)
-                  _Cell(
-                    label: "React $r",
-                    onTap: () => pick(ReactWith(r)),
-                    child: Text(
-                      r,
-                      style: const TextStyle(
-                        fontFamily: emojiFamily,
-                        fontSize: 24,
-                        height: 1,
-                      ),
-                    ),
-                  ),
-                // Opens the emoji panel (stock1, 3) to react with any emoji.
-                if (widget.moreReactions)
-                  _Cell(
-                    label: "More reactions",
-                    onTap: () => pick(MessageAction.moreReactions),
-                    child: Icon(
-                      Symbols.add_reaction_rounded,
-                      size: 22,
-                      color: s.onSurfaceVariant,
-                    ),
-                  ),
-              ],
+          // Opens the emoji panel (stock1, 3) to react with any emoji.
+          if (widget.moreReactions)
+            _Cell(
+              label: "More reactions",
+              onTap: () => pick(MessageAction.moreReactions),
+              child: Icon(
+                Symbols.add_reaction_rounded,
+                size: 22,
+                color: s.onSurfaceVariant,
+              ),
             ),
-          ),
-        if (select case final sel?) ...[
-          SelectBubble(sel, own: own),
-          Chips(widget.event.body, onDone: () => Navigator.pop(c)),
-        ] else ...[
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: math.max(widget.from.width, 120),
-            ),
-            child: PlainBubble(
-              widget.event.body,
-              own: own,
-              html: widget.event.html,
-              session: widget.session,
-              shadow: true,
-            ),
-          ),
-          Container(
-            width: 220,
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: s.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: pill,
-            ),
-            child: Column(mainAxisSize: MainAxisSize.min, children: rows),
-          ),
         ],
-      ],
+      ),
     );
-
-    // Lift the bubble from where it sat: the reaction bar above, the menu
-    // below, clamped so the whole group stays on screen.
-    final menu = 12.0 + rows.length * 44 + (more ? 9 - 44 : 0);
-    final bar = select != null || widget.reactions ? 48 + 8 : 0;
-    final height = bar + widget.from.height + 8 + menu;
-    final top = (widget.from.top - bar)
-        .clamp(
-          16.0,
-          math.max(16.0, size.height - height - 16),
-        )
-        .toDouble();
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: () => Navigator.pop(c),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-              child: const ColoredBox(color: Color(0x73000000)),
-            ),
-          ),
+    if (select case final sel?) {
+      return _HeldMenu(
+        from: widget.from,
+        end: own,
+        bar: SelectPill(sel, onDone: () => Navigator.pop(c)),
+        item: SelectBubble(sel, own: own),
+        menu: Chips(widget.event.body, onDone: () => Navigator.pop(c)),
+      );
+    }
+    return HeldActions(
+      from: widget.from,
+      end: own,
+      bar: widget.reactions ? reactions : null,
+      item: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: math.max(widget.from.width, 120)),
+        child: PlainBubble(
+          widget.event.body,
+          own: own,
+          html: widget.event.html,
+          session: widget.session,
+          shadow: true,
         ),
-        Positioned(
-          top: top,
-          left: own ? null : widget.from.left,
-          right: own ? size.width - widget.from.right : null,
-          child: Material(type: MaterialType.transparency, child: group),
-        ),
+      ),
+      entries: [
+        for (final e in widget.entries)
+          ({first = false, last = false}) => row(e, first: first, last: last),
+      ],
+      more: [
+        for (final e in widget.more)
+          ({first = false, last = false}) => row(e, first: first, last: last),
       ],
     );
   }
@@ -437,7 +416,6 @@ class _MessageMenuState extends State<_MessageMenu> {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<bool>("more", more))
       ..add(DiagnosticsProperty<bool>("copied", copied))
       ..add(DiagnosticsProperty<TextEditingController?>("select", select));
   }
@@ -469,6 +447,411 @@ class _Cell extends StatelessWidget {
   }
 }
 
+/// M3's 32% scrim, over the blur behind a held item.
+const menuScrim = Color(0x52000000);
+
+/// Draws one action, told whether it starts or ends its menu.
+typedef HeldRow = MenuRow Function({bool first, bool last});
+
+/// A held item's actions, lifted with it over the blurred page.
+///
+/// The item stays where it was held and the menu never covers it. The menu
+/// opens below, or above where it would not fit below with More unfolded. Where
+/// it would not fit on either side, More opens as a page in the menu's place,
+/// and takes in the last [entries] until the rest fit. Only an item with no room
+/// for a menu beside it, such as a long message, is covered.
+class HeldActions extends StatefulWidget {
+  const new({
+    required this.from,
+    required this.item,
+    required this.entries,
+    required this.more,
+    this.bar,
+    this.end = false,
+    super.key,
+  });
+
+  /// The item's place on the screen.
+  final Rect from;
+  final Widget item;
+  final List<HeldRow> entries;
+
+  /// What More always holds.
+  final List<HeldRow> more;
+
+  /// The reactions, always right above the item.
+  final Widget? bar;
+
+  /// Lines everything up with the item's right edge, for your own messages.
+  final bool end;
+
+  @override
+  State<HeldActions> createState() => _HeldActionsState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Rect>("from", from))
+      ..add(IterableProperty<HeldRow>("entries", entries))
+      ..add(IterableProperty<HeldRow>("more", more))
+      ..add(FlagProperty("end", value: end, ifTrue: "end"));
+  }
+}
+
+class _HeldActionsState extends State<HeldActions> {
+  bool more = false;
+
+  /// Fewer rows than this are no menu worth keeping clear of the item.
+  static const _fewest = 3;
+
+  static double _heightOf(int rows, {bool divider = false}) =>
+      menuPadding.vertical +
+      rows * MenuRow.height +
+      (divider ? MenuDivider.height : 0);
+
+  @override
+  Widget build(BuildContext c) {
+    final entries = widget.entries;
+    final space = _HeldSpace(
+      MediaQuery.sizeOf(c),
+      MediaQuery.viewPaddingOf(c),
+      widget.from.top,
+      item: widget.from.height,
+      bar: widget.bar == null ? null : _HeldSpace.barHeight,
+    );
+    final room = math.max(space.above, space.below);
+    final fits = (room - menuPadding.vertical) ~/ MenuRow.height;
+    final unfolded = _heightOf(
+      entries.length + 1 + widget.more.length,
+      divider: true,
+    );
+    final paged = unfolded > room && fits >= _fewest;
+    final kept = paged ? math.min(entries.length, fits - 1) : entries.length;
+    final rest = [...entries.skip(kept), ...widget.more];
+    final closed = _heightOf(kept + 1);
+    final open = paged
+        ? math.min(
+            room,
+            math.max(closed, _heightOf(rest.length + 1, divider: true)),
+          )
+        : unfolded;
+
+    void toggle() => setState(() => more = !more);
+    final first = [
+      for (final (i, e) in entries.take(kept).indexed) e(first: i == 0),
+      MenuRow(
+        Symbols.more_horiz_rounded,
+        "More",
+        toggle,
+        trailing: paged
+            ? Symbols.chevron_right_rounded
+            : more
+            ? Symbols.expand_less_rounded
+            : Symbols.expand_more_rounded,
+        last: paged || !more,
+      ),
+    ];
+    final others = [
+      const MenuDivider(),
+      for (final (i, e) in rest.indexed) e(last: i == rest.length - 1),
+    ];
+    return _HeldMenu(
+      from: widget.from,
+      end: widget.end,
+      bar: widget.bar,
+      item: widget.item,
+      heights: (closed: closed, open: open),
+      menu: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: paged ? room : double.infinity),
+        child: MenuSurface(
+          child: paged
+              ? AnimatedSize(
+                  duration: c.motion,
+                  curve: Unfold.curve,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: c.motion,
+                    // As tall as the page coming in.
+                    layoutBuilder: (page, old) => Stack(
+                      children: [
+                        for (final o in old)
+                          Positioned(top: 0, left: 0, right: 0, child: o),
+                        ?page,
+                      ],
+                    ),
+                    child: Column(
+                      key: ValueKey(more),
+                      mainAxisSize: MainAxisSize.min,
+                      children: more
+                          ? [
+                              MenuRow(
+                                Symbols.arrow_back_rounded,
+                                "Back",
+                                toggle,
+                                first: true,
+                              ),
+                              ...others,
+                            ]
+                          : first,
+                    ),
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ...first,
+                    Unfold(
+                      open: more,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: others,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<bool>("more", more));
+  }
+}
+
+/// The room around a held item whose top is at `from`.
+class _HeldSpace {
+  new(
+    Size screen,
+    EdgeInsets padding,
+    double from, {
+    required double item,
+    required double? bar,
+  }) : top = padding.top + _margin,
+       bottom = math.max(
+         padding.top + _margin,
+         screen.height - padding.bottom - _margin,
+       ) {
+    menuBottom = from - gap;
+    menuTop = from + item + gap;
+    ceiling = top;
+    barTop = bar == null
+        ? top
+        : (menuBottom - bar).clamp(top, math.max(top, bottom - bar)).toDouble();
+    if (bar != null) {
+      menuBottom = barTop - gap;
+      ceiling = barTop + bar + gap;
+      menuTop = math.max(menuTop, ceiling);
+    }
+  }
+
+  static const gap = 8.0;
+  static const _margin = 16.0;
+  static const barHeight = 48.0;
+
+  /// The part of the screen that anything may use.
+  final double top;
+  final double bottom;
+
+  late final double barTop;
+
+  /// Where a menu above the item ends, and one below it starts.
+  late double menuBottom;
+  late double menuTop;
+
+  /// The highest a menu below may rise, which leaves the bar clear.
+  late double ceiling;
+
+  double get above => menuBottom - top;
+  double get below => bottom - menuTop;
+}
+
+class _HeldMenu extends StatelessWidget {
+  const new({
+    required this.from,
+    required this.item,
+    required this.menu,
+    this.heights,
+    this.bar,
+    this.end = false,
+  });
+  final Rect from;
+  final Widget item;
+  final Widget menu;
+
+  /// The menu's height as it opens, and at its tallest; null for one of a
+  /// single size.
+  final ({double closed, double open})? heights;
+  final Widget? bar;
+  final bool end;
+
+  @override
+  Widget build(BuildContext c) => Stack(
+    children: [
+      Positioned.fill(
+        child: GestureDetector(
+          onTap: () => Navigator.pop(c),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: const ColoredBox(color: menuScrim),
+          ),
+        ),
+      ),
+      Positioned.fill(
+        child: Material(
+          type: MaterialType.transparency,
+          child: CustomMultiChildLayout(
+            delegate: _HeldLayout(
+              from: from,
+              end: end,
+              padding: MediaQuery.viewPaddingOf(c),
+              heights: heights,
+            ),
+            children: [
+              LayoutId(id: _Held.item, child: item),
+              if (bar case final bar?) LayoutId(id: _Held.bar, child: bar),
+              LayoutId(id: _Held.menu, child: menu),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Rect>("from", from))
+      ..add(
+        DiagnosticsProperty<({double closed, double open})?>(
+          "heights",
+          heights,
+        ),
+      )
+      ..add(FlagProperty("end", value: end, ifTrue: "end"));
+  }
+}
+
+enum _Held { item, bar, menu }
+
+class _HeldLayout extends MultiChildLayoutDelegate {
+  new({
+    required this.from,
+    required this.end,
+    required this.padding,
+    required this.heights,
+  });
+  final Rect from;
+  final bool end;
+  final EdgeInsets padding;
+  final ({double closed, double open})? heights;
+
+  @override
+  void performLayout(Size size) {
+    double left(Size child) => end ? from.right - child.width : from.left;
+    double onScreen(Size child) => left(child)
+        .clamp(
+          _HeldSpace.gap,
+          math.max(_HeldSpace.gap, size.width - child.width - _HeldSpace.gap),
+        )
+        .toDouble();
+
+    final item = layoutChild(_Held.item, BoxConstraints(maxWidth: size.width));
+    positionChild(_Held.item, Offset(left(item), from.top));
+    final bar = hasChild(_Held.bar)
+        ? layoutChild(_Held.bar, BoxConstraints.loose(size))
+        : null;
+    final space = _HeldSpace(
+      size,
+      padding,
+      from.top,
+      item: item.height,
+      bar: bar?.height,
+    );
+    if (bar != null) {
+      positionChild(_Held.bar, Offset(onScreen(bar), space.barTop));
+    }
+
+    Size layoutMenu(double top) => layoutChild(
+      _Held.menu,
+      BoxConstraints(
+        maxWidth: size.width,
+        maxHeight: math.max(0, space.bottom - top),
+      ),
+    );
+    final only = heights == null ? layoutMenu(space.top) : null;
+    final closed = heights?.closed ?? only!.height;
+    final open = heights?.open ?? only!.height;
+    final goesBelow =
+        open <= space.below ||
+        open > space.above &&
+            (closed <= space.below ||
+                closed > space.above && space.below >= space.above);
+    final menu = only ?? layoutMenu(goesBelow ? space.ceiling : space.top);
+    positionChild(
+      _Held.menu,
+      Offset(
+        onScreen(menu),
+        goesBelow
+            ? math.max(
+                space.ceiling,
+                math.min(space.menuTop, space.bottom - menu.height),
+              )
+            : math.max(
+                space.top,
+                math.min(space.menuBottom, space.bottom) - menu.height,
+              ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_HeldLayout old) =>
+      from != old.from ||
+      end != old.end ||
+      padding != old.padding ||
+      heights != old.heights;
+}
+
+/// A held item's menu, in M3's sizes. It scrolls where there is too little room.
+class MenuSurface extends StatelessWidget {
+  const new({required this.child, super.key});
+
+  /// [MenuRow]s and [MenuDivider]s.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) => Material(
+    color: Theme.of(c).colorScheme.surfaceContainerHigh,
+    elevation: 3,
+    shape: menuShape,
+    clipBehavior: Clip.antiAlias,
+    child: Container(
+      width: 220,
+      padding: menuPadding,
+      child: SingleChildScrollView(child: child),
+    ),
+  );
+}
+
+class MenuDivider extends StatelessWidget {
+  const new({super.key});
+  static const height = 9.0;
+
+  @override
+  Widget build(BuildContext c) => Divider(
+    height: height,
+    thickness: 1,
+    indent: 12,
+    endIndent: 12,
+    color: Theme.of(c).colorScheme.outlineVariant,
+  );
+}
+
 class MenuRow extends StatelessWidget {
   const new(
     this.icon,
@@ -478,8 +861,13 @@ class MenuRow extends StatelessWidget {
     this.danger = false,
     this.done = false,
     this.onHold,
+    this.first = false,
+    this.last = false,
     super.key,
   });
+
+  /// The highlight is 4 dp shorter.
+  static const height = 48.0;
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
@@ -487,6 +875,10 @@ class MenuRow extends StatelessWidget {
   final bool danger;
   final bool done;
   final VoidCallback? onHold;
+
+  /// Whether this row starts or ends its menu, whose corners it follows.
+  final bool first;
+  final bool last;
 
   @override
   Widget build(BuildContext c) {
@@ -496,46 +888,56 @@ class MenuRow extends StatelessWidget {
         : done
         ? s.onPrimaryContainer
         : s.onSurface;
+    final radius = menuItemRadius(first: first, last: last);
     // Rows without a wired action yet stay visible, at disabled opacity.
     return Opacity(
       opacity: onTap == null ? .38 : 1,
-      child: InkWell(
+      child: GestureDetector(
+        // Takes a tap in the gap between two highlights.
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTap: onTap,
-        onLongPress: onHold,
-        borderRadius: BorderRadius.circular(18),
-        child: Ink(
-          height: 44,
-          decoration: BoxDecoration(
-            color: done ? s.primaryContainer : null,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              spacing: 14,
-              children: [
-                Icon(
-                  icon,
-                  size: 22,
-                  color: danger
-                      ? s.error
-                      : done
-                      ? s.onPrimaryContainer
-                      : s.onSurfaceVariant,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onHold,
+            borderRadius: radius,
+            child: Ink(
+              height: height - 4,
+              decoration: BoxDecoration(
+                color: done ? s.primaryContainer : null,
+                borderRadius: radius,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 20,
+                      color: danger
+                          ? s.error
+                          : done
+                          ? s.onPrimaryContainer
+                          : s.onSurfaceVariant,
+                    ),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: type(
+                          14,
+                          FontWeight.w400,
+                          fg,
+                        ).copyWith(height: 20 / 14),
+                      ),
+                    ),
+                    if (trailing != null)
+                      Icon(trailing, size: 20, color: s.onSurfaceVariant),
+                  ],
                 ),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: type(
-                      14,
-                      FontWeight.w400,
-                      fg,
-                    ).copyWith(height: 20 / 14),
-                  ),
-                ),
-                if (trailing != null)
-                  Icon(trailing, size: 20, color: s.onSurfaceVariant),
-              ],
+              ),
             ),
           ),
         ),
@@ -553,6 +955,8 @@ class MenuRow extends StatelessWidget {
       ..add(DiagnosticsProperty<IconData?>("trailing", trailing))
       ..add(DiagnosticsProperty<bool>("danger", danger))
       ..add(DiagnosticsProperty<bool>("done", done))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onHold", onHold));
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onHold", onHold))
+      ..add(FlagProperty("first", value: first, ifTrue: "first"))
+      ..add(FlagProperty("last", value: last, ifTrue: "last"));
   }
 }

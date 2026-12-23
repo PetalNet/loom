@@ -17,7 +17,7 @@ void main() {
               enabled: enabled,
               onMove: (from, to) => events.add("$from-$to"),
               onDrag: (on) => events.add("drag:$on"),
-              onMenu: () => events.add("menu:$id"),
+              onMenu: (_, _) => events.add("menu:$id"),
               onOpen: () => events.add("open:$id"),
               child: Center(child: Text(id)),
             ),

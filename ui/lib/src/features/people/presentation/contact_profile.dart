@@ -20,6 +20,8 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/identity.dart";
+import "../../../components/touch_hold.dart";
+import "../../../shared/browser_menu.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/conversation_page.dart"
@@ -1711,37 +1713,42 @@ class _NetworkRouteChip extends StatelessWidget {
 
     return Builder(
       builder: (chipCtx) => GestureDetector(
-        onSecondaryTapDown: (d) => onContextMenu(chipCtx, d.globalPosition),
+        onSecondaryTapDown: (d) {
+          skipBrowserMenu();
+          onContextMenu(chipCtx, d.globalPosition);
+        },
         child: Material(
           color: cs.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: () => onContextMenu(chipCtx, chipAnchor(chipCtx)),
-            child: SizedBox(
-              height: 32,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 11, 0),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 7,
-                  children: [
-                    routeMark(chipCtx, item.route, 18),
-                    Text(
-                      item.label,
-                      style: type(12.5, FontWeight.w500, cs.onSurface),
-                    ),
-                    if (item.lastTime case final time?)
-                      Ago(
-                        time,
-                        style: type(
-                          11.5,
-                          FontWeight.w400,
-                          cs.onSurfaceVariant,
-                        ).merge(figures),
+          child: TouchHold(
+            onHold: () => onContextMenu(chipCtx, chipAnchor(chipCtx)),
+            child: InkWell(
+              onTap: onTap,
+              child: SizedBox(
+                height: 32,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 11, 0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 7,
+                    children: [
+                      routeMark(chipCtx, item.route, 18),
+                      Text(
+                        item.label,
+                        style: type(12.5, FontWeight.w500, cs.onSurface),
                       ),
-                  ],
+                      if (item.lastTime case final time?)
+                        Ago(
+                          time,
+                          style: type(
+                            11.5,
+                            FontWeight.w400,
+                            cs.onSurfaceVariant,
+                          ).merge(figures),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1877,127 +1884,140 @@ class _ContactBentoGrid extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Builder(
-                    builder: (tileCtx) => AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      decoration: BoxDecoration(
-                        color: ghostHighlight
-                            ? cs.secondaryContainer
-                            : cs.surfaceContainer,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: InkWell(
-                          onTap: () {
-                            ref.read(preferencesProvider.notifier).tick();
-                            unawaited(
-                              ref
-                                  .read(ghostProvider(session))
-                                  .setChat(
-                                    person.id,
-                                    chatGhost ? null : ghostForever,
-                                    rooms: [
-                                      for (final r in person.routes) r.roomId,
-                                    ],
-                                  )
-                                  .catchError((Object _) {}),
-                            );
-                          },
-                          onLongPress: () => unawaited(
-                            showGhostPopover(
-                              tileCtx,
-                              session,
-                              target: person.id,
-                              rooms: [for (final r in person.routes) r.roomId],
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 13,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              spacing: 8,
-                              children: [
-                                Row(
+                    builder: (tileCtx) {
+                      // Ghost Mode's timers, from a hold or a right-click.
+                      void timers() => unawaited(
+                        showGhostPopover(
+                          tileCtx,
+                          session,
+                          target: person.id,
+                          rooms: [for (final r in person.routes) r.roomId],
+                        ),
+                      );
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        decoration: BoxDecoration(
+                          color: ghostHighlight
+                              ? cs.secondaryContainer
+                              : cs.surfaceContainer,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: TouchHold(
+                            onHold: timers,
+                            child: InkWell(
+                              onTap: () {
+                                ref.read(preferencesProvider.notifier).tick();
+                                unawaited(
+                                  ref
+                                      .read(ghostProvider(session))
+                                      .setChat(
+                                        person.id,
+                                        chatGhost ? null : ghostForever,
+                                        rooms: [
+                                          for (final r in person.routes)
+                                            r.roomId,
+                                        ],
+                                      )
+                                      .catchError((Object _) {}),
+                                );
+                              },
+                              onSecondaryTapDown: (_) => skipBrowserMenu(),
+                              onSecondaryTap: timers,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 13,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
+                                  spacing: 8,
                                   children: [
-                                    Icon(
-                                      Symbols.visibility_off_rounded,
-                                      size: 21,
-                                      fill: ghostHighlight ? 1 : 0,
-                                      color: ghostHighlight
-                                          ? cs.onSecondaryContainer
-                                          : cs.onSurfaceVariant,
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: ghostHighlight
-                                            ? cs.primary
-                                            : cs.surfaceContainerHigh,
-                                        borderRadius: BorderRadius.circular(99),
-                                      ),
-                                      child: Text(
-                                        chatGhost
-                                            ? "On"
-                                            : globalGhost
-                                            ? "Global"
-                                            : "Off",
-                                        style: type(
-                                          11.5,
-                                          FontWeight.w600,
-                                          ghostHighlight
-                                              ? cs.onPrimary
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Icon(
+                                          Symbols.visibility_off_rounded,
+                                          size: 21,
+                                          fill: ghostHighlight ? 1 : 0,
+                                          color: ghostHighlight
+                                              ? cs.onSecondaryContainer
                                               : cs.onSurfaceVariant,
                                         ),
-                                      ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: ghostHighlight
+                                                ? cs.primary
+                                                : cs.surfaceContainerHigh,
+                                            borderRadius: BorderRadius.circular(
+                                              99,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            chatGhost
+                                                ? "On"
+                                                : globalGhost
+                                                ? "Global"
+                                                : "Off",
+                                            style: type(
+                                              11.5,
+                                              FontWeight.w600,
+                                              ghostHighlight
+                                                  ? cs.onPrimary
+                                                  : cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      spacing: 2,
+                                      children: [
+                                        Text(
+                                          "Ghost",
+                                          style: type(
+                                            14.5,
+                                            FontWeight.w600,
+                                            ghostHighlight
+                                                ? cs.onSecondaryContainer
+                                                : cs.onSurface,
+                                          ),
+                                        ),
+                                        Text(
+                                          "Silent reads & typing",
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type(
+                                            12,
+                                            FontWeight.w400,
+                                            ghostHighlight
+                                                ? cs.onSecondaryContainer
+                                                      .withValues(alpha: 0.85)
+                                                : cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 2,
-                                  children: [
-                                    Text(
-                                      "Ghost",
-                                      style: type(
-                                        14.5,
-                                        FontWeight.w600,
-                                        ghostHighlight
-                                            ? cs.onSecondaryContainer
-                                            : cs.onSurface,
-                                      ),
-                                    ),
-                                    Text(
-                                      "Silent reads & typing",
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type(
-                                        12,
-                                        FontWeight.w400,
-                                        ghostHighlight
-                                            ? cs.onSecondaryContainer
-                                                  .withValues(alpha: 0.85)
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
               ],

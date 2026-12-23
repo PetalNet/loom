@@ -3,6 +3,9 @@ import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../components/touch_hold.dart";
+import "../../../shared/browser_menu.dart";
+
 /// Distance (logical pixels) a finger must travel after a long press before
 /// pin reordering starts. Above `kTouchSlop` (18 dp) so natural thumb roll on
 /// release still opens the menu instead of being mistaken for a drag.
@@ -29,7 +32,10 @@ class PinDrag extends HookWidget {
   final bool selected;
   final void Function(String, String) onMove;
   final ValueChanged<bool> onDrag;
-  final VoidCallback onMenu;
+
+  /// Opens the menu from this pin's [BuildContext]: at a right-click's global
+  /// position, or null for a hold.
+  final void Function(BuildContext, Offset? pointer) onMenu;
   final VoidCallback onOpen;
   final Widget child;
 
@@ -48,12 +54,15 @@ class PinDrag extends HookWidget {
         color: selected ? Theme.of(context).hoverColor : Colors.transparent,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onOpen,
-          onSecondaryTap: onMenu,
-          onLongPress: enabled ? null : onMenu,
-          borderRadius: BorderRadius.circular(16),
-          child: child,
+        child: TouchHold(
+          onHold: enabled ? null : () => onMenu(context, null),
+          child: InkWell(
+            onTap: onOpen,
+            onSecondaryTapDown: (_) => skipBrowserMenu(),
+            onSecondaryTapUp: (d) => onMenu(context, d.globalPosition),
+            borderRadius: BorderRadius.circular(16),
+            child: child,
+          ),
         ),
       ),
     );
@@ -84,7 +93,7 @@ class PinDrag extends HookWidget {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Semantics(
-                  onLongPress: onMenu,
+                  onLongPress: () => onMenu(context, null),
                   child: mouse.value
                       ? Draggable<String>(
                           data: id,
@@ -132,7 +141,7 @@ class PinDrag extends HookWidget {
                             if (!mouse.value &&
                                 !wasMoved &&
                                 !details.wasAccepted) {
-                              onMenu();
+                              onMenu(context, null);
                             }
                           },
                           feedback: Transform.scale(
@@ -201,7 +210,7 @@ class PinDrag extends HookWidget {
                             if (!mouse.value &&
                                 !wasMoved &&
                                 !details.wasAccepted) {
-                              onMenu();
+                              onMenu(context, null);
                             }
                           },
                           feedback: Transform.scale(
@@ -244,7 +253,12 @@ class PinDrag extends HookWidget {
         ObjectFlagProperty<void Function(String, String)>.has("onMove", onMove),
       )
       ..add(ObjectFlagProperty<ValueChanged<bool>>.has("onDrag", onDrag))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onMenu", onMenu))
+      ..add(
+        ObjectFlagProperty<void Function(BuildContext, Offset?)>.has(
+          "onMenu",
+          onMenu,
+        ),
+      )
       ..add(ObjectFlagProperty<VoidCallback>.has("onOpen", onOpen));
   }
 }

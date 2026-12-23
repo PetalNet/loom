@@ -26,6 +26,21 @@ const springy = Cubic(.34, 1.56, .64, 1);
 /// for testing) get the phone UI.
 const wide = 840.0;
 
+/// M3's vertical menu: 16 dp corners, and 48 dp rows whose highlight sits
+/// 4 dp inside the menu and 4 dp from the next.
+const menuShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.all(Radius.circular(16)),
+);
+const menuPadding = EdgeInsets.symmetric(horizontal: 4, vertical: 2);
+
+/// The highlight's corners: 4 dp, and 12 dp at the menu's ends to follow its
+/// own.
+BorderRadius menuItemRadius({bool first = false, bool last = false}) =>
+    BorderRadius.vertical(
+      top: Radius.circular(first ? 12 : 4),
+      bottom: Radius.circular(last ? 12 : 4),
+    );
+
 /// Theme and layout facts read from a context, such as `c.muted`.
 extension LoomContext on BuildContext {
   bool get dark => Theme.of(this).brightness == Brightness.dark;
@@ -155,8 +170,8 @@ ThemeData theme({required bool night}) {
       color: scheme.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
       elevation: 3,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      menuPadding: const EdgeInsets.all(6),
+      shape: menuShape,
+      menuPadding: menuPadding,
       textStyle: type(14, FontWeight.w400, scheme.onSurface),
     ),
     inputDecorationTheme: InputDecorationTheme(

@@ -37,7 +37,9 @@ import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
+import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
+import "../../../shared/browser_menu.dart";
 import "../../conversation/presentation/body_text.dart";
 import "../../conversation/presentation/conversation_page.dart";
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
@@ -589,6 +591,7 @@ class Inbox extends HookConsumerWidget {
       BuildContext at,
       ThreadRow r,
       Widget lifted, {
+      Offset? pointer,
       bool row = true,
     }) async {
       final box = at.findRenderObject()! as RenderBox;
@@ -596,6 +599,7 @@ class Inbox extends HookConsumerWidget {
       final picked = await c.showChatMenu(
         row: r,
         lifted: lifted,
+        pointer: pointer,
         // A grid tile lifts as a full-width row at the tile's top.
         from: row
             ? origin & box.size
@@ -700,7 +704,8 @@ class Inbox extends HookConsumerWidget {
             ticked: ticked,
             onPick: () => picked.value = picked.value.toggle(r.contact.id),
             onTap: () => pick(r),
-            onMenu: (row, lifted) => unawaited(rowMenu(row, r, lifted)),
+            onMenu: (row, lifted, pointer) =>
+                unawaited(rowMenu(row, r, lifted, pointer: pointer)),
             actions: hoverActions,
             onAction: (a) => unawaited(swipe(r, a)),
           ),
@@ -922,7 +927,10 @@ class Inbox extends HookConsumerWidget {
                                                 accountFilter.value == null
                                                 ? null
                                                 : filtered?.latest.roomId;
-                                            void menu() {
+                                            void menu(
+                                              BuildContext pin,
+                                              Offset? pointer,
+                                            ) {
                                               if (r == null) {
                                                 showDialog<void>(
                                                   context: c,
@@ -958,9 +966,10 @@ class Inbox extends HookConsumerWidget {
                                               );
                                               unawaited(
                                                 rowMenu(
-                                                  c,
+                                                  pin,
                                                   filtered!,
                                                   lifted,
+                                                  pointer: pointer,
                                                   row: false,
                                                 ),
                                               );
@@ -1264,20 +1273,26 @@ class Inbox extends HookConsumerWidget {
                                         selectedId: selectedPersonId,
                                         row: tile,
                                         onOpen: pick,
-                                        onPinMenu: (at, row) => unawaited(
-                                          rowMenu(
-                                            at,
-                                            row,
-                                            liftedPin(
-                                              fullByRoom[row.latest.roomId] ??
-                                                  row,
-                                              (fullByRoom[row.latest.roomId] ??
-                                                      row)
-                                                  .contact,
+                                        onPinMenu: (at, row, pointer) =>
+                                            unawaited(
+                                              rowMenu(
+                                                at,
+                                                row,
+                                                liftedPin(
+                                                  fullByRoom[row
+                                                          .latest
+                                                          .roomId] ??
+                                                      row,
+                                                  (fullByRoom[row
+                                                              .latest
+                                                              .roomId] ??
+                                                          row)
+                                                      .contact,
+                                                ),
+                                                pointer: pointer,
+                                                row: false,
+                                              ),
                                             ),
-                                            row: false,
-                                          ),
-                                        ),
                                       )
                                     else if (!channelsTab)
                                       SliverList.builder(
@@ -1472,7 +1487,7 @@ AsyncValue<String> _preview(ThreadRow r, Map<String, RoomSummary> rooms) =>
     ? const AsyncLoading()
     : AsyncData(r.latest.body);
 
-/// One chat in the inbox list. It keeps its own pressed state, so pressing a
+/// One chat in the inbox list. It keeps its own hover state, so hovering a
 /// row rebuilds that row, not the whole inbox (#287).
 class _InboxRow extends HookWidget {
   const new({
@@ -1525,8 +1540,9 @@ class _InboxRow extends HookWidget {
   final bool hashTile;
   final VoidCallback onTap;
 
-  /// Opens the row menu from [BuildContext] with the lifted row.
-  final void Function(BuildContext, Widget lifted)? onMenu;
+  /// Opens the row menu from [BuildContext]: at a right-click's global
+  /// position, or null for a hold, which lifts the row.
+  final void Function(BuildContext, Widget lifted, Offset? pointer)? onMenu;
 
   /// The swipe actions, offered as buttons while a mouse hovers the row.
   final List<SwipeChoice> actions;
@@ -1534,7 +1550,6 @@ class _InboxRow extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final pressed = useState(false);
     final hovered = useState(false);
     final overPhoto = useState(false);
 
@@ -1654,7 +1669,7 @@ class _InboxRow extends HookWidget {
               delivery: delivery,
               query: query,
               failed: failed,
-              covered: hero && hovered.value && onMenu != null,
+              covered: hero && hovered.value && actions.isNotEmpty,
             ),
           ),
         ],
@@ -1663,106 +1678,86 @@ class _InboxRow extends HookWidget {
     return MouseRegion(
       onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
       onExit: (_) => hovered.value = false,
-      child: Listener(
-        onPointerDown: (_) => pressed.value = true,
-        onPointerUp: (_) => pressed.value = false,
-        onPointerCancel: (_) => pressed.value = false,
-        child: AnimatedScale(
-          scale: pressed.value && !MediaQuery.disableAnimationsOf(c)
-              ? 0.985
-              : 1,
-          duration: c.motion,
-          curve: Curves.easeOutBack,
-          // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
-          // insets; unread is a bold name, a primary time and a primary count
-          // badge.
-          child: Semantics(
-            selected: selected,
-            // The row has no fill of its own: [_RowFill] sits still under
-            // the swipe, so a swiped row never shows a second rounded edge.
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: Builder(
-                builder: (row) => Stack(
-                  children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: onTap,
-                      onLongPress: onMenu == null
-                          ? null
-                          : () => onMenu!(row, content(hero: false)),
-                      onSecondaryTap: onMenu == null
-                          ? null
-                          : () => onMenu!(row, content(hero: false)),
-                      // Large text makes the row taller.
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: compact ? 56 : 72,
-                        ),
-                        child: content(hero: true),
+      // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
+      // insets; unread is a bold name, a primary time and a primary count
+      // badge.
+      child: Semantics(
+        selected: selected,
+        // The row has no fill of its own: [_RowFill] sits still under
+        // the swipe, so a swiped row never shows a second rounded edge.
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: Builder(
+            builder: (row) => Stack(
+              children: [
+                TouchHold(
+                  onHold: onMenu == null
+                      ? null
+                      : () => onMenu!(row, content(hero: false), null),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: onTap,
+                    onSecondaryTapDown: onMenu == null
+                        ? null
+                        : (_) => skipBrowserMenu(),
+                    onSecondaryTapUp: onMenu == null
+                        ? null
+                        : (d) => onMenu!(
+                            row,
+                            content(hero: false),
+                            d.globalPosition,
+                          ),
+                    // Large text makes the row taller.
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: compact ? 56 : 72),
+                      child: content(hero: true),
+                    ),
+                  ),
+                ),
+                // A mouse gets the swipe actions as buttons over the row's
+                // time and badge, since it cannot swipe. They fade in
+                // over the time and badge, which fade out under them on
+                // the same frames (#390).
+                if (onMenu != null && actions.isNotEmpty)
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    right: 12,
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: c.motion,
+                        child: !hovered.value
+                            ? const SizedBox.shrink()
+                            : Material(
+                                key: const ValueKey("hover actions"),
+                                color: cs.surfaceContainerHighest,
+                                shape: const StadiumBorder(),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (final a in actions)
+                                        IconButton(
+                                          tooltip: a.label,
+                                          onPressed: () => onAction(a),
+                                          iconSize: 20,
+                                          visualDensity: VisualDensity.compact,
+                                          color: cs.onSurfaceVariant,
+                                          icon: Icon(a.icon),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                       ),
                     ),
-                    // A mouse gets the swipe actions and the menu as buttons
-                    // over the row's time and badge, since it cannot swipe.
-                    // They fade in over the time and badge, which fade
-                    // out under them on the same frames (#390).
-                    if (onMenu != null)
-                      Positioned(
-                        top: 0,
-                        bottom: 0,
-                        right: 12,
-                        child: Center(
-                          child: AnimatedSwitcher(
-                            duration: c.motion,
-                            child: !hovered.value
-                                ? const SizedBox.shrink()
-                                : Material(
-                                    key: const ValueKey("hover actions"),
-                                    color: cs.surfaceContainerHighest,
-                                    shape: const StadiumBorder(),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 2,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          for (final a in actions)
-                                            IconButton(
-                                              tooltip: a.label,
-                                              onPressed: () => onAction(a),
-                                              iconSize: 20,
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              color: cs.onSurfaceVariant,
-                                              icon: Icon(a.icon),
-                                            ),
-                                          IconButton(
-                                            tooltip: "More",
-                                            onPressed: () => onMenu!(
-                                              row,
-                                              content(hero: false),
-                                            ),
-                                            iconSize: 20,
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            color: cs.onSurfaceVariant,
-                                            icon: const Icon(
-                                              Symbols.more_horiz_rounded,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -1791,7 +1786,7 @@ class _InboxRow extends HookWidget {
       ..add(ObjectFlagProperty<VoidCallback?>.has("onPick", onPick))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
-        ObjectFlagProperty<void Function(BuildContext, Widget)>.has(
+        ObjectFlagProperty<void Function(BuildContext, Widget, Offset?)>.has(
           "onMenu",
           onMenu,
         ),

@@ -17,7 +17,11 @@ void main() {
             tooltip: "More options",
             onSelected: (v) => picked = v,
             itemBuilder: (_) => const [
-              RoundedMenuItem(value: "media", child: Text("Shared media")),
+              RoundedMenuItem(
+                value: "media",
+                first: true,
+                child: Text("Shared media"),
+              ),
             ],
           ),
         ),
@@ -36,7 +40,7 @@ void main() {
           .first,
     );
     check(ink.type).equals(MaterialType.transparency);
-    check(ink.borderRadius).equals(RoundedMenuItem.radius);
+    check(ink.borderRadius).equals(menuItemRadius(first: true));
     check(ink.clipBehavior).equals(Clip.antiAlias);
 
     await t.tap(find.text("Shared media"));
