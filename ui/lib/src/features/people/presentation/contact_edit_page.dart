@@ -273,7 +273,6 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
                           ContactMediaViewer.avatar(
                             session: widget.session,
                             contact: p,
-                            startEditing: true,
                           ),
                         ),
                       ),
@@ -299,7 +298,6 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
                           ContactMediaViewer.banner(
                             session: widget.session,
                             contact: p,
-                            startEditing: true,
                           ),
                         ),
                       ),

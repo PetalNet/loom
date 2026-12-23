@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 import "dart:typed_data";
 
@@ -37,8 +38,10 @@ RoomSummary _room(
   List<Typer> faces = const [],
   int? lastTs,
   String? lastMessage,
+  String? avatar,
 }) => RoomSummary(
   faces: faces,
+  avatar: avatar,
   reactions: true,
   id: id,
   name: name,
@@ -71,6 +74,14 @@ class _FixtureSession extends MockLoom {
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async => _tinyPng;
 }
 
 void main() {
@@ -221,6 +232,79 @@ void main() {
     },
   );
 
+  // #405: the choices sit under the picture, a swipe moves between them,
+  // and each one is saved as it is landed on.
+  testWidgets("swiping the photo viewer picks a photo and saves it live", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+
+    final session = _FixtureSession([
+      _room(
+        "!imsg",
+        "Maya Linden",
+        handles: const ["tel:+15552348910"],
+        avatar: "first",
+      ),
+      _room(
+        "!gmsg",
+        "Maya Linden",
+        network: "gmessages",
+        handles: const ["tel:+15552348910"],
+        avatar: "second",
+      ),
+    ]);
+
+    late AddressBook book;
+    late String id;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              book = ref.watch(addressBookProvider(session));
+              final card = book.cards
+                  .where((c) => c.name == "Maya Linden")
+                  .firstOrNull;
+              if (card == null) return const SizedBox.shrink();
+              id = book.store.root(card.id);
+              return ContactMediaViewer.avatar(session: session, contact: card);
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    final pager = find.byKey(ContactMediaViewer.pagerKey);
+    check(t.getCenter(pager).dx).equals(210);
+    check(find.text("Edit photo")).findsNothing();
+    check(find.text("Done")).findsNothing();
+    check(find.byTooltip("Close")).findsOne();
+    // Both accounts' photos are offered under the picture, the one in use
+    // named beneath it.
+    check(find.text("iMessage")).findsExactly(2);
+    check(find.text("Google Messages")).findsOne();
+    check(book.hasAvatarOverride(id)).isFalse();
+
+    await t.drag(pager, const Offset(-300, 0));
+    await t.pumpAndSettle();
+    check(book.avatarSource(id)).equals("second");
+    check(find.text("Google Messages")).findsExactly(2);
+
+    // Back on the photo used by default: nothing is pinned.
+    await t.drag(pager, const Offset(300, 0));
+    await t.pumpAndSettle();
+    check(book.hasAvatarOverride(id)).isFalse();
+
+    // Tapping a choice goes to it as well.
+    await t.tap(find.text("Google Messages"));
+    await t.pumpAndSettle();
+    check(book.avatarSource(id)).equals("second");
+  });
+
   testWidgets(
     "top-right menu opens Apple-calm Edit Details, Avatar/Banner viewer, and full-screen Linking page",
     (t) async {
@@ -267,17 +351,26 @@ void main() {
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
 
-      // Tap Avatar -> fullscreen Avatar Viewer -> Edit photo scales down & shows actions.
+      // Tap Avatar -> fullscreen viewer with the choices already under the
+      // picture: no Edit photo step, nothing to confirm, one X to close.
       await t.tap(find.byType(Avatar).first);
       await t.pumpAndSettle();
       check(find.byType(ContactMediaViewer)).findsOne();
-      check(find.text("Edit photo")).findsOne();
-      await t.tap(find.text("Edit photo"));
-      await t.pumpAndSettle();
+      check(find.text("Edit photo")).findsNothing();
       check(find.text("Choose from library")).findsOne();
-      check(find.text("Done")).findsOne();
-      await t.tap(find.text("Cancel"));
-      await t.pumpAndSettle();
+      check(find.text("Done")).findsNothing();
+      check(find.text("Cancel")).findsNothing();
+      // The picture sits on the screen's centre line.
+      check(
+        t
+            .getCenter(
+              find.descendant(
+                of: find.byKey(ContactMediaViewer.pagerKey),
+                matching: find.byType(Avatar),
+              ),
+            )
+            .dx,
+      ).equals(210);
       await t.tap(find.byTooltip("Close"));
       await t.pumpAndSettle();
 

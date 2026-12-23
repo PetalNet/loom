@@ -622,26 +622,18 @@ class _ProfileState extends ConsumerState<_Profile> {
       );
     }
 
-    void openAvatarViewer({bool startEditing = false}) {
+    void openAvatarViewer() {
       unawaited(
         context.openPage<void>(
-          ContactMediaViewer.avatar(
-            session: widget.session,
-            contact: p,
-            startEditing: startEditing,
-          ),
+          ContactMediaViewer.avatar(session: widget.session, contact: p),
         ),
       );
     }
 
-    void openBannerViewer({bool startEditing = false}) {
+    void openBannerViewer() {
       unawaited(
         context.openPage<void>(
-          ContactMediaViewer.banner(
-            session: widget.session,
-            contact: p,
-            startEditing: startEditing,
-          ),
+          ContactMediaViewer.banner(session: widget.session, contact: p),
         ),
       );
     }
@@ -1104,7 +1096,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                         case _TopAction.editDetails:
                           openEdit();
                         case _TopAction.editBanner:
-                          openBannerViewer(startEditing: true);
+                          openBannerViewer();
                         case _TopAction.manageChannels:
                           openLink();
                         case _TopAction.shareContact:

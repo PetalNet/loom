@@ -48,6 +48,56 @@ void main() {
     check(find.byType(Image).evaluate()).length.equals(2);
   });
 
+  // #405: opening a photo large showed its letter until the large version
+  // loaded, though the list's small one was already in hand.
+  testWidgets(
+    "a large photo wears the cached thumbnail until its own bytes arrive",
+    (t) async {
+      final session = _Tiered();
+      Widget app({required bool large}) => ProviderScope(
+        child: MaterialApp(
+          home: Column(
+            children: [
+              MatrixPhoto(
+                session: session,
+                source: "a",
+                size: 28,
+                fallback: const Text("S"),
+              ),
+              if (large)
+                MatrixPhoto(
+                  session: session,
+                  source: "a",
+                  size: 200,
+                  fallback: const Text("L"),
+                ),
+            ],
+          ),
+        ),
+      );
+      await t.pumpWidget(app(large: false));
+      await t.pumpAndSettle();
+      check(find.byType(Image).evaluate()).length.equals(1);
+
+      // The very first frame of the large photo is the thumbnail.
+      await t.pumpWidget(app(large: true));
+      check(find.text("L").evaluate()).isEmpty();
+      check(find.byType(Image).evaluate()).length.equals(2);
+      await t.pump(const Duration(seconds: 1));
+      check(find.text("L").evaluate()).isEmpty();
+      check(session.sides.where((side) => side > 96)).length.equals(1);
+
+      // The sharp one then fades in over it; the thumbnail stays beneath.
+      session.large.complete(_pixel);
+      await t.pump();
+      await t.pump();
+      check(find.byType(Image).evaluate()).length.equals(3);
+      check(find.text("L").evaluate()).isEmpty();
+      await t.pumpAndSettle();
+      check(find.byType(Image).evaluate()).length.equals(3);
+    },
+  );
+
   // #287: every avatar stayed in memory for the life of the process. One
   // shown again within 30 s comes from memory; one gone longer is freed.
   testWidgets("a photo off screen for 30 s is freed, sooner is kept", (
@@ -149,6 +199,27 @@ void main() {
     check(session.cancellations).deepEquals(["photo0"]);
     container.dispose();
   });
+}
+
+final List<int> _pixel = base64Decode(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+);
+
+/// The 96 px thumbnail is at hand; anything larger waits on [large].
+class _Tiered extends MockLoom {
+  final large = Completer<List<int>>();
+  final sides = <int>[];
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) {
+    sides.add(width ?? 0);
+    return (width ?? 0) > 96 ? large.future : Future.syncValue(_pixel);
+  }
 }
 
 class _ControlledDownloads extends MockLoom {

@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
@@ -9,7 +10,8 @@ import "package:flutter/foundation.dart"
         StringProperty,
         Uint8List,
         defaultTargetPlatform,
-        kIsWeb;
+        kIsWeb,
+        listEquals;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -25,28 +27,29 @@ import "contact_backdrop.dart";
 
 enum ContactMediaKind { avatar, banner }
 
-/// Fullscreen viewer & inline editor for a contact's circular avatar or
-/// full-bleed banner. Pressing "Edit photo" / "Edit banner" smoothly scales
-/// the preview down and reveals options below — zero bottom drawers.
+/// Fullscreen viewer and editor for a contact's photo or banner. There is no
+/// separate edit step (#405): the choices sit under the picture, swiping the
+/// picture left and right moves between them, every change is saved as it is
+/// made, and the X at the top closes.
 class ContactMediaViewer extends ConsumerStatefulWidget {
   const new avatar({
     required this.session,
     required this.contact,
-    this.startEditing = false,
     super.key,
   }) : kind = ContactMediaKind.avatar;
 
   const new banner({
     required this.session,
     required this.contact,
-    this.startEditing = false,
     super.key,
   }) : kind = ContactMediaKind.banner;
+
+  /// The pager that swipes between a contact's photo choices.
+  static const Key pagerKey = ValueKey("contact-photo-pager");
 
   final LoomSession session;
   final Contact contact;
   final ContactMediaKind kind;
-  final bool startEditing;
 
   @override
   ConsumerState<ContactMediaViewer> createState() => _ContactMediaViewerState();
@@ -57,37 +60,12 @@ class ContactMediaViewer extends ConsumerStatefulWidget {
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
-      ..add(EnumProperty<ContactMediaKind>("kind", kind))
-      ..add(
-        FlagProperty("startEditing", value: startEditing, ifTrue: "editing"),
-      );
+      ..add(EnumProperty<ContactMediaKind>("kind", kind));
   }
 }
 
-sealed class _AvatarDraft {
-  const new();
-}
-
-final class _AvatarUnchanged extends _AvatarDraft {
-  const new();
-}
-
-final class _AvatarBytes extends _AvatarDraft {
-  const new(this.bytes, this.label);
-  final Uint8List bytes;
-  final String label;
-}
-
-final class _AvatarSource extends _AvatarDraft {
-  const new(this.source, this.label);
-  final String source;
-  final String label;
-}
-
-final class _AvatarReset extends _AvatarDraft {
-  const new();
-}
-
+/// One photo the contact can wear: uploaded bytes, the phone's contact
+/// photo, or a linked account's avatar.
 typedef _LinkedAvatarOption = ({
   String key,
   String label,
@@ -95,11 +73,26 @@ typedef _LinkedAvatarOption = ({
   String? source,
 });
 
+const _customKey = "custom";
+
+/// The size the contact page shows this photo at, so the viewer can open on
+/// the bytes already on screen there.
+const _profileAvatarSize = 86.0;
+
 class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
-  late bool _editing = widget.startEditing;
-  _AvatarDraft _avatarDraft = const _AvatarUnchanged();
-  Uint8List? _bannerDraftBytes;
-  bool _bannerDraftRemoved = false;
+  PageController? _pages;
+  List<String> _keys = const [];
+
+  /// The choice the pager rests on. Null until the first build reads what
+  /// is saved.
+  String? _shownKey;
+
+  /// The choice on screen when the viewer opened.
+  String? _openedOn;
+
+  /// The uploaded photo, kept while the viewer is open so swiping away from
+  /// it and back restores it.
+  Uint8List? _customBytes;
   bool _busy = false;
   String? _statusMessage;
 
@@ -108,6 +101,12 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  @override
+  void dispose() {
+    _pages?.dispose();
+    super.dispose();
+  }
+
   String _contactId(AddressBook book) => book.store.root(widget.contact.id);
 
   Contact _liveContact(AddressBook book) {
@@ -115,13 +114,22 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     return book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
   }
 
-  List<_LinkedAvatarOption> _linkedAvatarOptions(
+  List<_LinkedAvatarOption> _avatarOptions(
     AddressBook book,
     Contact p,
     Map<String, RoomSummary> rooms,
   ) {
     final id = _contactId(book);
     final options = <_LinkedAvatarOption>[];
+    final custom = _customBytes = book.customAvatar(id) ?? _customBytes;
+    if (custom != null) {
+      options.add((
+        key: _customKey,
+        label: "Custom photo",
+        bytes: custom,
+        source: null,
+      ));
+    }
     for (final member in book.members[id] ?? [id]) {
       final bytes = book.memberPhoto(member);
       if (bytes != null) {
@@ -146,12 +154,72 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         ));
       }
     }
+    // A chosen account photo whose chat is not loaded (yet) is still the
+    // photo in use.
+    final chosen = book.avatarSource(id);
+    if (chosen != null && seenSources.add(chosen)) {
+      options.add((
+        key: "src:$chosen",
+        label: "Linked account",
+        bytes: null,
+        source: chosen,
+      ));
+    }
     return options;
+  }
+
+  /// The photo used when nothing is chosen: the phone's, else the first
+  /// linked account's, as [Avatar] picks it.
+  String? _defaultKey(List<_LinkedAvatarOption> options) =>
+      options.where((o) => o.key != _customKey).firstOrNull?.key;
+
+  String? _savedKey(AddressBook book, List<_LinkedAvatarOption> options) {
+    final id = _contactId(book);
+    if (book.customAvatar(id) != null) return _customKey;
+    if (book.avatarSource(id) case final source?) return "src:$source";
+    return _defaultKey(options);
+  }
+
+  /// Saves the choice the pager came to rest on.
+  Future<void> _saveShown() async {
+    final book = ref.read(addressBookProvider(widget.session));
+    final options = _avatarOptions(
+      book,
+      _liveContact(book),
+      ref.read(roomMapProvider(widget.session)),
+    );
+    final shown = options.where((o) => o.key == _shownKey).firstOrNull;
+    if (shown == null || shown.key == _savedKey(book, options)) return;
+    final id = _contactId(book);
+    if (shown.key == _customKey) {
+      await book.setAvatarBytes(id, shown.bytes!);
+    } else if (shown.key == _defaultKey(options)) {
+      await book.resetAvatar(id);
+    } else if (shown.source case final source?) {
+      await book.setAvatarSource(id, source);
+    }
+  }
+
+  void _showChoice(int index) {
+    final pages = _pages;
+    if (pages == null || !pages.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      pages.jumpToPage(index);
+    } else {
+      pages.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   Future<void> _pickAvatar(ImageSource source) async {
     if (_busy) return;
-    setState(() => _statusMessage = null);
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
     try {
       final file = await ImagePicker().pickImage(
         source: source,
@@ -161,19 +229,36 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
+      final book = ref.read(addressBookProvider(widget.session));
       setState(() {
-        _avatarDraft = _AvatarBytes(bytes, "Custom photo");
+        _customBytes = bytes;
+        _shownKey = _customKey;
       });
+      await book.setAvatarBytes(_contactId(book), bytes);
     } on Object {
       if (mounted) {
         setState(() => _statusMessage = "Couldn’t read that photo.");
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _removeCustomAvatar() async {
+    final book = ref.read(addressBookProvider(widget.session));
+    setState(() {
+      _customBytes = null;
+      _shownKey = null;
+    });
+    await book.resetAvatar(_contactId(book));
   }
 
   Future<void> _pickBanner() async {
     if (_busy) return;
-    setState(() => _statusMessage = null);
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
     try {
       final file = await ImagePicker().pickImage(
         source: ImageSource.gallery,
@@ -183,56 +268,12 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      setState(() {
-        _bannerDraftBytes = bytes;
-        _bannerDraftRemoved = false;
-      });
+      final book = ref.read(addressBookProvider(widget.session));
+      await book.setBanner(_contactId(book), bytes);
     } on Object {
       if (mounted) {
         setState(() => _statusMessage = "Couldn’t read that image.");
       }
-    }
-  }
-
-  void _cancelEditing() {
-    if (widget.startEditing) {
-      Navigator.of(context).pop();
-      return;
-    }
-    setState(() {
-      _editing = false;
-      _avatarDraft = const _AvatarUnchanged();
-      _bannerDraftBytes = null;
-      _bannerDraftRemoved = false;
-      _statusMessage = null;
-    });
-  }
-
-  Future<void> _commit() async {
-    if (_busy) return;
-    final book = ref.read(addressBookProvider(widget.session));
-    final id = _contactId(book);
-    setState(() => _busy = true);
-    try {
-      if (widget.kind == ContactMediaKind.banner) {
-        if (_bannerDraftRemoved) {
-          await book.setBanner(id, null);
-        } else if (_bannerDraftBytes case final bytes?) {
-          await book.setBanner(id, bytes);
-        }
-      } else {
-        switch (_avatarDraft) {
-          case _AvatarUnchanged():
-            break;
-          case _AvatarBytes(:final bytes):
-            await book.setAvatarBytes(id, bytes);
-          case _AvatarSource(:final source):
-            await book.setAvatarSource(id, source);
-          case _AvatarReset():
-            await book.resetAvatar(id);
-        }
-      }
-      if (mounted) Navigator.of(context).pop(true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -248,7 +289,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     final isBanner = widget.kind == ContactMediaKind.banner;
     final dur = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 280);
+        : const Duration(milliseconds: 200);
 
     final page = Scaffold(
       backgroundColor: Colors.transparent,
@@ -257,81 +298,41 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         elevation: 0,
         scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
-        leadingWidth: _editing ? 88 : 56,
-        leading: _editing
-            ? Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: _busy ? null : _cancelEditing,
-                    child: const Text("Cancel"),
-                  ),
-                ),
-              )
-            : IconButton(
-                tooltip: "Close",
-                icon: const Icon(Symbols.close_rounded),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
+        leading: IconButton(
+          tooltip: "Close",
+          icon: const Icon(Symbols.close_rounded),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
         centerTitle: true,
         title: Text(
           isBanner ? "Banner" : p.name,
           style: type(16, FontWeight.w600, cs.onSurface),
         ),
-        actions: [
-          if (_editing)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(68, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                ),
-                onPressed: _busy ? null : _commit,
-                child: const Text("Done"),
-              ),
-            ),
-        ],
       ),
       body: SafeArea(
         top: false,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(22, _editing ? 12 : 0, 22, 32),
+            padding: const EdgeInsets.only(bottom: 32),
             child: ConstrainedBox(
+              // The full width, so the picture sits on the screen's centre
+              // line and not against the left edge.
               constraints: BoxConstraints(
-                minHeight: _editing ? 0 : constraints.maxHeight - 32,
+                minWidth: constraints.maxWidth,
+                minHeight: math.max(0, constraints.maxHeight - 32),
               ),
               child: Column(
-                mainAxisAlignment: _editing
-                    ? MainAxisAlignment.start
-                    : MainAxisAlignment.center,
-                children: [
-                  if (isBanner)
-                    _buildBannerPreview(context, book, p, id, dur)
-                  else
-                    _buildAvatarPreview(context, book, p, id, dur),
-                  const SizedBox(height: 22),
-                  if (_statusMessage case final msg?) ...[
-                    Text(
-                      msg,
-                      style: type(13, FontWeight.w500, cs.error),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  AnimatedSwitcher(
-                    duration: dur,
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: _editing
-                        ? isBanner
-                              ? _buildBannerEditor(context, book, id)
-                              : _buildAvatarEditor(context, book, p, id, rooms)
-                        : _buildViewFooter(context, book, p, id, isBanner),
-                  ),
-                ],
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: isBanner
+                    ? _bannerBody(context, book, p, id)
+                    : _avatarBody(
+                        context,
+                        book,
+                        p,
+                        rooms,
+                        dur,
+                        constraints.maxWidth,
+                      ),
               ),
             ),
           ),
@@ -345,224 +346,100 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     );
   }
 
-  Widget _buildAvatarPreview(
-    BuildContext context,
-    AddressBook book,
-    Contact p,
-    String id,
-    Duration dur,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    final diameter = _editing ? 176.0 : 288.0;
-    Widget inner;
-    switch (_avatarDraft) {
-      case _AvatarBytes(:final bytes):
-        inner = ClipOval(
-          child: Image.memory(
-            bytes,
-            width: diameter,
-            height: diameter,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-          ),
-        );
-      case _AvatarSource(:final source):
-        inner = ClipOval(
-          child: Container(
-            width: diameter,
-            height: diameter,
-            color: cs.surfaceContainerHighest,
-            alignment: Alignment.center,
-            child: MatrixPhoto(
-              session: widget.session,
-              source: source,
-              size: diameter,
-              fallback: Avatar(p, size: diameter, badges: false),
-            ),
-          ),
-        );
-      case _AvatarReset():
-        final fallback = _defaultAvatarWidget(book, p, id, diameter);
-        inner = ClipOval(child: fallback);
-      case _AvatarUnchanged():
-        inner = Avatar(p, size: diameter, badges: false);
-    }
-
-    return AnimatedContainer(
-      duration: dur,
-      curve: Curves.easeOutCubic,
-      width: diameter,
-      height: diameter,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 48,
-            offset: const Offset(0, 20),
-          ),
-        ],
-      ),
-      child: inner,
-    );
-  }
-
-  Widget _defaultAvatarWidget(
-    AddressBook book,
-    Contact p,
-    String id,
-    double size,
-  ) {
-    for (final member in book.members[id] ?? [id]) {
-      final bytes = book.memberPhoto(member);
-      if (bytes != null) {
-        return Image.memory(
-          bytes,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-        );
-      }
-    }
-    return Avatar(p, size: size, badges: false);
-  }
-
-  Widget _buildBannerPreview(
-    BuildContext context,
-    AddressBook book,
-    Contact p,
-    String id,
-    Duration dur,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    final existing = book.banner(id);
-    final shown = _bannerDraftRemoved ? null : (_bannerDraftBytes ?? existing);
-    final hue = nameHue(p.id);
-
-    return AnimatedContainer(
-      duration: dur,
-      curve: Curves.easeOutCubic,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_editing ? 20 : 24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.48),
-            blurRadius: 48,
-            offset: const Offset(0, 18),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(_editing ? 20 : 24),
-        child: AspectRatio(
-          aspectRatio: _editing ? 2.35 : 16 / 9,
-          child: shown != null
-              ? Image.memory(shown, fit: BoxFit.cover, gaplessPlayback: true)
-              : DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, -0.65),
-                      radius: 1.15,
-                      colors: [
-                        hue.withValues(alpha: 0.34),
-                        cs.surfaceContainer,
-                      ],
-                    ),
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 6,
-                      children: [
-                        Icon(
-                          Symbols.panorama_rounded,
-                          size: 32,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        Text(
-                          "Ambient gradient",
-                          style: type(13, FontWeight.w500, cs.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-        ),
+  Widget? _status(BuildContext context) {
+    final msg = _statusMessage;
+    if (msg == null) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+      child: Text(
+        msg,
+        style: type(13, FontWeight.w500, Theme.of(context).colorScheme.error),
+        textAlign: TextAlign.center,
       ),
     );
   }
 
-  Widget _buildViewFooter(
+  /// The options under the picture, at a readable width on a wide screen.
+  Widget _below(List<Widget> children) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 22),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: children,
+      ),
+    ),
+  );
+
+  List<Widget> _avatarBody(
     BuildContext context,
     AddressBook book,
     Contact p,
-    String id,
-    bool isBanner,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    final subtitle = isBanner
-        ? (book.banner(id) != null ? "Custom banner" : "Ambient gradient")
-        : book.customAvatar(id) != null
-        ? "Custom photo"
-        : book.avatarSource(id) != null
-        ? "Linked account photo"
-        : "Contact photo";
-
-    return Column(
-      key: const ValueKey("view-footer"),
-      mainAxisSize: MainAxisSize.min,
-      spacing: 16,
-      children: [
-        Text(subtitle, style: type(13, FontWeight.w400, cs.onSurfaceVariant)),
-        FilledButton.tonalIcon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 42),
-            padding: const EdgeInsets.symmetric(horizontal: 22),
-            backgroundColor: cs.surfaceContainerHigh,
-            foregroundColor: cs.onSurface,
-          ),
-          onPressed: () => setState(() => _editing = true),
-          icon: const Icon(Symbols.edit_rounded, size: 18),
-          label: Text(isBanner ? "Edit banner" : "Edit photo"),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAvatarEditor(
-    BuildContext context,
-    AddressBook book,
-    Contact p,
-    String id,
     Map<String, RoomSummary> rooms,
+    Duration dur,
+    double width,
   ) {
     final cs = Theme.of(context).colorScheme;
-    final options = _linkedAvatarOptions(book, p, rooms);
-    final hasCustom = switch (_avatarDraft) {
-      _AvatarUnchanged() => book.hasAvatarOverride(id),
-      _AvatarReset() => false,
-      _AvatarBytes() || _AvatarSource() => true,
-    };
-    final activeSource = switch (_avatarDraft) {
-      _AvatarSource(:final source) => source,
-      _AvatarUnchanged() => book.avatarSource(id),
-      _ => null,
-    };
+    final options = _avatarOptions(book, p, rooms);
+    final keys = [for (final o in options) o.key];
+    if (!keys.contains(_shownKey)) _shownKey = _savedKey(book, options);
+    _openedOn ??= _shownKey;
+    final index = math.max(0, keys.indexOf(_shownKey ?? ""));
+    final pages = _pages ??= PageController(initialPage: index);
+    if (!listEquals(keys, _keys)) {
+      // A choice arrived or left (a chat loaded, a photo was picked or
+      // removed): stay on the same photo, wherever it now sits.
+      _keys = keys;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !pages.hasClients) return;
+        final at = math.max(0, _keys.indexOf(_shownKey ?? ""));
+        if (pages.page?.round() != at) pages.jumpToPage(at);
+      });
+    }
+    final diameter = math.min<double>(288, math.max(120, width - 88));
+    final shown = options.elementAtOrNull(index);
 
-    return Column(
-      key: const ValueKey("avatar-editor"),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 14,
-      children: [
-        if (options.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(
-              "From linked accounts",
-              style: type(13, FontWeight.w600, cs.primary),
+    return [
+      SizedBox(
+        height: diameter + 72,
+        child: NotificationListener<ScrollEndNotification>(
+          onNotification: (_) {
+            unawaited(_saveShown());
+            return false;
+          },
+          child: PageView.builder(
+            key: ContactMediaViewer.pagerKey,
+            controller: pages,
+            clipBehavior: Clip.none,
+            itemCount: math.max(1, options.length),
+            onPageChanged: (i) {
+              final key = _keys.elementAtOrNull(i);
+              if (key != null && key != _shownKey) {
+                setState(() => _shownKey = key);
+              }
+            },
+            itemBuilder: (context, i) => Center(
+              child: _photo(context, p, options.elementAtOrNull(i), diameter),
             ),
           ),
+        ),
+      ),
+      if (shown != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: AnimatedSwitcher(
+            duration: dur,
+            child: Text(
+              shown.label,
+              key: ValueKey(shown.key),
+              style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+            ),
+          ),
+        ),
+      ?_status(context),
+      _below([
+        if (options.length > 1)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
             decoration: BoxDecoration(
@@ -574,27 +451,16 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
               spacing: 12,
               runSpacing: 12,
               children: [
-                for (final opt in options)
+                for (final (i, opt) in options.indexed)
                   _LinkedAvatarChoice(
                     session: widget.session,
                     option: opt,
-                    selected:
-                        (opt.source != null && activeSource == opt.source) ||
-                        (opt.bytes != null &&
-                            _avatarDraft is _AvatarBytes &&
-                            (_avatarDraft as _AvatarBytes).bytes == opt.bytes),
-                    onTap: () => setState(() {
-                      if (opt.source case final src?) {
-                        _avatarDraft = _AvatarSource(src, opt.label);
-                      } else if (opt.bytes case final bytes?) {
-                        _avatarDraft = _AvatarBytes(bytes, opt.label);
-                      }
-                    }),
+                    selected: opt.key == _shownKey,
+                    onTap: () => _showChoice(i),
                   ),
               ],
             ),
           ),
-        ],
         _ActionCard(
           rows: [
             _ActionRow(
@@ -610,32 +476,148 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
                 label: "Take photo",
                 onTap: () => unawaited(_pickAvatar(ImageSource.camera)),
               ),
-            if (hasCustom)
+            if (_shownKey == _customKey)
               _ActionRow(
                 icon: Symbols.delete_rounded,
                 iconColor: cs.error,
-                label: "Reset to default photo",
+                label: "Remove custom photo",
                 danger: true,
-                onTap: () =>
-                    setState(() => _avatarDraft = const _AvatarReset()),
+                onTap: () => unawaited(_removeCustomAvatar()),
               ),
           ],
         ),
-      ],
+      ]),
+    ];
+  }
+
+  /// One choice at full size. A contact with no photo anywhere shows its
+  /// usual avatar.
+  Widget _photo(
+    BuildContext context,
+    Contact p,
+    _LinkedAvatarOption? option,
+    double diameter,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final Widget inner;
+    if (option == null) {
+      inner = Avatar(p, size: diameter, badges: false);
+    } else if (option.bytes case final bytes?) {
+      inner = ClipOval(
+        child: Image.memory(
+          bytes,
+          width: diameter,
+          height: diameter,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    } else {
+      inner = ClipOval(
+        child: ColoredBox(
+          color: cs.surfaceContainerHighest,
+          child: MatrixPhoto(
+            session: widget.session,
+            source: option.source,
+            size: diameter,
+            // The photo this opened on is already on the contact page.
+            shownAt: option.key == _openedOn ? _profileAvatarSize : null,
+            // Never a letter while the photo loads (#405).
+            fallback: SizedBox.square(dimension: diameter),
+          ),
+        ),
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.4),
+            blurRadius: 32,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: inner,
     );
   }
 
-  Widget _buildBannerEditor(BuildContext context, AddressBook book, String id) {
+  List<Widget> _bannerBody(
+    BuildContext context,
+    AddressBook book,
+    Contact p,
+    String id,
+  ) {
     final cs = Theme.of(context).colorScheme;
-    final hasBanner =
-        !_bannerDraftRemoved &&
-        (_bannerDraftBytes != null || book.banner(id) != null);
-
-    return Column(
-      key: const ValueKey("banner-editor"),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 14,
-      children: [
+    final shown = book.banner(id);
+    final hue = nameHue(p.id);
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 22),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.48),
+                  blurRadius: 48,
+                  offset: const Offset(0, 18),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: shown != null
+                    ? Image.memory(
+                        shown,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      )
+                    : DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: const Alignment(0, -0.65),
+                            radius: 1.15,
+                            colors: [
+                              hue.withValues(alpha: 0.34),
+                              cs.surfaceContainer,
+                            ],
+                          ),
+                        ),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 6,
+                            children: [
+                              Icon(
+                                Symbols.panorama_rounded,
+                                size: 32,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              Text(
+                                "Ambient gradient",
+                                style: type(
+                                  13,
+                                  FontWeight.w500,
+                                  cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ?_status(context),
+      _below([
         _ActionCard(
           rows: [
             _ActionRow(
@@ -644,21 +626,18 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
               label: "Choose from library",
               onTap: () => unawaited(_pickBanner()),
             ),
-            if (hasBanner)
+            if (shown != null)
               _ActionRow(
                 icon: Symbols.delete_rounded,
                 iconColor: cs.error,
                 label: "Remove banner (use gradient)",
                 danger: true,
-                onTap: () => setState(() {
-                  _bannerDraftBytes = null;
-                  _bannerDraftRemoved = true;
-                }),
+                onTap: () => unawaited(book.setBanner(id, null)),
               ),
           ],
         ),
-      ],
-    );
+      ]),
+    ];
   }
 }
 
