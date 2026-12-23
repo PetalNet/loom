@@ -6,8 +6,15 @@ import "../features/session/domain/session.dart";
 /// A one-line preview's optional Material Symbols icon and clean plain text.
 typedef PreviewPresentation = ({IconData? icon, String text});
 
+/// What the core calls a sticker in a one-line preview (#238).
+const stickerLabel = "Sticker";
+
 /// Icon and label for a [MediaInfo] attachment in quotes, reply bars and lists.
-PreviewPresentation mediaPreview(MediaInfo m) {
+///
+/// A [sticker]'s image says nothing about being one, and bridges often send
+/// it with no type at all, so whoever knows says so; it is never a "File".
+PreviewPresentation mediaPreview(MediaInfo m, {bool sticker = false}) {
+  if (sticker) return previewPresentation(stickerLabel);
   final caption = m.caption?.trim();
   final mime = m.mimetype ?? "";
   final (icon, fallback) = switch (mime) {
@@ -28,12 +35,24 @@ PreviewPresentation mediaPreview(MediaInfo m) {
   );
 }
 
+/// Icon and label for the message a reply quotes. The core sends a quoted
+/// sticker's image with [stickerLabel] as its text, and no kind.
+PreviewPresentation quotePreview(
+  ReplyQuote quote,
+  String Function(String) formatBody,
+) => switch (quote.media) {
+  final m? => mediaPreview(m, sticker: quote.body?.trim() == stickerLabel),
+  null => previewPresentation(formatBody(quote.body ?? "…")),
+};
+
 /// Icon and label for an event preview (such as the composer reply bar).
 PreviewPresentation eventPreview(
   Event event,
   String Function(String) formatBody,
 ) {
-  if (event.media case final m?) return mediaPreview(m);
+  if (event.media case final m?) {
+    return mediaPreview(m, sticker: event.kind == "sticker");
+  }
   if (event.geo != null || event.kind == "location") {
     return (icon: Symbols.location_on_rounded, text: "Location");
   }
@@ -57,6 +76,7 @@ PreviewPresentation previewPresentation(String raw) => switch (raw.trim()) {
     text: "Attachment unavailable",
   ),
   "Location" => (icon: Symbols.location_on_rounded, text: "Location"),
+  stickerLabel => (icon: Symbols.sticker_rounded, text: stickerLabel),
   "Voice call" => (icon: Symbols.call_rounded, text: "Voice call"),
   "Video call" => (icon: Symbols.videocam_rounded, text: "Video call"),
   "Unable to decrypt" => (

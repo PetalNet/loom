@@ -12,6 +12,36 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
+  // #238: a sticker's image often has no type, and is never a "File".
+  test("a sticker is called a sticker in the reply bar and in a quote", () {
+    const bare = MediaInfo(source: "s", filename: "");
+    const typed = MediaInfo(source: "s", filename: "", mimetype: "image/png");
+    const sticker = (icon: Symbols.sticker_rounded, text: "Sticker");
+    for (final media in [bare, typed]) {
+      check(mediaPreview(media, sticker: true)).equals(sticker);
+      check(
+        quotePreview(
+          ReplyQuote(eventId: r"$s", body: "Sticker", media: media),
+          (body) => body,
+        ),
+      ).equals(sticker);
+    }
+    check(previewPresentation("Sticker")).equals(sticker);
+    // A photo quoted with its image is still a photo.
+    check(
+      quotePreview(
+        const ReplyQuote(eventId: r"$p", body: "Photo", media: typed),
+        (body) => body,
+      ).text,
+    ).equals("Photo");
+    check(
+      quotePreview(
+        const ReplyQuote(eventId: r"$t", body: "On my way"),
+        (b) => b,
+      ),
+    ).equals((icon: null, text: "On my way"));
+  });
+
   test("mediaPreview returns Material Symbols icons and plain labels", () {
     final photo = mediaPreview(
       const MediaInfo(

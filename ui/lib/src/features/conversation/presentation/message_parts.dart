@@ -543,10 +543,7 @@ class ReplyQuoteView extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final cs = Theme.of(c).colorScheme;
-    final preview = switch (quote.media) {
-      final m? => mediaPreview(m),
-      null => previewPresentation(previewOf(plain(quote.body ?? "…"))),
-    };
+    final preview = quotePreview(quote, (body) => previewOf(plain(body)));
     final hasThumb =
         session != null &&
         quote.media != null &&
