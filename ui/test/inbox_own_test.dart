@@ -5,6 +5,8 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -127,6 +129,44 @@ void main() {
     await t.tap(find.byTooltip("More"));
     await t.pumpAndSettle();
     check(find.text("Mute")).findsOne();
+  });
+
+  testWidgets("rows and pins grow to fit large text", (t) async {
+    // The test font is about twice as wide as the app's.
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final row = find.ancestor(
+      of: find.text("Here’s the track I meant.", findRichText: true),
+      matching: find.byType(SwipeRow),
+    );
+    for (final (scale, height) in [(1.0, 72.0), (2.0, 96.0)]) {
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(MockLoom())],
+          child: const LoomApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(t.getSize(row).height).isCloseTo(height, 4);
+      // A pinned chat's message shows whole, inside its tile.
+      final pin = find.ancestor(
+        of: find.text("Found it!"),
+        matching: find.byType(PinDrag),
+      );
+      check(
+        t.getRect(pin).bottom - t.getRect(find.text("Found it!")).bottom,
+      ).isGreaterOrEqual(4);
+      check(
+        t.getSize(find.text("Found it!")).height,
+      ).isCloseTo(12 * 1.24 * scale, 1);
+      // Channels lists the shorter rows; any overflow fails the test.
+      await t.tap(find.byTooltip("Channels"));
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets("the selected window shows its whole label or none", (t) async {

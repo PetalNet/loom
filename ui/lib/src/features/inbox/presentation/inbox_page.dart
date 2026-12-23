@@ -901,9 +901,9 @@ class Inbox extends HookConsumerWidget {
                                         ),
                                         sliver: SliverGrid.builder(
                                           gridDelegate:
-                                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                              SliverGridDelegateWithFixedCrossAxisCount(
                                                 crossAxisCount: 3,
-                                                mainAxisExtent: 120,
+                                                mainAxisExtent: _pinHeight(c),
                                               ),
                                           itemCount: pins.length,
                                           itemBuilder: (c, i) {
@@ -1394,7 +1394,16 @@ class Inbox extends HookConsumerWidget {
   }
 }
 
-/// Unread count: a 20 dp primary pill (desktop9 rows and grid).
+/// A pinned chat's tile: 120 dp, plus what large text adds to its 13 sp name
+/// and 12 sp message.
+double _pinHeight(BuildContext c) {
+  final scaler = MediaQuery.textScalerOf(c);
+  final added = scaler.scale(13) - 13 + scaler.scale(12) - 12;
+  return 120 + math.max(0, added * type(13).height!);
+}
+
+/// Unread count: a 20 dp primary pill (desktop9 rows and grid), taller with
+/// large text.
 class _Count extends StatelessWidget {
   const new(this.n);
   final int n;
@@ -1403,17 +1412,19 @@ class _Count extends StatelessWidget {
   Widget build(BuildContext c) {
     final cs = Theme.of(c).colorScheme;
     return Container(
-      constraints: const BoxConstraints(minWidth: 20),
-      height: 20,
+      constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: cs.primary,
-        borderRadius: BorderRadius.circular(10),
+        shape: const StadiumBorder(),
       ),
-      child: Text(
-        "$n",
-        style: type(12, FontWeight.w700, cs.onPrimary).merge(figures),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          "$n",
+          style: type(12, FontWeight.w700, cs.onPrimary).merge(figures),
+        ),
       ),
     );
   }
@@ -1588,8 +1599,8 @@ class _InboxRow extends HookWidget {
 
     Widget content({required bool hero}) => Padding(
       padding: compact
-          ? const EdgeInsets.only(left: 12, right: 16)
-          : const EdgeInsets.only(left: 16, right: 24),
+          ? const EdgeInsets.fromLTRB(12, 8, 16, 8)
+          : const EdgeInsets.fromLTRB(16, 8, 24, 8),
       child: Row(
         children: [
           if (compact && hashTile)
@@ -1685,8 +1696,11 @@ class _InboxRow extends HookWidget {
                       onSecondaryTap: onMenu == null
                           ? null
                           : () => onMenu!(row, content(hero: false)),
-                      child: SizedBox(
-                        height: compact ? 56 : 72,
+                      // Large text makes the row taller.
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: compact ? 56 : 72,
+                        ),
                         child: content(hero: true),
                       ),
                     ),

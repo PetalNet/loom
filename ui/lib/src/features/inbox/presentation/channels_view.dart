@@ -508,6 +508,8 @@ class _ServerMark extends StatelessWidget {
             child: letters != null
                 ? Text(
                     letters,
+                    // The square is a fixed size, and the name is beside it.
+                    textScaler: TextScaler.noScaling,
                     style: type(
                       size * .34,
                       FontWeight.w600,
