@@ -144,6 +144,40 @@ void main() {
     }
   });
 
+  for (final (layout, size, inboxReadable) in [
+    ("beside", const Size(1280, 850), true),
+    ("over", const Size(412, 892), false),
+  ]) {
+    testWidgets("a chat open $layout the inbox "
+        "${inboxReadable ? "leaves it to" : "hides it from"} screen readers", (
+      t,
+    ) async {
+      final semantics = t.ensureSemantics();
+      SharedPreferences.setMockInitialValues({});
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = size;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: const LoomApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+      final row = find.semantics.byLabel(RegExp("Lev Novak"));
+      check(row.evaluate()).isNotEmpty();
+
+      await t.tap(find.text("Remy Diaz").hitTestable().first);
+      await t.pumpAndSettle();
+      check(find.byType(Conversation).hitTestable()).findsOne();
+      check(row.evaluate().isNotEmpty).equals(inboxReadable);
+      // The conversation itself is readable in both layouts.
+      check(find.semantics.byLabel(RegExp("Remy Diaz")).evaluate())
+          .isNotEmpty();
+      semantics.dispose();
+    });
+  }
+
   testWidgets("narrow 1-panel inbox does not highlight rows as selected", (
     t,
   ) async {

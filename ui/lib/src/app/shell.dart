@@ -153,12 +153,18 @@ class Shell extends HookConsumerWidget {
                       "No chat open",
                       "Pick a chat on the left, or start one with +.",
                     )
-                  : Navigator(
-                      key: chat.key,
-                      // A declarative page updates the sender even when the
-                      // same person's wide detail pane remains mounted.
-                      pages: [MaterialPage<void>(child: chat)],
-                      onDidRemovePage: (_) {},
+                  // A route's modal barrier hides everything painted before it
+                  // from screen readers, up to the nearest semantics boundary.
+                  // This one keeps the inbox readable beside the chat.
+                  : Semantics(
+                      container: true,
+                      child: Navigator(
+                        key: chat.key,
+                        // A declarative page updates the sender even when the
+                        // same person's wide detail pane remains mounted.
+                        pages: [MaterialPage<void>(child: chat)],
+                        onDidRemovePage: (_) {},
+                      ),
                     ),
             ),
           ],
