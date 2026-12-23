@@ -600,15 +600,17 @@ class Inbox extends HookConsumerWidget {
       bool hash = false,
     }) {
       final fullContact = (fullByRoom[r.latest.roomId] ?? r).contact;
-      return SwipeRow(
+      // The ghost wash stays put under the swipe, so the revealed action and
+      // the washed row read as one shape (#425).
+      return GhostRowEffect(
         key: ValueKey("$prefix${r.contact.id}"),
-        left: leftSwipe,
-        right: rightSwipe,
-        archived: r.folder == Folder.archive,
-        run: (action) => unawaited(swipe(r, action)),
-        child: GhostRowEffect(
-          session: session,
-          contact: fullContact,
+        session: session,
+        contact: fullContact,
+        child: SwipeRow(
+          left: leftSwipe,
+          right: rightSwipe,
+          archived: r.folder == Folder.archive,
+          run: (action) => unawaited(swipe(r, action)),
           child: _InboxRow(
             session: session,
             contact: r.contact,

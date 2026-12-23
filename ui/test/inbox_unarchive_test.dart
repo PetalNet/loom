@@ -30,7 +30,13 @@ void main() {
     // The sample account has one archived chat.
     final row = find.byKey(const ValueKey("alex"));
     check(row).findsOne();
-    check(t.widget<SwipeRow>(row).archived).isTrue();
+    check(
+      t
+          .widget<SwipeRow>(
+            find.descendant(of: row, matching: find.byType(SwipeRow)),
+          )
+          .archived,
+    ).isTrue();
 
     // Part way, the action shows as Unarchive.
     final drag = await t.startGesture(t.getCenter(row));

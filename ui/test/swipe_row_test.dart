@@ -1,5 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/chat_preferences.dart";
@@ -37,5 +38,69 @@ void main() {
     check(ran).isEmpty();
     await drag(PointerDeviceKind.touch, -120);
     check(ran).deepEquals([SwipeChoice.archive]);
+  });
+
+  testWidgets("the revealed action and the row are one shape that moves "
+      "together", (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SwipeRow(
+            left: SwipeChoice.ghost,
+            right: SwipeChoice.none,
+            run: (_) {},
+            child: const SizedBox(
+              height: 72,
+              width: double.infinity,
+              child: Text("Maya"),
+            ),
+          ),
+        ),
+      ),
+    );
+    final reveal = find.byKey(const ValueKey("swipe-reveal"));
+    final home = t.getTopLeft(find.text("Maya")).dx;
+    // The strip always ends exactly where the row begins: no gap, no overlap.
+    void joined() {
+      final moved = home - t.getTopLeft(find.text("Maya")).dx;
+      if (moved == 0) return check(reveal).findsNothing();
+      final strip = t.getRect(reveal);
+      check(strip.width).isCloseTo(moved, 0.01);
+      check(strip.right).equals(t.getRect(find.byType(SwipeRow)).right);
+      check(strip.height).equals(72);
+    }
+
+    check(reveal).findsNothing();
+    final g = await t.startGesture(t.getCenter(find.byType(SwipeRow)));
+    for (var i = 0; i < 6; i++) {
+      await g.moveBy(const Offset(-10, 0));
+      await t.pump();
+      joined();
+    }
+    check(reveal).findsOne();
+    // One outer rounded clip, and the action has no rounded fill of its own.
+    final clip = t.widget<ClipRRect>(
+      find.descendant(
+        of: find.byType(SwipeRow),
+        matching: find.byType(ClipRRect),
+      ),
+    );
+    check(clip.borderRadius).equals(BorderRadius.circular(16));
+    final button = t.widget<IconButton>(find.byType(IconButton));
+    check(button.style).isNull();
+    check(
+      find.descendant(of: reveal, matching: find.byType(DecoratedBox)),
+    ).findsNothing();
+
+    // Letting go closes the strip with the row, frame by frame.
+    await g.up();
+    var frames = 0;
+    while (t.binding.hasScheduledFrame && frames < 100) {
+      await t.pump(const Duration(milliseconds: 16));
+      joined();
+      frames++;
+    }
+    check(frames).isGreaterThan(3);
+    check(reveal).findsNothing();
   });
 }

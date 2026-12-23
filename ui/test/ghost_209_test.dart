@@ -10,7 +10,6 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
-import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -289,7 +288,11 @@ void main() {
       await container.read(controlProvider(session)).set("swipe.left", "ghost");
       await t.pumpAndSettle();
       final text = find.text("Here’s the track I meant.", findRichText: true);
-      final row = find.ancestor(of: text, matching: find.byType(SwipeRow));
+      // The wash sits outside the swipe so both read as one shape (#425).
+      final row = find.ancestor(
+        of: text,
+        matching: find.byType(GhostRowEffect),
+      );
       final id = (t.widget(row).key! as ValueKey<String>).value;
       Finder effect() =>
           find.descendant(of: row, matching: find.byType(ColorFiltered));

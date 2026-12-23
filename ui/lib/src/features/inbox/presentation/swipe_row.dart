@@ -2,6 +2,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        DoubleProperty,
         EnumProperty,
         ObjectFlagProperty;
 import "package:flutter/gestures.dart"
@@ -26,6 +27,7 @@ class SwipeRow extends HookWidget {
     required this.right,
     required this.run,
     this.archived = false,
+    this.radius = 16,
     super.key,
   });
   final Widget child;
@@ -36,6 +38,9 @@ class SwipeRow extends HookWidget {
   /// The row's chat is archived, so the Archive swipe takes it back out.
   final bool archived;
 
+  /// The row's corner radius, which the swiped shape keeps.
+  final double radius;
+
   @override
   Widget build(BuildContext c) {
     String label(SwipeChoice a) =>
@@ -44,7 +49,6 @@ class SwipeRow extends HookWidget {
     final offset = useState<double>(0);
     final dragging = useState(false);
     final amount = offset.value;
-    final choice = amount < 0 ? left : right;
     final enabled = left != SwipeChoice.none || right != SwipeChoice.none;
     void trigger(SwipeChoice action) {
       offset.value = 0;
@@ -107,43 +111,67 @@ class SwipeRow extends HookWidget {
                 }
               : null,
           onHorizontalDragEnd: enabled ? (_) => finish() : null,
-          child: ClipRect(
-            child: Stack(
-              children: [
-                if (amount != 0 && choice != SwipeChoice.none)
-                  Positioned.fill(
-                    child: Align(
-                      alignment: amount < 0
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: SizedBox(
-                        width: amount.abs().clamp(0.0, 72.0),
-                        child: Center(
-                          child: IconButton.filledTonal(
-                            tooltip: choice == SwipeChoice.setup
-                                ? "Set up swipe actions"
-                                : label(choice),
-                            onPressed: () => trigger(choice),
-                            icon: Icon(
-                              archived && choice == SwipeChoice.archive
-                                  ? Symbols.unarchive_rounded
-                                  : choice.icon,
+          // The revealed action and the row are one rounded shape (#425):
+          // the strip fills the gap the row leaves, square where they meet,
+          // and both ride the same value so they move as one (#390).
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: TweenAnimationBuilder<double>(
+              duration: dragging.value || MediaQuery.disableAnimationsOf(c)
+                  ? Duration.zero
+                  : c.motion,
+              curve: Curves.easeOutCubic,
+              tween: Tween(end: amount),
+              child: child,
+              builder: (context, x, content) {
+                final shown = x < 0 ? left : right;
+                final open = x.abs();
+                final ready = (open / 48).clamp(0.0, 1.0);
+                final cs = Theme.of(context).colorScheme;
+                return Stack(
+                  children: [
+                    if (open > 0 && shown != SwipeChoice.none)
+                      Positioned(
+                        key: const ValueKey("swipe-reveal"),
+                        top: 0,
+                        bottom: 0,
+                        left: x > 0 ? 0 : null,
+                        right: x < 0 ? 0 : null,
+                        width: open,
+                        child: ClipRect(
+                          child: ColoredBox(
+                            color: cs.secondaryContainer.withValues(
+                              alpha: ready,
+                            ),
+                            child: OverflowBox(
+                              minWidth: 48,
+                              maxWidth: 48,
+                              child: Opacity(
+                                opacity: ready,
+                                child: Transform.scale(
+                                  scale: .6 + .4 * ready,
+                                  child: IconButton(
+                                    tooltip: shown == SwipeChoice.setup
+                                        ? "Set up swipe actions"
+                                        : label(shown),
+                                    color: cs.onSecondaryContainer,
+                                    onPressed: () => trigger(shown),
+                                    icon: Icon(
+                                      archived && shown == SwipeChoice.archive
+                                          ? Symbols.unarchive_rounded
+                                          : shown.icon,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                TweenAnimationBuilder<double>(
-                  duration: dragging.value || MediaQuery.disableAnimationsOf(c)
-                      ? Duration.zero
-                      : c.motion,
-                  tween: Tween(end: amount),
-                  builder: (context, x, content) =>
-                      Transform.translate(offset: Offset(x, 0), child: content),
-                  child: child,
-                ),
-              ],
+                    Transform.translate(offset: Offset(x, 0), child: content),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -158,6 +186,7 @@ class SwipeRow extends HookWidget {
       ..add(EnumProperty<SwipeChoice>("left", left))
       ..add(EnumProperty<SwipeChoice>("right", right))
       ..add(DiagnosticsProperty<bool>("archived", archived))
+      ..add(DoubleProperty("radius", radius))
       ..add(ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("run", run));
   }
 }
