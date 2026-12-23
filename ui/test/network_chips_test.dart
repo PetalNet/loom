@@ -1,0 +1,217 @@
+import "package:checks/checks.dart";
+import "package:flutter/gestures.dart" show kLongPressTimeout;
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/network_chips.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
+
+const Endpoint _matrix = (
+  roomId: "!one:example.test",
+  network: Network.matrix,
+  handle: "@ada:example.test",
+);
+const Endpoint _signal = (
+  roomId: "!two:example.test",
+  network: Network.signal,
+  handle: "+15550100",
+);
+const Endpoint _discord = (
+  roomId: "!three:example.test",
+  network: Network.discord,
+  handle: "ada#0001",
+);
+const Endpoint _slack = (
+  roomId: "!four:example.test",
+  network: Network.slack,
+  handle: "ada",
+);
+const Endpoint _telegram = (
+  roomId: "!five:example.test",
+  network: Network.telegram,
+  handle: "ada_t",
+);
+
+void main() {
+  late List<Endpoint> picked;
+
+  Future<void> pump(
+    WidgetTester t, {
+    List<Endpoint> routes = const [_matrix, _signal, _discord],
+    double width = 600,
+    bool still = false,
+  }) async {
+    picked = [];
+    var current = routes.first;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [deviceSettingsProvider.overrideWithValue(null)],
+        child: MaterialApp(
+          theme: theme(night: true),
+          builder: (c, child) => MediaQuery(
+            data: MediaQuery.of(c).copyWith(disableAnimations: still),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: StatefulBuilder(
+                  builder: (c, setState) => NetworkChips(
+                    names: const {},
+                    routes: routes,
+                    current: current,
+                    typing: const [],
+                    unread: const {},
+                    onPick: (r) {
+                      picked.add(r);
+                      setState(() => current = r);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Finder chip(Endpoint r) => find.bySemanticsLabel(r.network.label);
+  bool selected(WidgetTester t, Endpoint r) =>
+      t.getSemantics(chip(r)).flagsCollection.isSelected.toBoolOrNull() ??
+      false;
+  Color fill(WidgetTester t, Endpoint r) => t
+      .widget<Material>(
+        find.descendant(of: chip(r), matching: find.byType(Material)).first,
+      )
+      .color!;
+
+  testWidgets("press, hold and slide follows the finger and switches on "
+      "release", (t) async {
+    final handle = t.ensureSemantics();
+    await pump(t);
+    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+
+    await g.moveTo(t.getCenter(chip(_signal)));
+    await t.pumpAndSettle();
+    check(selected(t, _signal)).isTrue();
+    check(selected(t, _matrix)).isFalse();
+    check(picked).isEmpty();
+
+    await g.moveTo(t.getCenter(chip(_discord)));
+    await t.pumpAndSettle();
+    check(selected(t, _discord)).isTrue();
+    check(picked).isEmpty();
+
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).deepEquals([_discord]);
+    check(selected(t, _discord)).isTrue();
+    handle.dispose();
+  });
+
+  testWidgets("sliding past the end of the row stays on the last chip", (
+    t,
+  ) async {
+    await pump(t);
+    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.moveTo(t.getTopRight(chip(_discord)) + const Offset(120, 10));
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).deepEquals([_discord]);
+  });
+
+  testWidgets("letting go well off the row keeps the current network", (
+    t,
+  ) async {
+    final handle = t.ensureSemantics();
+    await pump(t);
+    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.moveTo(t.getCenter(chip(_signal)));
+    await t.pumpAndSettle();
+    check(selected(t, _signal)).isTrue();
+
+    await g.moveTo(t.getCenter(chip(_signal)) + const Offset(0, 200));
+    await t.pumpAndSettle();
+    check(selected(t, _matrix)).isTrue();
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).isEmpty();
+    check(selected(t, _matrix)).isTrue();
+    handle.dispose();
+  });
+
+  testWidgets("a plain swipe scrolls the row and switches nothing", (t) async {
+    await pump(
+      t,
+      routes: const [_matrix, _signal, _discord, _slack, _telegram],
+      width: 260,
+    );
+    final before = t.getTopLeft(chip(_matrix)).dx;
+    await t.drag(chip(_matrix), const Offset(-120, 0));
+    await t.pumpAndSettle();
+    check(t.getTopLeft(chip(_matrix)).dx).isLessThan(before - 60);
+    check(picked).isEmpty();
+  });
+
+  testWidgets("a held finger on a cut-off chip brings it into view", (t) async {
+    await pump(
+      t,
+      routes: const [_matrix, _signal, _discord, _slack, _telegram],
+      width: 260,
+    );
+    final row = t.getRect(find.byType(NetworkChips));
+    // The first chip whose right edge is past the row's.
+    final cut = const [_signal, _discord, _slack, _telegram].firstWhere(
+      (r) => t.getRect(chip(r)).right > row.right,
+    );
+    check(t.getRect(chip(cut)).left).isLessThan(row.right - 20);
+    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.moveTo(Offset(row.right - 18, row.center.dy));
+    await t.pumpAndSettle();
+    check(t.getRect(chip(cut)).right).isLessOrEqual(row.right);
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).deepEquals([cut]);
+  });
+
+  testWidgets("a tap still picks a chip, and the fill fades across", (t) async {
+    await pump(t);
+    final off = fill(t, _signal);
+    final on = fill(t, _matrix);
+    check(off).not((c) => c.equals(on));
+
+    await t.tap(chip(_signal));
+    await t.pump();
+    check(picked).deepEquals([_signal]);
+    // Part way through, both chips are between the two colours, together.
+    await t.pump(const Duration(milliseconds: 40));
+    check(fill(t, _signal)).not((c) => c.equals(off));
+    check(fill(t, _signal)).not((c) => c.equals(on));
+    check(fill(t, _matrix)).not((c) => c.equals(off));
+    check(fill(t, _matrix)).not((c) => c.equals(on));
+    await t.pumpAndSettle();
+    check(fill(t, _signal)).equals(on);
+    check(fill(t, _matrix)).equals(off);
+  });
+
+  testWidgets("with reduced motion the change is immediate", (t) async {
+    await pump(t, still: true);
+    final off = fill(t, _signal);
+    final on = fill(t, _matrix);
+    await t.tap(chip(_signal));
+    await t.pump();
+    await t.pump();
+    check(fill(t, _signal)).equals(on);
+    check(fill(t, _matrix)).equals(off);
+  });
+}

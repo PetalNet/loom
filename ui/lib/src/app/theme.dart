@@ -21,6 +21,10 @@ const figures = TextStyle(
 /// M3 Expressive's bouncy spring, near enough: goes past the end and back.
 const springy = Cubic(.34, 1.56, .64, 1);
 
+/// The design spec's `--ease-swift`: a quick ease-out that settles without
+/// going past the end. For changes of colour and small moves.
+const swift = Cubic(.22, 1, .36, 1);
+
 /// M3's expanded width class: from here on the inbox and the conversation sit
 /// side by side. Narrower windows (phones, or a desktop browser resized narrow
 /// for testing) get the phone UI.

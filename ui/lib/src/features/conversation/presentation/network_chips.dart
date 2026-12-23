@@ -1,0 +1,354 @@
+import "package:flutter/foundation.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "../../../components/identity.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/preferences.dart";
+
+/// How long a chip takes to change colour, from the design spec's chip preset
+/// (`background .22s var(--ease-swift)`).
+const _fill = Duration(milliseconds: 220);
+
+/// How long a chip takes to sink under a press, from the same preset
+/// (`transform .18s var(--ease-swift)`, to `scale(.96)`).
+const _press = Duration(milliseconds: 180);
+const _sunk = .96;
+
+/// How far above or below the row a held finger may stray and still aim at a
+/// chip; past it, letting go changes nothing.
+const _reach = 48.0;
+
+/// D4 network chip row: shown only with more than one network, in the bottom
+/// bar's pill style; the selected chip is where sends go. No "All".
+///
+/// A tap picks a chip and a plain swipe scrolls the row. Press, hold and slide
+/// is a third, separate gesture: once the hold lands the highlight follows the
+/// finger from chip to chip, and letting go switches to the chip it is on.
+/// Sliding well off the row and letting go keeps the current network.
+class NetworkChips extends HookConsumerWidget {
+  const new({
+    required this.names,
+    required this.routes,
+    required this.current,
+    required this.typing,
+    required this.unread,
+    required this.onPick,
+    super.key,
+  });
+  final Map<String, String> names;
+  final List<Endpoint> routes;
+  final Endpoint current;
+  final List<Endpoint> typing;
+  final Set<String> unread;
+  final ValueChanged<Endpoint> onPick;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final scroll = useScrollController();
+    final viewport = useMemoized(GlobalKey.new);
+    final keys = useMemoized(
+      () => {for (final r in routes) r.roomId: GlobalKey()},
+      [routes],
+    );
+    final peek = useState<(Endpoint, bool)?>(null);
+    // A hold is in progress, and the room of the chip under the finger (null
+    // once the finger has strayed off the row).
+    final holding = useState(false);
+    final aimed = useState<String?>(null);
+    void measure() {
+      if (!c.mounted) return;
+      final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      for (final r in typing) {
+        final chip =
+            keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
+        if (chip == null || !chip.hasSize) continue;
+        final x = chip.localToGlobal(Offset.zero, ancestor: box).dx;
+        if (x < -1 || x + chip.size.width > box.size.width + 1) {
+          peek.value = (r, x < 0);
+          return;
+        }
+      }
+      peek.value = null;
+    }
+
+    useEffect(() {
+      scroll.addListener(measure);
+      return () => scroll.removeListener(measure);
+    });
+
+    // The chip nearest the finger along the row, so a slide past either end
+    // stays on the last chip; null when the finger is off the row.
+    Endpoint? under(Offset global) {
+      final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return null;
+      final at = box.globalToLocal(global);
+      if (at.dy < -_reach || at.dy > box.size.height + _reach) return null;
+      Endpoint? best;
+      var gap = double.infinity;
+      for (final r in routes) {
+        final chip =
+            keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
+        if (chip == null || !chip.hasSize) continue;
+        final left = chip.localToGlobal(Offset.zero, ancestor: box).dx;
+        final right = left + chip.size.width;
+        final away = at.dx < left
+            ? left - at.dx
+            : at.dx > right
+            ? at.dx - right
+            : 0.0;
+        if (away < gap) {
+          gap = away;
+          best = r;
+        }
+      }
+      return best;
+    }
+
+    final still = MediaQuery.disableAnimationsOf(c);
+    void aim(Offset global) {
+      final next = under(global);
+      if (next?.roomId == aimed.value) return;
+      aimed.value = next?.roomId;
+      if (next == null) return;
+      ref.read(preferencesProvider.notifier).tick();
+      // A chip cut off by either end of the row slides fully into view, which
+      // also brings the next one within reach.
+      final chip = keys[next.roomId]?.currentContext;
+      if (chip == null) return;
+      for (final edge in const [
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ]) {
+        Scrollable.ensureVisible(
+          chip,
+          duration: still ? Duration.zero : _fill,
+          curve: swift,
+          alignmentPolicy: edge,
+        ).ignore();
+      }
+    }
+
+    void release({required bool pick}) {
+      final chosen = aimed.value;
+      holding.value = false;
+      aimed.value = null;
+      if (!pick || chosen == null || chosen == current.roomId) return;
+      final route = routes.where((r) => r.roomId == chosen).firstOrNull;
+      if (route != null) onPick(route);
+    }
+
+    final lit = holding.value
+        ? aimed.value ?? current.roomId
+        : current.roomId;
+    final colors = Theme.of(c).colorScheme;
+    final tint = colors.surfaceContainerHigh;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Material(
+        color: tint,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => measure());
+            return Stack(
+              key: viewport,
+              children: [
+                GestureDetector(
+                  onLongPressStart: (d) {
+                    holding.value = true;
+                    aim(d.globalPosition);
+                  },
+                  onLongPressMoveUpdate: (d) => aim(d.globalPosition),
+                  onLongPressEnd: (_) => release(pick: true),
+                  onLongPressCancel: () => release(pick: false),
+                  child: SingleChildScrollView(
+                    controller: scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.all(4),
+                    child: Row(
+                      children: [
+                        for (final r in routes)
+                          _Chip(
+                            key: keys[r.roomId],
+                            route: r,
+                            name: names[r.roomId] ?? routeName(c, r),
+                            lit: lit == r.roomId,
+                            held: holding.value && aimed.value == r.roomId,
+                            unread: unread.contains(r.roomId),
+                            typing: typing.contains(r),
+                            maxLabel: constraints.maxWidth * .55,
+                            onTap: () => onPick(r),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (peek.value case (final r, final left)
+                    when typing.contains(r))
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: left ? 0 : null,
+                    right: left ? null : 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 52,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: left
+                                ? Alignment.centerLeft
+                                : Alignment.centerRight,
+                            end: left
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            colors: [tint, tint, tint.withValues(alpha: 0)],
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Badge(
+                          label: const Text("•••"),
+                          backgroundColor: colors.surfaceContainerHighest,
+                          textColor: colors.onSurface,
+                          alignment: Alignment.bottomRight,
+                          child: routeMark(c, r, 18),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
+      ..add(IterableProperty<Endpoint>("routes", routes))
+      ..add(IterableProperty<String>("unread", unread))
+      ..add(IterableProperty<Endpoint>("typing", typing))
+      ..add(DiagnosticsProperty<Endpoint>("current", current))
+      ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick));
+  }
+}
+
+/// One network in the row. Its fill and its label colour ride one animation,
+/// so they change together; it sinks a little while pressed or held.
+class _Chip extends HookWidget {
+  const new({
+    required this.route,
+    required this.name,
+    required this.lit,
+    required this.held,
+    required this.unread,
+    required this.typing,
+    required this.maxLabel,
+    required this.onTap,
+    super.key,
+  });
+  final Endpoint route;
+  final String name;
+
+  /// Drawn as the selected chip: the current network, or the one a held
+  /// finger is on.
+  final bool lit;
+  final bool held;
+  final bool unread;
+  final bool typing;
+  final double maxLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext c) {
+    final pressed = useState(false);
+    final still = MediaQuery.disableAnimationsOf(c);
+    final colors = Theme.of(c).colorScheme;
+    return Semantics(
+      button: true,
+      selected: lit,
+      label: name,
+      value: unread ? "Unread" : null,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: AnimatedScale(
+        scale: held || pressed.value ? _sunk : 1,
+        duration: still ? Duration.zero : _press,
+        curve: swift,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: lit ? 1 : 0),
+          duration: still ? Duration.zero : _fill,
+          curve: swift,
+          builder: (c, t, _) => Material(
+            color: Color.lerp(
+              colors.surfaceContainerHigh,
+              colors.secondaryContainer,
+              t,
+            ),
+            shape: const StadiumBorder(),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: onTap,
+              onHighlightChanged: (down) => pressed.value = down,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 40),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    routeMark(c, route, 20),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxLabel),
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(
+                          14,
+                          FontWeight.w600,
+                          Color.lerp(
+                            colors.onSurfaceVariant,
+                            colors.onSecondaryContainer,
+                            t,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (unread)
+                      const Padding(
+                        padding: EdgeInsetsDirectional.only(start: 6),
+                        child: Badge(),
+                      ),
+                    if (typing) const Text(" •••"),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Endpoint>("route", route))
+      ..add(StringProperty("name", name))
+      ..add(FlagProperty("lit", value: lit, ifTrue: "lit"))
+      ..add(FlagProperty("held", value: held, ifTrue: "held"))
+      ..add(FlagProperty("unread", value: unread, ifTrue: "unread"))
+      ..add(FlagProperty("typing", value: typing, ifTrue: "typing"))
+      ..add(DoubleProperty("maxLabel", maxLabel))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}

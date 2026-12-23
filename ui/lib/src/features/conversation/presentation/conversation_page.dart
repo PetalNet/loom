@@ -99,6 +99,7 @@ import "message_arrival.dart";
 import "message_menu.dart";
 import "message_parts.dart";
 import "message_text.dart";
+import "network_chips.dart";
 import "photo_stack.dart";
 import "reaction_people.dart";
 import "select_text.dart";
@@ -2358,7 +2359,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               // Typing marks a chip; watched here so it rebuilds the chips,
               // not the chat.
               Consumer(
-                builder: (c, ref, _) => _NetworkChips(
+                builder: (c, ref, _) => NetworkChips(
                   names: names,
                   routes: chips,
                   typing: _watchTyping(
@@ -4305,189 +4306,6 @@ class _JumpPill extends StatelessWidget {
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(FlagProperty("down", value: down, ifTrue: "down"));
-  }
-}
-
-/// D4 network chip row: shown only with more than one network, in the bottom
-/// bar's pill style; the selected chip is where sends go. No "All".
-class _NetworkChips extends HookWidget {
-  const new({
-    required this.names,
-    required this.routes,
-    required this.current,
-    required this.typing,
-    required this.unread,
-    required this.onPick,
-  });
-  final Map<String, String> names;
-  final List<Endpoint> routes;
-  final Endpoint current;
-  final List<Endpoint> typing;
-  final Set<String> unread;
-  final ValueChanged<Endpoint> onPick;
-
-  @override
-  Widget build(BuildContext c) {
-    final scroll = useScrollController();
-    final viewport = useMemoized(GlobalKey.new);
-    final keys = useMemoized(
-      () => {for (final r in routes) r.roomId: GlobalKey()},
-      [routes],
-    );
-    final peek = useState<(Endpoint, bool)?>(null);
-    void measure() {
-      if (!c.mounted) return;
-      final box = viewport.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return;
-      for (final r in typing) {
-        final chip =
-            keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
-        if (chip == null || !chip.hasSize) continue;
-        final x = chip.localToGlobal(Offset.zero, ancestor: box).dx;
-        if (x < -1 || x + chip.size.width > box.size.width + 1) {
-          peek.value = (r, x < 0);
-          return;
-        }
-      }
-      peek.value = null;
-    }
-
-    useEffect(() {
-      scroll.addListener(measure);
-      return () => scroll.removeListener(measure);
-    });
-    final colors = Theme.of(c).colorScheme;
-    final tint = colors.surfaceContainerHigh;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: Material(
-        color: tint,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            WidgetsBinding.instance.addPostFrameCallback((_) => measure());
-            return Stack(
-              key: viewport,
-              children: [
-                SingleChildScrollView(
-                  controller: scroll,
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.all(4),
-                  child: Row(
-                    children: [
-                      for (final r in routes)
-                        Semantics(
-                          key: keys[r.roomId],
-                          button: true,
-                          selected: current.roomId == r.roomId,
-                          label: names[r.roomId] ?? routeName(c, r),
-                          value: unread.contains(r.roomId) ? "Unread" : null,
-                          excludeSemantics: true,
-                          onTap: () => onPick(r),
-                          child: Material(
-                            color: current.roomId == r.roomId
-                                ? colors.secondaryContainer
-                                : tint,
-                            shape: const StadiumBorder(),
-                            child: InkWell(
-                              customBorder: const StadiumBorder(),
-                              onTap: () => onPick(r),
-                              child: Container(
-                                constraints: const BoxConstraints(
-                                  minHeight: 40,
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                child: Row(
-                                  children: [
-                                    routeMark(c, r, 20),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: constraints.maxWidth * .55,
-                                      ),
-                                      child: Text(
-                                        names[r.roomId] ?? routeName(c, r),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: type(
-                                          14,
-                                          FontWeight.w600,
-                                          current.roomId == r.roomId
-                                              ? colors.onSecondaryContainer
-                                              : colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                    if (unread.contains(r.roomId))
-                                      const Padding(
-                                        padding: EdgeInsetsDirectional.only(
-                                          start: 6,
-                                        ),
-                                        child: Badge(),
-                                      ),
-                                    if (typing.contains(r)) const Text(" •••"),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (peek.value case (final r, final left)
-                    when typing.contains(r))
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    left: left ? 0 : null,
-                    right: left ? null : 0,
-                    child: IgnorePointer(
-                      child: Container(
-                        width: 52,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: left
-                                ? Alignment.centerLeft
-                                : Alignment.centerRight,
-                            end: left
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            colors: [tint, tint, tint.withValues(alpha: 0)],
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Badge(
-                          label: const Text("•••"),
-                          backgroundColor: colors.surfaceContainerHighest,
-                          textColor: colors.onSurface,
-                          alignment: Alignment.bottomRight,
-                          child: routeMark(c, r, 18),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
-      ..add(IterableProperty<Endpoint>("routes", routes))
-      ..add(IterableProperty<String>("unread", unread))
-      ..add(IterableProperty<Endpoint>("typing", typing))
-      ..add(DiagnosticsProperty<Endpoint>("current", current))
-      ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick));
   }
 }
 
