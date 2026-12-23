@@ -410,7 +410,7 @@ void main() {
       // Overflow menu toggles Ghost Mode in-place with zero snackbar.
       await t.tap(find.byTooltip("More options"));
       await t.pumpAndSettle();
-      check(find.text("Contact info")).findsOne();
+      check(find.text("Contact info")).findsNothing();
       check(find.text("Shared media")).findsOne();
       check(find.text("Ghost Mode")).findsOne();
       check(find.text("Chat settings")).findsOne();

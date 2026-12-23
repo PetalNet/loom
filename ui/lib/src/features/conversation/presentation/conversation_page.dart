@@ -41,6 +41,7 @@ import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
+import "../../../components/rounded_menu_item.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
 import "../../../shared/browser_menu.dart";
@@ -1971,8 +1972,6 @@ class _ConversationState extends ConsumerState<Conversation> {
             icon: const Icon(Symbols.more_vert_rounded),
             onSelected: (action) {
               switch (action) {
-                case _HeaderMenuAction.info:
-                  unawaited(openContactProfile(c, widget.session, p));
                 case _HeaderMenuAction.media:
                   unawaited(
                     c.openPage<void>(SharedMediaPage(p, widget.session)),
@@ -2009,20 +2008,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               final globalOn = ghost.isGlobalActive;
               final active = chatOn || globalOn;
               return [
-                PopupMenuItem(
-                  value: _HeaderMenuAction.info,
-                  child: Row(
-                    spacing: 12,
-                    children: [
-                      Icon(
-                        direct ? Symbols.person_rounded : Symbols.group_rounded,
-                        size: 20,
-                      ),
-                      Text(direct ? "Contact info" : "Group info"),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
+                const RoundedMenuItem(
                   value: _HeaderMenuAction.media,
                   child: Row(
                     spacing: 12,
@@ -2032,7 +2018,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ],
                   ),
                 ),
-                PopupMenuItem(
+                RoundedMenuItem(
                   value: _HeaderMenuAction.ghost,
                   child: Row(
                     spacing: 12,
@@ -2073,7 +2059,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                const RoundedMenuItem(
                   value: _HeaderMenuAction.settings,
                   child: Row(
                     spacing: 12,
@@ -5323,7 +5309,7 @@ class _TimelineRow extends ConsumerWidget {
   }
 }
 
-enum _HeaderMenuAction { info, media, ghost, settings }
+enum _HeaderMenuAction { media, ghost, settings }
 
 class _HeaderCallButton extends ConsumerWidget {
   const new({required this.session, required this.person});
