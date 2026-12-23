@@ -366,6 +366,9 @@ class MediaInfo {
   final String? caption;
   final BigInt? durationMs;
 
+  /// A voice note's loudness over time: one hex digit per bar.
+  final String? waveform;
+
   const MediaInfo({
     required this.source,
     this.thumbnail,
@@ -376,6 +379,7 @@ class MediaInfo {
     this.size,
     this.caption,
     this.durationMs,
+    this.waveform,
   });
 
   @override
@@ -388,7 +392,8 @@ class MediaInfo {
       height.hashCode ^
       size.hashCode ^
       caption.hashCode ^
-      durationMs.hashCode;
+      durationMs.hashCode ^
+      waveform.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -403,7 +408,8 @@ class MediaInfo {
           height == other.height &&
           size == other.size &&
           caption == other.caption &&
-          durationMs == other.durationMs;
+          durationMs == other.durationMs &&
+          waveform == other.waveform;
 }
 
 @freezed

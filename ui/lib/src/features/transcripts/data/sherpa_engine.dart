@@ -203,6 +203,7 @@ Future<void> _transcribe(
     var rate = 0;
     var heard = 0;
     var words = WordBuilder();
+    final meter = LevelMeter(begin);
     void emit(List<Word> found, {SpeechTiming? timing}) {
       // Words from the run-up are already there.
       final fresh = [
@@ -211,7 +212,7 @@ Future<void> _transcribe(
       ];
       if (fresh.isNotEmpty) first ??= clock.elapsedMilliseconds;
       if (fresh.isNotEmpty || timing != null) {
-        send((words: fresh, timing: timing));
+        send((words: fresh, levels: meter.take(), timing: timing));
       }
     }
 
@@ -241,6 +242,7 @@ Future<void> _transcribe(
         }();
         heard += chunk.samples.length;
         heardMs = base + heard * 1000 ~/ rate;
+        meter.add(chunk.samples, rate);
         s.add(chunk.samples);
         emit(words.add(s.take()));
         if (s.paused) end();
@@ -252,6 +254,7 @@ Future<void> _transcribe(
       end();
       send((
         words: const [],
+        levels: meter.take(last: true),
         timing: (
           audioMs: heardMs - begin,
           wallMs: clock.elapsedMilliseconds,

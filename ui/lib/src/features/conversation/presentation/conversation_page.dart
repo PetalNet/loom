@@ -1704,6 +1704,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       edit: adapter.canChange(e, unsend: false),
       delete: adapter.canChange(e, unsend: true),
       hide: !adapter.readOnly,
+      save: _isAudio(e),
       moreReactions: choices == null,
       shortcuts: choices == null
           ? quick
@@ -1725,6 +1726,8 @@ class _ConversationState extends ConsumerState<Conversation> {
             setState(() => error = "Could not delete this message for you.");
           }
         }
+      case MessageAction.save:
+        await download(e.media!);
       case MessageAction.selectLong:
         await context.openPage<void>(
           SelectTextPage(
@@ -3492,6 +3495,12 @@ class _ConversationState extends ConsumerState<Conversation> {
       e.media != null &&
       MediaView.isTile(e.media!);
 
+  /// Plays in its bubble, so its file is saved from the menu.
+  bool _isAudio(Event e) =>
+      e.media != null &&
+      (e.kind == "audio" ||
+          (e.media!.mimetype ?? "").startsWith("audio/") && !_isTile(e));
+
   Widget _content(
     BuildContext c,
     Event e,
@@ -3546,6 +3555,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               session: widget.session,
               media: media,
               audio: e.kind == "audio",
+              own: own,
               onOpen: _viewable(media)
                   ? () => unawaited(openLightbox(e))
                   : MediaView.isTile(media)

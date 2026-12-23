@@ -30,6 +30,7 @@ import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/data/caf.dart";
 import "../../media/presentation/audio_player.dart";
+import "../../media/presentation/waveform.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_text.dart";
@@ -49,11 +50,15 @@ class MediaView extends HookConsumerWidget {
     this.onTap,
     this.radius = 12,
     this.audio = false,
+    this.own = false,
     super.key,
   });
   final LoomSession session;
   final MediaInfo media;
   final bool audio;
+
+  /// In a sent bubble.
+  final bool own;
 
   /// 20 for a tile standing alone in the timeline.
   final double radius;
@@ -75,6 +80,7 @@ class MediaView extends HookConsumerWidget {
       ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<bool>("audio", audio))
+      ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DoubleProperty("radius", radius));
   }
 
@@ -138,6 +144,11 @@ class MediaView extends HookConsumerWidget {
       // closure every build.
       // ignore_keys: data, retry
     }, [failed, attempt.value]);
+    // Split up once, not on every build of the player.
+    final bars = useMemoized(
+      () => barsFromHex(media.waveform),
+      [media.waveform],
+    );
     if (audio || (media.mimetype ?? "").startsWith("audio/")) {
       return AudioPlayerTile(
         key: ValueKey((session, media.source)),
@@ -152,18 +163,26 @@ class MediaView extends HookConsumerWidget {
         },
         mime: media.mimetype ?? "audio/mp4",
         durationMs: media.durationMs?.toInt(),
-        onDownload: onOpen,
+        bars: bars,
+        own: own,
         text: ref.watch(transcriptsProvider) == null
             ? null
-            : (position, {required load, required playing, required onSeek}) =>
-                  VoiceText(
-                    id: _noteId(session, media),
-                    load: load,
-                    durationMs: media.durationMs?.toInt(),
-                    position: position,
-                    playing: playing,
-                    onSeek: onSeek,
-                  ),
+            : ({
+                required position,
+                required link,
+                required load,
+                required playing,
+                required onSeek,
+              }) => VoiceText(
+                id: _noteId(session, media),
+                load: load,
+                durationMs: media.durationMs?.toInt(),
+                position: position,
+                link: link,
+                playing: playing,
+                onSeek: onSeek,
+                own: own,
+              ),
       );
     }
     if (!isTile(media)) {

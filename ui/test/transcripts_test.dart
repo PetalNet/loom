@@ -46,8 +46,69 @@ void main() {
     )!;
     check(saved.words).deepEquals(said("hi there"));
     check(saved.complete).isFalse();
+    check(saved.levels).isNull();
+    final levels = Uint8List.fromList([0, 9, 255]);
+    check(
+      decodeTranscript(
+        encodeTranscript(said("hi"), complete: true, levels: levels),
+      )!.levels,
+    ).isNotNull().deepEquals(levels);
     check(decodeTranscript("{")).isNull();
     check(decodeTranscript('{"v":9}')).isNull();
+  });
+
+  test("the meter gives one level for each tenth of a second", () {
+    // A quarter of a second of silence, then as much at full volume.
+    final meter = LevelMeter(3000)..add(Int16List(4000), 16000);
+    final quiet = meter.take()!;
+    check(quiet.from).equals(30);
+    check(quiet.values).deepEquals([0, 0]);
+    meter.add(Int16List(4000)..fillRange(0, 4000, 32767), 16000);
+    final loud = meter.take(last: true)!;
+    check(loud.from).equals(32);
+    check(loud.values).length.equals(3);
+    check(loud.values.last).equals(255);
+    check(meter.take(last: true)).isNull();
+  });
+
+  testWidgets("levels come out once a note is done, resumed or not", (t) async {
+    final f = await FakeSpeech.create();
+    final note = f.transcripts.view("a", load: _audio);
+    await t.pump();
+    await t.pump();
+    f.runs.single.say(
+      "one",
+      levels: (from: 0, values: Uint8List.fromList([1, 2, 3])),
+    );
+    await t.pump(const Duration(seconds: 3));
+    check(note.levels).isNull();
+    final again = await FakeSpeech.create(saved: f.saved);
+    final resumed = again.transcripts.view("a", load: _audio);
+    await t.pump();
+    await t.pump();
+    // It hears the end of what it had once more.
+    again.runs.single.finish(
+      "two",
+      (from: 2, values: Uint8List.fromList([4, 5])),
+    );
+    await t.pump();
+    await t.pump();
+    check(resumed.levels).isNotNull().deepEquals([1, 2, 4, 5]);
+    f.transcripts.dispose();
+    again.transcripts.dispose();
+  });
+
+  testWidgets("a start nobody measured is not drawn as silence", (t) async {
+    final f = await FakeSpeech.create();
+    final note = f.transcripts.view("a", load: _audio);
+    await t.pump();
+    await t.pump();
+    f.runs.single.finish("two", (from: 5, values: Uint8List.fromList([4, 5])));
+    await t.pump();
+    await t.pump();
+    check(note.words).isNotEmpty();
+    check(note.levels).isNull();
+    f.transcripts.dispose();
   });
 
   testWidgets("off means no work at all, even with notes on screen", (t) async {
