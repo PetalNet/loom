@@ -1,7 +1,8 @@
 // A message's HTML `formatted_body` (#29), drawn as text in Loom's own type.
 // The core hands over HTML the SDK has already sanitized to the Matrix spec's
 // tags; this draws that subset: bold, italic, underline, strikethrough,
-// inline and block code, links, quotes, lists, headings, rules and breaks.
+// inline and block code, links, quotes, lists, headings, rules, breaks and
+// inline images (custom emoji).
 // Text stays in one span tree until a quote or list item changes its indent,
 // which starts a new block.
 import "dart:math";
@@ -13,8 +14,10 @@ import "package:html/parser.dart" show parseFragment;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/cursors.dart";
+import "../../session/domain/session.dart";
 import "body_blocks.dart";
 import "body_text.dart";
+import "inline_image.dart";
 
 const monoFamily = "IBM Plex Mono";
 
@@ -24,6 +27,9 @@ const monoFamily = "IBM Plex Mono";
 ///
 /// Spoilers are blocked out until [revealSpoilers]; [onSpoiler] is the tap
 /// on a blocked spoiler that should reveal them.
+///
+/// With a [session], `<img>` Matrix media (custom emoji) is drawn in the
+/// line; without one, and for any other address, its alt text stands in.
 List<BodyBlock>? htmlBlocks(
   String html,
   TextStyle style, {
@@ -31,11 +37,18 @@ List<BodyBlock>? htmlBlocks(
   TapGestureRecognizer Function(Uri)? recognizerFor,
   bool revealSpoilers = false,
   GestureRecognizer? onSpoiler,
+  LoomSession? session,
 }) {
   final fragment = parseFragment(html);
   _resolveMarkdown(fragment);
-  final w = _Writer(style, link, recognizerFor, revealSpoilers, onSpoiler)
-    ..children(fragment, const TextStyle());
+  final w = _Writer(
+    style,
+    link,
+    recognizerFor,
+    revealSpoilers,
+    onSpoiler,
+    session,
+  )..children(fragment, const TextStyle());
   return w.blocks.isEmpty ? null : w.blocks;
 }
 
@@ -183,7 +196,9 @@ class _Writer {
     this.recognizerFor,
     this.revealSpoilers,
     this.onSpoiler,
+    this.session,
   );
+  final LoomSession? session;
   final TextStyle base;
   final Color link;
   final TapGestureRecognizer Function(Uri)? recognizerFor;
@@ -436,7 +451,31 @@ class _Writer {
         children(n, st.merge(const TextStyle(fontWeight: FontWeight.w700)));
         _block(1);
       case "img":
-        _text(n.attributes["alt"] ?? n.attributes["title"] ?? "", st);
+        final alt = n.attributes["alt"] ?? n.attributes["title"] ?? "";
+        final source = inlineImageSource(n.attributes["src"]);
+        final session = this.session;
+        // Inside a blocked spoiler the picture stays words, blocked out.
+        if (session == null || source == null || _hidden) {
+          return _text(alt, st);
+        }
+        final around = base.merge(st);
+        final fontSize = around.fontSize ?? 14;
+        _open();
+        _out.add(
+          InlineImageSpan(
+            session: session,
+            source: source,
+            alt: alt,
+            fontSize: fontSize,
+            size: inlineImageSize(
+              line: fontSize * (around.height ?? 1.2),
+              emoticon: n.attributes.containsKey("data-mx-emoticon"),
+              width: double.tryParse(n.attributes["width"] ?? ""),
+              height: double.tryParse(n.attributes["height"] ?? ""),
+            ),
+          ),
+        );
+        _space = false;
       case "span" when n.attributes.containsKey("data-mx-spoiler"):
         if (revealSpoilers) {
           children(

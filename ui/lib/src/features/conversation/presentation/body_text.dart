@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/cursors.dart";
+import "../../session/domain/session.dart";
 import "body_blocks.dart";
 import "html_body.dart";
 
@@ -231,6 +232,7 @@ List<BodyBlock> useLinkedBody(
   TextStyle style, {
   required Color link,
   String? html,
+  LoomSession? session,
 }) {
   // New text drops the old links' recognizers (disposed by the effect below).
   // ignore_keys: text, html
@@ -264,6 +266,7 @@ List<BodyBlock> useLinkedBody(
               recognizerFor: recognizerFor,
               revealSpoilers: revealed.value,
               onSpoiler: spoilerTap,
+              session: session,
             )) ??
       [
         BodyBlock(

@@ -55,9 +55,14 @@ class PlainBubble extends StatelessWidget {
     this.text, {
     required this.own,
     this.html,
+    this.session,
     this.shadow = false,
     super.key,
   });
+
+  /// Whose media the HTML's inline images come from; without it their alt
+  /// text shows.
+  final LoomSession? session;
   final String text;
   final bool own;
 
@@ -75,6 +80,7 @@ class PlainBubble extends StatelessWidget {
             html!,
             style,
             link: own ? s.onPrimaryContainer : s.primary,
+            session: session,
           );
     return Container(
       constraints: const BoxConstraints(maxWidth: 480),
@@ -103,7 +109,8 @@ class PlainBubble extends StatelessWidget {
       ..add(DiagnosticsProperty<String>("text", text))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<String?>("html", html))
-      ..add(DiagnosticsProperty<bool>("shadow", shadow));
+      ..add(DiagnosticsProperty<bool>("shadow", shadow))
+      ..add(DiagnosticsProperty<LoomSession?>("session", session));
   }
 }
 
@@ -112,6 +119,9 @@ Future<MessageChoice?> showMessageMenu(
   required Event event,
   required bool own,
   required Rect from,
+
+  /// For the inline images in the message shown above the menu.
+  LoomSession? session,
 
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
@@ -130,6 +140,7 @@ Future<MessageChoice?> showMessageMenu(
   transitionDuration: context.motion,
   pageBuilder: (c, _, _) => _MessageMenu(
     event: event,
+    session: session,
     own: own,
     from: from,
     hide: hide,
@@ -148,6 +159,7 @@ Future<MessageChoice?> showMessageMenu(
 class _MessageMenu extends StatefulWidget {
   const new({
     required this.event,
+    required this.session,
     required this.own,
     required this.from,
     required this.hide,
@@ -160,6 +172,7 @@ class _MessageMenu extends StatefulWidget {
     required this.shortcuts,
   });
   final Event event;
+  final LoomSession? session;
   final bool own;
   final Rect from;
   final bool hide;
@@ -179,6 +192,7 @@ class _MessageMenu extends StatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(DiagnosticsProperty<LoomSession?>("session", session))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(IterableProperty<String>("shortcuts", shortcuts))
@@ -352,6 +366,7 @@ class _MessageMenuState extends State<_MessageMenu> {
               widget.event.body,
               own: own,
               html: widget.event.html,
+              session: widget.session,
               shadow: true,
             ),
           ),

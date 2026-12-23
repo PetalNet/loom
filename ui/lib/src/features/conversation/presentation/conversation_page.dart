@@ -1788,6 +1788,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final picked = await showMessageMenu(
       context,
       event: e,
+      session: widget.session,
       own: own,
       from: from,
       reactions: _reacts(e),
@@ -1840,7 +1841,12 @@ class _ConversationState extends ConsumerState<Conversation> {
           icon: Symbols.delete_rounded,
           subject: Align(
             alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-            child: PlainBubble(e.body, own: own, html: e.html),
+            child: PlainBubble(
+              e.body,
+              own: own,
+              html: e.html,
+              session: widget.session,
+            ),
           ),
           network: net,
           note: adapter.removalNotice(net),
@@ -3719,6 +3725,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   bodyStyle,
                   link: own ? ink : scheme.primary,
                   html: e.html,
+                  session: widget.session,
                 ),
                 actionColor: own ? ink : scheme.primary,
                 key: ValueKey((e.roomId, e.id)),

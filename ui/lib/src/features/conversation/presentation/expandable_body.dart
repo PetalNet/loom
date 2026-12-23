@@ -4,6 +4,7 @@ import "package:flutter/foundation.dart";
 import "package:material_ui/material_ui.dart";
 
 import "body_blocks.dart";
+import "inline_image.dart";
 
 /// Clamps the rendered lines, including soft wraps, at the bubble's width.
 class ExpandableBody extends StatefulWidget {
@@ -73,18 +74,26 @@ class _ExpandableBodyState extends State<ExpandableBody> {
       for (final block in widget.blocks) {
         final measure =
             TextPainter(
-              text: TextSpan(
-                style: DefaultTextStyle.of(c).style,
-                children: [block.span],
-              ),
-              textDirection: Directionality.of(c),
-              textScaler: scaler,
-              locale: Localizations.maybeLocaleOf(c),
-              // One past the most that fits, to tell it was exceeded.
-              maxLines: _limit + _allowedExtraLines + 1,
-            )..layout(
-              maxWidth: math.max(0, constraints.maxWidth - block.inset(scaler)),
-            );
+                text: TextSpan(
+                  style: DefaultTextStyle.of(c).style,
+                  children: [block.span],
+                ),
+                textDirection: Directionality.of(c),
+                textScaler: scaler,
+                locale: Localizations.maybeLocaleOf(c),
+                // One past the most that fits, to tell it was exceeded.
+                maxLines: _limit + _allowedExtraLines + 1,
+              )
+              // Inline images take their known space, as when drawn.
+              ..setPlaceholderDimensions(
+                inlineImageDimensions(block.span, scaler),
+              )
+              ..layout(
+                maxWidth: math.max(
+                  0,
+                  constraints.maxWidth - block.inset(scaler),
+                ),
+              );
         lines.add(measure.computeLineMetrics().length);
         measure.dispose();
         total += block.gap + lines.last;
