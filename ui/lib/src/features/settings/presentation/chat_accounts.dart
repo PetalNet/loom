@@ -172,13 +172,7 @@ class ChatAccounts extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
-              child: Text(
-                "On this device",
-                style: type(14, FontWeight.w600, colors.primary),
-              ),
-            ),
+            const SizedBox(height: 16),
             for (final entry in accounts.entries)
               accountCard(entry.key, entry.value),
             if (unresolved.isNotEmpty)

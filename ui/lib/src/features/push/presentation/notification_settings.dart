@@ -90,7 +90,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             if (pushSupported && scope == null)
-              SettingsGroup("On this device", [
+              SettingsGroup(null, [
                 _backgroundDeliveryRow(context, widget.session),
               ]),
             if (!apple)
@@ -318,7 +318,7 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
       child: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          SettingsGroup("On this device", [
+          SettingsGroup(null, [
             SettingsRow(
               "Keep accounts connected",
               detail: switch (_enabled) {

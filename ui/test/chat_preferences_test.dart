@@ -5,6 +5,7 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/composer/presentation/emoji_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
@@ -69,6 +70,30 @@ void main() {
     await t.tap(find.byTooltip("Reset swipe right"));
     await t.pumpAndSettle();
     check(find.text("Set up")).findsExactly(2);
+  });
+  testWidgets("the emoji picker rises from the bottom edge, square-topped", (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(home: ReactionSettings(session: session)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining("Favorite"));
+    await t.pumpAndSettle();
+    final panel = find.byType(EmojiPanel);
+    check(panel).findsOne();
+    check(find.byType(Dialog)).findsNothing();
+    final sheet = t.widget<BottomSheet>(find.byType(BottomSheet));
+    check(sheet.shape).equals(const RoundedRectangleBorder());
+    check(t.getRect(panel).bottom).equals(844);
+    check(t.getRect(panel).width).equals(390);
   });
   testWidgets(
     "account shortcut order is independent and reset resumes inheritance",

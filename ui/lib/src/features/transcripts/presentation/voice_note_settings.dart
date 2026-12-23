@@ -44,7 +44,7 @@ class VoiceNoteSettings extends ConsumerWidget {
   List<Widget> _rows(BuildContext c, Transcripts t) {
     final size = _mb(t.modelBytes);
     return [
-      SettingsGroup("On this device", [
+      SettingsGroup(null, [
         SettingsRow(
           "Show voice notes as text",
           detail: t.model == ModelState.ready

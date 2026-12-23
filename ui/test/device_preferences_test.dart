@@ -13,16 +13,44 @@ void main() {
       overrides: [deviceSettingsProvider.overrideWithValue(store)],
     );
     final app = launch();
-    check(app.read(preferencesProvider)).equals((night: true, haptics: true));
+    check(
+      app.read(preferencesProvider),
+    ).equals((night: true, system: false, haptics: true));
     await app.read(preferencesProvider.notifier).themeMode(night: false);
     await app.read(preferencesProvider.notifier).tactile(haptics: false);
     await store.reload();
     final reopened = launch();
-    check(reopened.read(preferencesProvider))
-        .equals((night: false, haptics: false));
+    check(
+      reopened.read(preferencesProvider),
+    ).equals((night: false, system: false, haptics: false));
     await reopened.read(preferencesProvider.notifier).themeMode(night: true);
     await store.reload();
-    check(launch().read(preferencesProvider))
-        .equals((night: true, haptics: false));
+    check(
+      launch().read(preferencesProvider),
+    ).equals((night: true, system: false, haptics: false));
+  });
+
+  test("following the system theme keeps the earlier dark choice", () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await SharedPreferences.getInstance();
+    ProviderContainer launch() => ProviderContainer.test(
+      overrides: [deviceSettingsProvider.overrideWithValue(store)],
+    );
+    final app = launch();
+    await app.read(preferencesProvider.notifier).themeMode(night: false);
+    await app.read(preferencesProvider.notifier).followSystem(system: true);
+    await store.reload();
+    final reopened = launch();
+    check(
+      reopened.read(preferencesProvider),
+    ).equals((night: false, system: true, haptics: true));
+    await reopened
+        .read(preferencesProvider.notifier)
+        .followSystem(
+          system: false,
+        );
+    check(
+      reopened.read(preferencesProvider),
+    ).equals((night: false, system: false, haptics: true));
   });
 }

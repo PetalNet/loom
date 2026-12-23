@@ -3,9 +3,10 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 /// Grouped Material surfaces with a shared shape and 48 dp minimum controls.
+/// A null [title] leaves the heading out.
 class SettingsGroup extends StatelessWidget {
   const new(this.title, this.rows, {super.key});
-  final String title;
+  final String? title;
   final List<Widget> rows;
 
   @override
@@ -20,19 +21,20 @@ class SettingsGroup extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 12, 9),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: s.primary,
-                      fontWeight: FontWeight.w600,
+              if (title case final title?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 12, 9),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: s.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
-              ),
               for (final (i, r) in rows.indexed)
                 Padding(
                   padding: EdgeInsets.only(top: i == 0 ? 0 : 2),

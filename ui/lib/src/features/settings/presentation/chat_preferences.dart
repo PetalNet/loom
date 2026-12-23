@@ -139,7 +139,7 @@ class SwipeSettings extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text("Swipe actions")),
       body: _settingsList([
-        SettingsGroup("On this device", [
+        SettingsGroup(null, [
           direction("left", Symbols.arrow_back_rounded),
           direction("right", Symbols.arrow_forward_rounded),
         ]),
@@ -263,45 +263,52 @@ class ReactionSettings extends ConsumerWidget {
       return "Inherited from app default";
     }
 
-    Future<String?> pick() => showLoomDialog<String>(
-      context: c,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: choices != null
-              ? SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final entry in choices.entries)
-                        IconButton.filledTonal(
-                          tooltip: entry.key,
-                          icon: Text(
-                            entry.value,
-                            style: const TextStyle(
-                              fontFamily: emojiFamily,
-                              fontSize: 24,
-                            ),
+    // A limited set is a short centered list. The full picker rises from the
+    // bottom edge with square corners, like the keyboard it stands in for.
+    Future<String?> pick() => choices != null
+        ? showLoomDialog<String>(
+            context: c,
+            builder: (context) => SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in choices.entries)
+                      IconButton.filledTonal(
+                        tooltip: entry.key,
+                        icon: Text(
+                          entry.value,
+                          style: const TextStyle(
+                            fontFamily: emojiFamily,
+                            fontSize: 24,
                           ),
-                          onPressed: () => Navigator.pop(context, entry.value),
                         ),
-                    ],
-                  ),
-                )
-              : SizedBox(
-                  height: panelHeight,
-                  child: EmojiPanel(
-                    onPick: (emoji) => Navigator.pop(context, emoji),
-                  ),
+                        onPressed: () => Navigator.pop(context, entry.value),
+                      ),
+                  ],
                 ),
-        ),
-      ),
-    );
+              ),
+            ),
+          )
+        : showModalBottomSheet<String>(
+            context: c,
+            isScrollControlled: true,
+            shape: const RoundedRectangleBorder(),
+            backgroundColor: Theme.of(c).colorScheme.surfaceContainerLow,
+            builder: (context) => SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                child: EmojiPanel(
+                  onPick: (emoji) => Navigator.pop(context, emoji),
+                ),
+              ),
+            ),
+          );
     Future<void> choose(int? index) async {
       final emoji = await pick();
       if (emoji == null || !c.mounted) return;
@@ -325,7 +332,7 @@ class ReactionSettings extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text("Reactions")),
       body: _settingsList([
-        SettingsGroup("On this device", [
+        SettingsGroup(null, [
           SettingsRow(
             "Double-tap to react",
             leading: Icon(Symbols.touch_app_rounded, color: colors.primary),

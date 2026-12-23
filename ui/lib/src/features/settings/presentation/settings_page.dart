@@ -128,7 +128,11 @@ class SettingsPage extends HookConsumerWidget {
         id: "appearance",
         title: "Appearance",
         detail:
-            "${prefs.night ? "Dark" : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
+            "${prefs.system
+                ? "System"
+                : prefs.night
+                ? "Dark"
+                : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
         icon: Symbols.palette_rounded,
         aliases: "theme dark light colors haptic feedback vibration",
       ),
@@ -249,12 +253,9 @@ class SettingsPage extends HookConsumerWidget {
             SliverAppBar.medium(
               title: const Text("Settings"),
               actions: [
-                IconButton(
-                  tooltip: "My account",
-                  onPressed: () => open("account"),
-                  icon: AccountPhoto(session: session, size: 34),
-                ),
-                const SizedBox(width: 12),
+                // Not a button: "Account & devices" is the first row below.
+                AccountPhoto(session: session, size: 34),
+                const SizedBox(width: 20),
               ],
             ),
             SliverPadding(
@@ -346,7 +347,7 @@ class SettingsPage extends HookConsumerWidget {
       "reactions" => ReactionSettings(session: session),
       "transcripts" when transcripts => const VoiceNoteSettings(),
       "chats" => section("Chats", [
-        SettingsGroup("On this device", [
+        SettingsGroup(null, [
           SettingsRow(
             "Combine networks",
             detail: controls.value("combined", true)
@@ -385,7 +386,7 @@ class SettingsPage extends HookConsumerWidget {
         ]),
       ]),
       "privacy" => section("Privacy & security", [
-        SettingsGroup("On this device", [
+        SettingsGroup(null, [
           SettingsRow(
             "Ghost Mode everywhere",
             leading: const Icon(Symbols.visibility_off_rounded),
@@ -416,20 +417,27 @@ class SettingsPage extends HookConsumerWidget {
             value: controls.value("privateReceipts", false),
             onChanged: (v) => controls.set("privateReceipts", v),
           ),
-          SettingsRow(
-            "Device verification",
-            detail: "Trust, backup and recovery",
-            onTap: () => open("verification"),
-          ),
         ]),
       ]),
       "appearance" => section("Appearance", [
-        SettingsGroup("On this device", [
+        SettingsGroup(null, [
+          SettingsRow(
+            "Use system setting",
+            detail: "Follow this device’s light or dark theme",
+            value: prefs.system,
+            onChanged: (v) =>
+                ref.read(preferencesProvider.notifier).followSystem(system: v),
+          ),
           SettingsRow(
             "Dark appearance",
-            value: prefs.night,
-            onChanged: (v) =>
-                ref.read(preferencesProvider.notifier).themeMode(night: v),
+            value: prefs.system
+                ? MediaQuery.platformBrightnessOf(c) == Brightness.dark
+                : prefs.night,
+            onChanged: prefs.system
+                ? null
+                : (v) => ref
+                      .read(preferencesProvider.notifier)
+                      .themeMode(night: v),
           ),
           SettingsRow(
             "Haptic feedback",

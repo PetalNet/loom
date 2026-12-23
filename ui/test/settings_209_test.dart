@@ -3,11 +3,14 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/preferences.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/chat_preferences.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:material_ui/material_ui.dart";
@@ -233,5 +236,64 @@ void main() {
     await t.pumpAndSettle();
     check(t.widget<TextField>(find.byType(TextField).first).controller?.text)
         .equals("invisible");
+  });
+
+  testWidgets("The photo on Settings is not a second way into Settings", (
+    t,
+  ) async {
+    await _settings(t);
+    check(find.byType(AccountPhoto).evaluate()).length.equals(1);
+    check(find.byTooltip("My account").evaluate()).isEmpty();
+    await t.tap(find.byType(AccountPhoto));
+    await t.pumpAndSettle();
+    check(find.text("Search settings").evaluate()).isNotEmpty();
+    check(find.byType(AccountDevices).evaluate()).isEmpty();
+  });
+
+  testWidgets("Device verification is only under Account & devices", (t) async {
+    await _settings(t);
+    await _tap(t, "Privacy & security");
+    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    check(find.text("Device verification").evaluate()).isEmpty();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, "verification");
+    await t.pumpAndSettle();
+    check(find.text("Device verification").evaluate()).isNotEmpty();
+  });
+
+  testWidgets("Settings pages have no On this device heading", (t) async {
+    await _settings(t);
+    for (final page in ["Chats", "Privacy & security", "Appearance"]) {
+      await _tap(t, page);
+      check(find.byType(SettingsGroup).evaluate()).isNotEmpty();
+      check(find.text("On this device").evaluate()).isEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+    }
+  });
+
+  testWidgets("Appearance can follow the system theme", (t) async {
+    await _settings(t);
+    await _tap(t, "Appearance");
+    final dark = find.descendant(
+      of: find.widgetWithText(SettingsRow, "Dark appearance"),
+      matching: find.byType(Switch),
+    );
+    check(t.widget<Switch>(dark).onChanged).isNotNull();
+    t.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+    await _tap(t, "Use system setting");
+    final prefs = ProviderScope.containerOf(
+      t.element(find.byType(SettingsPage)),
+    ).read(preferencesProvider);
+    check(prefs.system).isTrue();
+    check(prefs.night).isTrue();
+    // The switch shows the system's choice and can't be changed.
+    check(t.widget<Switch>(dark).value).isFalse();
+    check(t.widget<Switch>(dark).onChanged).isNull();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.textContaining("System · Haptics").evaluate()).isNotEmpty();
   });
 }

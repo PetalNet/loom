@@ -179,9 +179,11 @@ class LoomApp extends HookConsumerWidget {
       title: "Loom",
       theme: theme(night: false),
       darkTheme: theme(night: true),
-      themeMode: ref.watch(preferencesProvider).night
-          ? ThemeMode.dark
-          : ThemeMode.light,
+      themeMode: switch (ref.watch(preferencesProvider)) {
+        (system: true, night: _, haptics: _) => ThemeMode.system,
+        (system: _, night: true, haptics: _) => ThemeMode.dark,
+        _ => ThemeMode.light,
+      },
     );
   }
 }

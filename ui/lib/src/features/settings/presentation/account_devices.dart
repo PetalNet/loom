@@ -589,7 +589,7 @@ class _Devices extends ConsumerState<AccountDevices> {
                   ]),
               ],
               if (real)
-                SettingsGroup("On this device", [
+                SettingsGroup(null, [
                   SettingsRow(
                     _remoteDone ? "Retry local cleanup" : "Sign out here",
                     detail: "Review drafts and cached Matrix data",
