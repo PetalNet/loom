@@ -1,3 +1,5 @@
+import "dart:convert";
+
 import "../../session/domain/session.dart";
 
 final _handleScheme = RegExp("^(?:tel:|mailto:)", caseSensitive: false);
@@ -26,12 +28,30 @@ String formatSenderId(String? id) {
 }
 
 /// Display label for an [Event]'s sender in group chats, lightboxes, etc.
-String eventSenderLabel(Event e) {
-  final named = _stripHandleScheme(e.senderName);
+String eventSenderLabel(Event e) => senderLabel(e.senderName, e.sender);
+
+/// A sender's display [name], or a readable form of their [id].
+String senderLabel(String? name, String? id) {
+  final named = _stripHandleScheme(name);
   if (named.isNotEmpty) return named;
-  final fromId = formatSenderId(e.sender);
+  final fromId = formatSenderId(id);
   return fromId.isNotEmpty ? fromId : "?";
 }
+
+/// An emote (`/me waves`) as its line, "* Name waves" (#233).
+String emoteLine(String name, String body) => "* $name $body";
+
+/// An emote's HTML with the same "* Name " lead, inside its first paragraph
+/// so the two stay on one line.
+String emoteHtml(String name, String html) {
+  final lead = "* ${const HtmlEscape(HtmlEscapeMode.element).convert(name)} ";
+  final p = _leadingParagraph.matchAsPrefix(html);
+  return p == null
+      ? "$lead$html"
+      : "${html.substring(0, p.end)}$lead${html.substring(p.end)}";
+}
+
+final _leadingParagraph = RegExp(r"\s*<p(?:\s[^>]*)?>", caseSensitive: false);
 
 /// Resolves the sender header for a [ReplyQuote] pill above a reply bubble.
 ///

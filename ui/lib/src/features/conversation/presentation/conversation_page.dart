@@ -1792,7 +1792,8 @@ class _ConversationState extends ConsumerState<Conversation> {
       from: from,
       reactions: _reacts(e),
       reply: adapter.canReply(e),
-      edit: adapter.canChange(e, unsend: false),
+      // An edit would send its "* Name" line back as ordinary text.
+      edit: e.kind != "emote" && adapter.canChange(e, unsend: false),
       delete: adapter.canChange(e, unsend: true),
       hide: !adapter.readOnly,
       save: _isAudio(e),
@@ -3634,7 +3635,15 @@ class _ConversationState extends ConsumerState<Conversation> {
         : own
         ? scheme.onPrimaryContainer
         : scheme.onSurface;
-    final bodyStyle = bubbleText(ink);
+    // An emote is an action, in italics; a notice is a bot talking, quieter
+    // than a person (#233).
+    final bodyStyle = switch (e.kind) {
+      "emote" => bubbleText(ink).copyWith(fontStyle: FontStyle.italic),
+      "notice" when e.delivery != Delivery.failed => bubbleText(
+        own ? ink.withValues(alpha: .72) : scheme.onSurfaceVariant,
+      ),
+      _ => bubbleText(ink),
+    };
     final media = e.media;
     return Column(
       crossAxisAlignment: own && _isTile(e)

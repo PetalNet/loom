@@ -1,6 +1,7 @@
 import "package:collection/collection.dart";
 
 import "../../session/domain/session.dart";
+import "sender_label.dart";
 
 /// One person's rooms as one timeline, oldest first: a stable sort by time
 /// of the rooms' events, earlier rooms first on a tie. Each room's timeline
@@ -196,6 +197,9 @@ class RoomEvents {
     // elsewhere can still compare equal to the old one.
     T same<T extends Object>(T? kept, T next) =>
         kept != null && _sameIn(kept, next) ? kept : next;
+    // An emote reads as one line with its sender, wherever it is shown or
+    // copied (#233).
+    final emote = e.kind == "emote" ? senderLabel(e.senderName, e.sender) : null;
     final Event now = (
       id: e.id,
       roomId: roomId,
@@ -203,6 +207,8 @@ class RoomEvents {
           ? "Unable to decrypt this message"
           : e.kind == "redacted"
           ? "Message removed"
+          : emote != null
+          ? emoteLine(emote, plain(e.body))
           : plain(e.body),
       time: DateTime.fromMillisecondsSinceEpoch(e.ts.toInt()),
       delivery: !_messageKinds.contains(e.kind)
@@ -235,7 +241,9 @@ class RoomEvents {
       tapbacks: same(was?.tapbacks, e.tapbacks),
       eventId: e.eventId,
       geo: e.geoUri,
-      html: e.html,
+      html: emote != null && e.html != null
+          ? emoteHtml(emote, e.html!)
+          : e.html,
       sender: e.sender,
       senderName: e.senderName,
       senderAvatar: e.senderAvatar,
