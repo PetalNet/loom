@@ -41,6 +41,7 @@ import "../application/address_book.dart";
 import "../application/ignored.dart";
 import "../application/people.dart";
 import "../domain/people_book.dart";
+import "call_menu.dart";
 import "contact_backdrop.dart";
 import "contact_edit_page.dart";
 import "contact_link_page.dart";
@@ -638,10 +639,11 @@ class _ProfileState extends ConsumerState<_Profile> {
       rooms: rooms,
     );
 
-    final phone = channels
-        .where((c) => c.kind == _ChannelKind.phone)
-        .map((c) => c.rawValue)
-        .firstOrNull;
+    final calls = callOptions(
+      handles: handles,
+      routes: p.routes,
+      labels: book.handleLabels(id),
+    );
 
     final sortedRoutes =
         [
@@ -861,28 +863,23 @@ class _ProfileState extends ConsumerState<_Profile> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 3-Button Action Dock (Call, Chat, Pin).
-                  if (!bare || phone != null || canChat) ...[
+                  // Action dock (Call, Chat, Pin). Call is left out when
+                  // the person has no number to call (#397).
+                  if (!bare || calls.isNotEmpty || canChat) ...[
                     Row(
                       spacing: 8,
                       children: [
-                        if (!bare || phone != null)
+                        if (calls.isNotEmpty)
                           Expanded(
                             flex: 13,
-                            child: Tooltip(
-                              message: phone != null
-                                  ? "Call"
-                                  : "No phone number",
-                              child: FilledButton.icon(
+                            child: CallMenu(
+                              options: calls,
+                              builder: (_, call) => FilledButton.icon(
                                 style: FilledButton.styleFrom(
                                   minimumSize: const Size(0, 50),
                                   shape: const StadiumBorder(),
                                 ),
-                                onPressed: phone == null
-                                    ? null
-                                    : () => unawaited(
-                                        launchUrl(Uri.parse(phone)),
-                                      ),
+                                onPressed: call,
                                 icon: const Icon(
                                   Symbols.call_rounded,
                                   size: 19,

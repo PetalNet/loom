@@ -30,7 +30,6 @@ import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
-import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/screens.dart" as screens;
 import "../../../app/theme.dart";
@@ -73,6 +72,7 @@ import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
+import "../../people/presentation/call_menu.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
 import "../../session/data/saved_identity.dart"
@@ -2186,7 +2186,12 @@ class _ConversationState extends ConsumerState<Conversation> {
             target: p.id,
             rooms: shownRooms,
           ),
-          if (direct) _HeaderCallButton(session: widget.session, person: p),
+          if (direct)
+            _HeaderCallButton(
+              session: widget.session,
+              person: p,
+              current: route,
+            ),
           PopupMenuButton<_HeaderMenuAction>(
             tooltip: "More options",
             icon: const Icon(Symbols.more_vert_rounded),
@@ -5500,30 +5505,43 @@ class _TimelineRow extends ConsumerWidget {
 enum _HeaderMenuAction { media, ghost, settings }
 
 class _HeaderCallButton extends ConsumerWidget {
-  const new({required this.session, required this.person});
+  const new({
+    required this.session,
+    required this.person,
+    required this.current,
+  });
   final LoomSession session;
   final Contact person;
 
+  /// The network in use, whose number leads the picker.
+  final Endpoint current;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final phone = ref.watch(
+    final options = ref.watch(
       addressBookProvider(session).select((book) {
         final id = book.store.root(person.id);
-        return book
-                .handles(id)
-                .where((h) => h.startsWith("tel:"))
-                .firstOrNull ??
-            person.routes
-                .map((r) => r.handle)
-                .where((h) => h.startsWith("tel:"))
-                .firstOrNull;
+        return callOptions(
+          handles: book.handles(id),
+          routes: person.routes,
+          labels: book.handleLabels(id),
+          current: [
+            current.handle,
+            ...?book.rooms
+                .where((r) => r.id == current.roomId)
+                .firstOrNull
+                ?.dmIdentifiers,
+          ],
+        );
       }),
     );
-    if (phone == null) return const SizedBox.shrink();
-    return IconButton(
-      tooltip: "Call",
-      icon: const Icon(Symbols.call_rounded),
-      onPressed: () => unawaited(launchUrl(Uri.parse(phone))),
+    return CallMenu(
+      options: options,
+      builder: (_, call) => IconButton(
+        tooltip: "Call",
+        icon: const Icon(Symbols.call_rounded),
+        onPressed: call,
+      ),
     );
   }
 
@@ -5532,6 +5550,7 @@ class _HeaderCallButton extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person));
+      ..add(DiagnosticsProperty<Contact>("person", person))
+      ..add(DiagnosticsProperty<Endpoint>("current", current));
   }
 }

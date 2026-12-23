@@ -635,6 +635,47 @@ void main() {
     },
   );
 
+  testWidgets("contact page leaves Call out without a phone number", (t) async {
+    await t.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final session = _FixtureSession([
+      _room("!dc", "Wren Okafor", network: "discord", lastMessage: "Hello"),
+    ]);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              final card = ref
+                  .watch(addressBookProvider(session))
+                  .cards
+                  .where((c) => c.name == "Wren Okafor")
+                  .firstOrNull;
+              if (card == null) return const SizedBox.shrink();
+              return Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => openContactProfile(context, session, card),
+                    child: const Text("Open profile"),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("Open profile"));
+    await t.pumpAndSettle();
+    check(find.text("Wren Okafor")).findsOne();
+    check(find.text("Call")).findsNothing();
+    check(find.byTooltip("No phone number")).findsNothing();
+    // Chat takes the freed width; it also appears in the bento tile.
+    check(find.text("Chat")).findsAtLeast(1);
+  });
+
   testWidgets(
     "one background scrolls with the contact page and carries to the screens opened from it",
     (t) async {
@@ -791,6 +832,8 @@ void main() {
       check(find.byTooltip("Chat settings")).findsNothing();
       check(find.byTooltip("Chat info")).findsNothing();
       check(find.byTooltip("More options")).findsOne();
+      // Nobody to call on Google Chat or Discord, so no Call button (#397).
+      check(find.byTooltip("Call")).findsNothing();
 
       // Overflow menu toggles Ghost Mode in-place with zero snackbar.
       await t.tap(find.byTooltip("More options"));
