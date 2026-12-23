@@ -102,59 +102,67 @@ class Shell extends HookConsumerWidget {
     if (!expanded) {
       return room != null && chat != null ? chat : Inbox(session: session);
     }
-    return Scaffold(
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: width.value,
-            child: Theme(
-              data: base.copyWith(
-                scaffoldBackgroundColor: tonal,
-                appBarTheme: base.appBarTheme.copyWith(backgroundColor: tonal),
-              ),
-              child: ColoredBox(
-                color: tonal,
-                child: SelectedSidebarChat(
-                  personId: person?.id,
-                  child: NavigatorPopHandler(
-                    onPopWithResult: (_) => sidebarNav.currentState?.maybePop(),
-                    child: Navigator(
-                      key: sidebarNav,
-                      onGenerateRoute: (_) => MaterialPageRoute<void>(
-                        builder: (_) => Inbox(session: session),
+    // The inbox and the open chat show the same person's avatar side by side
+    // in one page, and a page may hold only one hero per tag.
+    return HeroMode(
+      enabled: false,
+      child: Scaffold(
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: width.value,
+              child: Theme(
+                data: base.copyWith(
+                  scaffoldBackgroundColor: tonal,
+                  appBarTheme: base.appBarTheme.copyWith(
+                    backgroundColor: tonal,
+                  ),
+                ),
+                child: ColoredBox(
+                  color: tonal,
+                  child: SelectedSidebarChat(
+                    personId: person?.id,
+                    child: NavigatorPopHandler(
+                      onPopWithResult: (_) =>
+                          sidebarNav.currentState?.maybePop(),
+                      child: Navigator(
+                        key: sidebarNav,
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => Inbox(session: session),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onHorizontalDragUpdate: (d) => width.value =
-                  (width.value + d.delta.dx).clamp(320, 560).toDouble(),
-              child: const SizedBox(width: 6),
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragUpdate: (d) => width.value =
+                    (width.value + d.delta.dx).clamp(320, 560).toDouble(),
+                child: const SizedBox(width: 6),
+              ),
             ),
-          ),
-          Expanded(
-            child: chat == null
-                ? const EmptyState(
-                    Symbols.forum_rounded,
-                    "No chat open",
-                    "Pick a chat on the left, or start one with +.",
-                  )
-                : Navigator(
-                    key: chat.key,
-                    // A declarative page updates the sender even when the
-                    // same person's wide detail pane remains mounted.
-                    pages: [MaterialPage<void>(child: chat)],
-                    onDidRemovePage: (_) {},
-                  ),
-          ),
-        ],
+            Expanded(
+              child: chat == null
+                  ? const EmptyState(
+                      Symbols.forum_rounded,
+                      "No chat open",
+                      "Pick a chat on the left, or start one with +.",
+                    )
+                  : Navigator(
+                      key: chat.key,
+                      // A declarative page updates the sender even when the
+                      // same person's wide detail pane remains mounted.
+                      pages: [MaterialPage<void>(child: chat)],
+                      onDidRemovePage: (_) {},
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,7 +1,10 @@
 import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/app/shell.dart" show Shell;
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
@@ -113,6 +116,32 @@ void main() {
       matching: find.byKey(const ValueKey("row fill")),
     );
     check(t.widget<ColoredBox>(fill).color).equals(hover);
+  });
+
+  testWidgets("chats open beside the inbox without clashing avatars", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1280, 850);
+    addTearDown(t.view.reset);
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: const LoomApp(),
+      ),
+    );
+    await t.pumpAndSettle();
+    // From a row, then from a pin. The router moves for each, and two heroes
+    // with one tag in the page it moves to throw.
+    for (final name in ["Remy Diaz", "Theo"]) {
+      await t.tap(find.text(name).hitTestable().first);
+      await t.pumpAndSettle();
+      check(t.takeException(), because: "opening $name").isNull();
+      check(find.byType(Inbox).hitTestable()).findsOne();
+      check(find.byType(Conversation).hitTestable()).findsOne();
+    }
   });
 
   testWidgets("narrow 1-panel inbox does not highlight rows as selected", (
