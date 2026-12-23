@@ -105,6 +105,34 @@ Widget composerField(
   ValueChanged<String>? onChanged,
   bool readOnly = false,
   String hint = "Message",
+  // While something covers the field, its buttons take no keyboard focus.
+  bool covered = false,
+  Widget Function(Widget field)? cover,
+}) {
+  final field = _composerField(
+    c,
+    controller: controller,
+    leading: ExcludeFocus(excluding: covered, child: leading),
+    actions: ExcludeFocus(excluding: covered, child: actions),
+    focusNode: focusNode,
+    onTap: onTap,
+    onChanged: onChanged,
+    readOnly: readOnly,
+    hint: hint,
+  );
+  return cover == null ? field : cover(field);
+}
+
+Widget _composerField(
+  BuildContext c, {
+  required TextEditingController controller,
+  required Widget leading,
+  required Widget actions,
+  required FocusNode? focusNode,
+  required VoidCallback? onTap,
+  required ValueChanged<String>? onChanged,
+  required bool readOnly,
+  required String hint,
 }) => TextField(
   controller: controller,
   focusNode: focusNode,
@@ -181,7 +209,18 @@ Widget composerButton(
           disabledForegroundColor: cs.onPrimaryContainer.withValues(alpha: .5),
         ),
         onPressed: action,
-        icon: Icon(icon, size: 22),
+        // One icon turns into the next (mic, stop, send) rather than
+        // swapping in a single frame.
+        icon: AnimatedSwitcher(
+          duration: c.motion,
+          switchInCurve: Curves.easeOutBack,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (child, t) => FadeTransition(
+            opacity: t,
+            child: ScaleTransition(scale: t, child: child),
+          ),
+          child: Icon(icon, key: ValueKey(icon), size: 22),
+        ),
       ),
     ),
   );

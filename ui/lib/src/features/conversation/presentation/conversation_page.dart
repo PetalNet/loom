@@ -63,7 +63,6 @@ import "../../media/data/save_attachment.dart";
 import "../../media/data/staged_drafts.dart";
 import "../../media/data/video_source.dart";
 import "../../media/data/voice_recorder.dart";
-import "../../media/presentation/audio_player.dart";
 import "../../media/presentation/link_card.dart";
 import "../../media/presentation/review.dart";
 import "../../media/presentation/shared_media.dart";
@@ -106,6 +105,7 @@ import "select_text.dart";
 import "tapback.dart";
 import "time_reveal.dart";
 import "timeline_divider.dart";
+import "voice_bar.dart";
 
 // Bubbles use M3 roles, per the mocks: yours primaryContainer, theirs
 // surfaceContainerHigh.
@@ -2706,36 +2706,15 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ),
                   ),
                 ),
-              if (uploading) ...[
+              // A voice note is one item and the bar itself: no row for it
+              // (#398).
+              if (uploading && voice == null) ...[
                 LinearProgressIndicator(value: _processed / _total),
                 Text("Queueing attachment ${_processed + 1} of $_total"),
               ] else if (_retry && _hasMedia)
                 TextButton(
                   onPressed: sendDraft,
                   child: const Text("Retry failed attachments"),
-                ),
-              if (recording || voice != null)
-                Row(
-                  children: [
-                    if (voice case final v?)
-                      Expanded(
-                        child: AudioPlayerTile(
-                          key: ObjectKey(v),
-                          load: v.file.readAsBytes,
-                          mime: v.file.mimeType ?? "audio/mp4",
-                          durationMs: v.durationMs,
-                        ),
-                      )
-                    else
-                      const Expanded(child: Center(child: Text("Recording…"))),
-                    IconButton(
-                      tooltip: "Discard draft",
-                      onPressed: capturing || uploading
-                          ? null
-                          : () => _record(discard: true),
-                      icon: const Icon(Symbols.close_rounded),
-                    ),
-                  ],
                 ),
               ValueListenableBuilder(
                 valueListenable: _inputState,
@@ -3036,7 +3015,24 @@ class _ConversationState extends ConsumerState<Conversation> {
                                   ? "Add a caption"
                                   : "Message",
                               controller: draft,
-                              readOnly: uploading || recording || capturing,
+                              readOnly:
+                                  uploading ||
+                                  recording ||
+                                  capturing ||
+                                  voice != null,
+                              // A voice note takes over the whole bar (#398).
+                              covered: recording || voice != null,
+                              cover: (field) => VoiceBar(
+                                recording: recording,
+                                draft: voice,
+                                levels: recorder.levels,
+                                onStop: _record,
+                                onDiscard: capturing || uploading
+                                    ? null
+                                    : () => _record(discard: true),
+                                onSend: sending ? null : sendDraft,
+                                child: field,
+                              ),
                               onChanged: _userChangedText,
                               focusNode: field,
                               onTap: () => setState(() {
@@ -3196,22 +3192,17 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     valueListenable: _inputState,
                                     builder: (c, state, _) {
                                       final typed = state.$1;
-                                      final (tip, icon, action) = recording
-                                          ? (
-                                              "Stop recording",
-                                              Symbols.stop_rounded,
-                                              capturing ? null : _record,
-                                            )
-                                          : typed ||
-                                                picks.isNotEmpty ||
-                                                voice != null
+                                      final (
+                                        tip,
+                                        icon,
+                                        action,
+                                      ) = typed || picks.isNotEmpty
                                           ? (
                                               "Send message",
                                               Symbols.arrow_upward_rounded,
                                               sending
                                                   ? null
-                                                  : picks.isNotEmpty ||
-                                                        voice != null
+                                                  : picks.isNotEmpty
                                                   ? sendDraft
                                                   : typed
                                                   ? send

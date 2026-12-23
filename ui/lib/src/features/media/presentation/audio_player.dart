@@ -80,6 +80,7 @@ class AudioPlayerTile extends StatefulWidget {
     this.durationMs,
     this.bars,
     this.own = false,
+    this.fill = false,
     this.text,
     super.key,
   });
@@ -93,6 +94,10 @@ class AudioPlayerTile extends StatefulWidget {
 
   /// In a sent bubble, whose colour is the theme's primary container.
   final bool own;
+
+  /// As wide as its parent, as in the message bar, rather than a bubble's
+  /// fixed width.
+  final bool fill;
   final AudioText? text;
 
   @override
@@ -107,6 +112,7 @@ class AudioPlayerTile extends StatefulWidget {
       ..add(IntProperty("durationMs", durationMs))
       ..add(IterableProperty<double>("bars", bars))
       ..add(FlagProperty("own", value: own, ifTrue: "own"))
+      ..add(FlagProperty("fill", value: fill, ifTrue: "fill"))
       ..add(ObjectFlagProperty<AudioText?>.has("text", text));
   }
 }
@@ -312,7 +318,7 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
       ),
     );
     return SizedBox(
-      width: 280,
+      width: widget.fill ? null : 280,
       child: text == null
           ? controls
           : Column(

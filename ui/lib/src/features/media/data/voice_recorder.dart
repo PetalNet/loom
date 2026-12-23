@@ -1,3 +1,7 @@
+import "dart:async";
+import "dart:math" as math;
+
+import "package:flutter/foundation.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:record/record.dart";
 
@@ -6,15 +10,54 @@ import "voice_source_io.dart"
     as source;
 
 class VoiceDraft {
-  const new({required this.file, required this.durationMs});
+  const new({required this.file, required this.durationMs, this.bars});
   final XFile file;
   final int durationMs;
+
+  /// How loud it was over time, from 0 to 1: the waveform the recorder drew.
+  /// Null for a draft restored from disk, or one recorded in silence.
+  final List<double>? bars;
+}
+
+/// How loud the microphone is while recording: one level from 0 to 1 every
+/// [interval], oldest first.
+class VoiceLevels extends ChangeNotifier {
+  static const interval = Duration(milliseconds: 100);
+
+  final _values = <double>[];
+  List<double> get values => _values;
+
+  /// A reading in dBFS (0 is the loudest). Speech sits around -35 to -5.
+  void addDb(double db) => add(db.isFinite ? (db + 45) / 40 : 0);
+
+  void add(double level) {
+    _values.add(level.clamp(0, 1).toDouble());
+    notifyListeners();
+  }
+
+  void clear() {
+    if (_values.isEmpty) return;
+    _values.clear();
+    notifyListeners();
+  }
+
+  /// The whole recording against its loudest moment, or null for silence.
+  List<double>? get bars {
+    if (_values.isEmpty) return null;
+    final loudest = _values.reduce(math.max);
+    if (loudest <= 0) return null;
+    return [for (final v in _values) v / loudest];
+  }
 }
 
 /// Operations are serialized so closing the chat while a permission prompt
 /// is open cannot leave the microphone running or a stale file behind.
 class VoiceRecorder {
   final _timer = Stopwatch();
+
+  /// What the recording bar draws while the microphone is on.
+  final levels = VoiceLevels();
+  StreamSubscription<Amplitude>? _heard;
   AudioRecorder? _recorder;
   Future<void> _tail = Future.value();
   String? _path;
@@ -36,6 +79,11 @@ class VoiceRecorder {
       _timer
         ..reset()
         ..start();
+      levels.clear();
+      // Levels are decoration: a platform without them still records.
+      _heard = mic
+          .onAmplitudeChanged(VoiceLevels.interval)
+          .listen((a) => levels.addDb(a.current), onError: (Object _) {});
       return !_closed;
     } on Object {
       await _cancel();
@@ -47,6 +95,8 @@ class VoiceRecorder {
     if (_closed || _path == null) throw StateError("No recording");
     _timer.stop();
     final duration = _timer.elapsedMilliseconds;
+    await _deafen();
+    final bars = levels.bars;
     final String? result;
     try {
       result = await _recorder!.stop();
@@ -64,7 +114,7 @@ class VoiceRecorder {
       if (await file.length() == 0) {
         throw const FormatException("Empty recording");
       }
-      return VoiceDraft(file: file, durationMs: duration);
+      return VoiceDraft(file: file, durationMs: duration, bars: bars);
     } finally {
       await source.releaseVoice(path, result);
     }
@@ -72,10 +122,16 @@ class VoiceRecorder {
 
   Future<void> cancel() => _run(_cancel);
 
+  Future<void> _deafen() async {
+    await _heard?.cancel();
+    _heard = null;
+  }
+
   Future<void> _cancel() async {
     final path = _path;
     if (path == null) return;
     _timer.stop();
+    await _deafen();
     _path = null;
     try {
       await _recorder!.cancel();
@@ -92,6 +148,7 @@ class VoiceRecorder {
       } finally {
         await _recorder?.dispose();
         _recorder = null;
+        levels.dispose();
       }
     });
   }
