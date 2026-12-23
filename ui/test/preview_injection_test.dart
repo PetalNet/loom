@@ -21,6 +21,7 @@ class _Trusted extends MockLoom {
     backup: "enabled",
     crossSigningComplete: true,
     deviceVerified: true,
+    hasIdentity: true,
   );
 }
 
