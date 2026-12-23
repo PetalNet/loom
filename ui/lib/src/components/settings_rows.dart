@@ -13,6 +13,10 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext c) {
     final theme = Theme.of(c);
     final s = theme.colorScheme;
+    // The rounded ends belong to the first and last rows on show.
+    bool on(Widget r) => r is! SettingsReveal || r.show;
+    final first = rows.indexWhere(on);
+    final last = rows.lastIndexWhere(on);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
@@ -36,18 +40,22 @@ class SettingsGroup extends StatelessWidget {
                   ),
                 ),
               for (final (i, r) in rows.indexed)
-                Padding(
-                  padding: EdgeInsets.only(top: i == 0 ? 0 : 2),
-                  child: Material(
-                    color: s.surfaceContainer,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(i == 0 ? 22 : 5),
-                        bottom: Radius.circular(i == rows.length - 1 ? 22 : 5),
+                _reveal(
+                  c,
+                  r,
+                  Padding(
+                    padding: EdgeInsets.only(top: i == first ? 0 : 2),
+                    child: Material(
+                      color: s.surfaceContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(i == first ? 22 : 5),
+                          bottom: Radius.circular(i == last ? 22 : 5),
+                        ),
                       ),
+                      clipBehavior: Clip.antiAlias,
+                      child: r,
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: r,
                   ),
                 ),
             ],
@@ -57,12 +65,52 @@ class SettingsGroup extends StatelessWidget {
     );
   }
 
+  /// A [SettingsReveal] row opens and closes with its surface and gap, so
+  /// the rows below move with it.
+  static Widget _reveal(BuildContext c, Widget row, Widget surface) {
+    if (row is! SettingsReveal) return surface;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: row.show ? 1 : 0),
+      duration: MediaQuery.disableAnimationsOf(c)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      curve: Curves.easeInOutCubicEmphasized,
+      child: surface,
+      builder: (_, t, child) => t == 0
+          ? const SizedBox.shrink()
+          : ClipRect(
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: t,
+                child: Opacity(opacity: t, child: child),
+              ),
+            ),
+    );
+  }
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("title", title))
       ..add(IterableProperty<Widget>("rows", rows));
+  }
+}
+
+/// A row of a [SettingsGroup] that is only there while [show] is true. The
+/// group slides it open and shut.
+class SettingsReveal extends StatelessWidget {
+  const new({required this.show, required this.child, super.key});
+  final bool show;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) => child;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("show", value: show, ifTrue: "shown"));
   }
 }
 

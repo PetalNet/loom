@@ -137,7 +137,7 @@ class SettingsPage extends HookConsumerWidget {
                 ? "Dark"
                 : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
         icon: Symbols.palette_rounded,
-        aliases: "theme dark light colors haptic feedback vibration",
+        aliases: "theme dark light system colors haptic feedback vibration",
       ),
       (
         id: "advanced",
@@ -467,16 +467,16 @@ class SettingsPage extends HookConsumerWidget {
             onChanged: (v) =>
                 ref.read(preferencesProvider.notifier).followSystem(system: v),
           ),
-          SettingsRow(
-            "Dark appearance",
-            value: prefs.system
-                ? MediaQuery.platformBrightnessOf(c) == Brightness.dark
-                : prefs.night,
-            onChanged: prefs.system
-                ? null
-                : (v) => ref
-                      .read(preferencesProvider.notifier)
-                      .themeMode(night: v),
+          // Following the system leaves nothing to choose here, so the row
+          // goes away; the earlier choice is kept for when it comes back.
+          SettingsReveal(
+            show: !prefs.system,
+            child: SettingsRow(
+              "Dark appearance",
+              value: prefs.night,
+              onChanged: (v) =>
+                  ref.read(preferencesProvider.notifier).themeMode(night: v),
+            ),
           ),
           SettingsRow(
             "Haptic feedback",
@@ -486,10 +486,29 @@ class SettingsPage extends HookConsumerWidget {
               if (c.mounted) ref.read(preferencesProvider.notifier).tick();
             },
           ),
+        ]),
+        // Only settings that change how Loom looks (#419).
+        SettingsGroup("Also changes how Loom looks", [
           SettingsRow(
             "Account icons",
             detail: "Choose a chat account to customize",
             onTap: () => open("networks"),
+          ),
+          SettingsRow(
+            "Combine networks",
+            detail:
+                "Chats · ${controls.value("combined", true) ? "Combined" : "Split"}",
+            onTap: () => open("chats"),
+          ),
+          SettingsRow(
+            "Notification previews",
+            detail:
+                "Notifications · ${switch (controls.value("notificationPreview", "full")) {
+                  "sender" => "Sender only",
+                  "private" => "Private",
+                  _ => "Full previews",
+                }}",
+            onTap: () => open("notifications"),
           ),
         ]),
       ]),

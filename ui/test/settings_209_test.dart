@@ -399,24 +399,65 @@ void main() {
   testWidgets("Appearance can follow the system theme", (t) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    final dark = find.descendant(
-      of: find.widgetWithText(SettingsRow, "Dark appearance"),
-      matching: find.byType(Switch),
-    );
-    check(t.widget<Switch>(dark).onChanged).isNotNull();
-    t.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+    final dark = find.widgetWithText(SettingsRow, "Dark appearance");
+    check(dark.evaluate()).isNotEmpty();
     await _tap(t, "Use system setting");
-    final prefs = ProviderScope.containerOf(
+    final scope = ProviderScope.containerOf(
       t.element(find.byType(SettingsPage)),
-    ).read(preferencesProvider);
-    check(prefs.system).isTrue();
-    check(prefs.night).isTrue();
-    // The switch shows the system's choice and can't be changed.
-    check(t.widget<Switch>(dark).value).isFalse();
-    check(t.widget<Switch>(dark).onChanged).isNull();
+    );
+    check(scope.read(preferencesProvider).system).isTrue();
+    check(scope.read(preferencesProvider).night).isTrue();
+    // Nothing to choose while the system decides, so the row is gone, not
+    // greyed out.
+    check(dark.evaluate()).isEmpty();
+    check(find.byType(Switch).evaluate().length).equals(2);
     await t.pageBack();
     await t.pumpAndSettle();
     check(find.textContaining("System · Haptics").evaluate()).isNotEmpty();
+  });
+
+  testWidgets("Dark appearance slides shut with the rows below it", (t) async {
+    await _settings(t);
+    await _tap(t, "Appearance");
+    final dark = find.widgetWithText(SettingsRow, "Dark appearance");
+    final haptics = find.widgetWithText(SettingsRow, "Haptic feedback");
+    final open = t.getTopLeft(haptics).dy;
+    final height = t.getSize(dark).height;
+    await t.tap(find.text("Use system setting"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    // Part way: still there, and the next row has moved up by less than the
+    // whole row.
+    check(dark.evaluate()).isNotEmpty();
+    check(t.getTopLeft(haptics).dy).isLessThan(open);
+    check(t.getTopLeft(haptics).dy).isGreaterThan(open - height - 2);
+    await t.pumpAndSettle();
+    check(dark.evaluate()).isEmpty();
+    check(t.getTopLeft(haptics).dy).equals(open - height - 2);
+    await _tap(t, "Use system setting");
+    check(dark.evaluate()).isNotEmpty();
+    check(t.getTopLeft(haptics).dy).equals(open);
+  });
+
+  testWidgets("Appearance links to the other settings that change how Loom "
+      "looks, and Back returns to it", (t) async {
+    await _settings(t);
+    await _tap(t, "Appearance");
+    check(
+      find.widgetWithText(SettingsRow, "Account icons").evaluate(),
+    ).isNotEmpty();
+    check(find.text("Chats · Combined").evaluate()).isNotEmpty();
+    check(find.text("Notifications · Full previews").evaluate()).isNotEmpty();
+    for (final (link, page) in [
+      ("Combine networks", "Chats"),
+      ("Notification previews", "Notifications"),
+      ("Account icons", "Chat accounts"),
+    ]) {
+      await _tap(t, link);
+      check(find.widgetWithText(AppBar, page).evaluate()).isNotEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.widgetWithText(AppBar, "Appearance").evaluate()).isNotEmpty();
+    }
   });
 }
