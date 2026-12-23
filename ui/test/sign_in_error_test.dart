@@ -10,7 +10,7 @@ void main() {
         "AnyhowException(m.login.password\n\nCaused by:\n    the server returned an error: [403 / M_FORBIDDEN] Invalid username or password)",
         SignInStep.password,
       ),
-    ).equals("Wrong password");
+    ).equals("Wrong Matrix ID or password");
     check(
       signInError(
         "AnyhowException(discovery\n\nCaused by:\n    error sending request for url (https://mx.beeper.com/.well-known/matrix/client))",

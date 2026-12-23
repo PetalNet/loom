@@ -24,6 +24,29 @@ void main() {
     check(find.text("Enter your Matrix ID").evaluate()).isEmpty();
   });
 
+  testWidgets("a malformed full Matrix ID is caught before the lookup", (
+    t,
+  ) async {
+    await t.pumpWidget(const MaterialApp(home: LoginPage(live: true)));
+    const malformed = "Enter your full Matrix ID, like @you:example.org";
+    for (final (user, error) in [
+      ("@eli", malformed),
+      ("@eli:", malformed),
+      ("@:example.org", malformed),
+      ("@eli smith:example.org", malformed),
+      ("@eli:example .org", malformed),
+      ("@eli:example.org", "Enter your password"),
+      // Older accounts, ports and IPv6 servers.
+      ("@Eli!/=+:localhost:8008", "Enter your password"),
+      ("@eli:[::1]:8008", "Enter your password"),
+    ]) {
+      await t.enterText(find.byType(TextField).first, user);
+      await t.tap(find.text("Open inbox"));
+      await t.pumpAndSettle();
+      check(because: user, find.text(error).evaluate()).isNotEmpty();
+    }
+  });
+
   testWidgets("the password can be shown and hidden, even after an error", (
     t,
   ) async {

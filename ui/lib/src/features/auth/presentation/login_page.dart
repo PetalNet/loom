@@ -29,7 +29,10 @@ String signInError(Object e, SignInStep step) {
   final s = e.toString().toLowerCase();
   bool any(List<String> words) => words.any(s.contains);
   if (any(["m_forbidden", "invalid username or password"])) {
-    return step == SignInStep.code ? "Wrong or expired code" : "Wrong password";
+    // Servers don't say whether the account exists.
+    return step == SignInStep.code
+        ? "Wrong or expired code"
+        : "Wrong Matrix ID or password";
   }
   if (s.contains("m_user_deactivated")) return "This account is deactivated";
   if (any(["m_limit_exceeded", "429"])) {
@@ -39,7 +42,7 @@ String signInError(Object e, SignInStep step) {
     return "This server needs a different sign-in";
   }
   if (s.contains("no homeserver")) {
-    return "Enter your full Matrix ID, like @you:example.org";
+    return _fullMatrixId;
   }
   if (any([
     "discovery",
@@ -63,6 +66,12 @@ String signInError(Object e, SignInStep step) {
     _ => "Couldn't sign in. Try again.",
   };
 }
+
+const _fullMatrixId = "Enter your full Matrix ID, like @you:example.org";
+
+/// The shape of a full Matrix ID. The server judges the characters: older
+/// accounts can have uppercase letters and symbols.
+final _matrixId = RegExp(r"^@[^\s:]+:[^\s:]\S*$");
 
 final _email = RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$");
 
@@ -174,6 +183,9 @@ class LoginPage extends HookWidget {
           final account = user.text.trim();
           if (account.isEmpty) {
             throw const FormatException("Enter your Matrix ID");
+          }
+          if (account.startsWith("@") && !_matrixId.hasMatch(account)) {
+            throw const FormatException(_fullMatrixId);
           }
           if (password.text.isEmpty) {
             field = password;
