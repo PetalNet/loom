@@ -5,6 +5,7 @@ import "dart:typed_data";
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart"
     show PointerDeviceKind, kSecondaryMouseButton;
+import "package:flutter/services.dart" show LogicalKeyboardKey;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -256,6 +257,22 @@ void main() {
       check(find.byType(ChoiceChip)).findsAtLeast(1);
       await t.tapAt(const Offset(4, 4));
       await t.pumpAndSettle();
+
+      // A right-click on a network chip opens a plain context menu.
+      await t.tap(
+        find.text("Google Messages"),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await t.pumpAndSettle();
+      final open = find.widgetWithText(MenuItemButton, "Open Google Messages");
+      check(open).findsOne();
+      check(
+        find.widgetWithText(MenuItemButton, "Unlink Google Messages"),
+      ).findsOne();
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      check(open).findsNothing();
 
       // Long-pressing a network chip opens anchored menu -> Unlink confirmation AlertDialog.
       await t.longPress(find.text("Google Messages"));

@@ -2126,16 +2126,11 @@ class _ConversationState extends ConsumerState<Conversation> {
               final globalOn = ghost.isGlobalActive;
               final active = chatOn || globalOn;
               return [
-                const RoundedMenuItem(
-                  first: true,
+                RoundedMenuItem.icon(
+                  Symbols.photo_library_rounded,
+                  "Shared media",
                   value: _HeaderMenuAction.media,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      Icon(Symbols.photo_library_rounded, size: 20),
-                      Text("Shared media"),
-                    ],
-                  ),
+                  first: true,
                 ),
                 RoundedMenuItem(
                   value: _HeaderMenuAction.ghost,
@@ -2178,16 +2173,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                     ],
                   ),
                 ),
-                const RoundedMenuItem(
-                  last: true,
+                RoundedMenuItem.icon(
+                  Symbols.tune_rounded,
+                  "Chat settings",
                   value: _HeaderMenuAction.settings,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      Icon(Symbols.tune_rounded, size: 20),
-                      Text("Chat settings"),
-                    ],
-                  ),
+                  last: true,
                 ),
               ];
             },

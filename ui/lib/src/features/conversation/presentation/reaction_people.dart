@@ -15,6 +15,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/photo.dart";
+import "../../../components/rounded_menu_item.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/domain/app_profile.dart";
@@ -459,38 +460,15 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
                   tooltip: "More for $name",
                   icon: const Icon(Symbols.more_vert_rounded),
                   onSelected: (on) => unawaited(_setIgnored(id, name, on: on)),
-                  itemBuilder: (c) => [
-                    if (isIgnored)
-                      const PopupMenuItem(
-                        value: false,
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Icon(Symbols.undo_rounded, size: 19),
-                            Flexible(child: Text("Stop ignoring")),
-                          ],
-                        ),
-                      )
-                    else
-                      PopupMenuItem(
-                        value: true,
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Icon(
-                              Symbols.block_rounded,
-                              size: 19,
-                              color: cs.error,
-                            ),
-                            Flexible(
-                              child: Text(
-                                "Ignore on Matrix",
-                                style: TextStyle(color: cs.error),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                  itemBuilder: (_) => [
+                    RoundedMenuItem.icon(
+                      isIgnored ? Symbols.undo_rounded : Symbols.block_rounded,
+                      isIgnored ? "Stop ignoring" : "Ignore on Matrix",
+                      value: !isIgnored,
+                      danger: !isIgnored,
+                      first: true,
+                      last: true,
+                    ),
                   ],
                 ),
         );

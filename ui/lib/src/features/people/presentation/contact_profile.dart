@@ -19,7 +19,9 @@ import "package:url_launcher/url_launcher.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
+import "../../../components/context_menu.dart";
 import "../../../components/identity.dart";
+import "../../../components/rounded_menu_item.dart";
 import "../../../components/touch_hold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/application/members.dart";
@@ -447,80 +449,66 @@ class _ProfileState extends ConsumerState<_Profile> {
     if (mounted) _flashPill("Copied contact card");
   }
 
+  /// A network chip's menu: at a right-click's [pointer] as a context menu, or
+  /// for a hold, null, under the chip.
   Future<void> _showChipMenu(
     BuildContext chipContext,
-    Offset globalPosition, {
+    Offset? pointer, {
     required AddressBook book,
     required String contactId,
     required _ChannelRoute item,
     required bool canUnlink,
     required void Function(Endpoint) onOpenChat,
   }) async {
-    final overlay =
-        Overlay.of(chipContext).context.findRenderObject()! as RenderBox;
-    final cs = Theme.of(chipContext).colorScheme;
     final displayHandle = _stripScheme(item.route.handle);
-    final chosen = await showMenu<String>(
-      context: chipContext,
-      position: RelativeRect.fromRect(
-        Rect.fromCenter(center: globalPosition, width: 1, height: 1),
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        PopupMenuItem<String>(
-          value: "open",
-          child: Row(
-            spacing: 12,
-            children: [
-              const Icon(Symbols.chat_bubble_rounded, size: 19),
-              Flexible(
-                child: Text(
-                  "Open ${item.label}",
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
+    final entries = [
+      MenuEntry(Symbols.chat_bubble_rounded, "Open ${item.label}", "open"),
+      MenuEntry(Symbols.content_copy_rounded, "Copy $displayHandle", "copy"),
+      if (canUnlink)
+        MenuEntry(
+          Symbols.link_off_rounded,
+          "Unlink ${item.label}",
+          "unlink",
+          danger: true,
         ),
-        PopupMenuItem<String>(
-          value: "copy",
-          child: Row(
-            spacing: 12,
-            children: [
-              const Icon(Symbols.content_copy_rounded, size: 19),
-              Flexible(
-                child: Text(
-                  "Copy $displayHandle",
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+    ];
+    final String? chosen;
+    if (pointer != null) {
+      chosen = await showContextMenu(
+        chipContext,
+        label: "Network menu",
+        at: pointer & Size.zero,
+        entries: entries,
+      );
+    } else {
+      final overlay =
+          Overlay.of(chipContext).context.findRenderObject()! as RenderBox;
+      final chip = chipContext.findRenderObject()! as RenderBox;
+      chosen = await showMenu<String>(
+        context: chipContext,
+        position: RelativeRect.fromRect(
+          Rect.fromCenter(
+            center: chip.localToGlobal(chip.size.bottomCenter(Offset.zero)),
+            width: 1,
+            height: 1,
           ),
+          Offset.zero & overlay.size,
         ),
-        if (canUnlink) ...[
-          const PopupMenuDivider(),
-          PopupMenuItem<String>(
-            value: "unlink",
-            child: Row(
-              spacing: 12,
-              children: [
-                Icon(Symbols.link_off_rounded, size: 19, color: cs.error),
-                Flexible(
-                  child: Text(
-                    "Unlink ${item.label}",
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: cs.error),
-                  ),
-                ),
-              ],
+        items: [
+          for (final (i, e) in entries.indexed) ...[
+            if (e.danger) roundedMenuDivider,
+            RoundedMenuItem.icon(
+              e.icon,
+              e.label,
+              value: e.value,
+              danger: e.danger,
+              first: i == 0,
+              last: i == entries.length - 1,
             ),
-          ),
+          ],
         ],
-      ],
-    );
+      );
+    }
     if (!mounted || chosen == null) return;
     switch (chosen) {
       case "open":
@@ -1196,145 +1184,76 @@ class _ProfileState extends ConsumerState<_Profile> {
                           );
                       }
                     },
-                    itemBuilder: (c) {
-                      final menuCs = Theme.of(c).colorScheme;
+                    itemBuilder: (_) {
+                      final banner = hasBanner ? "Edit banner" : "Add banner";
                       if (!person) {
+                        final people = (groupMemberCount ?? 0) > 0;
+                        final media = p.routes.isNotEmpty;
                         return [
-                          PopupMenuItem(
+                          RoundedMenuItem.icon(
+                            Symbols.panorama_rounded,
+                            banner,
                             value: _TopAction.editBanner,
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                const Icon(Symbols.panorama_rounded, size: 19),
-                                Text(hasBanner ? "Edit banner" : "Add banner"),
-                              ],
-                            ),
+                            first: true,
+                            last: !people && !media,
                           ),
-                          if ((groupMemberCount ?? 0) > 0)
-                            const PopupMenuItem(
+                          if (people)
+                            RoundedMenuItem.icon(
+                              Symbols.group_rounded,
+                              "People",
                               value: _TopAction.people,
-                              child: Row(
-                                spacing: 12,
-                                children: [
-                                  Icon(Symbols.group_rounded, size: 19),
-                                  Text("People"),
-                                ],
-                              ),
+                              last: !media,
                             ),
-                          if (p.routes.isNotEmpty) ...[
-                            const PopupMenuItem(
+                          if (media)
+                            RoundedMenuItem.icon(
+                              Symbols.photo_library_rounded,
+                              "Shared media",
                               value: _TopAction.sharedMedia,
-                              child: Row(
-                                spacing: 12,
-                                children: [
-                                  Icon(Symbols.photo_library_rounded, size: 19),
-                                  Text("Shared media"),
-                                ],
-                              ),
+                              last: true,
                             ),
-                          ],
                         ];
                       }
                       return [
-                        const PopupMenuItem(
+                        RoundedMenuItem.icon(
+                          Symbols.edit_rounded,
+                          "Edit details",
                           value: _TopAction.editDetails,
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.edit_rounded, size: 19),
-                              Text("Edit details"),
-                            ],
-                          ),
+                          first: true,
                         ),
-                        PopupMenuItem(
+                        RoundedMenuItem.icon(
+                          Symbols.panorama_rounded,
+                          banner,
                           value: _TopAction.editBanner,
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              const Icon(Symbols.panorama_rounded, size: 19),
-                              Text(hasBanner ? "Edit banner" : "Add banner"),
-                            ],
-                          ),
                         ),
-                        const PopupMenuItem(
+                        RoundedMenuItem.icon(
+                          Symbols.add_link_rounded,
+                          "Manage networks",
                           value: _TopAction.manageChannels,
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.add_link_rounded, size: 19),
-                              Text("Manage networks"),
-                            ],
-                          ),
                         ),
-                        const PopupMenuItem(
+                        RoundedMenuItem.icon(
+                          Symbols.share_rounded,
+                          "Share contact",
                           value: _TopAction.shareContact,
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.share_rounded, size: 19),
-                              Text("Share contact"),
-                            ],
-                          ),
                         ),
-                        const PopupMenuDivider(),
-                        if (matrixUser != null && isIgnored)
-                          const PopupMenuItem(
+                        roundedMenuDivider,
+                        if (matrixUser != null)
+                          RoundedMenuItem.icon(
+                            isIgnored
+                                ? Symbols.undo_rounded
+                                : Symbols.block_rounded,
+                            isIgnored ? "Stop ignoring" : "Ignore on Matrix",
                             value: _TopAction.toggleIgnored,
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(Symbols.undo_rounded, size: 19),
-                                Text("Stop ignoring"),
-                              ],
-                            ),
-                          )
-                        else if (matrixUser != null)
-                          PopupMenuItem(
-                            value: _TopAction.toggleIgnored,
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(
-                                  Symbols.block_rounded,
-                                  size: 19,
-                                  color: menuCs.error,
-                                ),
-                                Text(
-                                  "Ignore on Matrix",
-                                  style: TextStyle(color: menuCs.error),
-                                ),
-                              ],
-                            ),
+                            danger: !isIgnored,
                           ),
-                        if (saved)
-                          PopupMenuItem(
-                            value: _TopAction.toggleSaved,
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(
-                                  Symbols.person_remove_rounded,
-                                  size: 19,
-                                  color: menuCs.error,
-                                ),
-                                Text(
-                                  "Remove from Loom",
-                                  style: TextStyle(color: menuCs.error),
-                                ),
-                              ],
-                            ),
-                          )
-                        else
-                          const PopupMenuItem(
-                            value: _TopAction.toggleSaved,
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(Symbols.person_add_rounded, size: 19),
-                                Text("Save to Loom"),
-                              ],
-                            ),
-                          ),
+                        RoundedMenuItem.icon(
+                          saved
+                              ? Symbols.person_remove_rounded
+                              : Symbols.person_add_rounded,
+                          saved ? "Remove from Loom" : "Save to Loom",
+                          value: _TopAction.toggleSaved,
+                          danger: saved,
+                          last: true,
+                        ),
                       ];
                     },
                   ),
@@ -1448,7 +1367,7 @@ class _ChannelCardWidget extends StatelessWidget {
   final ValueChanged<Endpoint> onOpenRoute;
   final VoidCallback onEdit;
   final ValueChanged<_ChannelRoute> onUnlinkRoute;
-  final void Function(BuildContext, Offset, _ChannelRoute) onChipContextMenu;
+  final void Function(BuildContext, Offset?, _ChannelRoute) onChipContextMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -1534,104 +1453,67 @@ class _ChannelCardWidget extends StatelessWidget {
                       if (match != null) onUnlinkRoute(match);
                     }
                   },
-                  itemBuilder: (c) {
-                    final menuCs = Theme.of(c).colorScheme;
-                    final copyLabel = switch (card.kind) {
-                      _ChannelKind.phone => "Copy number",
-                      _ChannelKind.email => "Copy email",
-                      _ChannelKind.handle => "Copy ${card.displayValue}",
-                    };
-                    return [
-                      PopupMenuItem<String>(
-                        value: "copy",
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            const Icon(Symbols.content_copy_rounded, size: 19),
-                            Flexible(
-                              child: Text(
-                                copyLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
+                  itemBuilder: (_) {
+                    final unlinks = canUnlink
+                        ? card.routes
+                        : const <_ChannelRoute>[];
+                    final action = switch (card.kind) {
+                      _ChannelKind.phone => (
+                        Symbols.call_rounded,
+                        "Call",
+                        "call",
                       ),
-                      if (card.kind == _ChannelKind.phone)
-                        const PopupMenuItem<String>(
-                          value: "call",
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.call_rounded, size: 19),
-                              Text("Call"),
-                            ],
-                          ),
-                        ),
-                      if (card.kind == _ChannelKind.email)
-                        const PopupMenuItem<String>(
-                          value: "email",
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.mail_rounded, size: 19),
-                              Text("Send email"),
-                            ],
-                          ),
-                        ),
-                      if (card.kind == _ChannelKind.handle &&
+                      _ChannelKind.email => (
+                        Symbols.mail_rounded,
+                        "Send email",
+                        "email",
+                      ),
+                      _ChannelKind.handle => (
+                        Symbols.chat_bubble_rounded,
+                        "Open chat",
+                        "open",
+                      ),
+                    };
+                    final entries = [
+                      (
+                        Symbols.content_copy_rounded,
+                        switch (card.kind) {
+                          _ChannelKind.phone => "Copy number",
+                          _ChannelKind.email => "Copy email",
+                          _ChannelKind.handle => "Copy ${card.displayValue}",
+                        },
+                        "copy",
+                      ),
+                      if (card.kind != _ChannelKind.handle ||
                           card.routes.isNotEmpty)
-                        const PopupMenuItem<String>(
-                          value: "open",
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Icon(Symbols.chat_bubble_rounded, size: 19),
-                              Text("Open chat"),
-                            ],
-                          ),
-                        ),
+                        action,
                       if (card.kind != _ChannelKind.handle)
-                        PopupMenuItem<String>(
-                          value: "edit",
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              const Icon(Symbols.edit_rounded, size: 19),
-                              Text(
-                                card.kind == _ChannelKind.phone
-                                    ? "Edit number"
-                                    : "Edit email",
-                              ),
-                            ],
-                          ),
+                        (
+                          Symbols.edit_rounded,
+                          card.kind == _ChannelKind.phone
+                              ? "Edit number"
+                              : "Edit email",
+                          "edit",
                         ),
-                      if (canUnlink && card.routes.isNotEmpty) ...[
-                        const PopupMenuDivider(),
-                        for (final r in card.routes)
-                          PopupMenuItem<String>(
-                            value: "unlink:${r.route.roomId}",
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(
-                                  Symbols.link_off_rounded,
-                                  size: 19,
-                                  color: menuCs.error,
-                                ),
-                                Flexible(
-                                  child: Text(
-                                    "Unlink ${r.label}",
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: menuCs.error),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
+                    ];
+                    return [
+                      for (final (i, (icon, label, value)) in entries.indexed)
+                        RoundedMenuItem.icon(
+                          icon,
+                          label,
+                          value: value,
+                          first: i == 0,
+                          last: unlinks.isEmpty && i == entries.length - 1,
+                        ),
+                      if (unlinks.isNotEmpty) roundedMenuDivider,
+                      for (final (i, r) in unlinks.indexed)
+                        RoundedMenuItem.icon(
+                          Symbols.link_off_rounded,
+                          "Unlink ${r.label}",
+                          value: "unlink:${r.route.roomId}",
+                          danger: true,
+                          last: i == unlinks.length - 1,
+                        ),
                     ];
                   },
                 ),
@@ -1685,7 +1567,7 @@ class _ChannelCardWidget extends StatelessWidget {
       )
       ..add(
         ObjectFlagProperty<
-          void Function(BuildContext, Offset, _ChannelRoute)
+          void Function(BuildContext, Offset?, _ChannelRoute)
         >.has("onChipContextMenu", onChipContextMenu),
       );
   }
@@ -1700,29 +1582,21 @@ class _NetworkRouteChip extends StatelessWidget {
 
   final _ChannelRoute item;
   final VoidCallback onTap;
-  final void Function(BuildContext, Offset) onContextMenu;
+  final void Function(BuildContext, Offset? pointer) onContextMenu;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    Offset chipAnchor(BuildContext ctx) {
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return Offset.zero;
-      return box.localToGlobal(Offset(box.size.width / 2, box.size.height));
-    }
-
     return Builder(
       builder: (chipCtx) => GestureDetector(
-        onSecondaryTapDown: (d) {
-          skipBrowserMenu();
-          onContextMenu(chipCtx, d.globalPosition);
-        },
+        onSecondaryTapDown: (_) => skipBrowserMenu(),
+        onSecondaryTapUp: (d) => onContextMenu(chipCtx, d.globalPosition),
         child: Material(
           color: cs.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: TouchHold(
-            onHold: () => onContextMenu(chipCtx, chipAnchor(chipCtx)),
+            onHold: () => onContextMenu(chipCtx, null),
             child: InkWell(
               onTap: onTap,
               child: SizedBox(

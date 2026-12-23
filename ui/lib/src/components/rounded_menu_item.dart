@@ -21,6 +21,39 @@ class RoundedMenuItem<T> extends PopupMenuItem<T> {
          padding: const EdgeInsets.symmetric(horizontal: 12),
        );
 
+  /// An action with its icon, in the error colour when [danger].
+  new icon(
+    IconData icon,
+    String label, {
+    super.value,
+    bool danger = false,
+    this.first = false,
+    this.last = false,
+    super.key,
+  }) : super(
+         height: 44,
+         padding: const EdgeInsets.symmetric(horizontal: 12),
+         child: Builder(
+           builder: (c) {
+             final color = danger ? Theme.of(c).colorScheme.error : null;
+             return Row(
+               spacing: 8,
+               children: [
+                 Icon(icon, size: 20, color: color),
+                 Flexible(
+                   child: Text(
+                     label,
+                     maxLines: 1,
+                     overflow: TextOverflow.ellipsis,
+                     style: TextStyle(color: color),
+                   ),
+                 ),
+               ],
+             );
+           },
+         ),
+       );
+
   /// Whether this item starts or ends its menu, whose corners it follows.
   final bool first;
   final bool last;
@@ -37,6 +70,13 @@ class RoundedMenuItem<T> extends PopupMenuItem<T> {
       ..add(FlagProperty("last", value: last, ifTrue: "last"));
   }
 }
+
+/// The line between two groups of [RoundedMenuItem]s, inset to their icons.
+const roundedMenuDivider = PopupMenuDivider(
+  height: 9,
+  indent: 12,
+  endIndent: 12,
+);
 
 class _RoundedMenuItemState<T>
     extends PopupMenuItemState<T, RoundedMenuItem<T>> {

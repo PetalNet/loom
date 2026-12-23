@@ -22,6 +22,7 @@ import "../features/settings/application/control.dart";
 import "loom_dialog.dart";
 import "network_mark.dart";
 import "photo.dart";
+import "rounded_menu_item.dart";
 
 const _symbols = <IconData>[
   Symbols.work_rounded,
@@ -380,16 +381,18 @@ Future<void> editIdentity(
                         tooltip: "Reset identity",
                         icon: const Icon(Symbols.more_vert_rounded),
                         itemBuilder: (_) => const [
-                          PopupMenuItem(
+                          RoundedMenuItem(
                             value: "name",
+                            first: true,
                             child: Text("Reset name"),
                           ),
-                          PopupMenuItem(
+                          RoundedMenuItem(
                             value: "icon",
                             child: Text("Reset icon"),
                           ),
-                          PopupMenuItem(
+                          RoundedMenuItem(
                             value: "both",
+                            last: true,
                             child: Text("Reset both"),
                           ),
                         ],

@@ -23,6 +23,7 @@ import "package:video_player/video_player.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/loom_dialog.dart";
+import "../../../components/rounded_menu_item.dart";
 import "../../../shared/native_image.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
@@ -240,7 +241,12 @@ class Lightbox extends HookWidget {
                                       "Copy image",
                                     "Save",
                                   ])
-                                    PopupMenuItem(value: v, child: Text(v)),
+                                    RoundedMenuItem(
+                                      value: v,
+                                      first: v == "Info",
+                                      last: v == "Save",
+                                      child: Text(v),
+                                    ),
                                 ],
                               ),
                             ],
