@@ -60,8 +60,9 @@ Future<void> openContactProfile(
 
 /// Opens the profile of the account [userId], as tapped in a list of people
 /// (reactions, "Seen by"): their contact card when Loom knows whose account
-/// it is, and otherwise a profile of the account itself, so a person who is
-/// not a saved contact still opens (#401).
+/// it is or has a chat with them, the same page their chat's header opens,
+/// and otherwise a page about the account itself, so a person who is not a
+/// saved contact still opens (#401).
 Future<void> openAccountProfile(
   BuildContext context,
   LoomSession session, {
@@ -70,14 +71,26 @@ Future<void> openAccountProfile(
   String? avatar,
 }) async {
   final scope = ProviderScope.containerOf(context, listen: false);
+  final book = scope.read(addressBookProvider(session));
   final owner = scope.read(profilesProvider(session))[userId]?.contactId;
-  final card = owner == null
+  var card = owner == null
       ? null
-      : scope
-            .read(addressBookProvider(session))
-            .cards
-            .where((c) => c.id == owner)
-            .firstOrNull;
+      : book.cards.where((c) => c.id == owner).firstOrNull;
+  if (card == null && userId != session.userId()) {
+    // The profiles leave out a card with no name of its own to give, such
+    // as an unsaved number. The chat with them is still their card.
+    final chats = {
+      for (final r in book.rooms)
+        if (r.isDirect && !r.isBridgeBot && r.dmUser == userId) r.id,
+    };
+    card = book.cards
+        .where(
+          (c) =>
+              c.kind == Kind.chats &&
+              c.routes.any((r) => chats.contains(r.roomId)),
+        )
+        .firstOrNull;
+  }
   await context.openPage<void>(
     card != null
         ? _Profile(session, card)
@@ -593,6 +606,10 @@ class _ProfileState extends ConsumerState<_Profile> {
     final handles = stored.isEmpty && widget.account != null
         ? [widget.account!.userId]
         : stored;
+    // An account on no card has nothing to pin, edit, link or save: the
+    // page shows what is known and only the controls that work (#401).
+    final bare =
+        widget.account != null && !book.cards.any((card) => card.id == id);
     final pinned = book.pinIds.contains(id);
     final saved = book.store.saved(id);
     final bannerBytes = book.banner(id);
@@ -610,6 +627,8 @@ class _ProfileState extends ConsumerState<_Profile> {
     // Matrix account can go on the ignore list; a bridged person's account
     // belongs to the bridge.
     final matrixUser = person ? matrixUserOf(p, rooms) : null;
+
+    final canChat = p.routes.isNotEmpty || targets.isNotEmpty;
 
     final channels = _buildChannels(
       p: p,
@@ -771,7 +790,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                           spacing: 16,
                           children: [
                             GestureDetector(
-                              onTap: openAvatarViewer,
+                              onTap: bare ? null : openAvatarViewer,
                               child: Hero(
                                 tag: p.id,
                                 child: Container(
@@ -843,84 +862,95 @@ class _ProfileState extends ConsumerState<_Profile> {
                   const SizedBox(height: 14),
 
                   // 3-Button Action Dock (Call, Chat, Pin).
-                  Row(
-                    spacing: 8,
-                    children: [
-                      Expanded(
-                        flex: 13,
-                        child: Tooltip(
-                          message: phone != null ? "Call" : "No phone number",
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 50),
-                              shape: const StadiumBorder(),
+                  if (!bare || phone != null || canChat) ...[
+                    Row(
+                      spacing: 8,
+                      children: [
+                        if (!bare || phone != null)
+                          Expanded(
+                            flex: 13,
+                            child: Tooltip(
+                              message: phone != null
+                                  ? "Call"
+                                  : "No phone number",
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 50),
+                                  shape: const StadiumBorder(),
+                                ),
+                                onPressed: phone == null
+                                    ? null
+                                    : () => unawaited(
+                                        launchUrl(Uri.parse(phone)),
+                                      ),
+                                icon: const Icon(
+                                  Symbols.call_rounded,
+                                  size: 19,
+                                  fill: 1,
+                                ),
+                                label: const Text("Call"),
+                              ),
                             ),
-                            onPressed: phone == null
-                                ? null
-                                : () => unawaited(launchUrl(Uri.parse(phone))),
-                            icon: const Icon(
-                              Symbols.call_rounded,
-                              size: 19,
-                              fill: 1,
+                          ),
+                        if (!bare || canChat)
+                          Expanded(
+                            flex: 13,
+                            child: FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 50),
+                                shape: const StadiumBorder(),
+                                backgroundColor: cs.surfaceContainerHigh,
+                                foregroundColor: cs.onSurface,
+                              ),
+                              onPressed: newestRoute != null
+                                  ? () => openRoute(newestRoute.route)
+                                  : targets.isNotEmpty
+                                  ? () => unawaited(startTarget(targets.first))
+                                  : null,
+                              icon: const Icon(
+                                Symbols.chat_bubble_rounded,
+                                size: 19,
+                              ),
+                              label: const Text("Chat"),
                             ),
-                            label: const Text("Call"),
                           ),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 13,
-                        child: FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 50),
-                            shape: const StadiumBorder(),
-                            backgroundColor: cs.surfaceContainerHigh,
-                            foregroundColor: cs.onSurface,
-                          ),
-                          onPressed: newestRoute != null
-                              ? () => openRoute(newestRoute.route)
-                              : targets.isNotEmpty
-                              ? () => unawaited(startTarget(targets.first))
-                              : null,
-                          icon: const Icon(
-                            Symbols.chat_bubble_rounded,
-                            size: 19,
-                          ),
-                          label: const Text("Chat"),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 52,
-                        height: 50,
-                        child: Tooltip(
-                          message: pinned ? "Unpin" : "Pin",
-                          child: Material(
-                            color: pinned
-                                ? cs.secondaryContainer
-                                : cs.surfaceContainer,
-                            borderRadius: BorderRadius.circular(25),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () {
-                                ref.read(preferencesProvider.notifier).tick();
-                                unawaited(book.pin(id, !pinned));
-                              },
-                              child: Center(
-                                child: Icon(
-                                  Symbols.keep_rounded,
-                                  size: 20,
-                                  fill: pinned ? 1 : 0,
-                                  color: pinned
-                                      ? cs.onSecondaryContainer
-                                      : cs.onSurfaceVariant,
+                        if (!bare)
+                          SizedBox(
+                            width: 52,
+                            height: 50,
+                            child: Tooltip(
+                              message: pinned ? "Unpin" : "Pin",
+                              child: Material(
+                                color: pinned
+                                    ? cs.secondaryContainer
+                                    : cs.surfaceContainer,
+                                borderRadius: BorderRadius.circular(25),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () {
+                                    ref
+                                        .read(preferencesProvider.notifier)
+                                        .tick();
+                                    unawaited(book.pin(id, !pinned));
+                                  },
+                                  child: Center(
+                                    child: Icon(
+                                      Symbols.keep_rounded,
+                                      size: 20,
+                                      fill: pinned ? 1 : 0,
+                                      color: pinned
+                                          ? cs.onSecondaryContainer
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Unified Networks section.
                   if (channels.isNotEmpty || person) ...[
@@ -934,7 +964,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                               style: type(13.5, FontWeight.w600, cs.primary),
                             ),
                           ),
-                          if (person)
+                          if (person && !bare)
                             Material(
                               color: cs.secondaryContainer,
                               borderRadius: BorderRadius.circular(99),
@@ -1249,6 +1279,18 @@ class _ProfileState extends ConsumerState<_Profile> {
                               value: _TopAction.sharedMedia,
                               last: true,
                             ),
+                        ];
+                      }
+                      // An account on no card can only be shared (#401).
+                      if (bare) {
+                        return [
+                          RoundedMenuItem.icon(
+                            Symbols.share_rounded,
+                            "Share contact",
+                            value: _TopAction.shareContact,
+                            first: true,
+                            last: true,
+                          ),
                         ];
                       }
                       return [

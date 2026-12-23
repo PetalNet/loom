@@ -3,11 +3,48 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_spike/src/rust/api/loom.dart" show RoomSummary;
 import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
+import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
+
+const _number = "@n5550100:example.org";
+
+/// One chat, with a number nobody has saved or named.
+class _Numbered extends MockLoom {
+  @override
+  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value([
+    RoomSummary(
+      faces: const [],
+      reactions: true,
+      id: "!number:example.org",
+      name: "+1 555 0100",
+      unread: BigInt.zero,
+      previewSettled: true,
+      lastRead: false,
+      encrypted: true,
+      network: "matrix",
+      dmIdentifiers: const [],
+      dmUser: _number,
+      isDirect: true,
+      markedUnread: false,
+      invite: false,
+      isSpace: false,
+      isChannel: false,
+      isBridgeBot: false,
+      favourite: false,
+      lowPriority: false,
+      muted: false,
+      archived: false,
+    ),
+  ]);
+}
 
 Widget _host(Future<void> Function(BuildContext c) open) => ProviderScope(
   child: MaterialApp(
@@ -155,15 +192,67 @@ void main() {
       check(find.text("@nobody-saved:example.org")).findsOne();
       check(find.text("Matrix")).findsAny();
       check(find.text("Seen by").hitTestable()).findsNothing();
+      // An account on no card: nothing to call, pin, edit or save (#401).
+      check(find.text("Call")).findsNothing();
+      check(find.byTooltip("Pin")).findsNothing();
+      check(find.text("Link")).findsNothing();
+      await t.tap(find.byTooltip("More options"));
+      await t.pumpAndSettle();
+      check(find.text("Share contact")).findsOne();
+      check(find.text("Edit details")).findsNothing();
+      check(find.text("Save to Loom")).findsNothing();
+      await t.tapAt(const Offset(4, 4));
+      await t.pumpAndSettle();
 
       await t.pageBack();
       await t.pumpAndSettle();
       await t.tap(find.text("Rowan Vale"));
       await t.pumpAndSettle();
       check(find.text(session.userId())).findsOne();
+      check(find.text("Call")).findsNothing();
+      check(find.byTooltip("Pin")).findsNothing();
       await t.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets("a person you only have a chat with opens that chat's contact "
+      "page, not a second page about their account", (t) async {
+    await t.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final session = _Numbered();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (c) => TextButton(
+                onPressed: () => showSeenBy(
+                  c,
+                  readers: const [_number],
+                  session: session,
+                  known: const {_number: (name: "+1 555 0100", avatar: null)},
+                ),
+                child: const Text("View"),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("View"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("+1 555 0100"));
+    await t.pumpAndSettle();
+    // Their card: it has the chat, and can be pinned.
+    check(find.text("Seen by").hitTestable()).findsNothing();
+    check(
+      t.widget<FilledButton>(find.widgetWithText(FilledButton, "Chat")).enabled,
+    ).isTrue();
+    check(find.byTooltip("Pin")).findsOne();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets("a tap on a reaction toggles it; holding it lists who reacted", (
     t,
