@@ -50,6 +50,8 @@ class MediaView extends HookConsumerWidget {
     this.onTap,
     this.radius = 12,
     this.audio = false,
+    this.sticker = false,
+    this.label,
     this.own = false,
     this.grid = false,
     this.cell,
@@ -67,6 +69,13 @@ class MediaView extends HookConsumerWidget {
   /// Set for a photo in a stack (#399): it fills exactly this, cropped to
   /// cover, and leaves the rounding and hairline to the stack.
   final Size? cell;
+
+  /// An `m.sticker`: its bare image, small, with no frame and nothing to
+  /// open. Bridges often leave out its type and size.
+  final bool sticker;
+
+  /// What a screen reader says for the picture, such as a sticker's alt text.
+  final String? label;
 
   /// In a sent bubble.
   final bool own;
@@ -91,6 +100,8 @@ class MediaView extends HookConsumerWidget {
       ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<bool>("audio", audio))
+      ..add(DiagnosticsProperty<bool>("sticker", sticker))
+      ..add(StringProperty("label", label))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("grid", grid))
       ..add(DoubleProperty("radius", radius))
@@ -106,7 +117,9 @@ class MediaView extends HookConsumerWidget {
   }
 
   bool get _visual =>
-      (media.mimetype ?? "").startsWith("image/") || media.thumbnail != null;
+      sticker ||
+      (media.mimetype ?? "").startsWith("image/") ||
+      media.thumbnail != null;
 
   /// Images and video posters stand alone as rounded tiles, not in bubbles.
   static bool isTile(MediaInfo m) =>
@@ -136,9 +149,19 @@ class MediaView extends HookConsumerWidget {
     return Size(w, h);
   }
 
+  /// A sticker fits a 160 dp square, keeping its shape; square if the
+  /// sender gave no size.
+  static Size stickerSize(MediaInfo m) => switch ((m.width, m.height)) {
+    (final w?, final h?) when w > 0 && h > 0 =>
+      w >= h
+          ? Size(160, math.max(40, 160 * h / w))
+          : Size(math.max(40, 160 * w / h), 160),
+    _ => const Size.square(160),
+  };
+
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final size = cell ?? tileSize(c, media);
+    final size = sticker ? stickerSize(media) : cell ?? tileSize(c, media);
     // A photo that arrives while its chat is open can fail its first
     // download; retry after 2, 4 and 8 s, then on a tap, instead of
     // keeping the broken tile until the chat is reopened.
@@ -173,7 +196,7 @@ class MediaView extends HookConsumerWidget {
     final bars = useMemoized(() => barsFromHex(media.waveform), [
       media.waveform,
     ]);
-    if (audio || (media.mimetype ?? "").startsWith("audio/")) {
+    if (!sticker && (audio || (media.mimetype ?? "").startsWith("audio/"))) {
       return AudioPlayerTile(
         key: ValueKey((session, media.source)),
         load: () async {
@@ -209,7 +232,7 @@ class MediaView extends HookConsumerWidget {
               ),
       );
     }
-    if (!isTile(media)) {
+    if (!sticker && !isTile(media)) {
       return Semantics(
         button: onOpen != null,
         child: MouseRegion(
@@ -251,6 +274,16 @@ class MediaView extends HookConsumerWidget {
                     size: 44,
                   ),
                 ),
+        ),
+      ),
+      // Only its tap for the time: a sticker has no full-size view.
+      AsyncData(value: final data) when sticker => GestureDetector(
+        onTap: onTap,
+        child: Image.memory(
+          data,
+          fit: BoxFit.contain,
+          semanticLabel: label,
+          gaplessPlayback: true,
         ),
       ),
       AsyncData(value: final data) => GestureDetector(
@@ -296,6 +329,9 @@ class MediaView extends HookConsumerWidget {
           child: const Center(child: Icon(Symbols.broken_image_rounded)),
         ),
       ),
+      // Nothing behind a sticker: it is a cut-out, and its space is
+      // already held.
+      _ when sticker => const SizedBox.expand(),
       // A tonal block at the final size: no layout jump when it loads.
       _ => ColoredBox(color: Theme.of(c).colorScheme.surfaceContainerHigh),
     };
@@ -348,7 +384,7 @@ class MediaView extends HookConsumerWidget {
       width: size.width,
       child: AspectRatio(aspectRatio: size.aspectRatio, child: content),
     );
-    if (cell != null) return tile;
+    if (sticker || cell != null) return tile;
     // A hairline on the tile's own shape, so a near-black photo in dark mode
     // or a near-white one in light still reads as a photo (Eli 12-08), while
     // photos stay rounded media, not bubble wrapped (Parker 12-04).

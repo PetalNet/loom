@@ -1861,7 +1861,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     final p = widget.person;
     final photos = [
       for (final e in ref.read(_visibleTimeline))
-        if (_viewable(e.media)) e,
+        if (e.kind != "sticker" && _viewable(e.media)) e,
     ];
     // Groups name and show the actual sender, as their bubbles do.
     final rooms = ref.read(unifiedRoomsProvider(widget.session)).value?.unlock;
@@ -3608,12 +3608,15 @@ class _ConversationState extends ConsumerState<Conversation> {
     );
   }
 
-  /// A photo or video: a bare rounded tile, no bubble (#119). A reply's
-  /// original sits above it as a pill, so a reply can be a tile too.
+  /// A photo, video or sticker: a bare tile, no bubble (#119, #238). A
+  /// reply's original sits above it as a pill, so a reply can be a tile too.
   bool _isTile(Event e) =>
       e.delivery != Delivery.failed &&
       e.media != null &&
-      MediaView.isTile(e.media!);
+      (_isSticker(e) || MediaView.isTile(e.media!));
+
+  /// An `m.sticker` with its image; without one it stays its alt text.
+  bool _isSticker(Event e) => e.kind == "sticker" && e.media != null;
 
   /// Plays in its bubble, so its file is saved from the menu.
   bool _isAudio(Event e) =>
@@ -3651,7 +3654,15 @@ class _ConversationState extends ConsumerState<Conversation> {
           : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (media != null && _isTile(e)) ...[
+        if (media != null && _isSticker(e) && _isTile(e))
+          MediaView(
+            session: widget.session,
+            media: media,
+            sticker: true,
+            label: e.body,
+            onTap: () => _view.toggle((e.roomId, e.id)),
+          )
+        else if (media != null && _isTile(e)) ...[
           // Its time shows on tap, under it, as for a text bubble.
           MediaView(
             session: widget.session,
@@ -3683,6 +3694,8 @@ class _ConversationState extends ConsumerState<Conversation> {
               session: widget.session,
               media: media,
               audio: e.kind == "audio",
+              sticker: _isSticker(e),
+              label: _isSticker(e) ? e.body : null,
               own: own,
               onOpen: _viewable(media)
                   ? () => unawaited(openLightbox(e))

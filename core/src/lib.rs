@@ -2068,6 +2068,11 @@ fn preview_text(c: &TimelineItemContent) -> String {
 fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
     use matrix_sdk::ruma::events::room::MediaSource;
     let src = |s: &MediaSource| serde_json::to_string(s).ok();
+    if let TimelineItemContent::MsgLike(m) = c
+        && let MsgLikeKind::Sticker(s) = &m.kind
+    {
+        return sticker_media(s.content());
+    }
     let msg = c.as_message()?;
     let n = |v: Option<matrix_sdk::ruma::UInt>| v.map(|v| u64::from(v));
     let (source, thumbnail, filename, mimetype, w, h, size) = match msg.msgtype() {
@@ -2153,6 +2158,28 @@ fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
         caption,
         duration_ms,
         waveform,
+    })
+}
+
+/// A sticker's image (#238). Its `body` is alt text, not a caption or a
+/// file name, so it stays in the entry's `body`.
+fn sticker_media(
+    s: &matrix_sdk::ruma::events::sticker::StickerEventContent,
+) -> Option<MediaInfo> {
+    use matrix_sdk::ruma::events::room::MediaSource;
+    let src = |s: &MediaSource| serde_json::to_string(s).ok();
+    let n = |v: Option<matrix_sdk::ruma::UInt>| v.map(u64::from);
+    Some(MediaInfo {
+        source: src(&MediaSource::from(s.source.clone()))?,
+        thumbnail: s.info.thumbnail_source.as_ref().and_then(src),
+        filename: String::new(),
+        mimetype: s.info.mimetype.clone(),
+        width: n(s.info.width).map(|v| v as u32),
+        height: n(s.info.height).map(|v| v as u32),
+        size: n(s.info.size),
+        caption: None,
+        duration_ms: None,
+        waveform: None,
     })
 }
 
@@ -3629,6 +3656,36 @@ mod tests {
 
     fn ev(v: serde_json::Value) -> TimelineEvent {
         TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
+    }
+
+    #[test]
+    fn a_sticker_carries_its_image() {
+        use matrix_sdk::ruma::events::sticker::StickerEventContent;
+        let plain: StickerEventContent = serde_json::from_value(serde_json::json!({
+            "body": "A cat waving",
+            "url": "mxc://example.org/wave",
+            "info": {
+                "mimetype": "image/png", "w": 256, "h": 192, "size": 4096,
+                "thumbnail_url": "mxc://example.org/wave-small",
+            },
+        }))
+        .unwrap();
+        let media = super::sticker_media(&plain).unwrap();
+        assert!(media.source.contains("mxc://example.org/wave"));
+        assert!(media.thumbnail.unwrap().contains("mxc://example.org/wave-small"));
+        assert_eq!(media.mimetype.as_deref(), Some("image/png"));
+        assert_eq!((media.width, media.height, media.size), (Some(256), Some(192), Some(4096)));
+        // The alt text is not a caption: no second bubble under the tile.
+        assert_eq!(media.caption, None);
+
+        // Bridges often send only the URL.
+        let bare: StickerEventContent = serde_json::from_value(serde_json::json!({
+            "body": "A cat waving", "url": "mxc://example.org/wave", "info": {},
+        }))
+        .unwrap();
+        let media = super::sticker_media(&bare).unwrap();
+        assert!(media.source.contains("mxc://example.org/wave"));
+        assert_eq!((media.mimetype, media.width, media.thumbnail), (None, None, None));
     }
 
     #[test]

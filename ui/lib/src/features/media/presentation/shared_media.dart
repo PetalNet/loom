@@ -30,9 +30,11 @@ bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
 /// shared media page shows, and what the contact page's Media card counts.
 List<Event> sharedMedia(Iterable<Event>? timeline) => [
   for (final e in timeline?.toList().reversed ?? const <Event>[])
-    if (e.media case final m?
-        when (m.mimetype ?? "").startsWith("image/") || _isVideo(m))
-      e,
+    // A sticker is not a shared photo.
+    if (e.kind != "sticker")
+      if (e.media case final m?
+          when (m.mimetype ?? "").startsWith("image/") || _isVideo(m))
+        e,
 ];
 
 /// "2 photos · 1 video", leaving out a kind there is none of.
