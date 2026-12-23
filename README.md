@@ -4,7 +4,7 @@ A Matrix and [Beeper](https://www.beeper.com/) client for Android and the web.
 Matrix rooms and bridged chats (Signal, WhatsApp, Discord, etc.) all show up in
 one inbox.
 
-[Web demo](https://petalnet.github.io/loom-core/)
+[Web demo](https://petalnet.github.io/loom/)
 
 **Loom is a work in progress.** Expect bugs, and storage formats that change
 without warning. The web version is unstable. Desktop and iOS are planned.
@@ -52,7 +52,7 @@ F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872
 
 ### Web
 
-The [demo](https://petalnet.github.io/loom-core/) is the full app. Sign in with a
+The [demo](https://petalnet.github.io/loom/) is the full app. Sign in with a
 Beeper email or a password on any Matrix homeserver. It connects straight to the
 homeserver, with no Loom server in between. Link previews don't work in the demo.
 

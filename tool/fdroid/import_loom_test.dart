@@ -76,7 +76,7 @@ void main() {
 
   /// Stands in for gh, apksigner and aapt.
   Future<String> output(List<String> command) async {
-    const listing = "repos/PetalNet/loom-core/actions/workflows";
+    const listing = "repos/PetalNet/loom/actions/workflows";
     switch (command) {
       case ["gh", "api", "--hostname", "github.com", final path]
           when path.contains("/attempts/"):
@@ -105,7 +105,7 @@ void main() {
         "download",
         final id,
         "-R",
-        "github.com/PetalNet/loom-core",
+        "github.com/PetalNet/loom",
         "-n",
         final name,
         "-D",
@@ -258,7 +258,7 @@ void main() {
   });
 
   test("a failed rerun does not hide a successful attempt", () async {
-    priorAttempts["repos/PetalNet/loom-core/actions/runs/15/attempts/1"] = {
+    priorAttempts["repos/PetalNet/loom/actions/runs/15/attempts/1"] = {
       ...run,
     };
     run.addAll({"conclusion": "failure", "run_attempt": 2});

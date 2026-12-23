@@ -11,7 +11,7 @@ import "dart:convert";
 import "dart:io";
 import "dart:math";
 
-const repository = "PetalNet/loom-core";
+const repository = "PetalNet/loom";
 const package = "dev.petalnet.loom_ui_shell";
 const certificate =
     "0b8713556240e67f618d1b3fb260ea21e7061c82c95a1f874891e4c591def87c";
