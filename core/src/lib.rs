@@ -1099,6 +1099,12 @@ impl LoomClient {
             let mut stale = Stale { all: true, ..Default::default() };
             loop {
                 let Stale { all, rooms: touched } = std::mem::take(&mut stale);
+                // A space that changed (renamed, a room added or dropped,
+                // left) changes the rows of the rooms in it, not its own.
+                let all = all
+                    || touched
+                        .iter()
+                        .any(|id| client.get_room(id).is_some_and(|r| r.is_space()));
                 if all {
                     full_at = Instant::now();
                 }
@@ -3321,13 +3327,13 @@ async fn identity(
     }
 }
 
-/// The joined Matrix space that lists `room` as a child, by name; the first
-/// by name when several do. The space's own `m.space.child` decides, since
-/// anyone in a room can claim a parent from inside it.
-async fn space_of(room: &matrix_sdk::Room) -> Option<String> {
-    let mut names = Vec::new();
+/// The joined Matrix spaces that list `room` as a child. The space's own
+/// `m.space.child` decides, since anyone in a room can claim a parent from
+/// inside it.
+async fn spaces_listing(room: &matrix_sdk::Room) -> Vec<matrix_sdk::Room> {
+    let mut spaces = Vec::new();
     for space in room.client().joined_rooms() {
-        if !space.is_space() {
+        if !space.is_space() || space.room_id() == room.room_id() {
             continue;
         }
         use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as R;
@@ -3339,9 +3345,42 @@ async fn space_of(room: &matrix_sdk::Room) -> Option<String> {
             _ => None,
         };
         // A child without `via` has been removed from the space.
-        if child.is_none_or(|e| e["content"]["via"].as_array().is_none_or(Vec::is_empty)) {
+        if child.is_some_and(|e| {
+            e["content"]["via"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        }) {
+            spaces.push(space);
+        }
+    }
+    spaces
+}
+
+/// The Matrix space `room` sits in, by name; the first by name when it sits
+/// in several. A room in a space inside a space belongs to the outermost
+/// one, as a channel in a Discord category belongs to the server (#248).
+async fn space_of(room: &matrix_sdk::Room) -> Option<String> {
+    let direct = spaces_listing(room).await;
+    let mut outermost = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut climb = direct.clone();
+    while let Some(space) = climb.pop() {
+        if !seen.insert(space.room_id().to_owned()) {
             continue;
         }
+        let above = spaces_listing(&space).await;
+        if above.is_empty() {
+            outermost.push(space);
+        } else {
+            climb.extend(above);
+        }
+    }
+    // Spaces that only list each other have no outermost one.
+    if outermost.is_empty() {
+        outermost = direct;
+    }
+    let mut names = Vec::new();
+    for space in outermost {
         let name = match space.cached_display_name() {
             Some(n) => n.to_string(),
             None => match space.display_name().await {
@@ -4698,8 +4737,17 @@ mod tests {
                         child("seeds", listed.clone()),
                         child("both", listed.clone()),
                         child("dropped", json!({})),
+                        child("beds", listed.clone()),
                     ]),
                     "!atlas:loom.test": space("Atlas", vec![child("both", listed.clone())]),
+                    "!beds:loom.test": space("Raised Beds", vec![child("sprouts", listed.clone())]),
+                    "!ring-a:loom.test": space("Ring A", vec![
+                        child("ring-b", listed.clone()),
+                        child("looped", listed.clone()),
+                    ]),
+                    "!ring-b:loom.test": space("Ring B", vec![child("ring-a", listed.clone())]),
+                    "!sprouts:loom.test": plain,
+                    "!looped:loom.test": plain,
                     "!bridge-space:loom.test": space("Discord", vec![child("portal", listed)]),
                     "!seeds:loom.test": plain,
                     "!both:loom.test": plain,
@@ -4720,6 +4768,10 @@ mod tests {
         for (id, space) in [
             ("seeds", Some("Garden Club")),
             ("both", Some("Atlas")),
+            // A space inside a space: the outermost one names the room.
+            ("sprouts", Some("Garden Club")),
+            // Spaces that only list each other still name their room.
+            ("looped", Some("Ring A")),
             ("dropped", None),
             ("claims", None),
             ("portal", None),
@@ -4735,6 +4787,79 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// Adding a room to a space changes the space, not the room, and the
+    /// room list only redoes rooms a sync touched. The room still learns its
+    /// space at once, not at the next full pass minutes later (#248).
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_room_added_to_a_space_names_it_at_once() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
+            "origin_server_ts": 1, "content": {"membership": "join"}});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!garden:loom.test": {"state": {"events": [
+                        own,
+                        {"type": "m.room.create", "state_key": "", "sender": me, "event_id": "$create",
+                            "origin_server_ts": 1, "content": {"type": "m.space", "room_version": "11"}},
+                        {"type": "m.room.name", "state_key": "", "sender": me, "event_id": "$name",
+                            "origin_server_ts": 1, "content": {"name": "Garden Club"}},
+                    ]}},
+                    "!seeds:loom.test": {"state": {"events": [own]}},
+                }}}),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(
+                rooms
+                    .into_iter()
+                    .find(|r| r.id == "!seeds:loom.test")
+                    .and_then(|r| r.server),
+            );
+        })
+        .await
+        .unwrap();
+        let wait = Duration::from_secs(5);
+        assert_eq!(
+            tokio::time::timeout(wait, rx.recv()).await.unwrap(),
+            Some(None)
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s2", "rooms": {"join": {"!garden:loom.test": {"timeline": {"events": [
+                    {"type": "m.space.child", "state_key": "!seeds:loom.test", "sender": me,
+                        "event_id": "$child", "origin_server_ts": 2, "content": {"via": ["loom.test"]}},
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        let response = client.sync_once(Default::default()).await.unwrap();
+        // What the sync loop reports: the rooms in the response.
+        let _ = loom.changes.send(super::Stale {
+            all: false,
+            rooms: response.rooms.joined.keys().cloned().collect(),
+        });
+        while tokio::time::timeout(wait, rx.recv()).await.unwrap()
+            != Some(Some("Garden Club".into()))
+        {}
+        loom.stop().await;
     }
 
     #[cfg(not(target_family = "wasm"))]

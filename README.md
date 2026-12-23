@@ -30,7 +30,7 @@ without warning. The web version is unstable. Desktop and iOS are planned.
 Not implemented yet:
 
 - Accepting invites
-- Browsing spaces (a room you send to Channels is listed under its space)
+- Browsing spaces (a room you send to Channels is listed under its outermost space)
 - Calls
 - Blocking people
 - SSO login
