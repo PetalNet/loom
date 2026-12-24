@@ -3,3 +3,6 @@
 
 # Run cargo fmt over core and app/rust (#300)
 00d349471b6beb78eac97fc848233f828db38367
+
+# Write nonobvious local types and use the tall style (#287)
+f90fb1d9d8fcc8598f9fd57d1ae9f324b9a591fc
