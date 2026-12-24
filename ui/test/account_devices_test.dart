@@ -267,6 +267,9 @@ void main() {
     for (final key in [
       "cache.rooms.$user",
       "cache.people.$user",
+      "cache.reads.$user",
+      "cache.links.$user",
+      "cache.links.$user.#1",
       "cache.timeline.$user.!room:example.org",
       'draft.["$user","!room:example.org"]',
     ]) {
@@ -276,6 +279,8 @@ void main() {
     }
     for (final key in [
       "cache.rooms.$user.uk",
+      "cache.links.$user.uk",
+      "cache.links.$user.uk.#1",
       "cache.timeline.$user.uk.!room:other.org",
       "openbubbles.engine",
       "imessage.history",

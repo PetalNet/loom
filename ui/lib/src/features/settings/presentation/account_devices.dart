@@ -20,6 +20,7 @@ import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
+import "../../media/data/link_preview_cache.dart" show isLinkPreviewKey;
 import "../../media/data/media_drafts.dart";
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
@@ -42,6 +43,8 @@ bool isAccountCache(String key, String user) =>
     key == "cache.rooms.$user" ||
     key == "cache.people.$user" ||
     key == "cache.reads.$user" ||
+    (key.startsWith("cache.") &&
+        isLinkPreviewKey(key.substring("cache.".length), user)) ||
     key == "cache.address.v1.$user" ||
     key == "cache.profiles.v1.$user" ||
     key.startsWith("cache.timeline.$user.!") ||

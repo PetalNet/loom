@@ -271,12 +271,106 @@ final class MediaPixelsFamily extends $Family
   String toString() => r'mediaPixelsProvider';
 }
 
-/// The preview service's card for a link, kept like [mediaBytes].
+/// Null when nothing is persisted (see [cacheStorage]).
+
+@ProviderFor(linkPreviewCache)
+final linkPreviewCacheProvider = LinkPreviewCacheFamily._();
+
+/// Null when nothing is persisted (see [cacheStorage]).
+
+final class LinkPreviewCacheProvider
+    extends
+        $FunctionalProvider<
+          LinkPreviewCache?,
+          LinkPreviewCache?,
+          LinkPreviewCache?
+        >
+    with $Provider<LinkPreviewCache?> {
+  /// Null when nothing is persisted (see [cacheStorage]).
+  LinkPreviewCacheProvider._({
+    required LinkPreviewCacheFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: null,
+         name: r'linkPreviewCacheProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$linkPreviewCacheHash();
+
+  @override
+  String toString() {
+    return r'linkPreviewCacheProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<LinkPreviewCache?> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  LinkPreviewCache? create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return linkPreviewCache(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(LinkPreviewCache? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<LinkPreviewCache?>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is LinkPreviewCacheProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$linkPreviewCacheHash() => r'2a97c901ad043fc46b332938bfd2b3b15c7242d5';
+
+/// Null when nothing is persisted (see [cacheStorage]).
+
+final class LinkPreviewCacheFamily extends $Family
+    with $FunctionalFamilyOverride<LinkPreviewCache?, LoomSession> {
+  LinkPreviewCacheFamily._()
+    : super(
+        retry: null,
+        name: r'linkPreviewCacheProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Null when nothing is persisted (see [cacheStorage]).
+
+  LinkPreviewCacheProvider call(LoomSession session) =>
+      LinkPreviewCacheProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'linkPreviewCacheProvider';
+}
+
+/// The preview service's card for a link, kept like [mediaBytes], and on the
+/// device for when the service can't be reached (#463).
 
 @ProviderFor(linkPreview)
 final linkPreviewProvider = LinkPreviewFamily._();
 
-/// The preview service's card for a link, kept like [mediaBytes].
+/// The preview service's card for a link, kept like [mediaBytes], and on the
+/// device for when the service can't be reached (#463).
 
 final class LinkPreviewProvider
     extends
@@ -286,7 +380,8 @@ final class LinkPreviewProvider
           FutureOr<LinkPreview?>
         >
     with $FutureModifier<LinkPreview?>, $FutureProvider<LinkPreview?> {
-  /// The preview service's card for a link, kept like [mediaBytes].
+  /// The preview service's card for a link, kept like [mediaBytes], and on the
+  /// device for when the service can't be reached (#463).
   LinkPreviewProvider._({
     required LinkPreviewFamily super.from,
     required (LoomSession, String, {String? shown}) super.argument,
@@ -331,9 +426,10 @@ final class LinkPreviewProvider
   }
 }
 
-String _$linkPreviewHash() => r'f8d7eecb2771e396a379827b7868e00e2020beaa';
+String _$linkPreviewHash() => r'd7147229041e05ceeeafb4489601436795ca751d';
 
-/// The preview service's card for a link, kept like [mediaBytes].
+/// The preview service's card for a link, kept like [mediaBytes], and on the
+/// device for when the service can't be reached (#463).
 
 final class LinkPreviewFamily extends $Family
     with
@@ -350,7 +446,8 @@ final class LinkPreviewFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// The preview service's card for a link, kept like [mediaBytes].
+  /// The preview service's card for a link, kept like [mediaBytes], and on the
+  /// device for when the service can't be reached (#463).
 
   LinkPreviewProvider call(LoomSession session, String url, {String? shown}) =>
       LinkPreviewProvider._(argument: (session, url, shown: shown), from: this);

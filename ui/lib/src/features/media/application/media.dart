@@ -2,12 +2,16 @@ import "dart:async";
 import "dart:collection";
 import "dart:typed_data";
 
+import "package:clock/clock.dart";
 import "package:flutter/painting.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/http.dart";
 import "../../../shared/provider_utils.dart";
+import "../../../shared/storage.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../data/link_preview_cache.dart";
 import "source_resolver.dart";
 
 part "media.g.dart";
@@ -125,7 +129,21 @@ Future<Size> mediaPixels(
   }
 }
 
-/// The preview service's card for a link, kept like [mediaBytes].
+/// Null when nothing is persisted (see [cacheStorage]).
+@riverpod
+LinkPreviewCache? linkPreviewCache(Ref ref, LoomSession session) {
+  ref.retainSession(session);
+  return switch (ref.watch(cacheStorageProvider)) {
+    final storage? => LinkPreviewCache(storage, session.userId()),
+    null => null,
+  };
+}
+
+/// How long a preview on the device is shown without asking again.
+const _freshPreview = Duration(days: 1);
+
+/// The preview service's card for a link, kept like [mediaBytes], and on the
+/// device for when the service can't be reached (#463).
 @Riverpod(retry: noRetry)
 Future<LinkPreview?> linkPreview(
   Ref ref,
@@ -133,11 +151,29 @@ Future<LinkPreview?> linkPreview(
   String url, {
   String? shown,
 }) async {
-  final preview = await session.linkPreview(
-    client: ref.read(httpClientProvider),
-    url: url,
-    shown: shown,
-  );
+  final cache = ref.watch(linkPreviewCacheProvider(session));
+  final client = ref.read(httpClientProvider);
+  final kept = await cache?.read(url, shown);
+  final LinkPreview? preview;
+  if (kept != null && clock.now().difference(kept.at) < _freshPreview) {
+    preview = kept.preview;
+  } else {
+    final fetch = session.linkPreview(client: client, url: url, shown: shown);
+    if (kept == null) {
+      preview = await fetch;
+      if (ref.mounted) unawaited(cache?.write(url, shown, preview));
+    } else {
+      LinkPreview? fetched;
+      try {
+        // A connection that hangs shouldn't hold back what is here.
+        fetched = await fetch.timeout(const Duration(seconds: 5));
+        if (ref.mounted) unawaited(cache?.write(url, shown, fetched));
+      } on Object {
+        fetched = kept.preview;
+      }
+      preview = fetched;
+    }
+  }
   if (ref.mounted) ref.cacheFor(_offScreen);
   return preview;
 }
