@@ -641,7 +641,12 @@ mod tests {
         }
     }
 
-    async fn entries(loom: &LoomClient) -> Vec<TimelineEntry> {
+    /// The timeline once it is `ready` and has settled, or as it stands after
+    /// ten seconds, for the caller to fail on.
+    async fn entries(
+        loom: &LoomClient,
+        ready: impl Fn(&[TimelineEntry]) -> bool,
+    ) -> Vec<TimelineEntry> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         loom.subscribe_timeline(ROOM, move |entries| {
             let _ = tx.send(entries);
@@ -649,8 +654,17 @@ mod tests {
         .await
         .unwrap();
         // The first snapshot can predate the last change.
-        sleep(Duration::from_millis(200)).await;
         let mut last = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(entries) = rx.recv().await {
+                last = entries;
+                if ready(&last) {
+                    break;
+                }
+            }
+        })
+        .await;
+        sleep(Duration::from_millis(200)).await;
         while let Ok(entries) = rx.try_recv() {
             last = entries;
         }
@@ -658,7 +672,7 @@ mod tests {
     }
 
     async fn entry(loom: &LoomClient, body: &str) -> TimelineEntry {
-        let entries = entries(loom).await;
+        let entries = entries(loom, |all| all.iter().any(|e| e.body == body)).await;
         let found = entries.iter().find(|e| e.body == body);
         found
             .unwrap_or_else(|| panic!("no {body}: {entries:#?}"))
@@ -666,8 +680,8 @@ mod tests {
     }
 
     /// The room's messages after the one it starts with.
-    async fn listed(loom: &LoomClient) -> Vec<String> {
-        let entries = entries(loom).await;
+    async fn listed(loom: &LoomClient, count: usize) -> Vec<String> {
+        let entries = entries(loom, |all| all.len() > count).await;
         entries.into_iter().skip(1).map(|e| e.body).collect()
     }
 
@@ -766,16 +780,16 @@ mod tests {
                 loom = home.reopen(loom).await;
             }
         }
-        assert_eq!(listed(&loom).await, written);
+        assert_eq!(listed(&loom, written.len()).await, written);
         home.reconnect(&loom).await;
         let before = written.iter().position(|b| b == "refused").unwrap();
         home.accepted(before).await;
-        assert_eq!(listed(&loom).await, written);
+        assert_eq!(listed(&loom, written.len()).await, written);
         home.refuse.store(false, Ordering::SeqCst);
         act(&loom, "refused", ItemAction::Retry).await;
         let sent = home.accepted(written.len()).await;
         assert_eq!(bodies(&sent), written);
-        assert_eq!(listed(&loom).await, written);
+        assert_eq!(listed(&loom, written.len()).await, written);
         loom.stop().await;
     }
 
