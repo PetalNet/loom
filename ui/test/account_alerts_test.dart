@@ -22,9 +22,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(
-          home: NotificationSettings(session: session, scope: scope),
-        ),
+        child: MaterialApp(home: NotificationSettings(scope: scope)),
       ),
     );
     await t.pumpAndSettle();
@@ -138,7 +136,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: NotificationSettings(session: session)),
+        child: const MaterialApp(home: NotificationSettings()),
       ),
     );
     await t.pumpAndSettle();
@@ -167,7 +165,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: NotificationSettings(session: session)),
+        child: const MaterialApp(home: NotificationSettings()),
       ),
     );
     await t.pumpAndSettle();
@@ -200,7 +198,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: NotificationSettings(session: session)),
+        child: const MaterialApp(home: NotificationSettings()),
       ),
     );
     await t.pumpAndSettle();
@@ -228,10 +226,10 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(
+        child: const MaterialApp(
           home: MediaQuery(
-            data: const MediaQueryData(disableAnimations: true),
-            child: NotificationSettings(session: session),
+            data: MediaQueryData(disableAnimations: true),
+            child: NotificationSettings(),
           ),
         ),
       ),

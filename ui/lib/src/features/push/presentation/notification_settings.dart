@@ -19,6 +19,7 @@ import "../../../app/theme.dart";
 import "../../../components/settings_rows.dart";
 import "../../openbubbles/application/alerts.dart";
 import "../../openbubbles/application/network.dart";
+import "../../session/application/account.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -29,8 +30,7 @@ import "../application/web_notifications.dart";
 import "../data/web_notify.dart";
 
 class NotificationSettings extends ConsumerStatefulWidget {
-  const new({required this.session, this.scope, super.key});
-  final LoomSession session;
+  const new({this.scope, super.key});
   final String? scope;
 
   @override
@@ -40,9 +40,7 @@ class NotificationSettings extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("scope", scope));
+    properties.add(StringProperty("scope", scope));
   }
 }
 
@@ -69,7 +67,8 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final Control prefs = ref.watch(controlProvider(widget.session));
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final Control prefs = ref.watch(controlProvider(session));
     final String? scope = widget.scope;
     final apple = scope == localApple;
     final NoticePreview preview = NoticePreview.parse(
@@ -95,9 +94,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             if (pushSupported && scope == null)
-              SettingsGroup(null, [
-                _backgroundDeliveryRow(context, widget.session),
-              ]),
+              SettingsGroup(null, [_backgroundDeliveryRow(context)]),
             if (!apple)
               SettingsGroup(scope == null ? "On this device" : "Alerts", [
                 SettingsRow(
@@ -187,7 +184,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
             // this device decides above: they follow the account to
             // every client.
             if (scope == null)
-              if (widget.session case final AccountAlerts account)
+              if (session case final AccountAlerts account)
                 AccountAlertControls(account: account),
           ],
         ),
@@ -196,31 +193,19 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
   }
 }
 
-SettingsRow _backgroundDeliveryRow(
-  BuildContext context,
-  LoomSession? session,
-) => SettingsRow(
+SettingsRow _backgroundDeliveryRow(BuildContext context) => SettingsRow(
   "Background delivery",
   detail: "Connections, permissions and battery",
   leading: const Icon(Symbols.sync_rounded),
-  onTap: () => context.openPage<void>(BackgroundDeliveryPage(session: session)),
+  onTap: () => context.openPage<void>(const BackgroundDeliveryPage()),
 );
 
 class BackgroundDeliveryPage extends ConsumerStatefulWidget {
-  const new({required this.session, super.key});
-  final LoomSession? session;
+  const new({super.key});
 
   @override
   ConsumerState<BackgroundDeliveryPage> createState() =>
       _BackgroundDeliveryState();
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(
-      FlagProperty("hasSession", value: session != null, ifTrue: "yes"),
-    );
-  }
 }
 
 class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
@@ -240,7 +225,7 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
       _result = null;
     });
     try {
-      await setBackgroundDelivery(on, widget.session, ref);
+      await setBackgroundDelivery(on, ref.read(accountProvider).value, ref);
     } on Object {
       if (mounted) _result = "Couldn’t confirm background delivery. Check your account connections.";
     } finally {
@@ -400,7 +385,6 @@ Future<bool?> _readGate() async {
 
 SettingsRow _gateLink(
   BuildContext context,
-  LoomSession? session,
   bool? enabled,
   Future<void> Function() reload, {
   bool matrix = false,
@@ -413,24 +397,18 @@ SettingsRow _gateLink(
             : "Paused for all accounts on this device"
       : "Check this device’s connection settings",
   onTap: () async {
-    await context.openPage<void>(BackgroundDeliveryPage(session: session));
+    await context.openPage<void>(const BackgroundDeliveryPage());
     if (context.mounted) await reload();
   },
 );
 
-class MatrixDeliveryControls extends StatefulWidget {
-  const new({required this.session, super.key});
-  final LiveSession session;
+class MatrixDeliveryControls extends ConsumerStatefulWidget {
+  const new({super.key});
   @override
-  State<MatrixDeliveryControls> createState() => _MatrixControls();
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LiveSession>("session", session));
-  }
+  ConsumerState<MatrixDeliveryControls> createState() => _MatrixControls();
 }
 
-class _MatrixControls extends State<MatrixDeliveryControls>
+class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     with WidgetsBindingObserver {
   bool? _enabled;
   int _revision = 0;
@@ -442,7 +420,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
   Timer? _matrixCheck;
 
   Future<void> _setMatrix(bool enabled) async {
-    final LiveSession session = widget.session;
+    final session = ref.read(currentSessionProvider) as LiveSession;
     if (_savingMatrix) return;
     setState(() {
       _savingMatrix = true;
@@ -543,7 +521,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
     "Matrix delivery · All Matrix networks",
     [
       if (_enabled != true)
-        _gateLink(context, widget.session, _enabled, _refresh, matrix: true)
+        _gateLink(context, _enabled, _refresh, matrix: true)
       else
         SettingsRow(
           "Keep Matrix connected",
@@ -583,19 +561,10 @@ class _MatrixControls extends State<MatrixDeliveryControls>
 
 /// Local delivery has its own connection and no UnifiedPush endpoint.
 class IMessageDelivery extends ConsumerStatefulWidget {
-  const new({required this.session, super.key});
-  final LoomSession? session;
+  const new({super.key});
 
   @override
   ConsumerState<IMessageDelivery> createState() => _IMessageDeliveryState();
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(
-      FlagProperty("hasSession", value: session != null, ifTrue: "yes"),
-    );
-  }
 }
 
 class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
@@ -681,7 +650,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
 
   @override
   Widget build(BuildContext context) {
-    final LoomSession? session = widget.session;
+    final LoomSession? session = ref.watch(accountProvider).value;
     final Control? controls = session == null
         ? null
         : ref.watch(controlProvider(session));
@@ -704,7 +673,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
         : inherited(controls, "notifications", localApple);
     return SettingsGroup("Delivery and alerts", [
       if (_enabled != true)
-        _gateLink(context, session, _enabled, _refresh)
+        _gateLink(context, _enabled, _refresh)
       else
         SettingsRow(
           "Receive in background",
@@ -741,7 +710,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
             controls!.value("notificationPreview", "full", scope: localApple),
           ).label,
           onTap: () => context.openPage<void>(
-            NotificationSettings(session: session, scope: localApple),
+            const NotificationSettings(scope: localApple),
           ),
         ),
       if (_message case final text?)

@@ -389,9 +389,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 "Notifications",
                 detail:
                     "${values["notifications"] == true ? "On" : "Off"} · ${source("notifications")}\n${preview.label} · ${source("notificationPreview")}",
-                onTap: () => context.openPage<void>(
-                  NotificationSettings(session: session, scope: scope),
-                ),
+                onTap: () =>
+                    context.openPage<void>(NotificationSettings(scope: scope)),
               ),
               if (prefs.local(receipt.key, scope) != null ||
                   _keys.any((key) => prefs.local(key, scope) != null))

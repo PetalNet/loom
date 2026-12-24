@@ -160,9 +160,7 @@ void main() {
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          home: NotificationSettings(session: session, scope: scope),
-        ),
+        child: const MaterialApp(home: NotificationSettings(scope: scope)),
       ),
     );
     await t.pumpAndSettle();

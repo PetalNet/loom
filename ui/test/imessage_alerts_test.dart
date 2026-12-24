@@ -6,6 +6,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -86,8 +87,11 @@ void main() {
       });
       await t.pumpWidget(
         ProviderScope(
-          overrides: [openBubblesProvider.overrideWithValue(network)],
-          child: const MaterialApp(home: BackgroundDeliveryPage(session: null)),
+          overrides: [
+            openBubblesProvider.overrideWithValue(network),
+            accountProvider.overrideWithBuild((_, _) => null),
+          ],
+          child: const MaterialApp(home: BackgroundDeliveryPage()),
         ),
       );
       await t.pumpAndSettle();
@@ -124,10 +128,11 @@ void main() {
     });
     await t.pumpWidget(
       ProviderScope(
-        overrides: [openBubblesProvider.overrideWithValue(network)],
-        child: const MaterialApp(
-          home: Scaffold(body: IMessageDelivery(session: null)),
-        ),
+        overrides: [
+          openBubblesProvider.overrideWithValue(network),
+          accountProvider.overrideWithBuild((_, _) => null),
+        ],
+        child: const MaterialApp(home: Scaffold(body: IMessageDelivery())),
       ),
     );
     await t.pumpAndSettle();

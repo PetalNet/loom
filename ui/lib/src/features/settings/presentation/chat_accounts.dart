@@ -1044,9 +1044,9 @@ class _AccountPage extends HookConsumerWidget {
                       : "${_count(local.chats.length)} · ${local.backup == null ? "No backup open" : "Backup available"}",
                 ),
               ]),
-            if (pushSupported && apple) IMessageDelivery(session: session),
+            if (pushSupported && apple) const IMessageDelivery(),
             if (pushSupported && matrix && session is LiveSession)
-              MatrixDeliveryControls(session: session),
+              const MatrixDeliveryControls(),
             SettingsGroup("Messaging", [
               if (bridged)
                 SettingsRow(
@@ -1071,9 +1071,8 @@ class _AccountPage extends HookConsumerWidget {
                 SettingsRow(
                   "Notifications",
                   leading: const Icon(Symbols.notifications_rounded),
-                  onTap: () => c.openPage<void>(
-                    NotificationSettings(session: session, scope: scope),
-                  ),
+                  onTap: () =>
+                      c.openPage<void>(NotificationSettings(scope: scope)),
                 ),
               SettingsRow(
                 "Message support",

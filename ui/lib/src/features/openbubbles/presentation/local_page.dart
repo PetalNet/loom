@@ -82,7 +82,7 @@ class LocalIMessagePage extends HookConsumerWidget {
               ])
             else
               const BackupSection(),
-            if (localAndroid) IMessageDelivery(session: session),
+            if (localAndroid) const IMessageDelivery(),
             if (network.chats.isNotEmpty)
               SettingsGroup("Direct messages", [
                 for (final route in network.chats.keys.toList().reversed)
