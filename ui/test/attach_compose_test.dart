@@ -10,6 +10,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
+import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -17,6 +18,9 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
     show MediaThumbnail;
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
+
+import "chat_scope.dart";
 
 /// Records media sends instead of refusing them like the preview does.
 class _Sends extends MockLoom {
@@ -47,6 +51,7 @@ final Uint8List _png = base64Decode(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
 );
 
+@Dependencies([Composer])
 void main() {
   testWidgets("three picks stage in the composer; one dropped, two sent", (
     t,
@@ -88,7 +93,7 @@ void main() {
     );
     await t.pump();
     // The same entry point Browse, the camera, paste and drop use.
-    (t.state(find.byType(ChatPage)) as dynamic).addPhotos(files);
+    chatContainer(t).read(composerProvider.notifier).addPhotos(files);
     await t.pump();
     final staged = find.byType(StagedPicks);
     check(staged).findsOne();
@@ -146,7 +151,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      (t.state(find.byType(ChatPage)) as dynamic).addPhotos([
+      chatContainer(t).read(composerProvider.notifier).addPhotos([
         for (final name in ["a.pdf", "b.pdf", "c.pdf"])
           XFile.fromData(
             Uint8List(1),
@@ -226,7 +231,7 @@ void main() {
         await t.pump();
         final dir = await t.runAsync(() => Directory.systemTemp.createTemp());
         final file = File("${dir!.path}/gone.png")..writeAsBytesSync(_png);
-        (t.state(find.byType(ChatPage)) as dynamic).addPhotos([
+        chatContainer(t).read(composerProvider.notifier).addPhotos([
           XFile(file.path, name: "gone.png", mimeType: "image/png"),
         ]);
         await t.pump();

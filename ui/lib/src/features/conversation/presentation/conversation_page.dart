@@ -5,7 +5,6 @@ import "dart:async";
 import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:file_selector/file_selector.dart" show openFiles;
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -13,7 +12,6 @@ import "package:flutter/foundation.dart"
         DoubleProperty,
         FlagProperty,
         IntProperty,
-        IterableProperty,
         ObjectFlagProperty,
         StringProperty,
         defaultTargetPlatform,
@@ -22,11 +20,7 @@ import "package:flutter/gestures.dart"
     show PointerDeviceKind, kDoubleTapTimeout;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
-import "package:geolocator/geolocator.dart" show Geolocator;
-import "package:go_router/go_router.dart";
-import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
@@ -41,46 +35,28 @@ import "../../../components/identity.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
-import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
-import "../../../components/section.dart";
 import "../../../shared/browser_menu.dart";
-import "../../../shared/storage.dart";
-import "../../composer/application/room_drafts.dart";
-import "../../composer/application/send.dart";
 import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
-import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
-import "../../composer/presentation/attach_panel.dart";
-import "../../composer/presentation/emoji_panel.dart";
-import "../../composer/presentation/mentions.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../inbox/application/room_reads.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/data/save_attachment.dart";
-import "../../media/data/staged_drafts.dart";
-import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/link_card.dart";
-import "../../media/presentation/review.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
-import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
-import "../../people/application/people.dart";
-import "../../people/domain/app_profile.dart";
 import "../../push/data/web_notify.dart";
-import "../../session/data/saved_identity.dart"
-    if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/presentation/chat_preferences.dart";
 import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
+import "../application/composer.dart";
 import "../application/derived.dart";
-import "../application/members.dart";
-import "../application/outgoing_typing.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
 import "../domain/photo_stack.dart";
@@ -89,30 +65,28 @@ import "bar_glass.dart";
 import "body_blocks.dart";
 import "body_text.dart";
 import "bubble_style.dart";
+import "chat_controls.dart";
 import "chat_header.dart";
 import "chat_visuals.dart";
+import "composer_bar.dart";
 import "expandable_body.dart";
 import "hover_actions.dart";
 import "jump_controls.dart";
 import "location_card.dart";
-import "mention_menu.dart";
 import "message_arrival.dart";
 import "message_menu.dart";
 import "message_parts.dart";
 import "message_text.dart";
 import "network_chips.dart";
-import "network_swipe.dart";
 import "photo_stack.dart";
 import "reaction_people.dart";
 import "reaction_pills.dart";
 import "select_text.dart";
-import "send_label.dart";
 import "sender_face.dart";
 import "tapback.dart";
 import "time_reveal.dart";
 import "timeline_divider.dart";
 import "typing.dart";
-import "voice_bar.dart";
 
 class Conversation extends StatelessWidget {
   const new({
@@ -169,6 +143,9 @@ Network _bridgeNetwork(String protocol) => networkOf(protocol);
   chatOffline,
   chatFailing,
   networkNames,
+  chatAdapter,
+  chatControls,
+  Composer,
 ])
 class ChatPage extends ConsumerStatefulWidget {
   const new(this.chat, {super.key});
@@ -296,395 +273,18 @@ class _ConversationState extends ConsumerState<ChatPage> {
   EventAnnotations? get annotations => widget.chat.session is EventAnnotations
       ? widget.chat.session as EventAnnotations
       : null;
-  late final draft = MentionController(
-    pill: (m) => MentionPill(session: widget.chat.session, mention: m),
-  );
-  final _typing = OutgoingTyping();
-
-  /// The sideways swipe between networks, on the Send via label and, while
-  /// the box is empty, anywhere on the message bar (#389).
-  late final _swipe = NetworkSwipe(draft);
-  late final AppLifecycleListener _typingLifecycle;
-
-  int _composerEpoch = 0;
-
-  // Probe existing route-scoped drafts only on first opening a combined
-  // contact. A user interaction always wins over a delayed storage read.
-  Future<void> _preferDraft() async {
-    if (_visibleRoom != null ||
-        widget.chat.person.routes.length < 2 ||
-        replyTo != null ||
-        draft.text.isNotEmpty) {
-      return;
-    }
-    final epoch = _composerEpoch;
-    bool untouched() =>
-        mounted &&
-        epoch == _composerEpoch &&
-        _visibleRoom == null &&
-        !field.hasFocus &&
-        editing == null &&
-        draft.text.isEmpty &&
-        replyTo == null &&
-        !_hasMedia &&
-        !recording &&
-        !capturing &&
-        !uploading &&
-        !attaching &&
-        !panel;
-    for (final candidate in [
-      route,
-      ...widget.chat.person.routes.where((r) => r.roomId != route.roomId),
-    ]) {
-      if (!untouched()) return;
-      final room = candidate.roomId;
-      final adapter = _chat(room);
-      if (adapter.readOnly) continue;
-      try {
-        final saved = await adapter.load(_drafts, room);
-        if (!untouched()) return;
-        if (saved.text.isEmpty &&
-            saved.reply == null &&
-            (!_persistMedia ||
-                (await StagedDrafts.load(
-                  adapter.draftOwner,
-                  room,
-                )).items.isEmpty)) {
-          continue;
-        }
-        if (untouched() &&
-            room != route.roomId &&
-            widget.chat.person.routes.any((r) => r.roomId == room)) {
-          setState(() => _activate(candidate));
-        }
-        return;
-      } on Object {
-        // Never replace an unreadable draft. A manual switch can retry it.
-        return;
-      }
-    }
-  }
-
-  /// Ghost Mode and the typing setting (device-wide or this room's) allow
-  /// sending typing notices here.
-  bool _typingAllowed(Control policy) =>
-      !ref
-          .read(ghostProvider(widget.chat.session))
-          .isRoomProtected(route.roomId) &&
-      policy.value(
-        "typing",
-        ref.read(typingPreferenceProvider),
-        scope: roomScope(route.roomId),
-      );
-
-  void _userChangedText(String value) {
-    _composerEpoch++;
-    if (_chat(route.roomId).readOnly) return;
-    if (editing != null ||
-        recording ||
-        uploading ||
-        value.trim().isEmpty ||
-        !_typingAllowed(ref.read(controlProvider(widget.chat.session)))) {
-      _typing.stop();
-      return;
-    }
-    _typing.input(_registry.forRoom(route.roomId), route.roomId);
-  }
-
-  final _inputState = ValueNotifier<(bool, String?)>((false, null));
-  void _updateInputState() {
-    _inputState.value = (draft.text.trim().isNotEmpty, shortcode(draft.value));
-    final q = _chat(route.roomId).members && _caretOk(draft.value)
-        ? mentionQuery(draft.text, draft.selection.start)
-        : null;
-    if (q != _mentionQuery.value) _mentionPick.value = 0;
-    _mentionQuery.value = q;
-  }
-
-  /// The "@name" being typed (#140), the highlighted row of its picker, and
-  /// the room's people once loaded.
-  final _mentionQuery = ValueNotifier<String?>(null);
-  final _mentionPick = ValueNotifier<int>(0);
-
-  /// The picker's people for the query being typed, if it shows.
-  List<Typer> get _mentionRows => !_chat(route.roomId).members
-      ? const []
-      : switch (_mentionQuery.value) {
-          final q? => mentionMatches(
-            ref
-                    .read(
-                      roomMembersProvider(widget.chat.session, route.roomId),
-                    )
-                    .value
-                    ?.unlockView ??
-                const [],
-            q,
-            ref.read(profilesProvider(widget.chat.session)),
-          ),
-          null => const [],
-        };
-
-  /// Arrows move the picker's highlight and Tab picks, while it shows;
-  /// Enter and Esc are in the composer's shortcuts.
-  KeyEventResult _mentionKeys(FocusNode _, KeyEvent k) {
-    final rows = _mentionRows;
-    if (rows.isEmpty || k is KeyUpEvent) return KeyEventResult.ignored;
-    final at = _mentionPick.value;
-    switch (k.logicalKey) {
-      case LogicalKeyboardKey.arrowDown:
-        _mentionPick.value = (at + 1) % rows.length;
-      case LogicalKeyboardKey.arrowUp:
-        _mentionPick.value = (at - 1) % rows.length;
-      case LogicalKeyboardKey.tab:
-        completeMention(
-          _mentionQuery.value!,
-          rows[at.clamp(0, rows.length - 1)],
-        );
-      default:
-        return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  }
-
-  /// Up to five people whose name, a word of it, or user ID starts with [q].
-  List<Typer> mentionMatches(List<Typer> people, String q, Profiles profiles) {
-    final l = q.toLowerCase();
-    bool hit(Typer p) =>
-        p.name
-            .toLowerCase()
-            .split(RegExp(r"\s+"))
-            .any((w) => w.startsWith(l)) ||
-        p.name.toLowerCase().startsWith(l) ||
-        p.userId.toLowerCase().startsWith("@$l");
-    return people
-        .where((p) => hit(p) || hit(profiles.typer(p)))
-        .take(5)
-        .toList();
-  }
-
-  void completeMention(String query, Typer person) {
-    final end = draft.selection.start;
-    final start = end - query.length - 1;
-    final pill = draft.add((
-      userId: person.userId,
-      label: mentionLabel(person.name, person.userId),
-      avatar: person.avatar,
-    ));
-    draft.value = TextEditingValue(
-      text: draft.text.replaceRange(start, end, "$pill "),
-      selection: TextSelection.collapsed(offset: start + pill.length + 1),
-    );
-    field.requestFocus();
-  }
-
-  /// Trackers stripped from links as they were typed or pasted (#172):
-  /// each cleaned link with the original it came from and the names
-  /// removed, for the helper line and its Undo. [_keepTracked] holds the
-  /// originals Undo put back, which stay as they are.
-  final _stripped = <({String clean, String original, int count})>[];
-  final _keepTracked = <String>{};
-  bool _stripping = false;
-  void _stripTrackers() {
-    if (_stripping) return;
-    final text = draft.text;
-    final found = trackedLinks(text, keep: _keepTracked);
-    _stripped.removeWhere((s) => !text.contains(s.clean));
-    if (found.isEmpty) return;
-    var out = text;
-    var sel = draft.selection;
-    // Right to left, so earlier offsets stay valid; a caret after a link
-    // moves left by what was cut from it.
-    for (final f in found.reversed) {
-      final cut = (f.end - f.start) - f.clean.length;
-      out = out.replaceRange(f.start, f.end, f.clean);
-      int moved(int o) => o >= f.end
-          ? o - cut
-          : o > f.start + f.clean.length
-          ? f.start + f.clean.length
-          : o;
-      if (sel.isValid) {
-        sel = sel.copyWith(
-          baseOffset: moved(sel.baseOffset),
-          extentOffset: moved(sel.extentOffset),
-        );
-      }
-      _stripped.add((
-        clean: f.clean,
-        original: text.substring(f.start, f.end),
-        count: f.removed.length,
-      ));
-    }
-    _stripping = true;
-    draft.value = draft.value.copyWith(
-      text: out,
-      selection: sel,
-      composing: TextRange.empty,
-    );
-    _stripping = false;
-  }
-
-  /// Puts the stripped links back as they were, and leaves them alone.
-  void _undoStrip() {
-    var out = draft.text;
-    for (final s in _stripped) {
-      final i = out.indexOf(s.clean);
-      if (i < 0) continue;
-      out = out.replaceRange(i, i + s.clean.length, s.original);
-      _keepTracked.add(s.original);
-    }
-    _stripped.clear();
-    _stripping = true;
-    draft.value = TextEditingValue(
-      text: out,
-      selection: TextSelection.collapsed(offset: out.length),
-    );
-    _stripping = false;
-    setState(() {});
-  }
-
-  final scroll = ScrollController();
-  late final _drafts = RoomDrafts(
-    ref.read(deviceSettingsProvider),
-    widget.chat.session.userId(),
-  );
-  Timer? _draftTimer;
-  // Rooms whose saved draft has yet to go to the account. It follows a pause
-  // in typing rather than every save, and goes at once on leaving the chat.
-  final _unsynced = <String>{};
-  Timer? _syncTimer;
-  late final void Function() _stopPageListener;
+  // Held for as long as the page is open, also before its first build.
+  late final ChatControls _controls = ref
+      .listenManual(chatControlsProvider, (_, _) {})
+      .read();
+  late final Composer _composer = ref
+      .listenManual(composerProvider.notifier, (_, _) {})
+      .read();
+  ScrollController get scroll => _controls.scroll;
+  late final AppLifecycleListener _lifecycle;
   late final void Function() _stopAttachments;
   late NetworkRegistry _registry;
   ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
-  final _draftTickets = <String, Object>{};
-  bool _loadingDraft = false;
-
-  void saveDraft() {
-    _draftTimer?.cancel();
-    if (editing != null || uploading) return;
-    final room = route.roomId;
-    if (_chat(room).readOnly) return;
-    if (!_loadingDraft || draft.text.isNotEmpty || replyTo != null) {
-      _loadingDraft = false;
-      unawaited(_saveText(room, _hasMedia ? "" : draft.text, replyTo));
-      _unsynced.add(room);
-      _syncTimer?.cancel();
-      _syncTimer = Timer(const Duration(seconds: 2), syncDrafts);
-    }
-    unawaited(_storeMedia());
-  }
-
-  void syncDrafts() {
-    _syncTimer?.cancel();
-    for (final room in _unsynced) {
-      // A draft that can't sync now stays on this device and is retried.
-      unawaited(
-        _chat(room).syncDraft(_drafts, room).catchError((Object _) {}),
-      );
-    }
-    _unsynced.clear();
-  }
-
-  void queueDraft() {
-    _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(milliseconds: 300), saveDraft);
-  }
-
-  Future<void> _saveText(String room, String text, Event? reply) async {
-    try {
-      await _chat(room).save(_drafts, room, (text: text, reply: reply));
-    } on Object {
-      if (mounted && route.roomId == room) {
-        setState(() => error = "Could not save this draft.");
-      }
-    }
-  }
-
-  Future<void> _finishRestore(
-    String room,
-    Future<ChatDraft> loading,
-    Object ticket,
-  ) async {
-    try {
-      final saved = await loading;
-      if (!mounted ||
-          route.roomId != room ||
-          _draftTickets[room] != ticket ||
-          !_loadingDraft ||
-          draft.text.isNotEmpty ||
-          editing != null ||
-          _hasMedia) {
-        return;
-      }
-      setState(() {
-        draft.text = saved.text;
-        _reply ??= saved.reply;
-      });
-    } on Object {
-      if (mounted && route.roomId == room) {
-        setState(() => error = "Could not restore this draft.");
-      }
-    } finally {
-      if (mounted && route.roomId == room && _draftTickets[room] == ticket) {
-        _loadingDraft = false;
-      }
-    }
-  }
-
-  void restoreDraft() {
-    final room = route.roomId;
-    _loadingDraft = false;
-    _reply = ref.read(pendingRepliesProvider).remove(room);
-    final adapter = _chat(room);
-    if (adapter.readOnly) {
-      draft.clear();
-      return;
-    }
-    final saved = adapter.load(_drafts, room);
-    if (saved is Future<ChatDraft>) {
-      draft.clear();
-      _loadingDraft = true;
-      final ticket = _draftTickets[room] = Object();
-      unawaited(_finishRestore(room, saved, ticket));
-    } else {
-      draft.text = saved.text;
-      _reply ??= saved.reply;
-      final ticket = _draftTickets[room] = Object();
-      unawaited(_takeNewer(room, adapter, saved.text, _reply, ticket));
-    }
-  }
-
-  /// Swaps in a newer draft from beyond this device, unless the composer has
-  /// been touched since it opened on [text] and [reply].
-  Future<void> _takeNewer(
-    String room,
-    ChatAdapter adapter,
-    String text,
-    Event? reply,
-    Object ticket,
-  ) async {
-    final ChatDraft? newer;
-    try {
-      newer = await adapter.newerDraft(_drafts, room);
-    } on Object {
-      return;
-    }
-    if (newer == null ||
-        !mounted ||
-        route.roomId != room ||
-        _draftTickets[room] != ticket ||
-        draft.text != text ||
-        !identical(_reply, reply) ||
-        editing != null ||
-        uploading ||
-        _hasMedia) {
-      return;
-    }
-    setState(() {
-      draft.text = newer!.text;
-      _reply = newer.reply;
-    });
-  }
 
   /// Unread count across this person's rooms when the chat opened (the
   /// SDK's count of others' messages); the pill shows until it is used or
@@ -734,9 +334,8 @@ class _ConversationState extends ConsumerState<ChatPage> {
   /// The gap the newest message keeps above the controls.
   static const _edge = 8.0;
 
-  /// The message bar, and how far its top is below the controls' top (a send
-  /// label or an error row can sit above it). Null where there is no bar.
-  final GlobalKey _bar = GlobalKey();
+  /// How far the message bar's top is below the controls' top (a send label
+  /// or an error row can sit above it). Null where there is no bar.
   double? _barTop;
 
   /// Nothing sits between the timeline and the message bar, so history
@@ -757,7 +356,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
         .globalToLocal(area.localToGlobal(Offset(0, area.size.height)))
         .dy;
     final under = body.size.height - bottom;
-    final bar = _bar.currentContext?.findRenderObject() as RenderBox?;
+    final bar = _controls.bar.currentContext?.findRenderObject() as RenderBox?;
     final barTop = bar == null || !bar.hasSize
         ? null
         : body.globalToLocal(bar.localToGlobal(Offset.zero)).dy - bottom;
@@ -786,15 +385,6 @@ class _ConversationState extends ConsumerState<ChatPage> {
       _registry = next;
       _rowWidgets.clear();
     });
-    // Ghost Mode or the typing setting turning off stops a typing notice
-    // already sent, without rebuilding the chat for every Control change.
-    ref
-      ..listenManual(controlProvider(widget.chat.session), (_, policy) {
-        if (!_typingAllowed(policy)) _typing.stop();
-      })
-      ..listenManual(ghostProvider(widget.chat.session), (_, ghost) {
-        if (ghost.isRoomProtected(route.roomId)) _typing.stop();
-      });
     // The combined-chat setting decides whether one room or all show.
     ref
       ..listenManual(shownRoomProvider, (_, _) => _syncVisibleRoom())
@@ -803,51 +393,22 @@ class _ConversationState extends ConsumerState<ChatPage> {
       ..listenManual(chatFailingProvider, (was, failing) {
         if ((was ?? false) && !failing) _scheduleRead();
       });
-    _persistMedia =
-        widget.chat.session.storesOnDevice &&
-        (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
-    restoreDraft();
-    unawaited(_restoreMedia());
-    unawaited(_preferDraft());
-    _updateInputState();
-    draft.addListener(_stripTrackers);
-    draft.addListener(_updateInputState);
-    draft.addListener(queueDraft);
-    _typingLifecycle = AppLifecycleListener(
-      onInactive: _typing.stop,
-      onHide: () {
-        _typing.stop();
-        if (_draftTimer?.isActive ?? false) saveDraft();
-        syncDrafts();
-      },
-      onResume: _scheduleRead,
-    );
-    ref.listenManual(typingPreferenceProvider, (_, enabled) {
-      if (!enabled) _typing.stop();
-    });
-    field.addListener(() {
-      if (!field.hasFocus) _typing.stop();
-    });
-    _stopPageListener = onPageExit(() {
-      _typing.stop();
-      saveDraft();
-    });
+    _lifecycle = AppLifecycleListener(onResume: _scheduleRead);
     _stopAttachments = listenForAttachments(
       accepts: (point) {
+        final state = ref.read(composerProvider);
         if (_chat(route.roomId).readOnly ||
-            uploading ||
-            voice != null ||
-            capturing ||
-            recording ||
-            editing != null ||
+            state.busy ||
+            state.voice != null ||
+            state.editing != null ||
             ModalRoute.of(context)?.isCurrent != true) {
           return false;
         }
-        if (point == null) return field.hasFocus;
+        if (point == null) return _controls.text.field.hasFocus;
         final box = context.findRenderObject() as RenderBox?;
         return box != null && box.size.contains(box.globalToLocal(point));
       },
-      onFiles: addPhotos,
+      onFiles: _composer.addPhotos,
     );
     final rooms = ref.read(unifiedRoomsProvider(widget.chat.session)).value;
     _shownRoom = _visibleRoom;
@@ -894,9 +455,6 @@ class _ConversationState extends ConsumerState<ChatPage> {
     final current = ModalRoute.isCurrentOf(context) ?? true;
     if (current && !_wasCurrent) _scheduleRead();
     _wasCurrent = current;
-    // A wide window shows the attach panel as a popover; a narrow one in
-    // the keyboard's place.
-    if (attaching && context.isWide != attachMenu.isOpen) _syncAttachMenu();
   }
 
   /// v3 sync hands the timeline only what arrived live, so history comes
@@ -927,14 +485,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
 
   void jumpDown() {
     _view.clearCount();
-    if (!scroll.hasClients) return;
-    final bottom = scroll.position.minScrollExtent;
-    if (MediaQuery.disableAnimationsOf(context)) return scroll.jumpTo(bottom);
-    scroll.animateTo(
-      bottom,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-    );
+    _controls.toBottom(const Duration(milliseconds: 250));
   }
 
   /// The list is lazy and reversed, so page up until the first unread is
@@ -1022,151 +573,6 @@ class _ConversationState extends ConsumerState<ChatPage> {
   TimelineView get _view => ref.read(
     timelineViewProvider(widget.chat.session, widget.chat.person.id).notifier,
   );
-
-  String? error;
-  final recorder = VoiceRecorder();
-  bool recording = false;
-  bool capturing = false;
-
-  /// Picked photos waiting in the composer for a caption, in pick order.
-  final picks = <XFile>[];
-
-  /// Web and desktop: photos browsed in this chat, newest first.
-  final library = <XFile>[];
-
-  /// The attach panel (stock2b, 5) in the keyboard's place.
-  bool get attaching => _attaching;
-  set attaching(bool open) {
-    if (open == _attaching) return;
-    _attaching = open;
-    _syncAttachMenu();
-  }
-
-  bool _attaching = false;
-  bool _attachMenuSync = false;
-
-  /// The attach popover follows [attaching] on wide layouts. MenuController
-  /// opens and closes outside build, so this runs after the frame, once
-  /// [attaching] or the layout width changed.
-  void _syncAttachMenu() {
-    if (_attachMenuSync) return;
-    _attachMenuSync = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _attachMenuSync = false;
-      if (!mounted) return;
-      final open = context.isWide && attaching;
-      if (open == attachMenu.isOpen) return;
-      if (open) {
-        attachMenu.open();
-      } else {
-        attachMenu.close();
-      }
-    });
-  }
-
-  bool get _inlineAndroidTray =>
-      !kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.android &&
-      !context.isWide;
-  Timer? _keyboardHandoff;
-  VoiceDraft? voice;
-  final _captions = Map<XFile, String>.identity();
-  int _processed = 0;
-  int _total = 0;
-  bool _retry = false;
-  bool _storedMedia = false;
-  late final bool _persistMedia;
-  String get _draftUser => _chat(route.roomId).draftOwner;
-  int _generation = 0;
-  bool get _hasMedia => voice != null || picks.isNotEmpty;
-  List<ReviewPick> get _items => [
-    if (voice case final v?) (file: v.file, caption: draft.text),
-    for (final (i, file) in picks.indexed)
-      (file: file, caption: i == 0 ? draft.text : _captions[file] ?? ""),
-  ];
-
-  Future<void> _restoreMedia() async {
-    if (!_persistMedia || _chat(route.roomId).readOnly) return;
-    final version = ++_generation;
-    final room = route.roomId;
-    final text = draft.text;
-    try {
-      final saved = await StagedDrafts.load(_draftUser, room);
-      if (!mounted ||
-          version != _generation ||
-          saved.items.isEmpty ||
-          _hasMedia ||
-          editing != null ||
-          recording ||
-          capturing ||
-          draft.text != text) {
-        return;
-      }
-      setState(() {
-        _storedMedia = true;
-        if (saved.voiceMs case final ms?) {
-          voice = VoiceDraft(file: saved.items.single.file, durationMs: ms);
-          draft.text = saved.items.single.caption;
-        } else {
-          _replacePicks(saved.items);
-        }
-      });
-    } on Object {
-      if (mounted && version == _generation) {
-        setState(() => error = "Could not restore attachments.");
-      }
-    }
-  }
-
-  Future<void> _storeMedia() async {
-    if (!_persistMedia || (!_storedMedia && !_hasMedia)) return;
-    final version = ++_generation;
-    _storedMedia = _hasMedia;
-    try {
-      await StagedDrafts.save(
-        _draftUser,
-        route.roomId,
-        _items,
-        voice?.durationMs,
-      );
-    } on Object {
-      if (mounted && version == _generation) {
-        _storedMedia = true;
-        setState(
-          () => error = "Could not save this draft. Keep the chat open. The limit is 32 MB.",
-        );
-      }
-    }
-  }
-
-  void _replacePicks(List<ReviewPick> items) {
-    picks
-      ..clear()
-      ..addAll(items.map((item) => item.file));
-    _captions
-      ..clear()
-      ..addEntries(items.map((item) => MapEntry(item.file, item.caption)));
-    draft.text = items.firstOrNull?.caption ?? "";
-  }
-
-  Future<void> _review() async {
-    if (uploading) return;
-    final result = await reviewMedia(context, _items);
-    if (mounted && result != null && !uploading) {
-      setState(() => _replacePicks(result));
-      saveDraft();
-    }
-  }
-
-  bool uploading = false;
-
-  /// The message the composer replies to (reply bar A1).
-  Event? _reply;
-  Event? get replyTo => _reply;
-  set replyTo(Event? target) {
-    _reply = target;
-    queueDraft();
-  }
 
   int _jumpSeq = 0;
   Timer? _flashTimer;
@@ -1269,395 +675,19 @@ class _ConversationState extends ConsumerState<ChatPage> {
   /// Newest event per room this device sent a read receipt for.
   final _readUpTo = <String, String>{};
 
-  void insert(String value) {
-    if (_chat(route.roomId).readOnly) return;
-    final selection = draft.selection;
-    final start = selection.isValid ? selection.start : draft.text.length;
-    draft.value = TextEditingValue(
-      text: draft.text.replaceRange(
-        start,
-        selection.isValid ? selection.end : start,
-        value,
-      ),
-      selection: TextSelection.collapsed(offset: start + value.length),
-    );
-  }
-
-  /// Emoji panel in the keyboard's place (stock1, 3). When [reactTo] is set,
-  /// the panel picks a reaction for that message instead of typing.
-  bool panel = false;
-  Event? reactTo;
-  final field = FocusNode();
-  final emojiMenu = MenuController();
-  final GlobalKey _emojiButton = GlobalKey();
-
-  /// The emoji popover's focus while open, so Esc reaches it first.
-  final _emojiFocus = FocusNode(debugLabel: "emoji popover");
-
-  /// Wide layouts: the attach panel as a popover, open while [attaching].
-  final attachMenu = MenuController();
-
-  static final _shortcode = RegExp(
-    r"(?:^|\s):([a-z0-9_+\-]+)$",
-    caseSensitive: false,
-  );
-  bool _caretOk(TextEditingValue v) =>
-      field.hasFocus &&
-      v.selection.isValid &&
-      v.selection.isCollapsed &&
-      v.composing.isCollapsed;
-
-  String? shortcode(TextEditingValue v) {
-    if (!_caretOk(v)) return null;
-    return _shortcode
-        .firstMatch(v.text.substring(0, v.selection.start))
-        ?.group(1);
-  }
-
-  void completeEmoji(String prefix, String emoji) {
-    final end = draft.selection.start;
-    final start = end - prefix.length - 1;
-    draft.value = TextEditingValue(
-      text: draft.text.replaceRange(start, end, emoji),
-      selection: TextSelection.collapsed(offset: start + emoji.length),
-    );
-    field.requestFocus();
-  }
-
-  void emoji() {
-    widget.chat.tick();
-    if (emojiMenu.isOpen) {
-      emojiMenu.close();
-      field.requestFocus();
-    } else if (panel) {
-      setState(() => panel = false);
-      field.requestFocus();
-    } else {
-      openEmoji(null);
-    }
-  }
-
-  Future<void> pickEmoji(String e) async {
-    final target = reactTo;
-    if (emojiMenu.isOpen) {
-      emojiMenu.close();
-      if (target == null) field.requestFocus();
-    }
-    if (target == null) return insert(e);
-    setState(() {
-      panel = false;
-      reactTo = null;
-    });
-    await toggleTapback(target, e);
-  }
-
-  /// The add button opens the attach panel; with the panel open it is the
-  /// keyboard button that closes it (stock2b, 5). Wide layouts show the
-  /// panel as a popover over the add button.
-  void attach() {
-    if (_chat(route.roomId).readOnly) return;
-    widget.chat.tick();
-    _keyboardHandoff?.cancel();
-    if (attaching) {
-      // A second tap should still hit the toggle before Android delivers
-      // its first IME inset. Release the space even without a soft keyboard.
-      if (_inlineAndroidTray) {
-        _keyboardHandoff = Timer(kDoubleTapTimeout, () {
-          setState(() => _keyboardHandoff = null);
-        });
-      }
-      setState(() => attaching = false);
-      field.requestFocus();
-    } else {
-      field.unfocus();
-      setState(() {
-        attaching = true;
-        panel = false;
-        error = null;
-      });
-    }
-  }
-
-  void togglePick(XFile x) {
-    if (_chat(route.roomId).readOnly) return;
-    if (uploading || recording || voice != null) return;
-    setState(() {
-      final i = picks.contains(x)
-          ? picks.indexOf(x)
-          : picks.indexWhere((p) => p.path == x.path);
-      if (i >= 0) {
-        _replacePicks(_items..removeAt(i));
-        if (picks.isEmpty) _retry = false;
-      } else {
-        picks.add(x);
-      }
-    });
-    saveDraft();
-  }
-
-  void addPhotos(List<XFile> files) {
-    if (_chat(route.roomId).readOnly) return;
-    if (uploading || recording || voice != null || editing != null) return;
-    setState(() {
-      library.insertAll(0, files);
-      picks.addAll(files);
-    });
-    saveDraft();
-  }
-
-  Future<void> browse() async {
-    if (_chat(route.roomId).readOnly) return;
-    try {
-      final files = await ImagePicker().pickMultipleMedia();
-      if (mounted && files.isNotEmpty) addPhotos(files);
-    } on Object {
-      if (mounted) setState(() => error = "Could not open these photos.");
-    }
-  }
-
-  Future<void> attachAction(String action) async {
-    if (_chat(route.roomId).readOnly) return;
-    switch (action) {
-      case "Camera":
-        try {
-          final f = await ImagePicker().pickImage(source: ImageSource.camera);
-          if (mounted && f != null) addPhotos([f]);
-        } on Object {
-          if (mounted) setState(() => error = "Could not open the camera.");
-        }
-      case "File":
-        try {
-          final picked = await openFiles();
-          if (mounted &&
-              picked.isNotEmpty &&
-              !uploading &&
-              !recording &&
-              voice == null) {
-            setState(() {
-              picks.addAll(picked);
-              attaching = false;
-            });
-            saveDraft();
-          }
-        } on Object {
-          if (mounted) setState(() => error = "Could not open this file.");
-        }
-      case "Location":
-        await shareLocation();
-      case "Contact":
-        final people = ref
-            .read(contactsProvider(widget.chat.session))
-            .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
-        final handle = await showDialog<String>(
-          context: context,
-          builder: (c) => Dialog(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                const Section("Share a contact"),
-                for (final p in people)
-                  ListTile(
-                    title: Text(p.name),
-                    subtitle: Text(p.routes.first.handle),
-                    leading: Avatar(p, size: 40),
-                    onTap: () =>
-                        Navigator.pop(c, "${p.name}: ${p.routes.first.handle}"),
-                  ),
-              ],
-            ),
-          ),
-        );
-        if (mounted && handle != null) insert(handle);
-    }
-  }
-
-  /// Location from the attach panel: the browser or Android asks for
-  /// permission on this tap, then Loom shows exactly what it will send.
-  Future<void> shareLocation() async {
-    if (_chat(route.roomId).readOnly) return;
-    if (!_carries(route.roomId, (r) => r.locations)) return;
-    if (capturing) return;
-    setState(() {
-      capturing = true;
-      error = null;
-    });
-    try {
-      final point = await currentLocation();
-      if (!mounted) return;
-      final net = route.network;
-      final ok = await context.confirm(
-        title: "Send your location?",
-        action: "Send",
-        icon: Symbols.location_on_rounded,
-        subject: Text(
-          [
-            coords(point),
-            if (point.accuracy case final a?) "±${a.round()} m",
-          ].join(" · "),
-          style: type(
-            15,
-            FontWeight.w400,
-            Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-        network: net,
-        destructive: false,
-        note: "Sent once to ${widget.chat.person.name} via ${net.label}",
-      );
-      if (!ok || !mounted) return;
-      final issue = await _chat(route.roomId)
-          .location(route.roomId, "Location: ${coords(point)}", geoUri(point));
-      if (mounted && issue != null) setState(() => error = issue);
-      if (mounted) setState(() => attaching = false);
-    } on LocationUnavailable catch (e) {
-      if (mounted) setState(() => error = e.reason);
-    } on Object {
-      if (mounted) setState(() => error = "Could not get your location.");
-    } finally {
-      if (mounted) setState(() => capturing = false);
-    }
-  }
-
-  Future<void> _record({bool discard = false}) async {
-    if (_chat(route.roomId).readOnly) return;
-    if (capturing || uploading || editing != null || picks.isNotEmpty) return;
-    _typing.stop();
-    setState(() {
-      capturing = true;
-      error = null;
-      attaching = false;
-    });
-    try {
-      if (discard) {
-        if (recording) await recorder.cancel();
-        if (!mounted) return;
-        voice = null;
-        recording = false;
-        draft.clear();
-      } else if (recording) {
-        final result = await recorder.stop();
-        if (!mounted) return;
-        voice = result;
-        recording = false;
-      } else if (await recorder.start()) {
-        recording = true;
-      } else {
-        error = "Microphone permission is needed to record.";
-      }
-      if (mounted) saveDraft();
-    } on Object {
-      recording = false;
-      error = "Could not capture this attachment.";
-    } finally {
-      if (mounted) setState(() => capturing = false);
-    }
-  }
-
   @override
   void dispose() {
-    _typing.stop();
-    _typingLifecycle.dispose();
+    _lifecycle.dispose();
     _flashTimer?.cancel();
     _readTimer?.cancel();
-    _keyboardHandoff?.cancel();
-    saveDraft();
-    syncDrafts();
-    _stopPageListener();
     _stopAttachments();
-    unawaited(recorder.dispose());
-    _swipe.dispose();
-    draft.dispose();
-    field.dispose();
     _tapTimeout?.cancel();
-    _emojiFocus.dispose();
-    _inputState.dispose();
-    _mentionQuery.dispose();
-    _mentionPick.dispose();
-    scroll.dispose();
     super.dispose();
-  }
-
-  Future<void> send() async {
-    if (_chat(route.roomId).readOnly) return;
-    if (recording || capturing || uploading) return;
-    final raw = draft.text.trim();
-    if (raw.isEmpty) return;
-    widget.chat.tick();
-    setState(() => error = null);
-    final target = route;
-    final quoted = replyTo;
-    final text = draft.toMarkdown(raw);
-    if (editing case final e?) {
-      if (raw == e.body) return cancelEdit();
-      if (await _chat(e.roomId).edit(ref, e, raw, text)) {
-        if (mounted) cancelEdit();
-      } else if (mounted) {
-        setState(() => error = "Edit not confirmed.");
-      }
-      return;
-    }
-    if (quoted != null && quoted.roomId != target.roomId) {
-      setState(() => error = "Choose the original network to reply.");
-      return;
-    }
-    // The field stays editable during a send (#120): clear it now, so text
-    // typed meanwhile starts the next message, and put it back on failure.
-    setState(() => replyTo = null);
-    _typing.stop();
-    draft.clear();
-    saveDraft();
-    final issue = await _chat(target.roomId)
-        .send(ref, target.roomId, raw, text, quoted);
-    if (issue != null) {
-      putBack(target, raw, quoted);
-      if (mounted && route == target) setState(() => error = issue);
-      return;
-    }
-    if (mounted && route == target) {
-      if (scroll.hasClients) {
-        final bottom = scroll.position.minScrollExtent;
-        if (MediaQuery.disableAnimationsOf(context)) {
-          scroll.jumpTo(bottom);
-        } else {
-          scroll.animateTo(
-            bottom,
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-          );
-        }
-      }
-    }
-  }
-
-  /// Restores an unsent draft to [target], unless something new was typed
-  /// there since.
-  void putBack(Endpoint target, String text, Event? reply) {
-    if (mounted && route == target) {
-      if (draft.text.trim().isNotEmpty) return;
-      draft.text = text;
-      setState(() => replyTo = reply);
-      saveDraft();
-    } else {
-      unawaited(_restoreFailed(target.roomId, text, reply));
-    }
-  }
-
-  Future<void> _restoreFailed(String room, String text, Event? reply) async {
-    try {
-      final existing = await _chat(room).load(_drafts, room);
-      if (existing.text.trim().isEmpty && existing.reply == null) {
-        await _saveText(room, text, reply);
-      }
-    } on Object {
-      if (mounted) {
-        setState(() => error = "Could not recover the failed draft.");
-      }
-    }
   }
 
   /// Saves a file attachment's original bytes where the user picks (#92).
   Future<void> download(MediaInfo media) async {
-    setState(() => error = null);
+    _composer.report(null);
     // Only the name: a bridged file name may carry a path.
     final name = media.filename
         .split(RegExp(r"[/\\]"))
@@ -1676,7 +706,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
         mimeType: media.mimetype ?? "application/octet-stream",
       );
     } on Object {
-      if (mounted) setState(() => error = "File not downloaded.");
+      if (mounted) _composer.report("File not downloaded.");
     }
   }
 
@@ -1689,126 +719,22 @@ class _ConversationState extends ConsumerState<ChatPage> {
     super.didUpdateWidget(oldWidget);
     // Providers can't change while widgets build.
     scheduleMicrotask(() {
-      if (mounted) setState(() => _followRoutes(oldWidget.chat));
+      if (!mounted) return;
+      final room = widget.chat.initialRoom;
+      _composer.follow(room == oldWidget.chat.initialRoom ? null : room);
     });
     if (widget.chat.person.id != oldWidget.chat.person.id) _listenTimeline();
   }
 
-  void _followRoutes(Conversation oldWidget) {
-    final routes = widget.chat.person.routes;
-    final current = routes.where((r) => r.roomId == route.roomId).firstOrNull;
-    final target = widget.chat.initialRoom;
-    final next = target == oldWidget.initialRoom
-        ? current
-        : routes.where((r) => r.roomId == target).firstOrNull ?? current;
-    if (next?.roomId == route.roomId) return;
-    if (routes.isEmpty || uploading || recording || capturing) return;
-    if (editing != null) cancelEdit();
-    _typing.stop();
-    _activate(next ?? routes.first);
-  }
-
-  void pickRoute(Endpoint r) {
-    _composerEpoch++;
-    if (r == route || editing != null || uploading || recording || capturing) {
-      return;
-    }
-    _typing.stop();
-    widget.chat.tick();
-    setState(() => _activate(r));
-    if (GoRouter.maybeOf(context) case final router?) {
-      router.go(Uri(pathSegments: ["", "room", r.roomId]).toString());
-    }
-  }
-
-  void _activate(Endpoint next) {
-    _composerEpoch++;
-    saveDraft();
-    _generation++;
-    route = next;
-    ref.read(pickedRouteProvider.notifier).pick(next);
-    _syncVisibleRoom();
-    error = null;
-    voice = null;
-    _storedMedia = false;
-    _replacePicks([]);
-    restoreDraft();
-    unawaited(_restoreMedia());
-  }
-
-  void startReply(Event e) {
-    if (!_carries(e.roomId, (r) => r.replies)) return;
-    if (!_chat(e.roomId).canReply(e)) {
-      setState(() => error = "This message can no longer receive replies.");
-      return;
-    }
-    if (_hasMedia || uploading || recording || capturing) return;
-    if (route.roomId != e.roomId) _typing.stop();
-    if (editing != null) cancelEdit();
-    if (route.roomId != e.roomId) {
-      ref.read(pendingRepliesProvider)[e.roomId] = e;
-      pickRoute(
-        widget.chat.person.routes.firstWhere((r) => r.roomId == e.roomId),
-      );
-      return;
-    }
-    setState(() {
-      replyTo = e;
-    });
-    field.requestFocus();
-  }
-
-  /// Opens the emoji picker: typing when [e] is null, else reacting to [e].
-  /// On wide layouts the picker is a popover, beside [at] (a message's React
-  /// button, in global coordinates) when given, else above the composer's
-  /// emoji button.
-  void openEmoji(Event? e, {Rect? at}) {
-    final choices = e == null
-        ? null
-        : _chat(e.roomId).reactions(networkOf(e.roomId));
-    if (e != null && choices != null) {
+  /// Opens the emoji picker to react to [e]: its network's own choices where
+  /// it has them, else every emoji, beside [at] on wide layouts.
+  void openEmoji(Event e, {Rect? at}) {
+    final choices = _chat(e.roomId).reactions(networkOf(e.roomId));
+    if (choices != null) {
       if (_reacts(e)) unawaited(_reactionPicker(e, choices));
       return;
     }
-    field.unfocus();
-    final popover = context.isWide;
-    setState(() {
-      panel = !popover;
-      attaching = false;
-      reactTo = e;
-    });
-    if (popover) emojiMenu.open(position: at == null ? null : _besides(at));
-    // The composer gives up focus, so the picker takes it and Esc reaches
-    // the picker before the composer's own Esc.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_emojiFocus.context != null) _emojiFocus.requestFocus();
-    });
-  }
-
-  /// Where the emoji popover goes beside [at], relative to the composer's
-  /// emoji button that anchors it: the side of [at] with room, top-aligned
-  /// with it, or bottom-aligned when that would run off the bottom.
-  Offset? _besides(Rect at) {
-    final anchor = _emojiButton.currentContext?.findRenderObject();
-    final screen = Overlay.of(context).context.findRenderObject();
-    if (anchor is! RenderBox || screen is! RenderBox) return null;
-    const edge = 12.0;
-    const gap = 4.0;
-    const s = emojiPopoverSize;
-    final area = (Offset.zero & screen.size).deflate(edge);
-    final rect = Rect.fromPoints(
-      screen.globalToLocal(at.topLeft),
-      screen.globalToLocal(at.bottomRight),
-    );
-    var x = rect.right + gap;
-    if (x + s.width > area.right) x = rect.left - gap - s.width;
-    var y = rect.top;
-    if (y + s.height > area.bottom) y = rect.bottom - s.height;
-    final topLeft = Offset(
-      x.clamp(area.left, math.max(area.left, area.right - s.width)),
-      y.clamp(area.top, math.max(area.top, area.bottom - s.height)),
-    );
-    return topLeft - screen.globalToLocal(anchor.localToGlobal(Offset.zero));
+    _composer.openEmoji(e, popover: context.isWide, at: at);
   }
 
   Future<void> _reactionPicker(Event e, List<String> choices) async {
@@ -1896,7 +822,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
       case null || MessageAction.copy:
         return;
       case MessageAction.reply:
-        startReply(e);
+        _composer.startReply(e);
       case MessageAction.hide:
         _view.hide((e.roomId, e.id));
         try {
@@ -1904,7 +830,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
         } on Object {
           if (mounted) {
             _view.hide((e.roomId, e.id), hidden: false);
-            setState(() => error = "Could not delete this message for you.");
+            _composer.report("Could not delete this message for you.");
           }
         }
       case MessageAction.ignore:
@@ -1912,7 +838,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
         try {
           await adapter.ignore(e);
         } on Object {
-          if (mounted) setState(() => error = "Could not ignore this person.");
+          if (mounted) _composer.report("Could not ignore this person.");
         }
       case MessageAction.save:
         await download(e.media!);
@@ -1927,7 +853,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
       case MessageAction.moreReactions:
         openEmoji(e, at: from);
       case MessageAction.edit:
-        edit(e);
+        _composer.edit(e);
       case MessageAction.delete:
         final net = networkOf(e.roomId);
         final ok = await context.confirm(
@@ -1950,7 +876,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
         try {
           await adapter.remove(e);
         } on Object {
-          if (mounted) setState(() => error = "Delete not confirmed.");
+          if (mounted) _composer.report("Delete not confirmed.");
         }
       case ReactWith(:final key):
         await toggleTapback(e, key);
@@ -2002,7 +928,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
       replies: _replies,
       onReply: (e) {
         if (!mounted) return;
-        startReply(e);
+        _composer.startReply(e);
       },
       onReact: (e) {
         if (!mounted) return;
@@ -2010,53 +936,6 @@ class _ConversationState extends ConsumerState<ChatPage> {
       },
     );
   }
-
-  /// Edit happens in the composer: the bar above the field says what is
-  /// being edited, the draft holds its text, and send saves it.
-  Event? editing;
-  (TextEditingValue, Event?)? _beforeEdit;
-
-  void edit(Event e) {
-    if (_hasMedia ||
-        uploading ||
-        recording ||
-        capturing ||
-        _chat(e.roomId).readOnly) {
-      return;
-    }
-    if (route.roomId != e.roomId) {
-      final next = widget.chat.person.routes
-          .where((r) => r.roomId == e.roomId)
-          .firstOrNull;
-      if (next == null) return;
-      if (editing != null) cancelEdit();
-      pickRoute(next);
-    }
-    _typing.stop();
-    if (editing == null) {
-      saveDraft();
-      _beforeEdit = (draft.value, replyTo);
-    }
-    setState(() {
-      editing = e;
-      replyTo = null;
-      panel = false;
-      attaching = false;
-      picks.clear();
-      draft.value = TextEditingValue(
-        text: e.body,
-        selection: TextSelection.collapsed(offset: e.body.length),
-      );
-    });
-    field.requestFocus();
-  }
-
-  void cancelEdit() => setState(() {
-    editing = null;
-    draft.value = _beforeEdit?.$1 ?? TextEditingValue.empty;
-    replyTo = _beforeEdit?.$2;
-    _beforeEdit = null;
-  });
 
   @override
   Widget build(BuildContext c) {
@@ -2069,19 +948,6 @@ class _ConversationState extends ConsumerState<ChatPage> {
       ..watch(networkRegistryProvider(widget.chat.session))
       ..watch(controlProvider(widget.chat.session).select(combinedChat));
     final p = widget.chat.person;
-    final widePicker = c.isWide;
-    final attachPanel = AttachPanel(
-      picks: picks,
-      library: library,
-      onToggle: togglePick,
-      onBrowse: () => unawaited(browse()),
-      onAction: (a) => unawaited(attachAction(a)),
-      location: ref.watch(
-        roomMapProvider(
-          widget.chat.session,
-        ).select((rooms) => rooms[route.roomId]?.locations ?? true),
-      ),
-    );
     // Only whether the chat loaded: each new snapshot already rebuilds
     // through the timeline below when it changes what shows.
     final s = ref.watch(
@@ -2091,24 +957,9 @@ class _ConversationState extends ConsumerState<ChatPage> {
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
     final list = ref.watch(_visibleTimeline).unlockView;
-    final command = ref.watch(sendMessage((widget.chat.session, route.roomId)));
-    final sending = command is MutationPending || uploading;
-    final busy = sending || capturing || recording || voice != null;
-    // The gap under the composer matches the 12 dp at its sides (#393). A
-    // system inset below the chat already supplies part of it.
-    final composerGap = math.max<double>(
-      4,
-      12 - MediaQuery.paddingOf(c).bottom,
-    );
     final chips = ref
         .watch(chipOrderProvider(widget.chat.session, p.id))
         .unlockView;
-    // pickRoute refuses a switch during these, so the swipe is off as well.
-    final canSwitch = editing == null && !uploading && !recording && !capturing;
-    // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
-    // and nothing staged that a switch would drop.
-    final wideSwipe =
-        canSwitch && p.routes.length > 1 && picks.isEmpty && voice == null;
     final rooms = ref.watch(
       chatRoomsProvider.select(
         (r) => (local: r.local, group: r.group, unread: r.unread),
@@ -2122,10 +973,16 @@ class _ConversationState extends ConsumerState<ChatPage> {
       ),
     );
     final names = ref.watch(networkNamesProvider).unlockView;
+    final inlineTray =
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        !c.isWide &&
+        ref.watch(composerProvider.select((s) => s.attaching));
     return Scaffold(
+      key: _controls.page,
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
-      resizeToAvoidBottomInset: !(attaching && _inlineAndroidTray),
+      resizeToAvoidBottomInset: !inlineTray,
       appBar: const ChatHeader(),
       body: SafeArea(
         top: false,
@@ -2177,7 +1034,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
                         r.roomId,
                   },
                   current: route,
-                  onPick: pickRoute,
+                  onPick: _composer.pickRoute,
                 ),
               )
             else
@@ -2468,635 +1325,11 @@ class _ConversationState extends ConsumerState<ChatPage> {
                 ),
               ),
             ),
-            if (_chat(route.roomId).readOnly)
-              const ListTile(
-                leading: Icon(Symbols.lock_rounded),
-                title: Text("Read-only history"),
-              )
-            else ...[
-              if (error != null || command is MutationError)
-                // Composer errors take stock3's red failed treatment: the
-                // error icon and colour. A blocked location opens the app's
-                // settings on Android.
-                GestureDetector(
-                  onTap:
-                      error == LocationUnavailable.blocked &&
-                          !kIsWeb &&
-                          defaultTargetPlatform == TargetPlatform.android
-                      ? () => unawaited(Geolocator.openAppSettings())
-                      : null,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 6,
-                      children: [
-                        Icon(
-                          Symbols.error_rounded,
-                          size: 16,
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                        Flexible(
-                          child: Text(
-                            error ?? "Send not confirmed. Check the conversation before trying again.",
-                            style: type(
-                              13,
-                              FontWeight.w500,
-                              Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              // A voice note is one item and the bar itself: no row for it
-              // (#398).
-              if (uploading && voice == null) ...[
-                LinearProgressIndicator(value: _processed / _total),
-                Text("Queueing attachment ${_processed + 1} of $_total"),
-              ] else if (_retry && _hasMedia)
-                TextButton(
-                  onPressed: sendDraft,
-                  child: const Text("Retry failed attachments"),
-                ),
-              ValueListenableBuilder(
-                valueListenable: _inputState,
-                builder: (c, state, _) {
-                  final prefix = state.$2;
-                  if (prefix == null) return const SizedBox.shrink();
-                  final matches = shortcodeMatches(prefix.toLowerCase())
-                      .take(5);
-                  if (matches.isEmpty) return const SizedBox.shrink();
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final alias in matches)
-                          TextButton(
-                            onPressed: () => completeEmoji(prefix, alias.value),
-                            child: Text("${alias.value} :${alias.key}:"),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              // The @ picker (M3 menu, no mock): above the composer at the
-              // field's start, a row per person with their face, name and
-              // handle; arrows move the highlight, Enter or Tab picks, Esc
-              // closes it.
-              ValueListenableBuilder(
-                valueListenable: _mentionQuery,
-                builder: (c, query, _) {
-                  if (query == null || !_chat(route.roomId).members) {
-                    return const SizedBox.shrink();
-                  }
-                  return Consumer(
-                    builder: (c, ref, _) {
-                      final matches = mentionMatches(
-                        ref
-                                .watch(
-                                  roomMembersProvider(
-                                    widget.chat.session,
-                                    route.roomId,
-                                  ),
-                                )
-                                .value
-                                ?.unlockView ??
-                            const [],
-                        query,
-                        ref.watch(profilesProvider(widget.chat.session)),
-                      );
-                      if (matches.isEmpty) return const SizedBox.shrink();
-                      return Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            60,
-                            0,
-                            12,
-                            6,
-                          ),
-                          child: ValueListenableBuilder(
-                            valueListenable: _mentionPick,
-                            builder: (c, pick, _) => MentionMenu(
-                              session: widget.chat.session,
-                              people: matches,
-                              highlight: pick.clamp(0, matches.length - 1),
-                              onPick: (p) => completeMention(query, p),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              // Keep the sender visible when the selected chip scrolls off
-              // screen. The picker grows from this label (hold3).
-              if (p.routes.length > 1)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    // Each room's newest message, watched here: the label
-                    // rebuilds when one changes, not with every snapshot.
-                    child: Consumer(
-                      builder: (_, ref, _) => SendLabel(
-                        swipe: _swipe,
-                        locked: !canSwitch,
-                        wide: wideSwipe,
-                        names: names,
-                        routes: chips,
-                        current: route,
-                        last: ref
-                            .watch(
-                              mergedConversationProvider(
-                                widget.chat.session,
-                                p.id,
-                              ).select(
-                                (s) => IMap({
-                                  for (final e
-                                      in s.value ?? const IListConst<Event>([]))
-                                    if (e.delivery != Delivery.system)
-                                      e.roomId: e.time,
-                                }),
-                              ),
-                            )
-                            .unlockView,
-                        onPick: pickRoute,
-                      ),
-                    ),
-                  ),
-                ),
-              // One 48 dp surfaceContainer field holding every control:
-              // add_circle first, then after the text the emoji button
-              // (camera on phones) and a primaryContainer circle (mic when
-              // empty, otherwise send). It spans the timeline column, like
-              // the message list above it (Eli 12-05).
-              SizedBox(
-                key: _bar,
-                width: double.infinity,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
-                  child: composerSurface(
-                    c,
-                    swipe: wideSwipe ? _swipe : null,
-                    // With a hardware keyboard, Enter sends and Shift+Enter
-                    // adds a line.
-                    child: CallbackShortcuts(
-                      bindings: {
-                        if (kIsWeb ||
-                            defaultTargetPlatform == TargetPlatform.linux ||
-                            defaultTargetPlatform == TargetPlatform.macOS ||
-                            defaultTargetPlatform == TargetPlatform.windows)
-                          const SingleActivator(LogicalKeyboardKey.enter): () {
-                            if (_mentionQuery.value case final q?) {
-                              final rows = _mentionRows;
-                              if (rows.isNotEmpty) {
-                                completeMention(
-                                  q,
-                                  rows[_mentionPick.value.clamp(
-                                    0,
-                                    rows.length - 1,
-                                  )],
-                                );
-                                return;
-                              }
-                            }
-                            final prefix = shortcode(draft.value);
-                            if (prefix != null) {
-                              final alias = shortcodeMatches(
-                                prefix.toLowerCase(),
-                              ).firstOrNull;
-                              if (alias != null) {
-                                completeEmoji(prefix, alias.value);
-                                return;
-                              }
-                            }
-                            unawaited(
-                              picks.isNotEmpty || voice != null
-                                  ? sendDraft()
-                                  : send(),
-                            );
-                          },
-                        const SingleActivator(LogicalKeyboardKey.escape): () {
-                          // Esc closes the topmost thing first: a popover
-                          // or panel, then an edit, then the reply. The
-                          // draft and focus stay (Eli 12-05).
-                          if (_mentionRows.isNotEmpty) {
-                            _mentionQuery.value = null;
-                          } else if (emojiMenu.isOpen) {
-                            emojiMenu.close();
-                          } else if (panel || attaching) {
-                            setState(() {
-                              panel = false;
-                              attaching = false;
-                            });
-                          } else if (editing != null) {
-                            cancelEdit();
-                          } else if (replyTo != null) {
-                            setState(() => replyTo = null);
-                          }
-                        },
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (picks.isNotEmpty)
-                            StagedPicks(
-                              picks: picks,
-                              onRemove: togglePick,
-                              onReview: uploading ? null : _review,
-                            ),
-                          if (editing ?? replyTo case final r?)
-                            Builder(
-                              builder: (c) {
-                                final preview = eventPreview(r, previewOf);
-                                final thumb =
-                                    r.media != null &&
-                                    QuoteThumb.shows(r.media!);
-                                return Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    8,
-                                    4,
-                                    0,
-                                  ),
-                                  child: Row(
-                                    spacing: 6,
-                                    children: [
-                                      Icon(
-                                        editing != null
-                                            ? Symbols.edit_rounded
-                                            : Symbols.reply_rounded,
-                                        size: 16,
-                                        color: c.muted,
-                                      ),
-                                      // A1: who wrote the message, in their
-                                      // hue, never the chat's name; without
-                                      // a sender, only the preview (Eli 12-05).
-                                      if (editing != null
-                                              ? "Editing"
-                                              : replyBarSenderName(
-                                                  r,
-                                                  groupRoom: group,
-                                                  peerName: p.name,
-                                                )
-                                          case final who?)
-                                        Text(
-                                          who,
-                                          style: type(
-                                            13,
-                                            FontWeight.w600,
-                                            editing == null &&
-                                                    r.delivery ==
-                                                        Delivery.received
-                                                ? nameHue(r.sender ?? who)
-                                                : Theme.of(c)
-                                                      .colorScheme
-                                                      .primary,
-                                          ),
-                                        ),
-                                      if (thumb)
-                                        QuoteThumb(
-                                          session: widget.chat.session,
-                                          media: r.media!,
-                                          size: 28,
-                                          fallback: Container(
-                                            width: 28,
-                                            height: 28,
-                                            decoration: BoxDecoration(
-                                              color: Theme.of(c)
-                                                  .colorScheme
-                                                  .surfaceContainerHighest,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Icon(
-                                              QuoteThumb.icon(r.media!),
-                                              size: 16,
-                                              color: c.muted,
-                                            ),
-                                          ),
-                                        )
-                                      else if (preview.icon case final icon?)
-                                        Icon(icon, size: 16, color: c.muted),
-                                      Expanded(
-                                        child: Text(
-                                          preview.text,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: type(
-                                            13,
-                                            FontWeight.w400,
-                                            c.muted,
-                                          ),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: editing != null
-                                            ? "Cancel edit"
-                                            : "Cancel reply",
-                                        visualDensity: VisualDensity.compact,
-                                        iconSize: 18,
-                                        onPressed: editing != null
-                                            ? cancelEdit
-                                            : () => setState(
-                                                () => replyTo = null,
-                                              ),
-                                        icon: const Icon(Symbols.close_rounded),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                          Focus(
-                            canRequestFocus: false,
-                            skipTraversal: true,
-                            onKeyEvent: _mentionKeys,
-                            child: composerField(
-                              c,
-                              hint: picks.isNotEmpty
-                                  ? "Add a caption"
-                                  : "Message",
-                              controller: draft,
-                              readOnly:
-                                  uploading ||
-                                  recording ||
-                                  capturing ||
-                                  voice != null,
-                              // A voice note takes over the whole bar (#398).
-                              covered: recording || voice != null,
-                              cover: (field) => VoiceBar(
-                                recording: recording,
-                                draft: voice,
-                                levels: recorder.levels,
-                                onStop: _record,
-                                onDiscard: capturing || uploading
-                                    ? null
-                                    : () => _record(discard: true),
-                                onSend: sending ? null : sendDraft,
-                                child: field,
-                              ),
-                              onChanged: _userChangedText,
-                              focusNode: field,
-                              onTap: () => setState(() {
-                                panel = false;
-                                attaching = false;
-                              }),
-                              // Enter presses the focused button here,
-                              // where the composer's own Enter sends.
-                              leading: Shortcuts(
-                                shortcuts: const {
-                                  SingleActivator(LogicalKeyboardKey.enter):
-                                      ActivateIntent(),
-                                },
-                                child: MenuAnchor(
-                                  controller: attachMenu,
-                                  onClose: () {
-                                    if (attaching) {
-                                      setState(() => attaching = false);
-                                    }
-                                  },
-                                  // Above the composer, which grows by the
-                                  // staged row.
-                                  alignmentOffset: Offset(
-                                    0,
-                                    -panelHeight -
-                                        56 -
-                                        (picks.isEmpty ? 0 : stagedHeight),
-                                  ),
-                                  reservedPadding: const EdgeInsets.all(12),
-                                  clipBehavior: Clip.antiAlias,
-                                  style: const MenuStyle(
-                                    shape: WidgetStatePropertyAll(
-                                      RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(16),
-                                        ),
-                                      ),
-                                    ),
-                                    padding: WidgetStatePropertyAll(
-                                      EdgeInsets.zero,
-                                    ),
-                                  ),
-                                  menuChildren: [
-                                    if (widePicker)
-                                      SizedBox(width: 384, child: attachPanel),
-                                  ],
-                                  // A 48 dp target with the mocks' plain outlined
-                                  // add_circle (stock2, threads4).
-                                  child: SizedBox(
-                                    height: 48,
-                                    child: IconButton(
-                                      style: IconButton.styleFrom(
-                                        fixedSize: const Size.square(48),
-                                      ),
-                                      tooltip: attaching && !widePicker
-                                          ? "Keyboard"
-                                          : "Attachments",
-                                      color: attaching
-                                          ? Theme.of(c).colorScheme.primary
-                                          : Theme.of(c)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                      onPressed: busy ? null : attach,
-                                      icon: Badge.count(
-                                        count: picks.length,
-                                        isLabelVisible: picks.isNotEmpty,
-                                        child: Icon(
-                                          attaching && !widePicker
-                                              ? Symbols.keyboard_rounded
-                                              : Symbols.add_circle_rounded,
-                                          size: 24,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              actions: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (c.canHover)
-                                    MenuAnchor(
-                                      controller: emojiMenu,
-                                      alignmentOffset: Offset(
-                                        -emojiPopoverSize.width,
-                                        -emojiPopoverSize.height - 8,
-                                      ),
-                                      reservedPadding: const EdgeInsets.all(12),
-                                      clipBehavior: Clip.antiAlias,
-                                      style: const MenuStyle(
-                                        alignment: AlignmentDirectional.topEnd,
-                                        shape: WidgetStatePropertyAll(
-                                          RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.all(
-                                              Radius.circular(16),
-                                            ),
-                                          ),
-                                        ),
-                                        padding: WidgetStatePropertyAll(
-                                          EdgeInsets.zero,
-                                        ),
-                                      ),
-                                      menuChildren: [
-                                        // Esc closes the picker first; see
-                                        // openEmoji.
-                                        CallbackShortcuts(
-                                          bindings: {
-                                            const SingleActivator(
-                                              LogicalKeyboardKey.escape,
-                                            ): emoji,
-                                          },
-                                          child: Focus(
-                                            focusNode: _emojiFocus,
-                                            child: SizedBox(
-                                              width: emojiPopoverSize.width,
-                                              child: EmojiPanel(
-                                                popover: true,
-                                                onPick: (e) =>
-                                                    unawaited(pickEmoji(e)),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                      child: IconButton(
-                                        key: _emojiButton,
-                                        tooltip: panel && !widePicker
-                                            ? "Keyboard"
-                                            : "Emoji",
-                                        color: c.muted,
-                                        onPressed: sending ? null : emoji,
-                                        icon: Icon(
-                                          panel && !widePicker
-                                              ? Symbols.keyboard_rounded
-                                              : Symbols.mood_rounded,
-                                          size: 22,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    IconButton(
-                                      tooltip: "Camera",
-                                      color: c.muted,
-                                      // An edit takes no attachments.
-                                      onPressed: busy || editing != null
-                                          ? null
-                                          : () {
-                                              widget.chat.tick();
-                                              unawaited(attachAction("Camera"));
-                                            },
-                                      icon: const Icon(
-                                        Symbols.photo_camera_rounded,
-                                        size: 22,
-                                      ),
-                                    ),
-                                  ValueListenableBuilder(
-                                    valueListenable: _inputState,
-                                    builder: (c, state, _) {
-                                      final typed = state.$1;
-                                      final (
-                                        tip,
-                                        icon,
-                                        action,
-                                      ) = typed || picks.isNotEmpty
-                                          ? (
-                                              "Send message",
-                                              Symbols.arrow_upward_rounded,
-                                              sending
-                                                  ? null
-                                                  : picks.isNotEmpty
-                                                  ? sendDraft
-                                                  : typed
-                                                  ? send
-                                                  : null,
-                                            )
-                                          : (
-                                              "Record voice",
-                                              Symbols.mic_rounded,
-                                              capturing || sending
-                                                  ? null
-                                                  : _record,
-                                            );
-                                      return composerButton(
-                                        c,
-                                        tip: tip,
-                                        icon: icon,
-                                        action: action,
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              ListenableBuilder(
-                listenable: draft,
-                builder: (c, _) {
-                  final n = _stripped.fold(0, (a, s) => a + s.count);
-                  if (n == 0) return const SizedBox.shrink();
-                  final cs = Theme.of(c).colorScheme;
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
-                    child: Row(
-                      spacing: 6,
-                      children: [
-                        Icon(
-                          Symbols.verified_user_rounded,
-                          size: 16,
-                          fill: 1,
-                          color: cs.primary,
-                        ),
-                        Text(
-                          "$n tracker${n == 1 ? "" : "s"} removed",
-                          style: type(12, FontWeight.w500, c.muted),
-                        ),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: _undoStrip,
-                          child: const Text("Undo"),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              if (panel && !widePicker)
-                CallbackShortcuts(
-                  bindings: {
-                    const SingleActivator(LogicalKeyboardKey.escape): emoji,
-                  },
-                  child: Focus(
-                    focusNode: _emojiFocus,
-                    child: EmojiPanel(onPick: (e) => unawaited(pickEmoji(e))),
-                  ),
-                ),
-              if (attaching && !widePicker)
-                attachPanel
-              else if (!widePicker &&
-                  !panel &&
-                  _keyboardHandoff?.isActive == true)
-                SizedBox(
-                  height: math.max(
-                    0,
-                    panelHeight - MediaQuery.viewInsetsOf(c).bottom,
-                  ),
-                ),
-            ],
+            ComposerBar(
+              padding: MediaQuery.paddingOf(c).bottom,
+              keyboard: MediaQuery.viewInsetsOf(c).bottom,
+              onReact: (e, k) => unawaited(toggleTapback(e, k)),
+            ),
           ],
         ),
       ),
@@ -3283,7 +1516,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
                 child: SwipeToReply(
                   own: own,
                   onReply: _carries(e.roomId, (r) => r.replies)
-                      ? () => startReply(aim?.photo ?? e)
+                      ? () => _composer.startReply(aim?.photo ?? e)
                       : null,
                   child: Builder(
                     builder: (bubble) => HoverActions(
@@ -3295,7 +1528,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),
                       onReply: _carries(e.roomId, (r) => r.replies)
-                          ? () => startReply(aim?.photo ?? e)
+                          ? () => _composer.startReply(aim?.photo ?? e)
                           : null,
                       onMore: (at) => react(
                         aim?.photo ?? e,
@@ -3769,7 +2002,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
       await _chat(e.roomId).react(e, key);
     } on Object {
       _favoritesPending.remove((e.roomId, e.id, key));
-      if (mounted) setState(() => error = "Reaction not confirmed.");
+      if (mounted) _composer.report("Reaction not confirmed.");
     }
   }
 
@@ -3779,7 +2012,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
     try {
       await _chat(e.roomId).retry(e, reaction: key);
     } on Object {
-      if (mounted) setState(() => error = "Retry failed.");
+      if (mounted) _composer.report("Retry failed.");
     }
   }
 
@@ -3789,7 +2022,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
     try {
       await _chat(e.roomId).retry(e);
     } on Object {
-      if (mounted) setState(() => error = "Retry failed.");
+      if (mounted) _composer.report("Retry failed.");
     }
   }
 
@@ -3917,122 +2150,19 @@ class _ConversationState extends ConsumerState<ChatPage> {
     }
   }
 
-  /// Sends the picked photos (the caption rides on the first), or the file
-  /// or voice draft, through the core's send queue. Bytes come from the
-  /// XFile so this works with the web's blob URLs too.
-  Future<void> sendDraft() async {
-    if (_chat(route.roomId).readOnly) return;
-    if (!_hasMedia || uploading || capturing || recording) return;
-    final target = route;
-    final audio = voice;
-    final adapter = _chat(target.roomId);
-    final issue = adapter.mediaIssue(target.roomId, replyTo);
-    if (issue != null) {
-      setState(() => error = issue);
-      return;
-    }
-    final native = adapter.nativeVoice(target.network);
-    if (audio != null && !native) {
-      final ok = await context.confirm(
-        title: "Send as audio?",
-        action: "Send audio",
-        network: target.network,
-        note: "This bridge may not support native voice notes. Send a playable audio file instead?",
-        destructive: false,
-      );
-      if (!ok || !mounted || target != route || voice != audio || uploading) {
-        return;
-      }
-    }
-    widget.chat.tick();
-    _typing.stop();
-    final batch = _items;
-    final remaining = [...batch];
-    saveDraft();
-    setState(() {
-      uploading = true;
-      attaching = false;
-      error = null;
-      _total = batch.length;
-      _processed = 0;
-      _retry = false;
-    });
-    // Every file is read and measured at once, so none waits on another's
-    // upload; they still go out in pick order.
-    final loads = [
-      for (final item in batch)
-        // A failed read is reported at its turn below.
-        loadAttachment(item, voiceMs: native ? audio?.durationMs : null)
-          ..ignore(),
-    ];
-    for (final (i, item) in batch.indexed) {
-      final x = item.file;
-      var reading = true;
-      try {
-        final file = await loads[i];
-        reading = false;
-        final problem = await adapter.media(target.roomId, file);
-        if (problem != null) {
-          if (mounted) error = problem;
-          break;
-        }
-        remaining.remove(item);
-        if (_persistMedia) {
-          try {
-            await StagedDrafts.save(_draftUser, target.roomId, remaining, null);
-          } on Object {
-            if (mounted) error = "Could not update saved attachments.";
-          }
-        }
-      } on Object catch (e, stack) {
-        if (reading) adapter.reportReadError(x.name, x.mimeType, e, stack);
-      }
-      if (mounted && _processed + 1 < _total) setState(() => _processed++);
-    }
-    if (!mounted) return;
-    setState(() {
-      uploading = false;
-      _retry = remaining.isNotEmpty && error == null;
-      if (_retry) error = "Attachment not sent.";
-      if (audio == null || remaining.isEmpty) {
-        voice = null;
-        _replacePicks(remaining);
-      }
-      _storedMedia = remaining.isNotEmpty;
-    });
-    saveDraft();
-  }
-
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Endpoint>("route", route))
       ..add(DiagnosticsProperty<EventAnnotations?>("annotations", annotations))
-      ..add(DiagnosticsProperty<TextEditingController>("draft", draft))
-      ..add(DiagnosticsProperty<MenuController>("emojiMenu", emojiMenu))
-      ..add(DiagnosticsProperty<MenuController>("attachMenu", attachMenu))
       ..add(DiagnosticsProperty<ScrollController>("scroll", scroll))
-      ..add(StringProperty("error", error))
-      ..add(DiagnosticsProperty<VoiceRecorder>("recorder", recorder))
-      ..add(DiagnosticsProperty<bool>("recording", recording))
-      ..add(DiagnosticsProperty<bool>("capturing", capturing))
-      ..add(IterableProperty<XFile>("picks", picks))
-      ..add(IterableProperty<XFile>("library", library))
-      ..add(DiagnosticsProperty<bool>("attaching", attaching))
-      ..add(DiagnosticsProperty<VoiceDraft?>("voice", voice))
-      ..add(DiagnosticsProperty<bool>("panel", panel))
-      ..add(DiagnosticsProperty<Event?>("reactTo", reactTo))
-      ..add(DiagnosticsProperty<FocusNode>("field", field))
       ..add(IntProperty("unreadAtOpen", unreadAtOpen))
       ..add(
         FlagProperty("unreadBelow", value: unreadBelow, ifTrue: "unread below"),
       )
       ..add(DiagnosticsProperty<GlobalKey>("firstUnread", firstUnread))
       ..add(StringProperty("seen", seen))
-      ..add(DiagnosticsProperty<bool>("uploading", uploading))
-      ..add(DiagnosticsProperty<Event?>("replyTo", replyTo))
-      ..add(DiagnosticsProperty<Event?>("editing", editing))
       ..add(DiagnosticsProperty<bool>("paging", paging))
       ..add(DiagnosticsProperty<bool>("atStart", atStart));
   }

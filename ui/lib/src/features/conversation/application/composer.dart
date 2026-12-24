@@ -1,0 +1,998 @@
+import "dart:async";
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:file_selector/file_selector.dart" show openFiles;
+import "package:flutter/foundation.dart"
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
+import "package:flutter/gestures.dart" show kDoubleTapTimeout;
+import "package:flutter/services.dart";
+import "package:flutter/widgets.dart"
+    show AppLifecycleListener, FocusNode, TextEditingController;
+import "package:freezed_annotation/freezed_annotation.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:image_picker/image_picker.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
+import "package:riverpod_annotation/riverpod_annotation.dart";
+
+import "../../../shared/storage.dart";
+import "../../composer/application/room_drafts.dart";
+import "../../composer/data/load_attachment.dart";
+import "../../composer/data/location.dart";
+import "../../ghost/ghost_store.dart";
+import "../../media/data/staged_drafts.dart";
+import "../../media/data/voice_recorder.dart";
+import "../../media/presentation/review.dart" show ReviewPick;
+import "../../networks/chat_adapter.dart";
+import "../../networks/registry.dart";
+import "../../session/data/saved_identity.dart"
+    if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart";
+import "../presentation/chat_controls.dart";
+import "chat.dart";
+import "outgoing_typing.dart";
+
+part "composer.freezed.dart";
+part "composer.g.dart";
+
+/// What the composer shows besides the text in its field.
+@freezed
+abstract class ComposerState with _$ComposerState {
+  const factory({
+    /// The red line above the message bar.
+    String? error,
+
+    /// Picked photos waiting for a caption, in pick order.
+    @Default(IListConst<XFile>([])) IList<XFile> picks,
+
+    /// Web and desktop: photos browsed in this chat, newest first.
+    @Default(IListConst<XFile>([])) IList<XFile> library,
+    VoiceDraft? voice,
+    @Default(false) bool recording,
+
+    /// Starting or stopping the microphone, or finding the location.
+    @Default(false) bool capturing,
+
+    /// Sending attachments, [processed] of [total] done; [retry] offers the
+    /// ones that failed again.
+    @Default(false) bool uploading,
+    @Default(0) int processed,
+    @Default(0) int total,
+    @Default(false) bool retry,
+
+    /// The attach panel (stock2b, 5) in the keyboard's place.
+    @Default(false) bool attaching,
+
+    /// The attach panel just closed for the keyboard, which is still on its
+    /// way: its space is kept, so a second tap still hits the toggle.
+    @Default(false) bool handoff,
+
+    /// The emoji panel in the keyboard's place (stock1, 3). When [reactTo]
+    /// is set, it picks a reaction for that message instead of typing.
+    @Default(false) bool panel,
+    Event? reactTo,
+
+    /// The message the composer replies to (reply bar A1).
+    Event? reply,
+
+    /// Edit happens in the composer: the bar above the field says what is
+    /// being edited, the draft holds its text, and send saves it.
+    Event? editing,
+  }) = _ComposerState;
+
+  const new _();
+
+  bool get hasMedia => voice != null || picks.isNotEmpty;
+
+  /// The bar can't change network now, nor take a reply or an edit.
+  bool get busy => uploading || recording || capturing;
+}
+
+/// The open chat's composer: its draft in the network being sent on, what is
+/// staged beside it, and sending.
+@Riverpod(
+  dependencies: [
+    currentChat,
+    PickedRoute,
+    chatRoute,
+    shownRoom,
+    chatControls,
+  ],
+)
+class Composer extends _$Composer {
+  late LoomSession _session;
+  late ChatControls _controls;
+  late NetworkRegistry _registry;
+  late Endpoint _route;
+  late RoomDrafts _drafts;
+  late bool _persistMedia;
+  late ProviderSubscription<Control> _policy;
+
+  /// What was last set, which stays readable while the chat closes.
+  ComposerState _now = const ComposerState();
+  final _typing = OutgoingTyping();
+
+  @override
+  ComposerState build() {
+    final chat = ref.read(currentChatProvider);
+    _session = chat.session;
+    _controls = ref.watch(chatControlsProvider);
+    ref
+      ..listen(
+        networkRegistryProvider(_session),
+        fireImmediately: true,
+        (_, next) => _registry = next,
+      )
+      ..listen(
+        chatRouteProvider,
+        fireImmediately: true,
+        (_, next) => _route = next,
+      );
+    _drafts = RoomDrafts(ref.read(deviceSettingsProvider), _session.userId());
+    _persistMedia =
+        _session.storesOnDevice &&
+        (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
+    // Ghost Mode or the typing setting turning off stops a typing notice
+    // already sent.
+    _policy = ref.listen(controlProvider(_session), (_, policy) {
+      if (!_typingAllowed(policy)) _typing.stop();
+    });
+    ref
+      ..listen(ghostProvider(_session), (_, ghost) {
+        if (ghost.isRoomProtected(_route.roomId)) _typing.stop();
+      })
+      ..listen(typingPreferenceProvider, (_, enabled) {
+        if (!enabled) _typing.stop();
+      });
+    final reply = _loadDraft();
+    _controls.text.follow();
+    _draft.addListener(queueDraft);
+    _controls.text.field.addListener(_stopTypingOffField);
+    final lifecycle = AppLifecycleListener(
+      onInactive: _typing.stop,
+      onHide: () {
+        _typing.stop();
+        if (_draftTimer?.isActive ?? false) saveDraft();
+        _syncDrafts();
+      },
+    );
+    final stopPageListener = onPageExit(() {
+      _typing.stop();
+      saveDraft();
+    });
+    ref.onDispose(() {
+      _typing.stop();
+      lifecycle.dispose();
+      _handoff?.cancel();
+      _draft.removeListener(queueDraft);
+      _controls.text.field.removeListener(_stopTypingOffField);
+      saveDraft();
+      _syncDrafts();
+      stopPageListener();
+    });
+    // Both look at the state, which is there once this returns.
+    scheduleMicrotask(() {
+      if (!ref.mounted) return;
+      unawaited(_restoreMedia());
+      unawaited(_preferDraft());
+    });
+    return _now = ComposerState(reply: reply);
+  }
+
+  void _set(ComposerState next) {
+    _now = next;
+    if (ref.mounted) state = next;
+  }
+
+  /// Shows [next], as a test's stand-in for the microphone or an upload.
+  @visibleForTesting
+  void show(ComposerState next) => _set(next);
+
+  /// The red line above the message bar.
+  void report(String? error) => _set(_now.copyWith(error: error));
+
+  TextEditingController get _draft => _controls.text.draft;
+  FocusNode get _field => _controls.text.field;
+  ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
+  bool get _readOnly => _chat(_route.roomId).readOnly;
+  void _tick() => ref.read(preferencesProvider.notifier).tick();
+
+  bool _carries(String room, bool Function(RoomSummary) feature) =>
+      switch (ref.read(roomMapProvider(_session))[room]) {
+        final r? => feature(r),
+        null => true,
+      };
+
+  // Typing notices.
+
+  void _stopTypingOffField() {
+    if (!_field.hasFocus) _typing.stop();
+  }
+
+  /// Ghost Mode and the typing setting (device-wide or this room's) allow
+  /// sending typing notices here.
+  bool _typingAllowed(Control policy) =>
+      !ref.read(ghostProvider(_session)).isRoomProtected(_route.roomId) &&
+      policy.value(
+        "typing",
+        ref.read(typingPreferenceProvider),
+        scope: roomScope(_route.roomId),
+      );
+
+  /// The user typed, rather than a draft loading.
+  void typed(String value) {
+    _touched++;
+    if (_readOnly) return;
+    if (_now.editing != null ||
+        _now.recording ||
+        _now.uploading ||
+        value.trim().isEmpty ||
+        !_typingAllowed(_policy.read())) {
+      _typing.stop();
+      return;
+    }
+    _typing.input(_registry.forRoom(_route.roomId), _route.roomId);
+  }
+
+  // Drafts.
+
+  /// Counts what the user did, so a delayed draft read never overrides it.
+  int _touched = 0;
+  Timer? _draftTimer;
+
+  // Rooms whose saved draft has yet to go to the account. It follows a pause
+  // in typing rather than every save, and goes at once on leaving the chat.
+  final _unsynced = <String>{};
+  Timer? _syncTimer;
+  final _draftTickets = <String, Object>{};
+  bool _loadingDraft = false;
+
+  // Probe existing route-scoped drafts only on first opening a combined
+  // contact. A user interaction always wins over a delayed storage read.
+  Future<void> _preferDraft() async {
+    final routes = ref.read(currentChatProvider).person.routes;
+    if (ref.read(shownRoomProvider) != null ||
+        routes.length < 2 ||
+        _now.reply != null ||
+        _draft.text.isNotEmpty) {
+      return;
+    }
+    final touched = _touched;
+    @Dependencies([shownRoom])
+    bool untouched() =>
+        ref.mounted &&
+        touched == _touched &&
+        ref.read(shownRoomProvider) == null &&
+        !_field.hasFocus &&
+        _now.editing == null &&
+        _draft.text.isEmpty &&
+        _now.reply == null &&
+        !_now.hasMedia &&
+        !_now.busy &&
+        !_now.attaching &&
+        !_now.panel;
+    for (final candidate in [
+      _route,
+      ...routes.where((r) => r.roomId != _route.roomId),
+    ]) {
+      if (!untouched()) return;
+      final room = candidate.roomId;
+      final adapter = _chat(room);
+      if (adapter.readOnly) continue;
+      try {
+        final saved = await adapter.load(_drafts, room);
+        if (!untouched()) return;
+        if (saved.text.isEmpty &&
+            saved.reply == null &&
+            (!_persistMedia ||
+                (await StagedDrafts.load(
+                  adapter.draftOwner,
+                  room,
+                )).items.isEmpty)) {
+          continue;
+        }
+        if (untouched() &&
+            room != _route.roomId &&
+            ref
+                .read(currentChatProvider)
+                .person
+                .routes
+                .any((r) => r.roomId == room)) {
+          _activate(candidate);
+        }
+        return;
+      } on Object {
+        // Never replace an unreadable draft. A manual switch can retry it.
+        return;
+      }
+    }
+  }
+
+  void saveDraft() {
+    _draftTimer?.cancel();
+    if (_now.editing != null || _now.uploading) return;
+    final room = _route.roomId;
+    if (_chat(room).readOnly) return;
+    if (!_loadingDraft || _draft.text.isNotEmpty || _now.reply != null) {
+      _loadingDraft = false;
+      unawaited(_saveText(room, _now.hasMedia ? "" : _draft.text, _now.reply));
+      _unsynced.add(room);
+      _syncTimer?.cancel();
+      _syncTimer = Timer(const Duration(seconds: 2), _syncDrafts);
+    }
+    unawaited(_storeMedia());
+  }
+
+  void _syncDrafts() {
+    _syncTimer?.cancel();
+    for (final room in _unsynced) {
+      // A draft that can't sync now stays on this device and is retried.
+      unawaited(
+        _chat(room).syncDraft(_drafts, room).catchError((Object _) {}),
+      );
+    }
+    _unsynced.clear();
+  }
+
+  void queueDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 300), saveDraft);
+  }
+
+  Future<void> _saveText(String room, String text, Event? reply) async {
+    try {
+      await _chat(room).save(_drafts, room, (text: text, reply: reply));
+    } on Object {
+      if (ref.mounted && _route.roomId == room) {
+        report("Could not save this draft.");
+      }
+    }
+  }
+
+  Future<void> _finishRestore(
+    String room,
+    Future<ChatDraft> loading,
+    Object ticket,
+  ) async {
+    try {
+      final saved = await loading;
+      if (!ref.mounted ||
+          _route.roomId != room ||
+          _draftTickets[room] != ticket ||
+          !_loadingDraft ||
+          _draft.text.isNotEmpty ||
+          _now.editing != null ||
+          _now.hasMedia) {
+        return;
+      }
+      _draft.text = saved.text;
+      _set(_now.copyWith(reply: _now.reply ?? saved.reply));
+    } on Object {
+      if (ref.mounted && _route.roomId == room) {
+        report("Could not restore this draft.");
+      }
+    } finally {
+      if (ref.mounted &&
+          _route.roomId == room &&
+          _draftTickets[room] == ticket) {
+        _loadingDraft = false;
+      }
+    }
+  }
+
+  /// Puts this room's saved draft in the field and returns its reply. What
+  /// takes longer to read follows.
+  Event? _loadDraft() {
+    final room = _route.roomId;
+    _loadingDraft = false;
+    final pending = ref.read(pendingRepliesProvider).remove(room);
+    final adapter = _chat(room);
+    if (adapter.readOnly) {
+      _draft.clear();
+      return pending;
+    }
+    final saved = adapter.load(_drafts, room);
+    final ticket = _draftTickets[room] = Object();
+    if (saved is Future<ChatDraft>) {
+      _draft.clear();
+      _loadingDraft = true;
+      unawaited(_finishRestore(room, saved, ticket));
+      return pending;
+    }
+    _draft.text = saved.text;
+    final reply = pending ?? saved.reply;
+    unawaited(_takeNewer(room, adapter, saved.text, reply, ticket));
+    return reply;
+  }
+
+  /// Swaps in a newer draft from beyond this device, unless the composer has
+  /// been touched since it opened on [text] and [reply].
+  Future<void> _takeNewer(
+    String room,
+    ChatAdapter adapter,
+    String text,
+    Event? reply,
+    Object ticket,
+  ) async {
+    final ChatDraft? newer;
+    try {
+      newer = await adapter.newerDraft(_drafts, room);
+    } on Object {
+      return;
+    }
+    if (newer == null ||
+        !ref.mounted ||
+        _route.roomId != room ||
+        _draftTickets[room] != ticket ||
+        _draft.text != text ||
+        !identical(_now.reply, reply) ||
+        _now.editing != null ||
+        _now.uploading ||
+        _now.hasMedia) {
+      return;
+    }
+    _draft.text = newer.text;
+    _set(_now.copyWith(reply: newer.reply));
+  }
+
+  // Staged attachments.
+
+  final _captions = Map<XFile, String>.identity();
+  bool _storedMedia = false;
+  int _generation = 0;
+  String get _draftOwner => _chat(_route.roomId).draftOwner;
+
+  /// What is staged, each with its caption: the field holds the first's.
+  List<ReviewPick> staged() => [
+    if (_now.voice case final v?) (file: v.file, caption: _draft.text),
+    for (final (i, file) in _now.picks.indexed)
+      (file: file, caption: i == 0 ? _draft.text : _captions[file] ?? ""),
+  ];
+
+  Future<void> _restoreMedia() async {
+    if (!_persistMedia || _readOnly) return;
+    final version = ++_generation;
+    final room = _route.roomId;
+    final text = _draft.text;
+    try {
+      final saved = await StagedDrafts.load(_draftOwner, room);
+      if (!ref.mounted ||
+          version != _generation ||
+          saved.items.isEmpty ||
+          _now.hasMedia ||
+          _now.editing != null ||
+          _now.recording ||
+          _now.capturing ||
+          _draft.text != text) {
+        return;
+      }
+      _storedMedia = true;
+      if (saved.voiceMs case final ms?) {
+        _set(
+          _now.copyWith(
+            voice: VoiceDraft(file: saved.items.single.file, durationMs: ms),
+          ),
+        );
+        _draft.text = saved.items.single.caption;
+      } else {
+        stage(saved.items);
+      }
+    } on Object {
+      if (ref.mounted && version == _generation) {
+        report("Could not restore attachments.");
+      }
+    }
+  }
+
+  Future<void> _storeMedia() async {
+    if (!_persistMedia || (!_storedMedia && !_now.hasMedia)) return;
+    final version = ++_generation;
+    _storedMedia = _now.hasMedia;
+    try {
+      await StagedDrafts.save(
+        _draftOwner,
+        _route.roomId,
+        staged(),
+        _now.voice?.durationMs,
+      );
+    } on Object {
+      if (ref.mounted && version == _generation) {
+        _storedMedia = true;
+        report(
+          "Could not save this draft. Keep the chat open. The limit is 32 MB.",
+        );
+      }
+    }
+  }
+
+  /// Stages exactly [items], the first's caption in the field.
+  void stage(List<ReviewPick> items) {
+    _captions
+      ..clear()
+      ..addEntries(items.map((item) => MapEntry(item.file, item.caption)));
+    _set(_now.copyWith(picks: items.map((item) => item.file).toIList()));
+    _draft.text = items.firstOrNull?.caption ?? "";
+  }
+
+  bool get _canPick =>
+      !_readOnly && !_now.uploading && !_now.recording && _now.voice == null;
+
+  void togglePick(XFile x) {
+    if (!_canPick) return;
+    final picks = _now.picks;
+    final i = picks.contains(x)
+        ? picks.indexOf(x)
+        : picks.indexWhere((p) => p.path == x.path);
+    if (i >= 0) {
+      stage(staged()..removeAt(i));
+      if (_now.picks.isEmpty) _set(_now.copyWith(retry: false));
+    } else {
+      _set(_now.copyWith(picks: picks.add(x)));
+    }
+    saveDraft();
+  }
+
+  void addPhotos(List<XFile> files) {
+    if (!_canPick || _now.editing != null) return;
+    _set(
+      _now.copyWith(
+        library: _now.library.insertAll(0, files),
+        picks: _now.picks.addAll(files),
+      ),
+    );
+    saveDraft();
+  }
+
+  Future<void> browse() async {
+    if (_readOnly) return;
+    try {
+      final files = await ImagePicker().pickMultipleMedia();
+      if (ref.mounted && files.isNotEmpty) addPhotos(files);
+    } on Object {
+      if (ref.mounted) report("Could not open these photos.");
+    }
+  }
+
+  Future<void> takePhoto() async {
+    if (_readOnly) return;
+    try {
+      final f = await ImagePicker().pickImage(source: ImageSource.camera);
+      if (ref.mounted && f != null) addPhotos([f]);
+    } on Object {
+      if (ref.mounted) report("Could not open the camera.");
+    }
+  }
+
+  Future<void> pickFiles() async {
+    if (_readOnly) return;
+    try {
+      final picked = await openFiles();
+      if (ref.mounted && picked.isNotEmpty && _canPick) {
+        _set(
+          _now.copyWith(picks: _now.picks.addAll(picked), attaching: false),
+        );
+        saveDraft();
+      }
+    } on Object {
+      if (ref.mounted) report("Could not open this file.");
+    }
+  }
+
+  void insert(String value) {
+    if (!_readOnly) _controls.text.insert(value);
+  }
+
+  /// Location from the attach panel: the browser or Android asks for
+  /// permission on this tap, then [confirm] shows exactly what Loom will
+  /// send.
+  Future<void> shareLocation(
+    Future<bool> Function(GeoPoint point, Network network) confirm,
+  ) async {
+    if (_readOnly || !_carries(_route.roomId, (r) => r.locations)) return;
+    if (_now.capturing) return;
+    _set(_now.copyWith(capturing: true, error: null));
+    try {
+      final point = await currentLocation();
+      if (!ref.mounted) return;
+      if (!await confirm(point, _route.network) || !ref.mounted) return;
+      final issue = await _chat(_route.roomId)
+          .location(_route.roomId, "Location: ${coords(point)}", geoUri(point));
+      if (!ref.mounted) return;
+      _set(
+        _now.copyWith(error: issue ?? _now.error, attaching: false),
+      );
+    } on LocationUnavailable catch (e) {
+      if (ref.mounted) report(e.reason);
+    } on Object {
+      if (ref.mounted) report("Could not get your location.");
+    } finally {
+      if (ref.mounted) _set(_now.copyWith(capturing: false));
+    }
+  }
+
+  /// Starts the microphone, stops it into a draft, or drops both.
+  Future<void> record({bool discard = false}) async {
+    if (_readOnly) return;
+    if (_now.capturing ||
+        _now.uploading ||
+        _now.editing != null ||
+        _now.picks.isNotEmpty) {
+      return;
+    }
+    _typing.stop();
+    _set(_now.copyWith(capturing: true, error: null, attaching: false));
+    try {
+      if (discard) {
+        if (_now.recording) await _controls.recorder.cancel();
+        if (!ref.mounted) return;
+        _set(_now.copyWith(voice: null, recording: false));
+        _draft.clear();
+      } else if (_now.recording) {
+        final voice = await _controls.recorder.stop();
+        if (!ref.mounted) return;
+        _set(_now.copyWith(voice: voice, recording: false));
+      } else if (await _controls.recorder.start()) {
+        _set(_now.copyWith(recording: true));
+      } else {
+        report("Microphone permission is needed to record.");
+      }
+      if (ref.mounted) saveDraft();
+    } on Object {
+      _set(
+        _now.copyWith(
+          recording: false,
+          error: "Could not capture this attachment.",
+        ),
+      );
+    } finally {
+      _set(_now.copyWith(capturing: false));
+    }
+  }
+
+  // The panels in the keyboard's place.
+
+  Timer? _handoff;
+
+  /// The add button opens the attach panel; with the panel open it is the
+  /// keyboard button that closes it (stock2b, 5). Wide layouts show the
+  /// panel as a popover over the add button. [inline] keeps the panel's
+  /// space until Android's keyboard takes it.
+  void attach({required bool inline}) {
+    if (_readOnly) return;
+    _tick();
+    _handoff?.cancel();
+    if (_now.attaching) {
+      // A second tap should still hit the toggle before Android delivers
+      // its first IME inset. Release the space even without a soft keyboard.
+      if (inline) {
+        _handoff = Timer(
+          kDoubleTapTimeout,
+          () => _set(_now.copyWith(handoff: false)),
+        );
+      }
+      _set(_now.copyWith(attaching: false, handoff: inline));
+      _field.requestFocus();
+    } else {
+      _field.unfocus();
+      _set(
+        _now.copyWith(
+          attaching: true,
+          panel: false,
+          error: null,
+          handoff: false,
+        ),
+      );
+    }
+  }
+
+  void closePanels() => _set(_now.copyWith(panel: false, attaching: false));
+
+  void closeAttach() {
+    if (_now.attaching) _set(_now.copyWith(attaching: false));
+  }
+
+  /// The emoji button, and Esc in the picker.
+  void toggleEmoji({required bool popover}) {
+    _tick();
+    if (_controls.emojiMenu.isOpen) {
+      _controls.emojiMenu.close();
+      _field.requestFocus();
+    } else if (_now.panel) {
+      _set(_now.copyWith(panel: false));
+      _field.requestFocus();
+    } else {
+      openEmoji(null, popover: popover);
+    }
+  }
+
+  /// Opens the emoji picker: typing when [e] is null, else reacting to [e].
+  /// On wide layouts the picker is a [popover], beside [at] when given.
+  void openEmoji(Event? e, {required bool popover, Rect? at}) {
+    _field.unfocus();
+    _set(_now.copyWith(panel: !popover, attaching: false, reactTo: e));
+    if (popover) _controls.openEmojiMenu(at);
+    _controls.focusEmoji();
+  }
+
+  /// Types [emoji], or returns the message it reacts to.
+  Event? pickEmoji(String emoji) {
+    final target = _now.reactTo;
+    if (_controls.emojiMenu.isOpen) {
+      _controls.emojiMenu.close();
+      if (target == null) _field.requestFocus();
+    }
+    if (target == null) {
+      insert(emoji);
+    } else {
+      _set(_now.copyWith(panel: false, reactTo: null));
+    }
+    return target;
+  }
+
+  // The network, reply and edit.
+
+  /// Follows the chat's routes, or the [room] it was opened on again with.
+  void follow(String? room) {
+    final routes = ref.read(currentChatProvider).person.routes;
+    Endpoint? at(String? id) => routes.where((r) => r.roomId == id).firstOrNull;
+    final next = at(room) ?? at(_route.roomId);
+    if (next?.roomId == _route.roomId) return;
+    if (routes.isEmpty || _now.busy) return;
+    if (_now.editing != null) cancelEdit();
+    _typing.stop();
+    _activate(next ?? routes.first);
+  }
+
+  void pickRoute(Endpoint r) {
+    _touched++;
+    if (r == _route || _now.editing != null || _now.busy) return;
+    _typing.stop();
+    _tick();
+    _activate(r);
+    _controls.go(r);
+  }
+
+  void _activate(Endpoint next) {
+    _touched++;
+    saveDraft();
+    _generation++;
+    ref.read(pickedRouteProvider.notifier).pick(next);
+    _route = next;
+    _storedMedia = false;
+    _set(_now.copyWith(error: null, voice: null));
+    stage([]);
+    _set(_now.copyWith(reply: _loadDraft()));
+    unawaited(_restoreMedia());
+  }
+
+  void startReply(Event e) {
+    if (!_carries(e.roomId, (r) => r.replies)) return;
+    if (!_chat(e.roomId).canReply(e)) {
+      return report("This message can no longer receive replies.");
+    }
+    if (_now.hasMedia || _now.busy) return;
+    final here = _route.roomId == e.roomId;
+    if (!here) _typing.stop();
+    if (_now.editing != null) cancelEdit();
+    if (!here) {
+      ref.read(pendingRepliesProvider)[e.roomId] = e;
+      return pickRoute(
+        ref
+            .read(currentChatProvider)
+            .person
+            .routes
+            .firstWhere((r) => r.roomId == e.roomId),
+      );
+    }
+    _setReply(e);
+    _field.requestFocus();
+  }
+
+  void cancelReply() => _setReply(null);
+
+  void _setReply(Event? target) {
+    _set(_now.copyWith(reply: target));
+    queueDraft();
+  }
+
+  (TextEditingValue, Event?)? _beforeEdit;
+
+  void edit(Event e) {
+    if (_now.hasMedia || _now.busy || _chat(e.roomId).readOnly) return;
+    if (_route.roomId != e.roomId) {
+      final next = ref
+          .read(currentChatProvider)
+          .person
+          .routes
+          .where((r) => r.roomId == e.roomId)
+          .firstOrNull;
+      if (next == null) return;
+      if (_now.editing != null) cancelEdit();
+      pickRoute(next);
+    }
+    _typing.stop();
+    if (_now.editing == null) {
+      saveDraft();
+      _beforeEdit = (_draft.value, _now.reply);
+    }
+    _set(
+      _now.copyWith(
+        editing: e,
+        panel: false,
+        attaching: false,
+        picks: const IListConst([]),
+      ),
+    );
+    _setReply(null);
+    _draft.value = TextEditingValue(
+      text: e.body,
+      selection: TextSelection.collapsed(offset: e.body.length),
+    );
+    _field.requestFocus();
+  }
+
+  void cancelEdit() {
+    _set(_now.copyWith(editing: null));
+    _draft.value = _beforeEdit?.$1 ?? TextEditingValue.empty;
+    _setReply(_beforeEdit?.$2);
+    _beforeEdit = null;
+  }
+
+  // Sending.
+
+  Future<void> send() async {
+    if (_readOnly || _now.busy) return;
+    final raw = _draft.text.trim();
+    if (raw.isEmpty) return;
+    _tick();
+    report(null);
+    final target = _route;
+    final quoted = _now.reply;
+    final text = _controls.text.draft.toMarkdown(raw);
+    if (_now.editing case final e?) {
+      if (raw == e.body) return cancelEdit();
+      if (await _chat(e.roomId).edit(ref, e, raw, text)) {
+        if (ref.mounted) cancelEdit();
+      } else if (ref.mounted) {
+        report("Edit not confirmed.");
+      }
+      return;
+    }
+    if (quoted != null && quoted.roomId != target.roomId) {
+      return report("Choose the original network to reply.");
+    }
+    // The field stays editable during a send (#120): clear it now, so text
+    // typed meanwhile starts the next message, and put it back on failure.
+    _setReply(null);
+    _typing.stop();
+    _draft.clear();
+    saveDraft();
+    final issue = await _chat(target.roomId)
+        .send(ref, target.roomId, raw, text, quoted);
+    if (issue != null) {
+      _putBack(target, raw, quoted);
+      if (ref.mounted && _route == target) report(issue);
+    } else if (ref.mounted && _route == target) {
+      _controls.toBottom(const Duration(milliseconds: 150));
+    }
+  }
+
+  /// Restores an unsent draft to [target], unless something new was typed
+  /// there since.
+  void _putBack(Endpoint target, String text, Event? reply) {
+    if (ref.mounted && _route == target) {
+      if (_draft.text.trim().isNotEmpty) return;
+      _draft.text = text;
+      _setReply(reply);
+      saveDraft();
+    } else {
+      unawaited(_restoreFailed(target.roomId, text, reply));
+    }
+  }
+
+  Future<void> _restoreFailed(String room, String text, Event? reply) async {
+    try {
+      final existing = await _chat(room).load(_drafts, room);
+      if (existing.text.trim().isEmpty && existing.reply == null) {
+        await _saveText(room, text, reply);
+      }
+    } on Object {
+      if (ref.mounted) report("Could not recover the failed draft.");
+    }
+  }
+
+  /// Sends the picked photos (the caption rides on the first), or the file
+  /// or voice draft, through the core's send queue. Bytes come from the
+  /// XFile so this works with the web's blob URLs too. [confirmAudio] asks
+  /// before a voice note goes out as a plain audio file.
+  Future<void> sendMedia(
+    Future<bool> Function(Network network) confirmAudio,
+  ) async {
+    if (_readOnly || !_now.hasMedia || _now.busy) return;
+    final target = _route;
+    final audio = _now.voice;
+    final adapter = _chat(target.roomId);
+    final issue = adapter.mediaIssue(target.roomId, _now.reply);
+    if (issue != null) return report(issue);
+    final native = adapter.nativeVoice(target.network);
+    if (audio != null && !native) {
+      if (!await confirmAudio(target.network) ||
+          !ref.mounted ||
+          target != _route ||
+          _now.voice != audio ||
+          _now.uploading) {
+        return;
+      }
+    }
+    _tick();
+    _typing.stop();
+    final batch = staged();
+    final remaining = [...batch];
+    saveDraft();
+    _set(
+      _now.copyWith(
+        uploading: true,
+        attaching: false,
+        error: null,
+        total: batch.length,
+        processed: 0,
+        retry: false,
+      ),
+    );
+    // Every file is read and measured at once, so none waits on another's
+    // upload; they still go out in pick order.
+    final loads = [
+      for (final item in batch)
+        // A failed read is reported at its turn below.
+        loadAttachment(item, voiceMs: native ? audio?.durationMs : null)
+          ..ignore(),
+    ];
+    for (final (i, item) in batch.indexed) {
+      final x = item.file;
+      var reading = true;
+      try {
+        final file = await loads[i];
+        reading = false;
+        final problem = await adapter.media(target.roomId, file);
+        if (problem != null) {
+          report(problem);
+          break;
+        }
+        remaining.remove(item);
+        if (_persistMedia) {
+          try {
+            await StagedDrafts.save(
+              adapter.draftOwner,
+              target.roomId,
+              remaining,
+              null,
+            );
+          } on Object {
+            report("Could not update saved attachments.");
+          }
+        }
+      } on Object catch (e, stack) {
+        if (reading) adapter.reportReadError(x.name, x.mimeType, e, stack);
+      }
+      if (ref.mounted && _now.processed + 1 < _now.total) {
+        _set(_now.copyWith(processed: _now.processed + 1));
+      }
+    }
+    if (!ref.mounted) return;
+    final retry = remaining.isNotEmpty && _now.error == null;
+    _set(
+      _now.copyWith(
+        uploading: false,
+        retry: retry,
+        error: retry ? "Attachment not sent." : _now.error,
+      ),
+    );
+    if (audio == null || remaining.isEmpty) {
+      _set(_now.copyWith(voice: null));
+      stage(remaining);
+    }
+    _storedMedia = remaining.isNotEmpty;
+    saveDraft();
+  }
+}

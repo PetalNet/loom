@@ -3,6 +3,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -154,4 +155,12 @@ Event? heard(Ref ref) {
       .watch(timelineListProvider(session, person.id, room: room))
       .where((e) => e.delivery == Delivery.received)
       .lastOrNull;
+}
+
+/// How the network the chat sends on talks to it.
+@Riverpod(dependencies: [currentChat, chatRoute])
+ChatAdapter chatAdapter(Ref ref) {
+  final session = ref.watch(currentChatProvider.select((c) => c.session));
+  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  return ref.watch(networkRegistryProvider(session)).forRoom(room).chat;
 }

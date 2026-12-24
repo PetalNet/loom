@@ -3,6 +3,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/network_swipe.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/voice_bar.dart";
@@ -12,8 +13,12 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "chat_scope.dart";
+
+@Dependencies([Composer])
 void main() {
   Future<void> open(
     WidgetTester t, {
@@ -274,22 +279,22 @@ void main() {
 
   // #389 with #398: a voice note takes over the bar, and a switch would
   // drop it, so the bar does not swipe while one is recording or staged.
-  for (final (name, set) in <(String, void Function(State, bool))>[
-    ("being recorded", (page, on) => (page as dynamic).recording = on),
+  for (final (name, taken) in [
+    ("being recorded", const ComposerState(recording: true)),
     (
       "waiting to be sent",
-      (page, on) => (page as dynamic).voice = on
-          ? VoiceDraft(
-              file: XFile.fromData(
-                Uint8List.fromList([1, 2, 3]),
-                path: "voice.m4a",
-                name: "voice.m4a",
-                mimeType: "audio/mp4",
-              ),
-              durationMs: 4000,
-              bars: const [.3, 1, .6],
-            )
-          : null,
+      ComposerState(
+        voice: VoiceDraft(
+          file: XFile.fromData(
+            Uint8List.fromList([1, 2, 3]),
+            path: "voice.m4a",
+            name: "voice.m4a",
+            mimeType: "audio/mp4",
+          ),
+          durationMs: 4000,
+          bars: const [.3, 1, .6],
+        ),
+      ),
     ),
   ]) {
     testWidgets("the bar does not swipe while a voice note is $name", (
@@ -303,8 +308,8 @@ void main() {
       final (target, dir) = other(t);
       final before = current(t);
       final bar = find.byType(VoiceBar);
-      final page = t.state(find.byType(ChatPage));
-      (page as dynamic).setState(() => set(page, true));
+      final composer = chatContainer(t).read(composerProvider.notifier)
+        ..show(taken);
       await t.pump(const Duration(milliseconds: 500));
 
       final g = await t.startGesture(t.getCenter(bar));
@@ -319,7 +324,7 @@ void main() {
       check(current(t)).equals(before);
 
       // With the note gone the same swipe switches again.
-      (page as dynamic).setState(() => set(page, false));
+      composer.show(const ComposerState());
       await t.pumpAndSettle();
       await t.drag(bar, Offset(dir * 200, 0));
       await t.pumpAndSettle();

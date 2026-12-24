@@ -525,3 +525,61 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
 }
 
 String _$heardHash() => r'68887e0341b72f43fd1acc8e061230c05e805f41';
+
+/// How the network the chat sends on talks to it.
+
+@ProviderFor(chatAdapter)
+final chatAdapterProvider = ChatAdapterProvider._();
+
+/// How the network the chat sends on talks to it.
+
+final class ChatAdapterProvider
+    extends $FunctionalProvider<ChatAdapter, ChatAdapter, ChatAdapter>
+    with $Provider<ChatAdapter> {
+  /// How the network the chat sends on talks to it.
+  ChatAdapterProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'chatAdapterProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          currentChatProvider,
+          chatRouteProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          ChatAdapterProvider.$allTransitiveDependencies0,
+          ChatAdapterProvider.$allTransitiveDependencies1,
+          ChatAdapterProvider.$allTransitiveDependencies2,
+        ],
+      );
+
+  static final $allTransitiveDependencies0 = currentChatProvider;
+  static final $allTransitiveDependencies1 = chatRouteProvider;
+  static final $allTransitiveDependencies2 =
+      ChatRouteProvider.$allTransitiveDependencies1;
+
+  @override
+  String debugGetCreateSourceHash() => _$chatAdapterHash();
+
+  @$internal
+  @override
+  $ProviderElement<ChatAdapter> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  ChatAdapter create(Ref ref) {
+    return chatAdapter(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ChatAdapter value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ChatAdapter>(value),
+    );
+  }
+}
+
+String _$chatAdapterHash() => r'ce91269107c0238aa3c8948492b12d2f9d64c33f';

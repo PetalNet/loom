@@ -1,0 +1,924 @@
+import "dart:async";
+import "dart:math" as math;
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        DoubleProperty,
+        FlagProperty,
+        ObjectFlagProperty,
+        StringProperty,
+        defaultTargetPlatform,
+        kIsWeb;
+import "package:flutter/services.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:geolocator/geolocator.dart" show Geolocator;
+import "package:hooks_riverpod/experimental/mutation.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
+
+import "../../../app/theme.dart";
+import "../../../components/avatar.dart";
+import "../../../components/confirm_dialog.dart";
+import "../../../components/preview_label.dart";
+import "../../../components/section.dart";
+import "../../composer/application/send.dart";
+import "../../composer/data/location.dart";
+import "../../composer/presentation/attach_panel.dart";
+import "../../composer/presentation/emoji_panel.dart";
+import "../../media/presentation/review.dart";
+import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
+import "../../people/application/people.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/preferences.dart";
+import "../application/chat.dart";
+import "../application/composer.dart";
+import "../application/derived.dart";
+import "../application/members.dart";
+import "../application/timeline.dart";
+import "../domain/sender_label.dart";
+import "body_text.dart";
+import "chat_controls.dart";
+import "chat_visuals.dart";
+import "composer_text.dart";
+import "mention_menu.dart";
+import "message_parts.dart";
+import "send_label.dart";
+import "voice_bar.dart";
+
+/// The message bar and what sits around it: errors, pickers, the network it
+/// sends on, and the panels in the keyboard's place.
+@Dependencies([
+  currentChat,
+  chatRoute,
+  chatAdapter,
+  chatControls,
+  chatRooms,
+  networkNames,
+  Composer,
+])
+class ComposerBar extends HookConsumerWidget {
+  const new({
+    required this.padding,
+    required this.keyboard,
+    required this.onReact,
+    super.key,
+  });
+
+  /// The system insets at the bottom of the whole page: the page's own
+  /// Scaffold hides them from everything in its body.
+  final double padding;
+  final double keyboard;
+
+  /// The emoji picker reacted to a message.
+  final void Function(Event event, String emoji) onReact;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
+    final route = ref.watch(chatRouteProvider);
+    final adapter = ref.watch(chatAdapterProvider);
+    final controls = ref.watch(chatControlsProvider);
+    final text = controls.text;
+    final state = ref.watch(composerProvider);
+    final composer = ref.watch(composerProvider.notifier);
+    final widePicker = c.isWide;
+    // The attach popover follows the state on wide layouts, and closes for
+    // the inline panel when the window narrows. A menu can't open or close
+    // during build.
+    useEffect(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final open = widePicker && state.attaching;
+        if (!c.mounted || open == controls.attachMenu.isOpen) return;
+        if (open) {
+          controls.attachMenu.open();
+        } else {
+          controls.attachMenu.close();
+        }
+      });
+      return null;
+    }, [controls, state.attaching, widePicker]);
+    if (adapter.readOnly) {
+      return const ListTile(
+        leading: Icon(Symbols.lock_rounded),
+        title: Text("Read-only history"),
+      );
+    }
+    final command = ref.watch(sendMessage((session, route.roomId)));
+    final sending = command is MutationPending || state.uploading;
+    final busy =
+        sending || state.capturing || state.recording || state.voice != null;
+    // The gap under the composer matches the 12 dp at its sides (#393). A
+    // system inset below the chat already supplies part of it.
+    final composerGap = math.max<double>(
+      4,
+      12 - padding,
+    );
+    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
+    final names = ref.watch(networkNamesProvider).unlockView;
+    // pickRoute refuses a switch during these, so the swipe is off as well.
+    final canSwitch = state.editing == null && !state.busy;
+    // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
+    // and nothing staged that a switch would drop.
+    final wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
+    final inlineTray =
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        !widePicker;
+
+    /// The picker's people for the "@name" being typed, if it shows.
+    List<Typer> mentioned() => !adapter.members || text.mention.value == null
+        ? const []
+        : mentionMatches(
+            ref.read(roomMembersProvider(session, route.roomId)).value ??
+                const IListConst([]),
+            text.mention.value!,
+            ref.read(profilesProvider(session)),
+          );
+    void emoji() => composer.toggleEmoji(popover: widePicker);
+    void pickEmoji(String e) {
+      if (composer.pickEmoji(e) case final target?) onReact(target, e);
+    }
+
+    Future<void> sendMedia() => composer.sendMedia(
+      (network) => c.confirm(
+        title: "Send as audio?",
+        action: "Send audio",
+        network: network,
+        note: "This bridge may not support native voice notes. Send a playable audio file instead?",
+        destructive: false,
+      ),
+    );
+    @Dependencies([Composer])
+    Future<void> review() async {
+      final result = await reviewMedia(c, composer.staged());
+      if (!c.mounted || result == null) return;
+      if (ref.read(composerProvider).uploading) return;
+      composer
+        ..stage(result)
+        ..saveDraft();
+    }
+
+    final attachPanel = AttachPanel(
+      picks: state.picks.unlockView,
+      library: state.library.unlockView,
+      onToggle: composer.togglePick,
+      onBrowse: () => unawaited(composer.browse()),
+      onAction: (a) => unawaited(_attach(c, ref, a)),
+      location: ref.watch(
+        roomMapProvider(
+          session,
+        ).select((rooms) => rooms[route.roomId]?.locations ?? true),
+      ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (state.error != null || command is MutationError)
+          _ErrorLine(state.error),
+        // A voice note is one item and the bar itself: no row for it
+        // (#398).
+        if (state.uploading && state.voice == null) ...[
+          LinearProgressIndicator(value: state.processed / state.total),
+          Text("Queueing attachment ${state.processed + 1} of ${state.total}"),
+        ] else if (state.retry && state.hasMedia)
+          TextButton(
+            onPressed: sendMedia,
+            child: const Text("Retry failed attachments"),
+          ),
+        const _Shortcodes(),
+        const _MentionPicker(),
+        // Keep the sender visible when the selected chip scrolls off
+        // screen. The picker grows from this label (hold3).
+        if (p.routes.length > 1)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              // Each room's newest message, watched here: the label
+              // rebuilds when one changes, not with every snapshot.
+              child: Consumer(
+                builder: (_, ref, _) => SendLabel(
+                  swipe: controls.swipe,
+                  locked: !canSwitch,
+                  wide: wideSwipe,
+                  names: names,
+                  routes: chips,
+                  current: route,
+                  last: ref
+                      .watch(
+                        mergedConversationProvider(
+                          session,
+                          p.id,
+                        ).select(
+                          (s) => IMap({
+                            for (final e
+                                in s.value ?? const IListConst<Event>([]))
+                              if (e.delivery != Delivery.system)
+                                e.roomId: e.time,
+                          }),
+                        ),
+                      )
+                      .unlockView,
+                  onPick: composer.pickRoute,
+                ),
+              ),
+            ),
+          ),
+        // One 48 dp surfaceContainer field holding every control:
+        // add_circle first, then after the text the emoji button
+        // (camera on phones) and a primaryContainer circle (mic when
+        // empty, otherwise send). It spans the timeline column, like
+        // the message list above it (Eli 12-05).
+        SizedBox(
+          key: controls.bar,
+          width: double.infinity,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
+            child: composerSurface(
+              c,
+              swipe: wideSwipe ? controls.swipe : null,
+              // With a hardware keyboard, Enter sends and Shift+Enter
+              // adds a line.
+              child: CallbackShortcuts(
+                bindings: {
+                  if (kIsWeb ||
+                      defaultTargetPlatform == TargetPlatform.linux ||
+                      defaultTargetPlatform == TargetPlatform.macOS ||
+                      defaultTargetPlatform == TargetPlatform.windows)
+                    const SingleActivator(LogicalKeyboardKey.enter): () {
+                      if (text.mention.value case final q?) {
+                        final rows = mentioned();
+                        if (rows.isNotEmpty) {
+                          text.completeMention(
+                            q,
+                            rows[text.mentionRow.value.clamp(
+                              0,
+                              rows.length - 1,
+                            )],
+                          );
+                          return;
+                        }
+                      }
+                      final prefix = text.shortcode;
+                      if (prefix != null) {
+                        final alias = shortcodeMatches(
+                          prefix.toLowerCase(),
+                        ).firstOrNull;
+                        if (alias != null) {
+                          text.completeEmoji(prefix, alias.value);
+                          return;
+                        }
+                      }
+                      unawaited(
+                        state.picks.isNotEmpty || state.voice != null
+                            ? sendMedia()
+                            : composer.send(),
+                      );
+                    },
+                  const SingleActivator(LogicalKeyboardKey.escape): () {
+                    // Esc closes the topmost thing first: a popover
+                    // or panel, then an edit, then the reply. The
+                    // draft and focus stay (Eli 12-05).
+                    if (mentioned().isNotEmpty) {
+                      text.mention.value = null;
+                    } else if (controls.emojiMenu.isOpen) {
+                      controls.emojiMenu.close();
+                    } else if (state.panel || state.attaching) {
+                      composer.closePanels();
+                    } else if (state.editing != null) {
+                      composer.cancelEdit();
+                    } else if (state.reply != null) {
+                      composer.cancelReply();
+                    }
+                  },
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (state.picks.isNotEmpty)
+                      StagedPicks(
+                        picks: state.picks.unlockView,
+                        onRemove: composer.togglePick,
+                        onReview: state.uploading ? null : review,
+                      ),
+                    if (state.editing ?? state.reply case final r?)
+                      _ReplyBar(r, editing: state.editing != null),
+                    Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: (_, k) => text.mentionKey(k, mentioned()),
+                      child: composerField(
+                        c,
+                        hint: state.picks.isNotEmpty
+                            ? "Add a caption"
+                            : "Message",
+                        controller: text.draft,
+                        readOnly:
+                            state.uploading ||
+                            state.recording ||
+                            state.capturing ||
+                            state.voice != null,
+                        // A voice note takes over the whole bar (#398).
+                        covered: state.recording || state.voice != null,
+                        cover: (field) => VoiceBar(
+                          recording: state.recording,
+                          draft: state.voice,
+                          levels: controls.recorder.levels,
+                          onStop: composer.record,
+                          onDiscard: state.capturing || state.uploading
+                              ? null
+                              : () => composer.record(discard: true),
+                          onSend: sending ? null : sendMedia,
+                          child: field,
+                        ),
+                        onChanged: composer.typed,
+                        focusNode: text.field,
+                        onTap: composer.closePanels,
+                        // Enter presses the focused button here,
+                        // where the composer's own Enter sends.
+                        leading: Shortcuts(
+                          shortcuts: const {
+                            SingleActivator(LogicalKeyboardKey.enter):
+                                ActivateIntent(),
+                          },
+                          child: MenuAnchor(
+                            controller: controls.attachMenu,
+                            onClose: composer.closeAttach,
+                            // Above the composer, which grows by the
+                            // staged row.
+                            alignmentOffset: Offset(
+                              0,
+                              -panelHeight -
+                                  56 -
+                                  (state.picks.isEmpty ? 0 : stagedHeight),
+                            ),
+                            reservedPadding: const EdgeInsets.all(12),
+                            clipBehavior: Clip.antiAlias,
+                            style: const MenuStyle(
+                              shape: WidgetStatePropertyAll(
+                                RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(16),
+                                  ),
+                                ),
+                              ),
+                              padding: WidgetStatePropertyAll(
+                                EdgeInsets.zero,
+                              ),
+                            ),
+                            menuChildren: [
+                              if (widePicker)
+                                SizedBox(width: 384, child: attachPanel),
+                            ],
+                            // A 48 dp target with the mocks' plain outlined
+                            // add_circle (stock2, threads4).
+                            child: SizedBox(
+                              height: 48,
+                              child: IconButton(
+                                style: IconButton.styleFrom(
+                                  fixedSize: const Size.square(48),
+                                ),
+                                tooltip: state.attaching && !widePicker
+                                    ? "Keyboard"
+                                    : "Attachments",
+                                color: state.attaching
+                                    ? Theme.of(c).colorScheme.primary
+                                    : Theme.of(c).colorScheme.onSurfaceVariant,
+                                onPressed: busy
+                                    ? null
+                                    : () => composer.attach(
+                                        inline: inlineTray,
+                                      ),
+                                icon: Badge.count(
+                                  count: state.picks.length,
+                                  isLabelVisible: state.picks.isNotEmpty,
+                                  child: Icon(
+                                    state.attaching && !widePicker
+                                        ? Symbols.keyboard_rounded
+                                        : Symbols.add_circle_rounded,
+                                    size: 24,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        actions: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (c.canHover)
+                              MenuAnchor(
+                                controller: controls.emojiMenu,
+                                alignmentOffset: Offset(
+                                  -emojiPopoverSize.width,
+                                  -emojiPopoverSize.height - 8,
+                                ),
+                                reservedPadding: const EdgeInsets.all(12),
+                                clipBehavior: Clip.antiAlias,
+                                style: const MenuStyle(
+                                  alignment: AlignmentDirectional.topEnd,
+                                  shape: WidgetStatePropertyAll(
+                                    RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.all(
+                                        Radius.circular(16),
+                                      ),
+                                    ),
+                                  ),
+                                  padding: WidgetStatePropertyAll(
+                                    EdgeInsets.zero,
+                                  ),
+                                ),
+                                menuChildren: [
+                                  // Esc closes the picker first; see
+                                  // openEmoji.
+                                  CallbackShortcuts(
+                                    bindings: {
+                                      const SingleActivator(
+                                        LogicalKeyboardKey.escape,
+                                      ): emoji,
+                                    },
+                                    child: Focus(
+                                      focusNode: controls.emojiFocus,
+                                      child: SizedBox(
+                                        width: emojiPopoverSize.width,
+                                        child: EmojiPanel(
+                                          popover: true,
+                                          onPick: pickEmoji,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                child: IconButton(
+                                  key: controls.emojiButton,
+                                  tooltip: state.panel && !widePicker
+                                      ? "Keyboard"
+                                      : "Emoji",
+                                  color: c.muted,
+                                  onPressed: sending ? null : emoji,
+                                  icon: Icon(
+                                    state.panel && !widePicker
+                                        ? Symbols.keyboard_rounded
+                                        : Symbols.mood_rounded,
+                                    size: 22,
+                                  ),
+                                ),
+                              )
+                            else
+                              IconButton(
+                                tooltip: "Camera",
+                                color: c.muted,
+                                // An edit takes no attachments.
+                                onPressed: busy || state.editing != null
+                                    ? null
+                                    : () {
+                                        ref
+                                            .read(
+                                              preferencesProvider.notifier,
+                                            )
+                                            .tick();
+                                        unawaited(composer.takePhoto());
+                                      },
+                                icon: const Icon(
+                                  Symbols.photo_camera_rounded,
+                                  size: 22,
+                                ),
+                              ),
+                            ValueListenableBuilder(
+                              valueListenable: text.input,
+                              builder: (c, input, _) {
+                                final typed = input.$1;
+                                final (
+                                  tip,
+                                  icon,
+                                  action,
+                                ) = typed || state.picks.isNotEmpty
+                                    ? (
+                                        "Send message",
+                                        Symbols.arrow_upward_rounded,
+                                        sending
+                                            ? null
+                                            : state.picks.isNotEmpty
+                                            ? sendMedia
+                                            : typed
+                                            ? () => unawaited(composer.send())
+                                            : null,
+                                      )
+                                    : (
+                                        "Record voice",
+                                        Symbols.mic_rounded,
+                                        state.capturing || sending
+                                            ? null
+                                            : composer.record,
+                                      );
+                                return composerButton(
+                                  c,
+                                  tip: tip,
+                                  icon: icon,
+                                  action: action,
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const _TrackersRemoved(),
+        if (state.panel && !widePicker)
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): emoji,
+            },
+            child: Focus(
+              focusNode: controls.emojiFocus,
+              child: EmojiPanel(onPick: pickEmoji),
+            ),
+          ),
+        if (state.attaching && !widePicker)
+          attachPanel
+        else if (!widePicker && !state.panel && state.handoff)
+          SizedBox(
+            height: math.max(
+              0,
+              panelHeight - keyboard,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _attach(BuildContext c, WidgetRef ref, String action) async {
+    final (:session, :person, room: _) = ref.read(currentChatProvider);
+    final composer = ref.read(composerProvider.notifier);
+    switch (action) {
+      case "Camera":
+        await composer.takePhoto();
+      case "File":
+        await composer.pickFiles();
+      case "Location":
+        await composer.shareLocation(
+          (point, network) => c.confirm(
+            title: "Send your location?",
+            action: "Send",
+            icon: Symbols.location_on_rounded,
+            subject: Text(
+              [
+                coords(point),
+                if (point.accuracy case final a?) "±${a.round()} m",
+              ].join(" · "),
+              style: type(
+                15,
+                FontWeight.w400,
+                Theme.of(c).colorScheme.onSurface,
+              ),
+            ),
+            network: network,
+            destructive: false,
+            note: "Sent once to ${person.name} via ${network.label}",
+          ),
+        );
+      case "Contact":
+        final people = ref
+            .read(contactsProvider(session))
+            .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
+        final handle = await showDialog<String>(
+          context: c,
+          builder: (c) => Dialog(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Section("Share a contact"),
+                for (final p in people)
+                  ListTile(
+                    title: Text(p.name),
+                    subtitle: Text(p.routes.first.handle),
+                    leading: Avatar(p, size: 40),
+                    onTap: () =>
+                        Navigator.pop(c, "${p.name}: ${p.routes.first.handle}"),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (c.mounted && handle != null) composer.insert(handle);
+    }
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty("padding", padding))
+      ..add(DoubleProperty("keyboard", keyboard))
+      ..add(ObjectFlagProperty.has("onReact", onReact));
+  }
+}
+
+/// Composer errors take stock3's red failed treatment: the error icon and
+/// colour. A blocked location opens the app's settings on Android.
+class _ErrorLine extends StatelessWidget {
+  const new(this.error);
+  final String? error;
+
+  @override
+  Widget build(
+    BuildContext c,
+  ) => // Composer errors take stock3's red failed treatment: the
+      // error icon and colour. A blocked location opens the app's
+      // settings on Android.
+      GestureDetector(
+        onTap:
+            error == LocationUnavailable.blocked &&
+                !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android
+            ? () => unawaited(Geolocator.openAppSettings())
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 6,
+            children: [
+              Icon(
+                Symbols.error_rounded,
+                size: 16,
+                color: Theme.of(c).colorScheme.error,
+              ),
+              Flexible(
+                child: Text(
+                  error ?? "Send not confirmed. Check the conversation before trying again.",
+                  style: type(
+                    13,
+                    FontWeight.w500,
+                    Theme.of(c).colorScheme.error,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("error", error));
+  }
+}
+
+/// Emoji for the ":shortcode" being typed.
+@Dependencies([chatControls])
+class _Shortcodes extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    return ValueListenableBuilder(
+      valueListenable: text.input,
+      builder: (c, state, _) {
+        final prefix = state.$2;
+        if (prefix == null) return const SizedBox.shrink();
+        final matches = shortcodeMatches(prefix.toLowerCase()).take(5);
+        if (matches.isEmpty) return const SizedBox.shrink();
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final alias in matches)
+                TextButton(
+                  onPressed: () => text.completeEmoji(prefix, alias.value),
+                  child: Text("${alias.value} :${alias.key}:"),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The @ picker (M3 menu, no mock): above the composer at the field's start,
+/// a row per person with their face, name and handle; arrows move the
+/// highlight, Enter or Tab picks, Esc closes it.
+@Dependencies([currentChat, chatRoute, chatAdapter, chatControls])
+class _MentionPicker extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(currentChatProvider.select((c) => c.session));
+    final route = ref.watch(chatRouteProvider);
+    final adapter = ref.watch(chatAdapterProvider);
+    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    return ValueListenableBuilder(
+      valueListenable: text.mention,
+      builder: (c, query, _) {
+        if (query == null || !adapter.members) {
+          return const SizedBox.shrink();
+        }
+        return Consumer(
+          builder: (c, ref, _) {
+            final matches = mentionMatches(
+              ref
+                      .watch(
+                        roomMembersProvider(
+                          session,
+                          route.roomId,
+                        ),
+                      )
+                      .value
+                      ?.unlockView ??
+                  const [],
+              query,
+              ref.watch(profilesProvider(session)),
+            );
+            if (matches.isEmpty) return const SizedBox.shrink();
+            return Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(
+                  60,
+                  0,
+                  12,
+                  6,
+                ),
+                child: ValueListenableBuilder(
+                  valueListenable: text.mentionRow,
+                  builder: (c, pick, _) => MentionMenu(
+                    session: session,
+                    people: matches,
+                    highlight: pick.clamp(0, matches.length - 1),
+                    onPick: (p) => text.completeMention(query, p),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// The message being replied to or edited, above the field.
+@Dependencies([currentChat, chatRooms, Composer])
+class _ReplyBar extends ConsumerWidget {
+  const new(this.r, {required this.editing});
+  final Event r;
+  final bool editing;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:session, person: (:name, id: _, routes: _, kind: _), room: _) = ref
+        .watch(currentChatProvider);
+    final group = ref.watch(chatRoomsProvider.select((r) => r.group));
+    final composer = ref.watch(composerProvider.notifier);
+    final preview = eventPreview(r, previewOf);
+    final thumb = r.media != null && QuoteThumb.shows(r.media!);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        8,
+        4,
+        0,
+      ),
+      child: Row(
+        spacing: 6,
+        children: [
+          Icon(
+            editing ? Symbols.edit_rounded : Symbols.reply_rounded,
+            size: 16,
+            color: c.muted,
+          ),
+          // A1: who wrote the message, in their
+          // hue, never the chat's name; without
+          // a sender, only the preview (Eli 12-05).
+          if (editing
+                  ? "Editing"
+                  : replyBarSenderName(
+                      r,
+                      groupRoom: group,
+                      peerName: name,
+                    )
+              case final who?)
+            Text(
+              who,
+              style: type(
+                13,
+                FontWeight.w600,
+                !editing && r.delivery == Delivery.received
+                    ? nameHue(r.sender ?? who)
+                    : Theme.of(c).colorScheme.primary,
+              ),
+            ),
+          if (thumb)
+            QuoteThumb(
+              session: session,
+              media: r.media!,
+              size: 28,
+              fallback: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Theme.of(c).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(
+                  QuoteThumb.icon(r.media!),
+                  size: 16,
+                  color: c.muted,
+                ),
+              ),
+            )
+          else if (preview.icon case final icon?)
+            Icon(icon, size: 16, color: c.muted),
+          Expanded(
+            child: Text(
+              preview.text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type(
+                13,
+                FontWeight.w400,
+                c.muted,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: editing ? "Cancel edit" : "Cancel reply",
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            onPressed: editing ? composer.cancelEdit : composer.cancelReply,
+            icon: const Icon(Symbols.close_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Event>("r", r))
+      ..add(FlagProperty("editing", value: editing, ifTrue: "editing"));
+  }
+}
+
+/// How many trackers were stripped from the links typed (#172), with Undo.
+@Dependencies([chatControls])
+class _TrackersRemoved extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    return ListenableBuilder(
+      listenable: text.draft,
+      builder: (c, _) {
+        final n = text.trackersRemoved;
+        if (n == 0) return const SizedBox.shrink();
+        final cs = Theme.of(c).colorScheme;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
+          child: Row(
+            spacing: 6,
+            children: [
+              Icon(
+                Symbols.verified_user_rounded,
+                size: 16,
+                fill: 1,
+                color: cs.primary,
+              ),
+              Text(
+                "$n tracker${n == 1 ? "" : "s"} removed",
+                style: type(12, FontWeight.w500, c.muted),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: text.undoStrip,
+                child: const Text("Undo"),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

@@ -16,6 +16,8 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "chat_scope.dart";
+
 void main() {
   testWidgets("Combined restores the draft sender and keeps it on activity", (
     t,
@@ -90,9 +92,9 @@ void main() {
       }
 
       await show(person.routes.first);
-      final before = t.state(find.byType(ChatPage));
+      final before = chatContainer(t);
       await show(person.routes.last);
-      check(identical(before, t.state(find.byType(ChatPage)))).isTrue();
+      check(identical(before, chatContainer(t))).isTrue();
     },
   );
 
