@@ -279,13 +279,25 @@ class GhostController extends ChangeNotifier {
 
   /// The address book's room-to-contact map. A chat ghosted by room before
   /// its contact was known moves to that contact, so a message on another
-  /// linked network never drops the flag.
+  /// linked network never drops the flag. A contact that is gone, such as one
+  /// combined into another, hands its flag to whoever has its rooms.
   void updateTargets(Map<String, String> targets) {
     _targets = targets;
     final chats = <String, int>{};
+    final Set<String> current = targets.values.toSet();
     for (final MapEntry<String, int> e in _state.chats.entries) {
-      final String target = targets[e.key] ?? e.key;
-      chats[target] = math.max(chats[target] ?? 0, e.value);
+      final Set<String> heirs = {
+        if (!current.contains(e.key))
+          for (final MapEntry<String, String> room in _state.rooms.entries)
+            if (room.value == e.key) ?targets[room.key],
+      };
+      for (final String target in {
+        ?targets[e.key],
+        ...heirs,
+        if (!targets.containsKey(e.key) && heirs.isEmpty) e.key,
+      }) {
+        chats[target] = math.max(chats[target] ?? 0, e.value);
+      }
     }
     final Map<String, String> rooms = {
       for (final e in _state.rooms.entries)

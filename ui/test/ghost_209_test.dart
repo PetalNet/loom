@@ -432,6 +432,23 @@ void main() {
     check(background.isRoomProtected("!c:test")).isFalse();
   });
 
+  test("a flag follows its contact into the one it is combined with", () async {
+    SharedPreferences.setMockInitialValues({});
+    final SharedPreferences store = await SharedPreferences.getInstance();
+    final ghost = GhostController("@me:test", store);
+    addTearDown(ghost.dispose);
+    ghost.updateTargets({"!a:test": "sam", "!b:test": "ana"});
+    await ghost.setChat("sam", ghostForever);
+    ghost.updateTargets({"!a:test": "ana", "!b:test": "ana"});
+    check(ghost.isChatActive("ana")).isTrue();
+    check(ghost.isChatActive("sam")).isFalse();
+    check(ghost.isRoomProtected("!a:test")).isTrue();
+    check(ghost.isRoomProtected("!b:test")).isTrue();
+    // The flag ends for the combined contact when it is turned off there.
+    await ghost.setChat("ana", null);
+    check(ghost.anyActive).isFalse();
+  });
+
   test(
     "legacy Ghost rules migrate once and are stripped from Control",
     () async {
