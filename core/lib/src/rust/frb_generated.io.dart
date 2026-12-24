@@ -111,6 +111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<bool> dco_decode_StreamSink_bool_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<CoreFault> dco_decode_StreamSink_core_fault_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<InAppNotice> dco_decode_StreamSink_in_app_notice_Sse(
     dynamic raw,
   );
@@ -196,6 +199,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeStatus dco_decode_bridge_status(dynamic raw);
+
+  @protected
+  CoreFault dco_decode_core_fault(dynamic raw);
 
   @protected
   E2eeStatus dco_decode_e_2_ee_status(dynamic raw);
@@ -550,6 +556,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<CoreFault> sse_decode_StreamSink_core_fault_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<InAppNotice> sse_decode_StreamSink_in_app_notice_Sse(
     SseDeserializer deserializer,
   );
@@ -653,6 +664,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeStatus sse_decode_bridge_status(SseDeserializer deserializer);
+
+  @protected
+  CoreFault sse_decode_core_fault(SseDeserializer deserializer);
 
   @protected
   E2eeStatus sse_decode_e_2_ee_status(SseDeserializer deserializer);
@@ -1065,6 +1079,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_core_fault_Sse(
+    RustStreamSink<CoreFault> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_in_app_notice_Sse(
     RustStreamSink<InAppNotice> self,
     SseSerializer serializer,
@@ -1192,6 +1212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_status(BridgeStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_fault(CoreFault self, SseSerializer serializer);
 
   @protected
   void sse_encode_e_2_ee_status(E2eeStatus self, SseSerializer serializer);
