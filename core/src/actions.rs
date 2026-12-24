@@ -2758,11 +2758,21 @@ mod recovery_tests {
         matchers::{method, path_regex},
     };
 
+    /// A key server that no other test's client can still reach. The usual
+    /// ones are used again from test to test, and a request left over from
+    /// the last one, with a login this one does not know, breaks the key
+    /// server for good.
+    pub(super) async fn key_server() -> MatrixMockServer {
+        let server = wiremock::MockServer::builder().start().await;
+        let server = MatrixMockServer::from_server(server);
+        server.mock_crypto_endpoints_preset().await;
+        server
+    }
+
     /// A fresh account with no other client (#257): no cross-signing keys,
     /// no backup, no secret storage.
     pub(super) async fn fresh_account(backup: bool) -> (MatrixMockServer, crate::LoomClient) {
-        let server = MatrixMockServer::new().await;
-        server.mock_crypto_endpoints_preset().await;
+        let server = key_server().await;
         Mock::given(method("GET"))
             .and(path_regex(r"/_matrix/client/v3/room_keys/version"))
             .respond_with(if backup {
@@ -4433,8 +4443,7 @@ mod person_verification_tests {
                 .await
                 .unwrap()
                 .into_crypto_store();
-            let server = MatrixMockServer::new().await;
-            server.mock_crypto_endpoints_preset().await;
+            let server = super::recovery_tests::key_server().await;
             let client = server
                 .client_builder_for_crypto_end_to_end(
                     user_id!("@mira:loom.test"),
