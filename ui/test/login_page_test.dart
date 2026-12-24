@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -177,6 +179,34 @@ void main() {
     check(opened).isNotNull().identicalTo(signIn.account);
   });
 
+  testWidgets(
+    "a password typed during a slow lookup never goes to that server",
+    (t) async {
+      final service = _Slow();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [signInProvider.overrideWithValue(service)],
+          child: MaterialApp(home: LoginPage(onSession: (_) {})),
+        ),
+      );
+      await t.enterText(find.byType(TextField).first, "@noor:slow.example");
+      await t.enterText(find.byType(TextField).last, "first");
+      await t.tap(find.text("Open inbox"));
+      await t.pump();
+      // They give up on it and type another account while it is still looking.
+      await t.enterText(find.byType(TextField).first, "@noor:other.example");
+      await t.enterText(find.byType(TextField).last, "second");
+      service.found.complete((
+        homeserver: "https://slow.example",
+        password: true,
+      ));
+      await t.pumpAndSettle();
+      check(service.sent).isEmpty();
+      // The page is ready for the account now on it.
+      check(find.text("Open inbox").evaluate()).isNotEmpty();
+    },
+  );
+
   testWidgets("the offline preview supplies its own sign-in and its words", (
     t,
   ) async {
@@ -246,4 +276,29 @@ class _Scripted implements SignIn {
   }) async => request == "request" && code == "222222"
       ? account
       : throw const FormatException("Wrong code");
+}
+
+/// A server whose lookup answers only when the test says so.
+class _Slow extends _Scripted {
+  final Completer<({String homeserver, bool password})> found = Completer();
+  final List<String> sent = [];
+
+  @override
+  bool get passwords => true;
+
+  @override
+  Future<({String homeserver, bool password})> discover({
+    required String user,
+    String homeserver = "",
+  }) => found.future;
+
+  @override
+  Future<LoomSession> password({
+    required String homeserver,
+    required String user,
+    required String password,
+  }) {
+    sent.add("$password to $homeserver");
+    return Future.syncValue(account);
+  }
 }

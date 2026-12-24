@@ -186,19 +186,28 @@ class LoginPage extends HookConsumerWidget {
           if (account.startsWith("@") && !_matrixId.hasMatch(account)) {
             throw const FormatException(_fullMatrixId);
           }
-          if (password.text.isEmpty) {
+          final String secret = password.text;
+          if (secret.isEmpty) {
             field = password;
             throw const FormatException("Enter your password");
           }
           if (typedServer.isNotEmpty) field = server;
+          final String typedAt = server.text;
           final String homeserver = await discover(account);
-          if (!c.mounted) return;
+          // The fields stay open during the lookup. What is typed there since
+          // is for another try, and never for the server just found.
+          if (!c.mounted ||
+              user.text.trim() != account ||
+              server.text != typedAt ||
+              password.text != secret) {
+            return;
+          }
           field = password;
           await done(
             await signIn.password(
               homeserver: homeserver,
               user: account,
-              password: password.text,
+              password: secret,
             ),
           );
         } else if (request.value == null) {
