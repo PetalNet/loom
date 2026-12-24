@@ -16,7 +16,7 @@
 	],
 	"packageRules": [
 		{
-			"description": "Root Cargo.toml patches ruma-client-api, ruma-identifiers-validation and matrix-sdk-indexeddb with copies in vendor/. A bump has to move the vendored copies with it, so these update together and by hand.",
+			"description": "Root Cargo.toml patches ruma-client-api, ruma-identifiers-validation, ruma-html and matrix-sdk-indexeddb with copies in vendor/. A bump has to move the vendored copies with it, so these update together and by hand.",
 			"matchPackageNames": ["/^matrix-sdk/", "/^ruma/"],
 			"groupName": "matrix-sdk",
 			"automerge": false

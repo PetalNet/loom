@@ -30,6 +30,9 @@ ruma-client-api = { path = "vendor/ruma-client-api" }
 # Bridges mint event IDs whose part after ":" is not a server name; see
 # vendor/ruma-identifiers-validation/src/event_id.rs.
 ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
+# Dropping deeply nested HTML overflows the stack; see `impl Drop for Node` in
+# vendor/ruma-html/src/html.rs.
+ruma-html = { path = "vendor/ruma-html" }
 # Fewer IndexedDB transactions per sync on web; the edits are marked "Loom:" in
 # vendor/matrix-sdk-indexeddb/src.
 matrix-sdk-indexeddb = { path = "vendor/matrix-sdk-indexeddb" }

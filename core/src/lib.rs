@@ -3052,7 +3052,13 @@ fn html_body(msgtype: &MessageType) -> Option<String> {
 /// the reply fallback left out, and blocks and breaks on their own lines.
 fn html_text(html: &str) -> String {
     use matrix_sdk::ruma::html::{Html, NodeRef};
-    fn walk(node: NodeRef, pre: bool, out: &mut String) {
+    /// The nesting the Matrix spec has clients read. The sender picks how
+    /// deep the tags go, and each level takes stack.
+    const MAX_DEPTH: usize = 100;
+    fn walk(node: NodeRef, depth: usize, pre: bool, out: &mut String) {
+        if depth > MAX_DEPTH {
+            return;
+        }
         if let Some(text) = node.as_text() {
             let text = text.borrow();
             if pre {
@@ -3114,7 +3120,7 @@ fn html_text(html: &str) -> String {
             out.push('\n');
         }
         for child in node.children() {
-            walk(child, pre || name == "pre", out);
+            walk(child, depth + 1, pre || name == "pre", out);
         }
         if block && !out.ends_with('\n') {
             out.push('\n');
@@ -3122,7 +3128,7 @@ fn html_text(html: &str) -> String {
     }
     let mut out = String::new();
     for node in Html::parse(html).children() {
-        walk(node, false, &mut out);
+        walk(node, 1, false, &mut out);
     }
     out.lines()
         .map(str::trim)
@@ -11182,6 +11188,24 @@ mod tests {
         let empty = message(serde_json::json!({"msgtype": "m.text", "body": "fine",
             "format": "org.matrix.custom.html", "formatted_body": "<mx-reply>x</mx-reply>"}));
         assert_eq!(super::fallback(&empty).unwrap().1, "fine");
+        // Tags nested deep enough to run out of stack: what is near the top.
+        let deep = format!("<p>top</p>{}bottom", "<div>".repeat(12_000));
+        let deep = message(serde_json::json!({"msgtype": "m.text", "body": "top",
+            "format": "org.matrix.custom.html", "formatted_body": deep}));
+        assert_eq!(super::fallback(&deep).unwrap().1, "top");
+        // The SDK sanitizes the same HTML before a chat shows it.
+        let v = deep.raw().deserialize_as::<serde_json::Value>().unwrap();
+        let mut shown: matrix_sdk::ruma::events::room::message::MessageType =
+            serde_json::from_value(v["content"].clone()).unwrap();
+        shown.sanitize(
+            matrix_sdk::ruma::html::HtmlSanitizerMode::Compat,
+            matrix_sdk::ruma::html::RemoveReplyFallback::Yes,
+        );
+        assert!(
+            super::html_body(&shown)
+                .unwrap()
+                .starts_with("<p>top</p><div>")
+        );
         // A plain reply's body opens with the message it answers, which may
         // be an ignored person's: the preview is the reply alone.
         let reply = message(serde_json::json!({"msgtype": "m.text",
