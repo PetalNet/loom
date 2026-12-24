@@ -10,6 +10,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../media/application/media.dart";
 import "../../session/domain/session.dart";
+import "mention_pill.dart";
 
 /// The most room a picture that is not an emoji takes in the text.
 const _largest = Size(240, 120);
@@ -96,15 +97,19 @@ class InlineImageSpan extends WidgetSpan {
   }
 }
 
-/// The space each inline image under [span] takes, in order: what a
-/// `TextPainter` measuring a message needs before it can lay out.
+/// The space each inline image and mention pill under [span] takes, in
+/// order: what a `TextPainter` measuring a message needs before it can lay
+/// out. [around] is the style the message is drawn inside, which a pill's
+/// name takes its typeface from.
 List<PlaceholderDimensions> inlineImageDimensions(
   InlineSpan span,
-  TextScaler scaler,
-) {
+  TextScaler scaler, {
+  TextStyle around = const TextStyle(),
+}) {
   final out = <PlaceholderDimensions>[];
   span.visitChildren((s) {
     if (s is InlineImageSpan) out.add(s.dimensions(scaler));
+    if (s is MentionSpan) out.add(s.dimensions(scaler, around));
     return true;
   });
   return out;

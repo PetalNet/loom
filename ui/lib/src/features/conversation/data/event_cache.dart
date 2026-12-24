@@ -40,6 +40,7 @@ Map<String, Object?> eventToJson(Event e) => {
   "sa": e.senderAvatar,
   "k": e.kind,
   "ed": e.edited,
+  "me": e.mentionsMe,
 };
 
 Event eventFromJson(Map<String, Object?> m) => Event(
@@ -66,4 +67,5 @@ Event eventFromJson(Map<String, Object?> m) => Event(
   // Caches from before #233 lack these.
   kind: m["k"] as String? ?? "text",
   edited: m["ed"] as bool? ?? false,
+  mentionsMe: m["me"] as bool? ?? false,
 );

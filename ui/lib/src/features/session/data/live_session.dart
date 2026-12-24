@@ -398,6 +398,10 @@ class LiveSession
       ready.then((h) => h.mentionCandidates(roomId: roomId));
 
   @override
+  Future<bool> canMentionRoom({required String roomId}) =>
+      ready.then((h) => h.canMentionRoom(roomId: roomId));
+
+  @override
   Future<void> setMuted({required String roomId, required bool on}) =>
       ready.then((h) => h.setMuted(roomId: roomId, on_: on));
   @override

@@ -1,6 +1,7 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:hooks_riverpod/misc.dart" show ProviderFamily;
+import "package:hooks_riverpod/misc.dart"
+    show FutureProviderFamily, ProviderFamily;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart";
@@ -33,4 +34,16 @@ shownMembersProvider = Provider.autoDispose
           .value
           ?.map(profiles.typer)
           .toIList();
+    });
+
+/// Whether the composer offers "@room" in a room (#239). Until the answer
+/// is in, and if it can't be had, it doesn't.
+final FutureProviderFamily<bool, (LoomSession, String)> roomMentionProvider =
+    FutureProvider.autoDispose.family<bool, (LoomSession, String)>((ref, key) {
+      final (session, roomId) = key;
+      return ref
+          .watch(networkRegistryProvider(session))
+          .forRoom(roomId)
+          .canMentionRoom(roomId)
+          .then((can) => can, onError: (Object _) => false);
     });

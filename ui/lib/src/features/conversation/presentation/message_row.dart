@@ -329,6 +329,7 @@ class _MessageRow extends ConsumerWidget {
                             tile: isTile(e),
                             flush: links.isNotEmpty,
                             failed: e.delivery == Delivery.failed,
+                            mention: e.mentionsMe,
                             child: stack == null
                                 ? MessageContent(
                                     e,

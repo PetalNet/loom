@@ -11,6 +11,7 @@ import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/features/conversation/application/members.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/domain/app_profile.dart";
@@ -103,8 +104,21 @@ TimelineEntry _entry(
 );
 
 class _Session extends MockLoom {
-  new(this._rooms, {this.rosters = const {}, this.entries = const []});
+  new(
+    this._rooms, {
+    this.rosters = const {},
+    this.entries = const [],
+    this.callRoom = false,
+  });
   final List<RoomSummary> _rooms;
+
+  /// Whether the group lets this account call on everyone with "@room".
+  final bool callRoom;
+
+  @override
+  Future<bool> canMentionRoom({required String roomId}) async =>
+      callRoom && roomId == "!group:x";
+
   final Map<String, List<Typer>> rosters;
   final List<TimelineEntry> entries;
   final asked = <String>[];
@@ -399,7 +413,9 @@ void main() {
 
     Finder has(String text) => find.textContaining(text, findRichText: true);
     check(has("samwise_92")).findsNothing();
-    check(has("Sam Ortiz climb on")).findsOne();
+    // The mention is a pill with the contact's name (#239).
+    check(find.widgetWithText(MentionPill, "Sam Ortiz")).findsOne();
+    check(has("climb on")).findsOne();
     check(has("Seen by Sam Ortiz")).findsOne();
     check(has("Sam Ortiz is typing")).findsAtLeast(1);
     s.typers.add(const []);
@@ -422,7 +438,7 @@ void main() {
     await book.commit();
     await t.pumpAndSettle();
     check(has("Sam Ortiz")).findsNothing();
-    check(has("Sam from work climb on")).findsOne();
+    check(find.widgetWithText(MentionPill, "Sam from work")).findsOne();
     check(c.read(shownMembersProvider((s, "!group:x")))!.map((p) => p.name))
         .contains("Sam from work");
     // The room's own profile is still there for what gets sent.
@@ -485,6 +501,73 @@ void main() {
       ..contains("[samwise_92](https://matrix.to/#/")
       ..contains("sam")
       ..not((it) => it.contains("Landlord"));
+  });
+
+  testWidgets("a group offers @room last, and only where it can be sent", (
+    t,
+  ) async {
+    _view(t);
+    for (final allowed in [true, false]) {
+      final s = _Session(
+        [_dm, _group],
+        rosters: const {
+          "!group:x": [_roomSam, Typer(userId: "@bo:x", name: "Bo")],
+        },
+        entries: [_entry("mine")],
+        callRoom: allowed,
+      );
+      addTearDown(s.typers.close);
+      final c = ProviderContainer.test(overrides: previewOverrides(s))
+        ..listen(addressBookProvider(s), (_, _) {});
+      await t.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const SizedBox()),
+      );
+      await t.pumpAndSettle();
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                final person = ref
+                    .watch(contactsProvider(s))
+                    .where((p) => p.name == "Climbing")
+                    .firstOrNull;
+                return person == null
+                    ? const SizedBox()
+                    : Conversation(session: s, person: person);
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+
+      await t.enterText(find.byType(TextField), "@");
+      await t.pumpAndSettle();
+      check(find.text("Bo")).findsOne();
+      if (!allowed) {
+        // Not greyed out: it is not there.
+        check(find.text("Notify everyone")).findsNothing();
+        continue;
+      }
+      // Under the people, so Enter on a bare "@" never calls on everyone.
+      check(t.getTopLeft(find.text("Notify everyone")).dy)
+          .isGreaterThan(t.getTopLeft(find.text("Bo")).dy);
+      await t.enterText(find.byType(TextField), "@bo");
+      await t.pumpAndSettle();
+      check(find.text("Notify everyone")).findsNothing();
+
+      await t.enterText(find.byType(TextField), "@ro");
+      await t.pumpAndSettle();
+      await t.tap(find.text("Notify everyone"));
+      await t.pumpAndSettle();
+      check(find.widgetWithText(MentionPill, "room")).findsOne();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(s.sent.single.trim()).equals("[room](https://matrix.to/#/@room)");
+      await t.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets("the link page finds, links and unlinks people from groups", (

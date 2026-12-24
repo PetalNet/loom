@@ -7,7 +7,6 @@ import "package:flutter/foundation.dart"
         DiagnosticsProperty,
         IterableProperty,
         ObjectFlagProperty;
-import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
@@ -17,6 +16,7 @@ import "../../media/presentation/link_card.dart";
 import "../../networks/chat_adapter.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
+import "../application/members.dart";
 import "../application/message_actions.dart";
 import "body_blocks.dart";
 import "body_text.dart";
@@ -181,18 +181,28 @@ class MessageContent extends ConsumerWidget {
           LocationCard(point, ink: ink)
         else
           selectable(
-            HookBuilder(
-              builder: (_) => ExpandableBody(
-                useLinkedBody(
-                  e.body,
-                  bodyStyle,
-                  link: own ? ink : scheme.primary,
-                  html: e.html,
-                  session: session,
-                ),
-                actionColor: own ? ink : scheme.primary,
-                key: ValueKey((e.roomId, e.id)),
-              ),
+            HookConsumer(
+              builder: (_, ref, _) {
+                // Only a message that mentions someone needs the room's
+                // people, for the faces on its pills (#239).
+                final people = (e.html ?? "").contains("matrix.to/#/")
+                    ? ref.watch(shownMembersProvider((session, e.roomId)))
+                    : null;
+                return ExpandableBody(
+                  useLinkedBody(
+                    e.body,
+                    bodyStyle,
+                    link: own ? ink : scheme.primary,
+                    html: e.html,
+                    session: session,
+                    me: session.userId(),
+                    mentioned: (id) =>
+                        people?.where((p) => p.userId == id).firstOrNull,
+                  ),
+                  actionColor: own ? ink : scheme.primary,
+                  key: ValueKey((e.roomId, e.id)),
+                );
+              },
             ),
           ),
       ],

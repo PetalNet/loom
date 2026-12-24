@@ -14,10 +14,13 @@ import "package:html/parser.dart" show parseFragment;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/cursors.dart";
+import "../../composer/presentation/mentions.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "body_blocks.dart";
 import "body_text.dart";
 import "inline_image.dart";
+import "mention_pill.dart";
 
 const monoFamily = "IBM Plex Mono";
 
@@ -30,6 +33,10 @@ const monoFamily = "IBM Plex Mono";
 ///
 /// With a [session], `<img>` Matrix media (custom emoji) is drawn in the
 /// line; without one, and for any other address, its alt text stands in.
+///
+/// A matrix.to link to a person is a mention, drawn as a pill with their
+/// name (#239): filled when it names [me], and with the face [mentioned]
+/// knows for them.
 List<BodyBlock>? htmlBlocks(
   String html,
   TextStyle style, {
@@ -38,6 +45,8 @@ List<BodyBlock>? htmlBlocks(
   bool revealSpoilers = false,
   GestureRecognizer? onSpoiler,
   LoomSession? session,
+  String? me,
+  Typer? Function(String userId)? mentioned,
 }) {
   final dom.DocumentFragment fragment = parseFragment(html);
   _resolveMarkdown(fragment);
@@ -48,6 +57,8 @@ List<BodyBlock>? htmlBlocks(
     revealSpoilers,
     onSpoiler,
     session,
+    me,
+    mentioned,
   )..children(fragment, const TextStyle());
   return w.blocks.isEmpty ? null : w.blocks;
 }
@@ -201,8 +212,12 @@ class _Writer {
     this.revealSpoilers,
     this.onSpoiler,
     this.session,
+    this.me,
+    this.mentioned,
   );
   final LoomSession? session;
+  final String? me;
+  final Typer? Function(String userId)? mentioned;
   final TextStyle base;
   final Color link;
   final TapGestureRecognizer Function(Uri)? recognizerFor;
@@ -367,6 +382,33 @@ class _Writer {
         children(n, st.merge(_code));
         _pre = false;
         _block(_gap);
+      case "a" when !_hidden && mentionedUser(n.attributes["href"]) != null:
+        final user = mentionedUser(n.attributes["href"])!;
+        final who = mentioned?.call(user);
+        // The name the sender wrote, which a contact's own name has already
+        // replaced; a bare ID, or nothing, becomes the room's name for them.
+        final written = n.text.trim();
+        final around = base.merge(st);
+        final fontSize = around.fontSize ?? 14;
+        _open();
+        _out.add(
+          MentionSpan(
+            session: session,
+            userId: user,
+            label: mentionLabel(
+              written.isEmpty || written == user
+                  ? who?.name ?? ""
+                  : written.startsWith("@")
+                  ? written.substring(1)
+                  : written,
+              user,
+            ),
+            avatar: who?.avatar,
+            me: user == me,
+            line: fontSize * (around.height ?? 1.2),
+          ),
+        );
+        _space = false;
       case "a":
         final Uri? href = Uri.tryParse(n.attributes["href"] ?? "");
         final Uri? outer = _href;
@@ -375,7 +417,7 @@ class _Writer {
                 const {"http", "https", "mailto"}.contains(href.scheme)
             ? href
             : null;
-        // A mention (matrix.to) or a link we can't open still reads as one.
+        // A room's matrix.to link or a link we can't open still reads as one.
         children(
           n,
           _href == null && href != null

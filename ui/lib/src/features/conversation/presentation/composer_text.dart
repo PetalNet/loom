@@ -197,16 +197,23 @@ class ComposerText {
   }
 }
 
-/// Up to five people whose name, a word of it, or user ID starts with [q].
+/// Up to five people whose name, a word of it, or user ID starts with [q],
+/// then the whole room where [room] says "@room" can be sent (#239). It is
+/// last, so Enter on a bare "@" never calls on everyone.
 List<Typer> mentionMatches(
   Iterable<Typer> people,
   String q,
-  Profiles profiles,
-) {
-  final String l = q.toLowerCase();
+  Profiles profiles, {
+  bool room = false,
+}) {
+  final l = q.toLowerCase();
   bool hit(Typer p) =>
       p.name.toLowerCase().split(RegExp(r"\s+")).any((w) => w.startsWith(l)) ||
       p.name.toLowerCase().startsWith(l) ||
       p.userId.toLowerCase().startsWith("@$l");
-  return people.where((p) => hit(p) || hit(profiles.typer(p))).take(5).toList();
+  return [
+    ...people.where((p) => hit(p) || hit(profiles.typer(p))).take(5),
+    if (room && roomMentionMatches(q))
+      const Typer(userId: roomMention, name: "room"),
+  ];
 }

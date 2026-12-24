@@ -154,6 +154,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.eventId == b.eventId &&
     a.replyTo == b.replyTo &&
     a.edited == b.edited &&
+    a.mentionsMe == b.mentionsMe &&
     a.threadRoot == b.threadRoot &&
     a.geoUri == b.geoUri &&
     a.html == b.html &&
@@ -284,6 +285,7 @@ class RoomEvents {
       senderAvatar: e.senderAvatar,
       kind: e.kind,
       edited: e.edited,
+      mentionsMe: e.mentionsMe,
     );
     return now == was ? was! : now;
   }

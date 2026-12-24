@@ -8,11 +8,12 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../composer/presentation/emoji_panel.dart";
+import "../../composer/presentation/mentions.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "composer_text.dart";
-import "mention_menu.dart";
+import "mention_pill.dart";
 import "network_swipe.dart";
 
 part "chat_controls.g.dart";
@@ -117,7 +118,12 @@ ChatControls chatControls(Ref ref) {
   );
   final controls = ChatControls(
     ComposerText(
-      pill: (m) => MentionPill(session: session, mention: m),
+      pill: (m) => MentionPill(
+        session: session,
+        label: m.label,
+        avatar: m.avatar,
+        room: m.userId == roomMention,
+      ),
       mentions: () => ref.read(chatAdapterProvider).members,
     ),
   );

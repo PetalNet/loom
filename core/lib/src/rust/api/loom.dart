@@ -66,6 +66,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<String> accountProfile();
 
+  /// Whether "@room" can be offered in a room: a Matrix group where this
+  /// account's power level lets it notify everyone (#239).
+  Future<bool> canMentionRoom({required String roomId});
+
   Stream<BigInt> contactsUpdates({
     required SubscriptionCancellation cancellation,
   });
@@ -1247,6 +1251,10 @@ class TimelineEntry {
   final String? replyTo;
   final bool edited;
 
+  /// Someone else's message that mentions this account or the whole room,
+  /// or that the account's push rules highlight (#239).
+  final bool mentionsMe;
+
   /// Who reacted with each key, oldest reaction first.
   final Map<String, List<String>> reactions;
   final List<String> myReactions;
@@ -1292,6 +1300,7 @@ class TimelineEntry {
     this.eventId,
     this.replyTo,
     required this.edited,
+    this.mentionsMe = false,
     required this.reactions,
     required this.myReactions,
     required this.reactionStates,
@@ -1325,6 +1334,7 @@ class TimelineEntry {
       eventId.hashCode ^
       replyTo.hashCode ^
       edited.hashCode ^
+      mentionsMe.hashCode ^
       reactions.hashCode ^
       myReactions.hashCode ^
       reactionStates.hashCode ^
@@ -1360,6 +1370,7 @@ class TimelineEntry {
           eventId == other.eventId &&
           replyTo == other.replyTo &&
           edited == other.edited &&
+          mentionsMe == other.mentionsMe &&
           reactions == other.reactions &&
           myReactions == other.myReactions &&
           reactionStates == other.reactionStates &&

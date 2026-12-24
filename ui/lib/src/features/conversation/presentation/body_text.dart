@@ -234,6 +234,8 @@ List<BodyBlock> useLinkedBody(
   required Color link,
   String? html,
   LoomSession? session,
+  String? me,
+  Typer? Function(String userId)? mentioned,
 }) {
   // New text drops the old links' recognizers (disposed by the effect below).
   final Map<Uri, TapGestureRecognizer> taps = useMemoized(
@@ -271,6 +273,8 @@ List<BodyBlock> useLinkedBody(
               revealSpoilers: revealed.value,
               onSpoiler: spoilerTap,
               session: session,
+              me: me,
+              mentioned: mentioned,
             )) ??
       [
         BodyBlock(

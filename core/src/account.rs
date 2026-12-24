@@ -964,6 +964,7 @@ mod tests {
             event_id: Some("$e".into()),
             reply_to: Some("$a".into()),
             edited: false,
+            mentions_me: false,
             reactions: [(
                 "yes".to_owned(),
                 vec!["@pest:loom.test".to_owned(), "@me:loom.test".to_owned()],

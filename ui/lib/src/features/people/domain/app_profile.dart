@@ -92,8 +92,8 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
     }
     final DocumentFragment doc = parseFragment(html);
     var changed = false;
-    for (final Element a in doc.querySelectorAll("a")) {
-      final AppProfile? p = this[_mentioned(a.attributes["href"])];
+    for (final a in doc.querySelectorAll("a")) {
+      final p = this[mentionedUser(a.attributes["href"])];
       if (p == null || a.text == p.name) continue;
       a.text = p.name;
       changed = true;
@@ -102,7 +102,9 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
   }
 }
 
-String? _mentioned(String? href) {
+/// The person a matrix.to [href] names, or null when it names a room, an
+/// event or nothing.
+String? mentionedUser(String? href) {
   const to = "https://matrix.to/#/";
   if (href == null || !href.startsWith(to)) return null;
   try {

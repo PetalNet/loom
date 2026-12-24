@@ -918,6 +918,11 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
+  /// A group can be called on as a whole.
+  @override
+  Future<bool> canMentionRoom({required String roomId}) async =>
+      (await mentionCandidates(roomId: roomId)).length > 1;
+
   /// The chat's person, then whoever else has written in it.
   @override
   Future<List<Typer>> mentionCandidates({required String roomId}) async {

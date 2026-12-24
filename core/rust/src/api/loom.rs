@@ -251,6 +251,8 @@ pub struct ReplyQuote {
     pub media: Option<MediaInfo>,
 }
 
+// `frb` here only so the field default below reaches the Dart constructor.
+#[frb]
 pub struct TimelineEntry {
     pub id: String,
     pub sender: String,
@@ -269,6 +271,10 @@ pub struct TimelineEntry {
     pub event_id: Option<String>,
     pub reply_to: Option<String>,
     pub edited: bool,
+    /// Someone else's message that mentions this account or the whole room,
+    /// or that the account's push rules highlight (#239).
+    #[frb(default = false)]
+    pub mentions_me: bool,
     /// Who reacted with each key, oldest reaction first.
     pub reactions: std::collections::HashMap<String, Vec<String>>,
     pub my_reactions: Vec<String>,
@@ -672,6 +678,7 @@ impl LoomSession {
                             event_id: i.event_id,
                             reply_to: i.reply_to,
                             edited: i.edited,
+                            mentions_me: i.mentions_me,
                             reactions: i.reactions,
                             my_reactions: i.my_reactions,
                             reaction_states: i.reaction_states,
@@ -769,6 +776,13 @@ impl LoomSession {
     pub async fn send_text(&self, room_id: String, body: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.send_text(&room_id, &body).await }).await
+    }
+
+    /// Whether "@room" can be offered in a room: a Matrix group where this
+    /// account's power level lets it notify everyone (#239).
+    pub async fn can_mention_room(&self, room_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.can_mention_room(&room_id).await }).await
     }
 
     /// People who can be @mentioned in a room, sorted by name.

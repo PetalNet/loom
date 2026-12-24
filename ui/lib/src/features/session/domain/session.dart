@@ -213,6 +213,10 @@ abstract interface class LoomSession {
   /// The people who can be @mentioned in the room, sorted by name: its
   /// members other than this account and the bridge's bots (#140).
   Future<List<Typer>> mentionCandidates({required String roomId});
+
+  /// Whether "@room" can be offered in the room (#239): a Matrix group
+  /// where this account's power level lets it notify everyone.
+  Future<bool> canMentionRoom({required String roomId});
   Future<void> setMuted({required String roomId, required bool on});
   Future<void> markUnread({required String roomId});
 
@@ -461,6 +465,11 @@ abstract class Event with _$Event {
 
     /// Whether the sender edited it since sending (#234).
     @Default(false) bool edited,
+
+    /// Someone else's message that calls on this account: it mentions the
+    /// account or the whole room, or the account's push rules highlight it
+    /// (#239).
+    @Default(false) bool mentionsMe,
   }) = _Event;
 }
 

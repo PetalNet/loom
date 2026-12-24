@@ -87,9 +87,14 @@ class _ExpandableBodyState extends State<ExpandableBody> {
                 // One past the most that fits, to tell it was exceeded.
                 maxLines: _limit + _allowedExtraLines + 1,
               )
-              // Inline images take their known space, as when drawn.
+              // Inline images and mention pills take their known space, as
+              // when drawn.
               ..setPlaceholderDimensions(
-                inlineImageDimensions(block.span, scaler),
+                inlineImageDimensions(
+                  block.span,
+                  scaler,
+                  around: DefaultTextStyle.of(c).style,
+                ),
               )
               ..layout(
                 maxWidth: math.max(

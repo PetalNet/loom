@@ -19,6 +19,16 @@ final _query = RegExp(r"(?:^|\s)@([^\s@]{0,40})$");
 /// A picked person: who, the short name on their pill, and their avatar.
 typedef Mention = ({String userId, String label, String? avatar});
 
+/// Who "@room" names in place of a user ID (#239): everyone in the room.
+/// The core sends its link as the words "@room" with `m.mentions.room` set.
+const roomMention = "@room";
+
+/// Whether the picker offers the whole room for the query [q].
+bool roomMentionMatches(String q) {
+  final l = q.toLowerCase();
+  return "room".startsWith(l) || "everyone".startsWith(l);
+}
+
 /// The name a pill shows: the display name up to " | ", where bots put a
 /// status ("Janet | 🟢 87% weekly left"), else the user ID's localpart.
 String mentionLabel(String name, String userId) {

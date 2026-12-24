@@ -57,6 +57,13 @@ bool sameRunTime(DateTime a, DateTime b) =>
     DateUtils.isSameDay(a, b) &&
     b.difference(a).abs() < const Duration(minutes: 5);
 
+/// The bubble of someone's message that calls on this account (#239): the
+/// received fill under a wash of primary, which the same ink still reads on.
+Color mentionFill(ColorScheme colors) => Color.alphaBlend(
+  colors.primary.withValues(alpha: .2),
+  colors.surfaceContainerHigh,
+);
+
 Widget messageBubble(
   BuildContext c, {
   required BorderRadius corners,
@@ -67,6 +74,7 @@ Widget messageBubble(
   bool tile = false,
   bool flush = false,
   bool failed = false,
+  bool mention = false,
 }) {
   final ColorScheme colors = Theme.of(c).colorScheme;
   return ClipRRect(
@@ -80,6 +88,8 @@ Widget messageBubble(
             ? null
             : own
             ? colors.primaryContainer
+            : mention
+            ? mentionFill(colors)
             : colors.surfaceContainerHigh,
         border: failed ? Border.all(color: colors.error, width: 1.5) : null,
         borderRadius: corners,

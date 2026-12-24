@@ -356,6 +356,10 @@ pub struct TimelineEntry {
     pub event_id: Option<String>,
     pub reply_to: Option<String>,
     pub edited: bool,
+    /// Someone else's message that calls on this account (#239): it names
+    /// the account or the whole room in `m.mentions`, or the account's push
+    /// rules highlight it.
+    pub mentions_me: bool,
     /// Who reacted with each key, oldest reaction first.
     pub reactions: HashMap<String, Vec<String>>,
     /// Reaction keys this account sent, so the UI can show and toggle them.
@@ -1838,6 +1842,22 @@ impl LoomClient {
         Ok(people)
     }
 
+    /// Whether this account may call on the whole room with "@room" (#239):
+    /// a Matrix group whose power levels let it. A chat of two has no one
+    /// else to call, and a bridged network is not known to carry it.
+    pub async fn can_mention_room(&self, room_id: &str) -> Result<bool> {
+        let room = self.room(room_id)?;
+        if room.joined_members_count() <= 2 || room.is_direct().await.unwrap_or(false) {
+            return Ok(false);
+        }
+        let accounts = bridge_accounts(&self.client).await;
+        if bridge_info(&room, &accounts, &Roster::default()).await.network != "matrix" {
+            return Ok(false);
+        }
+        let levels = room.power_levels().await.sdk()?;
+        Ok(levels.user_can_trigger_room_notification(room.own_user_id()))
+    }
+
     /// Sends an m.location message; `geo_uri` is an RFC 5870 `geo:` URI.
     pub async fn send_location(&self, room_id: &str, body: &str, geo_uri: &str) -> Result<()> {
         use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
@@ -2140,12 +2160,27 @@ fn mention_links(md: &str) -> Vec<(std::ops::Range<usize>, &str, &str)> {
     out
 }
 
+/// What a picked "@room" links to in the composer's Markdown. It is no user
+/// ID, so it can only come from the picker, never from typing "@room".
+const ROOM_MENTION: &str = "@room";
+
 /// Text whose matrix.to user links are mentions (#140): they go in
 /// `m.mentions`, so those people are notified, and the plain body shows each
-/// link's label instead of the link. Markdown becomes formatting only where
-/// the network carries it (#402); elsewhere the text goes out as typed.
+/// link's label instead of the link. A link to [`ROOM_MENTION`] calls on the
+/// whole room (#239): it goes out as the words "@room" with `m.mentions.room`
+/// set. Markdown becomes formatting only where the network carries it
+/// (#402); elsewhere the text goes out as typed.
 pub(crate) fn text_message(body: &str, formatting: bool) -> RoomMessageEventContentWithoutRelation {
     use matrix_sdk::ruma::{OwnedUserId, events::Mentions};
+    let mut whole = body.to_owned();
+    let mut room = false;
+    for (range, _, user) in mention_links(body).iter().rev() {
+        if *user == ROOM_MENTION {
+            whole.replace_range(range.clone(), ROOM_MENTION);
+            room = true;
+        }
+    }
+    let body = whole.as_str();
     let content = if formatting {
         RoomMessageEventContentWithoutRelation::text_markdown(body)
     } else {
@@ -2156,14 +2191,16 @@ pub(crate) fn text_message(body: &str, formatting: bool) -> RoomMessageEventCont
         .iter()
         .filter_map(|(_, _, user)| OwnedUserId::try_from(*user).ok())
         .collect();
-    if users.is_empty() {
+    if users.is_empty() && !room {
         return content;
     }
     let mut plain = body.to_owned();
     for (range, label, _) in links.iter().rev() {
         plain.replace_range(range.clone(), label);
     }
-    let mut content = content.add_mentions(Mentions::with_user_ids(users));
+    let mut mentions = Mentions::with_user_ids(users);
+    mentions.room = room;
+    let mut content = content.add_mentions(mentions);
     if let MessageType::Text(t) = &mut content.msgtype {
         t.body = plain;
     }
@@ -2930,6 +2967,13 @@ fn entry(
         event_id: ev.event_id().map(ToString::to_string),
         reply_to: reply.as_ref().map(|r| r.event_id.clone()),
         edited: ev.content().as_message().is_some_and(|m| m.is_edited()),
+        mentions_me: !ev.is_own()
+            && (ev.is_highlighted()
+                || ev
+                    .content()
+                    .as_message()
+                    .and_then(|m| m.mentions())
+                    .is_some_and(|m| m.room || me.is_some_and(|me| m.user_ids.contains(me)))),
         reactions: ev
             .reactions()
             .iter()
@@ -7057,6 +7101,30 @@ mod tests {
             Some(1000)
         ));
         assert!(!super::is_archived(&json!({}), Some(1000)));
+    }
+
+    #[test]
+    fn a_picked_room_mention_calls_on_everyone() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        for formatting in [true, false] {
+            let sent = super::text_message(
+                "[@room](https://matrix.to/#/@room) lunch, [Alice](https://matrix.to/#/@alice:x.org)?",
+                formatting,
+            );
+            let mentions = sent.mentions.as_ref().unwrap();
+            assert!(mentions.room);
+            assert_eq!(mentions.user_ids.len(), 1);
+            let MessageType::Text(t) = &sent.msgtype else {
+                panic!("not text")
+            };
+            assert_eq!(t.body, "@room lunch, Alice?");
+            if let Some(html) = &t.formatted {
+                assert!(html.body.contains("@room lunch"), "{}", html.body);
+                assert!(!html.body.contains("/#/@room"), "{}", html.body);
+            }
+        }
+        // Typing the words calls on no one.
+        assert!(super::text_message("@room lunch", true).mentions.is_none());
     }
 
     #[test]

@@ -36,6 +36,9 @@ abstract interface class NetworkAdapter {
   Stream<IList<Event>> timeline(Ref ref, String id);
   Stream<List<Typer>> typing(Ref ref, String id);
   Future<List<Typer>> members(String id);
+
+  /// Whether "@room" can be offered in the room (#239).
+  Future<bool> canMentionRoom(String id);
   Future<void> sendTyping(String id, bool active);
 
   /// Reads [room] up to the event [upTo], or the newest.

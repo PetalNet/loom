@@ -145,6 +145,9 @@ class ComposerBar extends HookConsumerWidget {
                 const IListConst([]),
             text.mention.value!,
             ref.read(profilesProvider(session)),
+            room:
+                ref.read(roomMentionProvider((session, route.roomId))).value ??
+                false,
           );
     void emoji() => composer.toggleEmoji(popover: widePicker);
     void pickEmoji(String e) {
@@ -738,6 +741,11 @@ class _MentionPicker extends ConsumerWidget {
                   const [],
               query,
               ref.watch(profilesProvider(session)),
+              room:
+                  ref
+                      .watch(roomMentionProvider((session, route.roomId)))
+                      .value ??
+                  false,
             );
             if (matches.isEmpty) return const SizedBox.shrink();
             return Align(
