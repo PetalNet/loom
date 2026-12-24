@@ -281,9 +281,6 @@ jobs:
       id-token: write
       attestations: write
     env:
-      # The core's wasm toolchain, pinned so its caches stay valid from day to
-      # day. FRB's build-web needs a nightly for -Z build-std.
-      LOOM_WASM_TOOLCHAIN: nightly-2026-12-06
       LOOM_CORE_PKG: ${{ github.workspace }}/.core-pkg
       # build_web.dart defaults to 2 jobs for a shared build host's memory; the
       # hosted runner has 4 vCPUs and 16 GB.
@@ -315,27 +312,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .core-pkg
-          key: core-pkg-${{ env.LOOM_WASM_TOOLCHAIN }}-wasm-pack-0.15.2-frb-2.13.0-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.dart') }}
+          key: core-pkg-wasm-pack-0.15.2-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web*.dart') }}
 
-      - name: Prepare Rust for wasm
+      - name: Prepare Rust
         if: steps.core-pkg.outputs.cache-hit != 'true'
-        run: |
-          rustup toolchain install "$LOOM_WASM_TOOLCHAIN" --profile minimal --component rust-src --target wasm32-unknown-unknown
-          (cd ../core/rust && rustup show active-toolchain)
+        run: (cd ../core/rust && rustup show active-toolchain)
 
       - uses: actions/cache@v4
         if: steps.core-pkg.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/.cargo/bin/wasm-pack
-            ~/.cargo/bin/flutter_rust_bridge_codegen
-          key: web-tools-wasm-pack-0.15.2-frb-2.13.0
+          path: ~/.cargo/bin/wasm-pack
+          key: wasm-pack-0.15.2
 
-      - name: Install wasm-pack and the FRB codegen
+      - name: Install wasm-pack
         if: steps.core-pkg.outputs.cache-hit != 'true'
-        run: |
-          command -v wasm-pack || cargo install --locked wasm-pack --version 0.15.2
-          command -v flutter_rust_bridge_codegen || cargo install --locked flutter_rust_bridge_codegen --version 2.13.0
+        run: command -v wasm-pack || cargo install --locked wasm-pack --version 0.15.2
 
       # When the core changed, cargo still reuses every dependency it built
       # before.
@@ -349,16 +340,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: web-deps-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'ui/tool/build_web.dart') }}
-          restore-keys: web-deps-${{ env.LOOM_WASM_TOOLCHAIN }}-
+          key: wasm-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'ui/tool/build_web*.dart') }}
+          restore-keys: wasm-deps-
 
-      # This build compiles the standard library too, from the toolchain's
-      # source, which the toolchain in the key pins.
-      - name: Date vendor/ and the standard library back
+      - name: Date vendor/ back
         if: steps.deps.outputs.cache-hit == 'true'
-        run: |
-          sysroot=$(rustup run "$LOOM_WASM_TOOLCHAIN" rustc --print sysroot)
-          find ../vendor "$sysroot/lib/rustlib/src" -type f -exec touch -d 2000-01-01 {} +
+        run: find ../vendor -type f -exec touch -d 2000-01-01 {} +
 
       - name: Build the web release
         run: |

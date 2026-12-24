@@ -9,7 +9,7 @@ import "dart:io";
 import "package:crypto/crypto.dart";
 
 import "../../core/hook/remap_paths.dart";
-import "build_web_core.dart" show wasmToolchain;
+import "build_web_core.dart" show wasmFeatures, wasmPackArgs;
 
 const stem = "rust_lib_loom_spike";
 const pair = ["$stem.js", "${stem}_bg.wasm"];
@@ -178,28 +178,10 @@ Future<String> corePackage(String stage) async {
     final value? when value.isNotEmpty => value,
     _ => fallback,
   };
-  final toolchain = setting("LOOM_WASM_TOOLCHAIN", wasmToolchain());
-  final flags = [
-    "-C target-feature=+bulk-memory,+mutable-globals",
-    ...remapPaths(
-      repository: Directory.current.parent.path,
-      toolchain: read("rustup", [
-        ...["run", toolchain, "rustc", "--print", "sysroot"],
-      ]),
-    ),
-  ];
   await run(
-    "flutter_rust_bridge_codegen",
-    [
-      ...["build-web", "--release", "--output", stage],
-      "--wasm-pack-rustup-toolchain",
-      toolchain,
-      "--wasm-pack-rustflags",
-      flags.join(" "),
-    ],
-    // core/ is a pub workspace member: its packages resolve from the root
-    // pubspec.lock and .dart_tool.
-    workingDirectory: "../core",
+    "wasm-pack",
+    wasmPackArgs("$stage/pkg"),
+    workingDirectory: "../core/rust",
     // Thin LTO makes the wasm both slower to build and larger to download (on
     // an M-series Mac: core rebuild 59 s vs 33 s, gzip 10.6 MB vs 9.1 MB after
     // wasm-opt -O1). One codegen unit stops generic code being compiled once
@@ -207,6 +189,10 @@ Future<String> corePackage(String stage) async {
     // 5.23 MB at zstd -19 (#13). Android's .so keeps the release profile in
     // Cargo.toml.
     environment: {
+      "RUSTFLAGS": [
+        wasmFeatures,
+        ...remapPaths(repository: Directory.current.parent.path),
+      ].join(" "),
       "CARGO_BUILD_JOBS": setting("CARGO_BUILD_JOBS", "2"),
       "CARGO_PROFILE_RELEASE_LTO": "false",
       "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",

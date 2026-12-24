@@ -8,8 +8,6 @@ library;
 
 import "dart:io";
 
-const ci = ".github/workflows/ci.yml";
-
 Future<void> main() async {
   // The repository root.
   Directory.current = Directory.fromUri(Platform.script.resolve("../.."));
@@ -23,7 +21,6 @@ Future<void> main() async {
       File("core/Cargo.toml"),
       File("Cargo.toml"),
       File("Cargo.lock"),
-      File(ci),
       File("ui/tool/build_web_core.dart"),
     ];
     if (!inputs.any((file) => file.lastModifiedSync().isAfter(time))) {
@@ -34,20 +31,14 @@ Future<void> main() async {
   // Edits made during the build must count as newer than it.
   final started = DateTime.now();
 
-  // What flutter_rust_bridge_codegen build-web runs in build_web.dart, tuned
-  // for rebuild time over download size: parallel codegen units and no
+  // Tuned for rebuild time over download size: parallel codegen units and no
   // wasm-opt, which takes longer than the compile.
   final wasmPack = await Process.start(
     "wasm-pack",
-    [
-      ...["build", "-t", "no-modules"],
-      ...["-d", "${Directory.current.path}/ui/web/pkg"],
-      ...["--no-typescript", "--no-opt", "--out-name", "rust_lib_loom_spike"],
-      ...["core/rust", "--", "--locked", "-Z", "build-std=std,panic_abort"],
-    ],
+    wasmPackArgs("${Directory.current.path}/ui/web/pkg", optimize: false),
+    workingDirectory: "core/rust",
     environment: {
-      "RUSTUP_TOOLCHAIN": wasmToolchain(),
-      "RUSTFLAGS": "-C target-feature=+bulk-memory,+mutable-globals",
+      "RUSTFLAGS": wasmFeatures,
       "CARGO_PROFILE_RELEASE_LTO": "false",
       "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
     },
@@ -60,16 +51,20 @@ Future<void> main() async {
     ..setLastModifiedSync(started);
 }
 
-/// The nightly that CI pins for the core's wasm.
-String wasmToolchain() =>
-    RegExp(
-          r"^ *LOOM_WASM_TOOLCHAIN: (.*)$",
-          multiLine: true,
-        )
-        .firstMatch(
-          File.fromUri(Platform.script.resolve("../../$ci")).readAsStringSync(),
-        )!
-        .group(1)!;
+/// rustc flags for the core's single-threaded wasm.
+const wasmFeatures = "-C target-feature=+bulk-memory,+mutable-globals";
+
+/// wasm-pack's arguments to build the core into [output], an absolute path.
+/// Run it in core/rust, whose rust-toolchain.toml picks the toolchain.
+///
+/// flutter_rust_bridge's own build-web always rebuilds the standard library,
+/// which takes a nightly. Only threaded wasm needs that.
+List<String> wasmPackArgs(String output, {bool optimize = true}) => [
+  ...["build", "-t", "no-modules", "-d", output],
+  ...["--no-typescript", "--out-name", "rust_lib_loom_spike"],
+  if (!optimize) "--no-opt",
+  ...[".", "--", "--locked"],
+];
 
 /// The files under [directory], without Cargo's build output.
 Iterable<File> sources(Directory directory) sync* {

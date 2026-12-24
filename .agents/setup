@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prepares an Amp orb to analyze, test and serve ui/: the Flutter SDK that CI
-# pins, the Rust toolchains core/rust and CI's web build pin, pub packages, and
-# first builds of the core, which take minutes cold: native for `flutter test`,
-# wasm for the web app in .amp/services.yaml.
+# pins, the Rust toolchain core/rust pins, pub packages, and first builds of the
+# core, which take minutes cold: native for `flutter test`, wasm for the web app
+# in .amp/services.yaml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,12 +35,8 @@ fi
 export PATH="$HOME/.cargo/bin:$flutter_home/bin:$PATH"
 (cd core/rust && rustup show active-toolchain >/dev/null)
 
-wasm_toolchain=$(sed -n 's/^ *LOOM_WASM_TOOLCHAIN: //p' .github/workflows/ci.yml)
 wasm_pack_version=$(sed -n 's/.*cargo install --locked wasm-pack --version //p' .github/workflows/ci.yml)
-step "Rust $wasm_toolchain and wasm-pack $wasm_pack_version"
-if ! rustup run "$wasm_toolchain" rustc --version 2>/dev/null; then
-  rustup toolchain install "$wasm_toolchain" --profile minimal --component rust-src --target wasm32-unknown-unknown
-fi
+step "wasm-pack $wasm_pack_version"
 # The release binary CI's `cargo install` would build, without a minute of
 # compiling.
 if [[ $(wasm-pack --version 2>/dev/null) != "wasm-pack $wasm_pack_version" ]]; then
