@@ -756,6 +756,7 @@ mod tests {
                         None,
                         None,
                         None,
+                        None,
                         thumbnail,
                     )
                     .await
@@ -812,6 +813,7 @@ mod tests {
             photo,
             "photo",
             "image/jpeg",
+            None,
             None,
             None,
             None,
