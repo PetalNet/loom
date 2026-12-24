@@ -1144,7 +1144,8 @@ pub struct LoginServer {
     /// The server whose page the browser would open, which the server's own
     /// discovery may put elsewhere: shown before anyone signs in there.
     pub page: Option<String>,
-    /// The `m.login.sso` identity providers to choose from, as (ID, name).
+    /// The `m.login.sso` identity providers to choose from, as (ID, name
+    /// to show).
     /// Empty when the server offers OAuth, which has its own chooser.
     pub providers: Vec<(String, String)>,
 }
@@ -1244,7 +1245,10 @@ async fn find_login(user: &str, homeserver: &str, sso: bool) -> Result<LoginServ
             Some(sso) => sso
                 .identity_providers
                 .iter()
-                .map(|p| (p.id.clone(), p.name.clone()))
+                .map(|p| {
+                    let name = pins::clean_name(&p.name).unwrap_or_else(|| pins::shown_id(&p.id));
+                    (p.id.clone(), name)
+                })
                 .collect(),
             _ => Vec::new(),
         },

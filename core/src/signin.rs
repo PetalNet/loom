@@ -989,7 +989,8 @@ mod tests {
             json!([
                 { "type": "m.login.password" },
                 { "type": "m.login.sso", "identity_providers": [
-                    { "id": "oidc-example", "name": "Example ID" },
+                    { "id": "oidc-example", "name": "Example\u{202e} ID\n" },
+                    { "id": "oidc-blank", "name": "\u{200b}" },
                 ]},
                 { "type": "m.login.token" },
             ]),
@@ -1001,7 +1002,11 @@ mod tests {
         assert!(found.password && found.browser);
         assert_eq!(
             found.providers,
-            [("oidc-example".to_owned(), "Example ID".to_owned())]
+            [
+                ("oidc-example".to_owned(), "Example ID".to_owned()),
+                // A name with nothing to see in it is none.
+                ("oidc-blank".to_owned(), "oidc-blank".to_owned()),
+            ]
         );
         // An app that comes back through a URL scheme is not offered
         // `m.login.sso`, whose login token any app claiming the scheme

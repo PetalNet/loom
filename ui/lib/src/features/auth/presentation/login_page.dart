@@ -16,6 +16,7 @@ import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/debug.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 import "../../verification/presentation/onboarding.dart";
 import "../application/sign_in.dart";
@@ -604,10 +605,10 @@ class LoginPage extends HookConsumerWidget {
                             padding: const EdgeInsets.only(bottom: 12),
                             child: elsewhere(
                               sendsTo.value == lookedUp
-                                  ? "Your account signs in to $homeserver. "
+                                  ? "Your account signs in to ${shownId(homeserver)}. "
                                         "Press Open inbox again to send your "
                                         "password there."
-                                  : "Signs in to $homeserver",
+                                  : "Signs in to ${shownId(homeserver)}",
                             ),
                           ),
                         FilledButton(
@@ -635,7 +636,7 @@ class LoginPage extends HookConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (page != null && page != named)
-                          elsewhere("Opens $page"),
+                          elsewhere("Opens ${shownId(page)}"),
                         if (providers.isEmpty)
                           browserButton("Continue with SSO", null)
                         else
