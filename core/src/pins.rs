@@ -509,14 +509,8 @@ mod tests {
 
     async fn my_id() -> String {
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
-        let me = server
-            .client_builder()
-            .build()
-            .await
-            .user_id()
-            .unwrap()
-            .to_string();
-        me
+        let client = server.client_builder().build().await;
+        client.user_id().unwrap().to_string()
     }
 
     #[tokio::test]
