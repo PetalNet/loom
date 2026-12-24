@@ -46,6 +46,10 @@ enum MessageAction implements MessageChoice {
 
   /// Put the sender on the account's ignore list (#252).
   ignore,
+
+  /// Pin the message for everyone in the room, or take it down (#247).
+  pin,
+  unpin,
   moreReactions,
 
   /// Hold Copy on a long message: open the full-screen Select text view.
@@ -146,6 +150,10 @@ Future<MessageChoice?> showMessageMenu(
 
   /// The sender can be ignored: a Matrix account other than this one.
   bool ignore = false,
+
+  /// Whether the message is pinned in its room, where this account may
+  /// change that; null leaves Pin out.
+  bool? pinned,
   bool reply = true,
   bool edit = true,
   bool delete = true,
@@ -187,11 +195,14 @@ Future<MessageChoice?> showMessageMenu(
         danger: true,
       ),
   ];
-  const more = <MenuEntry<MessageAction>>[
-    MenuEntry(Symbols.forward_rounded, "Forward", null),
-    MenuEntry(Symbols.push_pin_rounded, "Pin", null),
-    MenuEntry(Symbols.check_circle_rounded, "Select", null),
-    MenuEntry(Symbols.info_rounded, "Info", MessageAction.info),
+  final more = <MenuEntry<MessageAction>>[
+    const MenuEntry(Symbols.forward_rounded, "Forward", null),
+    if (pinned == false)
+      const MenuEntry(Symbols.keep_rounded, "Pin", MessageAction.pin)
+    else if (pinned == true)
+      const MenuEntry(Symbols.keep_off_rounded, "Unpin", MessageAction.unpin),
+    const MenuEntry(Symbols.check_circle_rounded, "Select", null),
+    const MenuEntry(Symbols.info_rounded, "Info", MessageAction.info),
   ];
   if (at != null) {
     final MessageAction? picked = await showContextMenu(

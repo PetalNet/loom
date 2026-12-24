@@ -134,6 +134,24 @@ pub struct RoomDetails {
     pub can_invite: bool,
 }
 
+/// One of a room's pinned messages (#247), as the conversation's banner
+/// shows it: `body` and `sender_name` are single lines, already cleaned.
+pub struct PinnedMessage {
+    pub event_id: String,
+    pub sender: String,
+    pub sender_name: Option<String>,
+    pub is_own: bool,
+    pub body: String,
+    pub ts: u64,
+}
+
+/// A room's pinned messages, oldest message first, and whether this
+/// account's power level lets it pin and unpin.
+pub struct RoomPins {
+    pub messages: Vec<PinnedMessage>,
+    pub can_pin: bool,
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -1075,6 +1093,46 @@ impl LoomSession {
     pub async fn leave_room(&self, room_id: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.leave_room(&room_id).await }).await
+    }
+
+    /// The room's pinned messages (`m.room.pinned_events`), now and on
+    /// every change (#247).
+    pub async fn pins(
+        &self,
+        room_id: String,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<RoomPins>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_pins_until(&room_id, stop, move |pins| {
+                sink.add(RoomPins {
+                    messages: pins
+                        .messages
+                        .into_iter()
+                        .map(|m| PinnedMessage {
+                            event_id: m.event_id,
+                            sender: m.sender,
+                            sender_name: m.sender_name,
+                            is_own: m.is_own,
+                            body: m.body,
+                            ts: m.ts,
+                        })
+                        .collect(),
+                    can_pin: pins.can_pin,
+                })
+                .is_ok()
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Pins a message for everyone in the room, or unpins it (#247).
+    pub async fn set_pinned(&self, room_id: String, event_id: String, on: bool) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_pinned(&room_id, &event_id, on).await }).await
     }
 
     /// Replaces the account's manual contact links.

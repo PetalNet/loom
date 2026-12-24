@@ -65,6 +65,11 @@ abstract class ChatAdapter {
   /// Puts the event's sender on the ignore list; only where [canIgnore].
   Future<void> ignore(Event event) =>
       throw UnsupportedError("This network has no ignore list");
+
+  /// Pins the message for everyone in its room, or unpins it (#247); only
+  /// where the room's pins say this account may.
+  Future<void> pin(Event event, {required bool on}) =>
+      throw UnsupportedError("This network has no pinned messages");
   List<String>? reactions(Network service);
   bool multipleReactions(Network service);
   Future<void> react(Event event, String emoji);

@@ -1240,6 +1240,46 @@ echo "$sheets sheets written to $out"''';
     required String userId,
   }) async => invited.add((roomId, userId));
 
+  /// What is pinned in each room, by event ID, in the order pinned.
+  final _pinnedIn = <String, List<String>>{};
+
+  /// Anyone may pin in a group; a chat between two people has no use for it.
+  @override
+  Stream<RoomPins> pins({required String roomId}) => _watch(() {
+    final pinned = _pinnedIn[roomId] ?? const <String>[];
+    final messages = [
+      for (final e in _events.values.expand((v) => v))
+        if (e.roomId == roomId && pinned.contains(e.eventId ?? e.id))
+          PinnedMessage(
+            eventId: e.eventId ?? e.id,
+            sender: e.delivery != Delivery.received
+                ? userId()
+                : e.sender ?? "@${e.id.split("-").first}:example.org",
+            senderName: e.senderName,
+            isOwn: e.delivery != Delivery.received,
+            body: e.media != null ? "Photo" : e.body,
+            ts: BigInt.from(e.time.millisecondsSinceEpoch),
+          ),
+    ]..sort((a, b) => a.ts.compareTo(b.ts));
+    return RoomPins(
+      messages: messages,
+      canPin: _people.any(
+        (p) => p.kind != Kind.chats && p.routes.any((r) => r.roomId == roomId),
+      ),
+    );
+  });
+
+  @override
+  Future<void> setPinned({
+    required String roomId,
+    required String eventId,
+    required bool on,
+  }) async {
+    final pinned = _pinnedIn.putIfAbsent(roomId, () => [])..remove(eventId);
+    if (on) pinned.add(eventId);
+    _updates.add(null);
+  }
+
   @override
   Future<void> leaveRoom({required String roomId}) async {
     final i = _people.indexWhere(

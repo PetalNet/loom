@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **26 are full, 21 partial and 17 missing** (the first
+**Summary.** Of 64 items, **27 are full, 21 partial and 16 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -85,7 +85,7 @@ the row's status is the same and only its references were refreshed.
 | `m.room.join_rules` | No | No | missing | no match for `join_rule` | | #245 | |
 | `m.room.history_visibility` | No | No | missing | no match for `history_visibility` | | #245 | |
 | `m.room.canonical_alias` | Partial | No | partial | Only as a display-name source: core `lib.rs:2663`, SDK `cached_display_name` (`lib.rs:2913`) | Alias not shown, can't be set or joined. | #245 | |
-| `m.room.pinned_events` | No | No | missing | no match for `pinned_event` or `m.room.pinned` | "Pin" in Loom means the `m.favourite` tag, not pinned messages. | #247 | |
+| `m.room.pinned_events` | Yes | Yes | full | core `pins.rs` (`subscribe_pins_until` over the SDK's pinned-events timeline, `set_pinned`); banner `ui/lib/src/features/conversation/presentation/pinned_banner.dart`; Pin and Unpin in the message menu (`message_menu.dart`), listed only when the power level allows | A chat's "Pin" in the inbox is still the `m.favourite` tag. | #247 | |
 | `m.room.create` (room types, spaces) | Partial | No | partial | `is_space` core `lib.rs:3106`; spaces left out of chats and people lists (`ui/lib/src/features/people/domain/people_book.dart:115`) | Only used to hide spaces. Channels come from Beeper's bridge metadata (`is_channel`, core `lib.rs:3051`, from `bridge_info`), not room types. | #42, #103 (open, Beeper channels); #248 | |
 | Read receipts `m.read` | Yes | Yes | full | Send core `actions.rs:255` `mark_read`, UI `matrix_adapter.dart:58` `markRead`; readers in core `entry` (`read_receipts`), drawn as reader faces and read state (`room_events.dart` `_event`) | | #34, #116 (closed) | |
 | `m.read.private` | No | Yes | full | `mark_read(private)` sends `ReceiptType::ReadPrivate` (core `actions.rs:273-290`); the "Private Matrix receipts" setting drives it, app wide (`settings_page.dart:398`) and per chat account (`ui/lib/src/features/settings/presentation/chat_accounts.dart:688`), read in `matrix_adapter.dart:60` and for notification "mark read" in `ui/lib/src/features/push/application/push.dart:1022` | Private receipts are never shown to anyone, by design. | #250 | Was missing: no Dart caller. |
@@ -151,7 +151,7 @@ Open, with only the plumbing done:
 - #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
 
 Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
-#244, #245, #246, #247, #248, #251 (only this account's own presence is set),
+#244, #245, #246, #248, #251 (only this account's own presence is set),
 #252, #253, #254, #255, #256, #257, #258, #262, #413, #414.
 
 ## Rules from the 23 December review that apply to these rows

@@ -138,6 +138,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Contacts combined or split by hand, as account-data JSON (#111).
   Future<String> peopleLinks();
 
+  /// The room's pinned messages (`m.room.pinned_events`), now and on
+  /// every change (#247).
+  Stream<RoomPins> pins({
+    required String roomId,
+    required SubscriptionCancellation cancellation,
+  });
+
   Future<String?> readContacts();
 
   /// The room's unsent draft as synced through the account (#413), as the
@@ -171,17 +178,6 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<List<RoomSummary>> rooms({
     required SubscriptionCancellation cancellation,
-  });
-
-  /// Asks the homeserver for messages containing `term` in `room_ids`,
-  /// newest first (#256). Only joined rooms known not to be encrypted are
-  /// asked about, and the page names them: a server cannot read the
-  /// others, which the UI searches from what is loaded on the device.
-  /// `next_batch` continues a search.
-  Future<MessageSearchPage> searchMessages({
-    required List<String> roomIds,
-    required String term,
-    String? nextBatch,
   });
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
@@ -230,6 +226,13 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Replaces the account's manual contact links.
   Future<void> setPeopleLinks({required String json});
+
+  /// Pins a message for everyone in the room, or unpins it (#247).
+  Future<void> setPinned({
+    required String roomId,
+    required String eventId,
+    required bool on_,
+  });
 
   /// Registers this device's pusher; `gateway` None removes it.
   Future<void> setPusher({
@@ -510,74 +513,45 @@ class MediaThumbnail {
           height == other.height;
 }
 
-/// A message the homeserver's search found (#256).
-class MessageHit {
-  final String roomId;
-
-  /// The message's event ID; a hit on an edit names the message edited.
+/// One of a room's pinned messages (#247), as the conversation's banner
+/// shows it: `body` and `sender_name` are single lines, already cleaned.
+class PinnedMessage {
   final String eventId;
   final String sender;
-
-  /// Plain text, without a reply's quoted fallback.
+  final String? senderName;
+  final bool isOwn;
   final String body;
   final BigInt ts;
 
-  const MessageHit({
-    required this.roomId,
+  const PinnedMessage({
     required this.eventId,
     required this.sender,
+    this.senderName,
+    required this.isOwn,
     required this.body,
     required this.ts,
   });
 
   @override
   int get hashCode =>
-      roomId.hashCode ^
       eventId.hashCode ^
       sender.hashCode ^
+      senderName.hashCode ^
+      isOwn.hashCode ^
       body.hashCode ^
       ts.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is MessageHit &&
+      other is PinnedMessage &&
           runtimeType == other.runtimeType &&
-          roomId == other.roomId &&
           eventId == other.eventId &&
           sender == other.sender &&
+          senderName == other.senderName &&
+          isOwn == other.isOwn &&
           body == other.body &&
           ts == other.ts;
-}
-
-/// One page of server search hits, newest first.
-class MessageSearchPage {
-  final List<MessageHit> hits;
-
-  /// Passed back for the next, older page; None on the last.
-  final String? nextBatch;
-
-  /// The rooms the server was asked about. The rest are for the device to
-  /// search: encrypted, not known not to be, or not joined.
-  final List<String> rooms;
-
-  const MessageSearchPage({
-    required this.hits,
-    this.nextBatch,
-    required this.rooms,
-  });
-
-  @override
-  int get hashCode => hits.hashCode ^ nextBatch.hashCode ^ rooms.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MessageSearchPage &&
-          runtimeType == other.runtimeType &&
-          hits == other.hits &&
-          nextBatch == other.nextBatch &&
-          rooms == other.rooms;
 }
 
 @freezed
@@ -742,6 +716,29 @@ class RoomDetails {
           canInvite == other.canInvite;
 }
 
+/// A room's pinned messages, oldest message first, and whether this
+/// account's power level lets it pin and unpin.
+class RoomPins {
+  final List<PinnedMessage> messages;
+  final bool canPin;
+
+  const RoomPins({
+    required this.messages,
+    required this.canPin,
+  });
+
+  @override
+  int get hashCode => messages.hashCode ^ canPin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomPins &&
+          runtimeType == other.runtimeType &&
+          messages == other.messages &&
+          canPin == other.canPin;
+}
+
 class RoomSummary {
   final String id;
   final String name;
@@ -778,12 +775,6 @@ class RoomSummary {
 
   /// The other person's user ID in a DM, when there is exactly one.
   final String? dmUser;
-
-  /// The other person in a Matrix direct chat, when this account's own
-  /// `m.direct` lists the room under their ID and they are its only other
-  /// member, joined or invited, by the membership event's state key. What
-  /// says who someone is (the app badge, #434) reads this, not `dm_user`.
-  final String? directMember;
 
   /// How many people have joined, bridge bots and this account included.
   final int? memberCount;
@@ -859,7 +850,6 @@ class RoomSummary {
     this.bridgeHost,
     required this.dmIdentifiers,
     this.dmUser,
-    this.directMember,
     this.memberCount,
     required this.isDirect,
     required this.markedUnread,
@@ -902,7 +892,6 @@ class RoomSummary {
       bridgeHost.hashCode ^
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
-      directMember.hashCode ^
       memberCount.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
@@ -947,7 +936,6 @@ class RoomSummary {
           bridgeHost == other.bridgeHost &&
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&
-          directMember == other.directMember &&
           memberCount == other.memberCount &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&

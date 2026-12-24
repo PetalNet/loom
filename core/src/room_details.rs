@@ -69,7 +69,7 @@ pub fn clean_topic(raw: &str) -> Option<String> {
 
 /// Bidirectional overrides, embeddings and isolates, and invisible marks: a
 /// topic using them can read as something other than what was typed.
-fn reorders(c: char) -> bool {
+pub(crate) fn reorders(c: char) -> bool {
     matches!(
         c,
         '\u{200b}'..='\u{200f}'
@@ -227,7 +227,7 @@ mod topic_tests {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-mod tests {
+pub(crate) mod tests {
     use super::RoomDetails;
     use crate::LoomClient;
     use matrix_sdk::{RoomState, test_utils::mocks::MatrixMockServer};
@@ -237,10 +237,12 @@ mod tests {
         matchers::{body_json, method, path_regex},
     };
 
-    const ROOM: &str = "!walks:loom.test";
+    pub(crate) const ROOM: &str = "!walks:loom.test";
 
     /// A client that has synced `ROOM` with this state.
-    async fn joined(state: Vec<Value>) -> (MatrixMockServer, matrix_sdk::Client, LoomClient) {
+    pub(crate) async fn joined(
+        state: Vec<Value>,
+    ) -> (MatrixMockServer, matrix_sdk::Client, LoomClient) {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = LoomClient::new(client.clone(), std::env::temp_dir());
@@ -268,7 +270,7 @@ mod tests {
         (server, client, loom)
     }
 
-    async fn sync(server: &MatrixMockServer, client: &matrix_sdk::Client, rooms: Value) {
+    pub(crate) async fn sync(server: &MatrixMockServer, client: &matrix_sdk::Client, rooms: Value) {
         // The SDK takes a response whose token it already holds for a repeat
         // and skips it.
         static BATCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

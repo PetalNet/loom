@@ -61,6 +61,18 @@ abstract interface class RoomControl {
   /// Leaves the room. It is gone from the room list when this completes,
   /// or soon after on a slow connection.
   Future<void> leaveRoom({required String roomId});
+
+  /// The room's pinned messages (`m.room.pinned_events`, #247), oldest
+  /// message first, and whether this account may pin: now and whenever
+  /// either changes. Each message is one line that is safe to draw.
+  Stream<RoomPins> pins({required String roomId});
+
+  /// Pins the message [eventId] for everyone in the room, or unpins it.
+  Future<void> setPinned({
+    required String roomId,
+    required String eventId,
+    required bool on,
+  });
 }
 
 abstract interface class LoomSession {

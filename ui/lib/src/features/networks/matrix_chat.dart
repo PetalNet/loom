@@ -110,6 +110,15 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<void> ignore(Event event) =>
       session.setIgnored(userId: event.sender!, on: true);
   @override
+  Future<void> pin(Event event, {required bool on}) => switch (session) {
+    final RoomControl control => control.setPinned(
+      roomId: event.roomId,
+      eventId: event.eventId!,
+      on: on,
+    ),
+    _ => super.pin(event, on: on),
+  };
+  @override
   List<String>? reactions(Network service) =>
       reactionCatalog(service)?.values.toList();
   @override

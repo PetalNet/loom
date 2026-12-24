@@ -471,6 +471,26 @@ class LiveSession
       ready.then((h) => h.leaveRoom(roomId: roomId));
 
   @override
+  Stream<RoomPins> pins({required String roomId}) async* {
+    final session = await ready;
+    final stop = await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.pins(roomId: roomId, cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
+  Future<void> setPinned({
+    required String roomId,
+    required String eventId,
+    required bool on,
+  }) => ready.then(
+    (h) => h.setPinned(roomId: roomId, eventId: eventId, on_: on),
+  );
+
+  @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>
       ready.then((h) => h.hideForMe(roomId: roomId, itemId: itemId));
   @override

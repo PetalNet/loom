@@ -17,6 +17,7 @@ mod drafts;
 pub mod edits;
 mod outbox;
 pub mod search;
+pub mod pins;
 pub mod room_details;
 pub mod state;
 

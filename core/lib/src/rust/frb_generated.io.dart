@@ -129,6 +129,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<List<TimelineEntry>>
+  dco_decode_StreamSink_list_timeline_entry_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<RoomPins> dco_decode_StreamSink_room_pins_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<BigInt> dco_decode_StreamSink_u_64_Sse(dynamic raw);
 
   @protected
@@ -180,7 +190,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
-  List<MessageHit> dco_decode_list_message_hit(dynamic raw);
+  List<PinnedMessage> dco_decode_list_pinned_message(dynamic raw);
 
   @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
@@ -232,12 +242,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaThumbnail dco_decode_media_thumbnail(dynamic raw);
 
   @protected
-  MessageHit dco_decode_message_hit(dynamic raw);
-
-  @protected
-  MessageSearchPage dco_decode_message_search_page(dynamic raw);
-
-  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -263,6 +267,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint16List? dco_decode_opt_list_prim_u_16_strict(dynamic raw);
+
+  @protected
+  PinnedMessage dco_decode_pinned_message(dynamic raw);
 
   @protected
   PushPreview dco_decode_push_preview(dynamic raw);
@@ -302,6 +309,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails dco_decode_room_details(dynamic raw);
+
+  @protected
+  RoomPins dco_decode_room_pins(dynamic raw);
 
   @protected
   RoomSummary dco_decode_room_summary(dynamic raw);
@@ -459,6 +469,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<RoomPins> sse_decode_StreamSink_room_pins_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<BigInt> sse_decode_StreamSink_u_64_Sse(
     SseDeserializer deserializer,
   );
@@ -518,7 +533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
-  List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
+  List<PinnedMessage> sse_decode_list_pinned_message(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
@@ -576,14 +593,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaThumbnail sse_decode_media_thumbnail(SseDeserializer deserializer);
 
   @protected
-  MessageHit sse_decode_message_hit(SseDeserializer deserializer);
-
-  @protected
-  MessageSearchPage sse_decode_message_search_page(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -619,6 +628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint16List? sse_decode_opt_list_prim_u_16_strict(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PinnedMessage sse_decode_pinned_message(SseDeserializer deserializer);
 
   @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer);
@@ -668,6 +680,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails sse_decode_room_details(SseDeserializer deserializer);
+
+  @protected
+  RoomPins sse_decode_room_pins(SseDeserializer deserializer);
 
   @protected
   RoomSummary sse_decode_room_summary(SseDeserializer deserializer);
@@ -839,14 +854,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_rooms_edit_Sse(
-    RustStreamSink<RoomsEdit> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_StreamSink_timeline_edit_Sse(
-    RustStreamSink<TimelineEdit> self,
+  void sse_encode_StreamSink_room_pins_Sse(
+    RustStreamSink<RoomPins> self,
     SseSerializer serializer,
   );
 
@@ -920,8 +929,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_message_hit(
-    List<MessageHit> self,
+  void sse_encode_list_pinned_message(
+    List<PinnedMessage> self,
     SseSerializer serializer,
   );
 
@@ -1004,15 +1013,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_message_hit(MessageHit self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_message_search_page(
-    MessageSearchPage self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -1053,6 +1053,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint16List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_pinned_message(PinnedMessage self, SseSerializer serializer);
 
   @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer);
@@ -1108,6 +1111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_room_details(RoomDetails self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_pins(RoomPins self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_summary(RoomSummary self, SseSerializer serializer);
