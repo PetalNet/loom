@@ -50,6 +50,7 @@ lands on one platform only names the issue that tracks the other.
 - Flutter 3.50.1 (Dart 3.14.0)
 - Rust via [rustup](https://rustup.rs/); `core/rust/rust-toolchain.toml` pins
   the toolchain (1.100.1) and cross-compilation targets
+- For the Rust tests: [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/)
 - For Android: Android NDK 28.2.13676358 and JDK 21
 - For the web: [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) 0.15.2
 - `flutter_rust_bridge_codegen` 2.13.0, only if you change the bridge API:
@@ -78,7 +79,7 @@ cd ui && flutter test
 ```
 
 ```bash
-cd core && cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked
+cd core && cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo nextest run --locked
 ```
 
 Use made-up people, messages, numbers and addresses in tests, fixtures, goldens,

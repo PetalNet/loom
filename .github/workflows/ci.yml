@@ -238,6 +238,7 @@ jobs:
           toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust/rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          curl -fsSL https://get.nexte.st/0.9.154/linux | tar -xz -C ~/.cargo/bin
 
       - uses: actions/cache@v4
         id: deps
@@ -268,7 +269,7 @@ jobs:
 
       - name: Test the core
         working-directory: core
-        run: cargo test --locked
+        run: cargo nextest run --locked
 
   web:
     runs-on: ubuntu-latest
