@@ -1084,7 +1084,7 @@ void main() {
     check(one.title).equals("Encrypted, not everyone checked");
     check(one.summary).contains("could not check @odd:far.test");
     // Whatever stands in for an ID is drawn as what it is.
-    check(shown(["\u202Eodd"]).summary).contains("\uFFFDodd");
+    check(shown(["\u202Eodd"]).summary).contains(r"\u{202e}odd");
     check(shown([""]).summary).contains("someone with no Matrix ID");
     check(shown(["@a:x.test", "@b:x.test", "@c:x.test"]).summary)
         .contains("@a:x.test and 2 others");
@@ -1270,7 +1270,7 @@ void main() {
         _person(id: "@ines\u202E\u3164:far.test", verified: true),
       ]),
     );
-    check(trust.summary).contains("(@ines\uFFFD\uFFFD:far.test)");
+    check(trust.summary).contains(r"(@ines\u{202e}\u{3164}:far.test)");
   });
 
   testWidgets("the saved room list earns nothing until the live one "

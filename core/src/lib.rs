@@ -3874,11 +3874,7 @@ async fn bridge_info(
                     })
                     .map(str::to_owned)
                     .or_else(|| bot_protocol(bot));
-                host_label = c["protocol"]["displayname"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .map(ToOwned::to_owned);
+                host_label = c["protocol"]["displayname"].as_str().and_then(clean_name);
                 host_icon = c["protocol"]["avatar_url"]
                     .as_str()
                     .map(matrix_sdk::ruma::OwnedMxcUri::from)
@@ -7016,7 +7012,13 @@ mod tests {
                     "event_id": format!("$uuid{key}"), "content": {
                     "protocol": {"id": "0b9d2c1e-5a4f-4c8e-9d3a-7e6f5a4b3c2d"},
                     "com.beeper.bridge_name": "sh-unlisted", "bridgebot": "@sh-unlistedbot:beeper.local"}}]}});
-            // The same, from a bridge this account's state does list.
+            // The same, from a bridge this account's state does list, which
+            // may give its own label.
+            let label = if key == "a" {
+                "Pl\u{202e}ain"
+            } else {
+                "\u{3164}"
+            };
             rooms[format!("!listed{key}:beeper.local")] = json!({"summary": {"m.joined_member_count": 3}, "state": {"events": [
                 member(&me, false), member("@sh-plain_22:beeper.local", false),
                 member("@sh-plainbot:beeper.local", true), member("@mallory:evil.test", false),
@@ -7025,7 +7027,7 @@ mod tests {
                     "protocol": {"id": "signal", "displayname": "Signal", "avatar_url": "mxc://evil.test/mark"}}},
                 {"type": "m.bridge", "state_key": "m", "sender": "@sh-plain_22:beeper.local", "origin_server_ts": 1,
                     "event_id": format!("$listed{key}"), "content": {
-                    "protocol": {"id": "0b9d2c1e-5a4f-4c8e-9d3a-7e6f5a4b3c2d"},
+                    "protocol": {"id": "0b9d2c1e-5a4f-4c8e-9d3a-7e6f5a4b3c2d", "displayname": label},
                     "com.beeper.bridge_name": "sh-plain", "bridgebot": "@sh-plainbot:beeper.local"}}]}});
         }
         // #414: a bridged room a member calls plain Matrix, by a bridge
@@ -7116,8 +7118,8 @@ mod tests {
             let id = format!("!listed{key}:beeper.local");
             let room = client.get_room(&RoomId::parse(&id).unwrap()).unwrap();
             let row = super::summarize(&room, &listing).await;
-            // The bridge's own bot names it; the member's network, label
-            // and mark are not put beside the host.
+            // The bridge's own bot names it, cleaned like any name; the
+            // member's network, label and mark are not put beside the host.
             assert_eq!(
                 (
                     row.network.as_str(),
@@ -7125,7 +7127,7 @@ mod tests {
                     row.bridge_name.as_deref(),
                     row.bridge_icon.as_deref()
                 ),
-                ("plain", Some("self"), None, None),
+                ("plain", Some("self"), (key == "a").then_some("Plain"), None),
                 "{id}"
             );
             // A bot named like a self-hosted bridge's, for a bridge this
@@ -7381,7 +7383,7 @@ mod tests {
         let cases = [
             (
                 "!full:loom.test",
-                json!({"id": "zalo", "displayname": " Zalo ", "avatar_url": icon}),
+                json!({"id": "zalo", "displayname": " Za\u{200b}lo ", "avatar_url": icon}),
                 Some("Zalo"),
                 true,
             ),

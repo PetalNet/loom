@@ -1,0 +1,50 @@
+{
+  "about": "What the core and the app show for a name and an ID. The tests of both read it.",
+  "names": [
+    ["Zo\u00eb \u2764\ufe0f \u674e", "Zo\u00eb \u2764\ufe0f \u674e"],
+    ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"],
+    ["\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
+    ["\u0dc1\u0dca\u200d\u0dbb\u0dd3", "\u0dc1\u0dca\u200d\u0dbb\u0dd3"],
+    ["\ud83d\udc69\ud83c\udffd\u200d\ud83d\udc67\ud83c\udffd", "\ud83d\udc69\ud83c\udffd\u200d\ud83d\udc67\ud83c\udffd"],
+    ["\ud83c\udff3\ufe0f\u200d\ud83c\udf08", "\ud83c\udff3\ufe0f\u200d\ud83c\udf08"],
+    ["\ud83c\uddee\ud83c\uddf8", "\ud83c\uddee\ud83c\uddf8"],
+    ["1\ufe0f\u20e3", "1\ufe0f\u20e3"],
+    ["\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f", "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"],
+    ["\u06dd\u0661", "\u06dd\u0661"],
+    ["\u1820\u180b\u1821", "\u1820\u180b\u1821"],
+    ["\u845b\udb40\udd00", "\u845b\udb40\udd00"],
+    ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+    ["Allotment\n  rota\t\u0085list", "Allotment rota list"],
+    ["\u202eMilo\u200b Reyes\u2066", "Milo Reyes"],
+    ["Mi\u00adlo", "Milo"],
+    ["Mi\u3164lo", "Mi lo"],
+    ["No\udb40\udc41or", "Noor"],
+    ["\u05e0\u05d5\u05e2\u05d4\u200f!", "\u05e0\u05d5\u05e2\u05d4!"],
+    ["Ava \u200d Quill", "Ava Quill"],
+    ["\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7fa\udb40\udc67", "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7fa"],
+    ["\u200b\u3164 ", ""],
+    ["\u115f\u1160\u2800", ""],
+    ["\u200d\ufe0f", ""],
+    ["\ufff0\ud82f\udca0\udb40\udc02\udb40\uddf0", ""],
+    ["", ""],
+    ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026"],
+    ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yz", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026"],
+    ["\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42", "\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\u2026"]
+  ],
+  "ids": [
+    ["@juno:else.example", "@juno:else.example"],
+    ["@ju\u200bno:else.example", "@ju\\u{200b}no:else.example"],
+    ["@ju\\u{200b}no:else.example", "@ju\\u{5c}u{200b}no:else.example"],
+    ["@a\nb:else.example", "@a\\u{a}b:else.example"],
+    ["@juno\ufe0f:else.example", "@juno\\u{fe0f}:else.example"],
+    ["@jun\u043e:else.example", "@jun\\u{43e}:else.example"],
+    [" ", "\\u{20}"],
+    ["\ud83d\ude42", "\\u{1f642}"],
+    ["", ""]
+  ],
+  "characters": {
+    "gone": [["0", "8"], ["E", "1F"], ["7F", "84"], ["86", "9F"], ["AD", "AD"], ["34F", "34F"], ["61C", "61C"], ["17B4", "17B5"], ["180E", "180E"], ["200B", "200B"], ["200E", "200F"], ["202A", "202E"], ["2060", "206F"], ["FEFF", "FEFF"], ["FFF0", "FFFB"], ["13430", "1343F"], ["1BCA0", "1BCA3"], ["1D173", "1D17A"], ["E0000", "E00FF"], ["E01F0", "E0FFF"]],
+    "gap": [["9", "D"], ["20", "20"], ["85", "85"], ["A0", "A0"], ["115F", "1160"], ["1680", "1680"], ["2000", "200A"], ["2028", "2029"], ["202F", "202F"], ["205F", "205F"], ["2800", "2800"], ["3000", "3000"], ["3164", "3164"], ["FFA0", "FFA0"], ["1D159", "1D159"]],
+    "unseen": [["180B", "180D"], ["180F", "180F"], ["200C", "200D"], ["FE00", "FE0F"], ["E0100", "E01EF"]]
+  }
+}

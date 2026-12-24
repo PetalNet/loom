@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use matrix_sdk::ruma::{
-    EventId, OwnedEventId,
+    EventId, OwnedEventId, UserId,
     api::client::state::get_state_event_for_key,
     events::{StateEventType, room::pinned_events::RoomPinnedEventsEventContent},
 };
@@ -32,7 +32,8 @@ const LINE_LIMIT: usize = 160;
 /// The longest text given for a message to be read in full, in characters.
 const TEXT_LIMIT: usize = 4000;
 
-/// The longest name of a person that is given out, in characters.
+/// The longest name of a person that is given out, in characters. The app's
+/// `plainName` cuts at the same length.
 const NAME_LIMIT: usize = 60;
 
 /// The most pinned messages the banner is given, and the most Loom will
@@ -69,6 +70,12 @@ pub struct RoomPins {
 /// characters, none of the characters that reorder or hide the text around
 /// them, white space and what is drawn like it closed up, and at most
 /// `limit` characters. Empty when there would be nothing to see.
+///
+/// What shows nothing is taken out and leaves no gap: many real names carry
+/// a direction mark or a soft hyphen, and a gap would show them broken in
+/// two. Nobody gains by it, since the name without the mark could as well
+/// have been typed. The app's `plainName` does the same, and
+/// `shown_text.json` holds the two to it.
 pub fn clean_line(raw: &str, limit: usize) -> String {
     let kept: String = drawable(raw)
         .filter(|c| c.is_whitespace() || !c.is_control())
@@ -92,6 +99,31 @@ pub fn clean_line(raw: &str, limit: usize) -> String {
 /// which is no name. Every name from someone else leaves the core this way.
 pub(crate) fn clean_name(raw: &str) -> Option<String> {
     Some(clean_line(raw, NAME_LIMIT)).filter(|n| !n.is_empty())
+}
+
+/// The name `user` goes by where it is shown beside their Matrix ID, or in
+/// saying whose identity was verified: [`clean_name`], and None for one
+/// that reads as an ID other than their own.
+pub(crate) fn name_beside_id(raw: &str, user: &UserId) -> Option<String> {
+    // All of it is read, not only what is left once it is cut.
+    let whole = clean_line(raw, usize::MAX);
+    clean_name(raw).filter(|_| !poses(&whole, user))
+}
+
+/// Whether `name` holds what reads as a Matrix ID that is not `user`'s own:
+/// an at sign with a colon somewhere after it, in any of the forms either is
+/// drawn in. Where they stand and what is between them does not matter, so
+/// no unseen character can hide one.
+fn poses(name: &str, user: &UserId) -> bool {
+    if name == user.as_str() {
+        return false;
+    }
+    name.find(['@', '\u{fe6b}', '\u{ff20}']).is_some_and(|at| {
+        name[at..].contains([
+            ':', '\u{2d0}', '\u{589}', '\u{5c3}', '\u{2236}', '\u{a789}', '\u{fe13}', '\u{fe55}',
+            '\u{ff1a}',
+        ])
+    })
 }
 
 /// A Matrix ID, where it is shown for want of a name. An old one may hold
@@ -327,7 +359,82 @@ impl LoomClient {
 
 #[cfg(test)]
 mod line_tests {
-    use super::{clean_line, shown_id, shown_localpart};
+    use super::{clean_line, clean_name, name_beside_id, shown_id, shown_localpart};
+
+    /// The app's `untrusted_text_test.dart` reads the same table.
+    #[test]
+    fn names_and_ids_are_shown_as_the_table_shared_with_the_app_says() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("shown_text.json")).unwrap();
+        let pairs = |key: &str| {
+            let rows = table[key].as_array().unwrap().iter();
+            rows.map(|r| (r[0].as_str().unwrap(), r[1].as_str().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        for (raw, shown) in pairs("names") {
+            assert_eq!(clean_name(raw).unwrap_or_default(), shown, "{raw:?}");
+            // The app cleans what the core already has.
+            assert_eq!(clean_name(shown).unwrap_or_default(), shown, "{raw:?}");
+        }
+        for (raw, shown) in pairs("ids") {
+            assert_eq!(shown_id(raw), shown, "{raw:?}");
+        }
+        // Every character there is, by what becomes of it. The planes left
+        // out have none, or private ones.
+        let mut found = [("gone", vec![]), ("gap", vec![]), ("unseen", vec![])];
+        for c in ('\0'..='\u{3ffff}').chain('\u{e0000}'..='\u{e0fff}') {
+            let between = clean_line(&format!("a{c}b"), 9);
+            let kind = match between.as_str() {
+                "ab" => 0,
+                "a b" => 1,
+                _ if clean_line(&c.to_string(), 9).is_empty() => 2,
+                _ => continue,
+            };
+            let ranges: &mut Vec<[u32; 2]> = &mut found[kind].1;
+            match ranges.last_mut() {
+                Some(last) if last[1] + 1 == c as u32 => last[1] = c as u32,
+                _ => ranges.push([c as u32; 2]),
+            }
+        }
+        for (key, ranges) in found {
+            let ranges: Vec<_> = ranges
+                .iter()
+                .map(|[a, b]| serde_json::json!([format!("{a:X}"), format!("{b:X}")]))
+                .collect();
+            assert_eq!(
+                serde_json::json!(ranges),
+                table["characters"][key],
+                "{key}: {}",
+                serde_json::json!(ranges)
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_beside_an_id_never_reads_as_another_id() {
+        let tomas = matrix_sdk::ruma::user_id!("@tomas:loom.test");
+        for name in [
+            "@ines:loom.test",
+            "\u{200d}@ines:loom.test",
+            "@\u{34f}ines\u{fe0f}:loom.test",
+            "\u{ff20}ines\u{ff1a}loom.test",
+            "Ines (@ines:loom.test)",
+            "@tomas:loom.test.evil",
+            // Its colon is past where a name is cut.
+            &format!("@ines{}:loom.test", "s".repeat(80)),
+        ] {
+            assert_eq!(name_beside_id(name, tomas), None, "{name:?}");
+        }
+        for name in [
+            "Tomas",
+            "@tomas",
+            "Re: Tomas",
+            "tomas@work",
+            "@tomas:loom.test",
+        ] {
+            assert_eq!(name_beside_id(name, tomas).as_deref(), Some(name));
+        }
+    }
 
     #[test]
     fn a_pinned_line_is_one_line_that_cannot_reorder_or_hide_text() {

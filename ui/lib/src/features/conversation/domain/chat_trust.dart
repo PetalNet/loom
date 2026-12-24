@@ -31,6 +31,7 @@
 // homeserver "cannot" read a chat: with unverified people it could swap
 // their keys, and Loom has no view of the keys other people's apps use for
 // this account.
+import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../openbubbles/application/unified_rooms.dart" show isArchive;
@@ -130,14 +131,14 @@ const _nameLength = 40;
 String personName(PersonTrust p) =>
     switch (plainName(p.name ?? "", max: _nameLength)) {
       final String name when name.isNotEmpty => name,
-      _ => visibleId(p.userId),
+      _ => shownId(p.userId),
     };
 
 /// A person as what was verified: their Matrix ID, beside the name they
 /// chose when they have one.
 String _whoWasVerified(PersonTrust p) {
   final String name = personName(p);
-  final String id = visibleId(p.userId);
+  final String id = shownId(p.userId);
   return name == id ? name : "$name ($id)";
 }
 
@@ -157,7 +158,7 @@ String _names(List<PersonTrust> people) {
 String unreadableNames(List<String> ids) {
   final List<String> names = [
     for (final id in ids)
-      switch (visibleId(id).trim()) {
+      switch (shownId(id)) {
         "" => "someone with no Matrix ID",
         final String shown => shown,
       },

@@ -19,6 +19,7 @@ import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/settings_rows.dart";
 import "../../../components/unfold.dart";
+import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../session/domain/session.dart";
@@ -292,7 +293,7 @@ class _TrustCard extends HookConsumerWidget {
         ? trust.people.length
         : counted;
     final technical = <(String, String)>[
-      if (r != null) ("Room ID", visibleId(r.id)),
+      if (r != null) ("Room ID", shownId(r.id)),
       // An invitation's network and bridge are the inviter's word, and a
       // saved room's are an earlier run's.
       if (r != null &&
@@ -308,9 +309,9 @@ class _TrustCard extends HookConsumerWidget {
       if (raw?.deviceKey case final key?) ("This session's key", key),
       if (trust.matrix)
         for (final p in trust.people.take(20)) ...[
-          ("Matrix ID", visibleId(p.userId)),
+          ("Matrix ID", shownId(p.userId)),
           if (p.identityKey case final key?)
-            ("Identity key of ${visibleId(p.userId)}", key),
+            ("Identity key of ${shownId(p.userId)}", key),
         ],
     ];
 
@@ -350,7 +351,7 @@ class _TrustCard extends HookConsumerWidget {
                             ? "Verify ${personName(p)} again"
                             : "${personName(p)} is no longer verified",
                         detail:
-                            "Your verification of ${visibleId(p.userId)} no "
+                            "Your verification of ${shownId(p.userId)} no "
                             "longer holds: your identity or theirs changed "
                             "after it.",
                         leading: Icon(Symbols.warning_rounded, color: cs.error),
@@ -364,7 +365,7 @@ class _TrustCard extends HookConsumerWidget {
                           "${personName(only)} has an unverified session",
                           detail:
                               "You verified the identity of "
-                              "${visibleId(only.userId)}, but it has not "
+                              "${shownId(only.userId)}, but it has not "
                               "signed one of their sessions.",
                           leading: const Icon(Symbols.shield_rounded),
                         )
@@ -375,7 +376,7 @@ class _TrustCard extends HookConsumerWidget {
                           // now, and for which Matrix ID.
                           detail:
                               "Your identity has signed the identity of "
-                              "${visibleId(only.userId)}.",
+                              "${shownId(only.userId)}.",
                           leading: const Icon(
                             Symbols.verified_user_rounded,
                             fill: 1,
@@ -386,7 +387,7 @@ class _TrustCard extends HookConsumerWidget {
                           "Verify ${personName(only)}",
                           detail:
                               "Compare emoji to be sure it's really "
-                              "${visibleId(only.userId)}.",
+                              "${shownId(only.userId)}.",
                           leading: const Icon(Symbols.shield_rounded),
                           onTap: () => unawaited(verify(only)),
                         )
@@ -395,7 +396,7 @@ class _TrustCard extends HookConsumerWidget {
                           "${personName(only)} is not verified",
                           detail:
                               "There is nothing to compare with "
-                              "${visibleId(only.userId)} yet: they have no "
+                              "${shownId(only.userId)} yet: they have no "
                               "identity keys, or this device is not verified "
                               "itself.",
                           leading: const Icon(Symbols.shield_rounded),

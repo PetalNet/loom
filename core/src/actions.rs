@@ -1462,6 +1462,10 @@ impl LoomClient {
             .filter_map(|id| matrix_sdk::ruma::UserId::parse(id).ok())
             .filter(|user| !joined.contains(user) && !invited.contains(user))
             .collect();
+        // Shown as whose identity was verified, so never as another ID.
+        let named = |m: &matrix_sdk::room::RoomMember| {
+            crate::pins::name_beside_id(m.display_name()?, m.user_id())
+        };
         let mut people = Vec::new();
         for (group, memberships) in [
             (&joined, RoomMemberships::JOIN),
@@ -1473,19 +1477,17 @@ impl LoomClient {
                 continue;
             }
             // The names of a group that is listed, in one read.
-            let names: std::collections::HashMap<_, _> = if listed(group)
-                && !group.is_empty()
-                && !memberships.is_empty()
-            {
-                room.members_no_sync(memberships)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|m| Some((m.user_id().to_owned(), m.display_name()?.to_owned())))
-                    .collect()
-            } else {
-                Default::default()
-            };
+            let names: std::collections::HashMap<_, _> =
+                if listed(group) && !group.is_empty() && !memberships.is_empty() {
+                    room.members_no_sync(memberships)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|m| Some((m.user_id().to_owned(), named(&m)?)))
+                        .collect()
+                } else {
+                    Default::default()
+                };
             for user in group.iter().filter(|user| Some(&***user) != me) {
                 let identity = match enc.get_user_identity(user).await.sdk()? {
                     // A bridge's bot has none to ask for.
@@ -1512,7 +1514,7 @@ impl LoomClient {
                             .await
                             .ok()
                             .flatten()
-                            .and_then(|m| m.display_name().map(ToOwned::to_owned)),
+                            .and_then(|m| named(&m)),
                     },
                     verified,
                     // Only asked of a verified person: for anyone else the
@@ -1705,7 +1707,7 @@ impl LoomClient {
         let name = member
             .as_ref()
             .and_then(|m| m.display_name())
-            .and_then(crate::pins::clean_name)
+            .and_then(|n| crate::pins::name_beside_id(n, &user))
             .unwrap_or_else(|| crate::pins::shown_id(user.as_str()));
         Some((user.to_string(), name))
     }
@@ -3625,6 +3627,17 @@ mod person_verification_tests {
         )
         .await;
         assert_eq!(loom.verification_peer("$ask").await.unwrap().1, "Devon");
+        // The lock's card says it the same way.
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert_eq!(him.name.as_deref(), Some("Devon"));
+        // Nor is another's ID a name for him.
+        sync_dm_to(&server, &loom, "s4", rename("$other", "@mira:loom.test")).await;
+        assert_eq!(
+            loom.verification_peer("$ask").await.unwrap().1,
+            "@dev:loom.test"
+        );
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert_eq!(him.name, None);
     }
 
     #[tokio::test]
