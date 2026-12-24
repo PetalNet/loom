@@ -25,6 +25,8 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   @override
   bool get canRetry => false;
   @override
+  bool get showsBeforeConfirmed => true;
+  @override
   bool nativeVoice(Network service) => true;
   @override
   bool showBadge(Network service) => true;

@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
@@ -119,5 +120,135 @@ void main() {
     await t.pump(const Duration(seconds: 30));
     check(calls).equals(2);
     check(network.error!).contains("unconfirmed");
+  });
+  group("a sent message (#447)", () {
+    const route = (sender: "mailto:me@example.org", peer: "tel:+14155550123");
+
+    /// A worker whose answer to each send waits in [held] until completed.
+    /// [reject] names sends by text that it turns away.
+    Future<OpenBubblesNetwork> worker(
+      List<Wire> sent,
+      List<Completer<void>> held, {
+      Completer<void>? poll,
+      Set<String> reject = const {},
+    }) async {
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      final messages = <Wire>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final command = jsonDecode(call.arguments as String) as Wire;
+        String? code;
+        if (command["type"] == "poll" && poll != null && !poll.isCompleted) {
+          await poll.future;
+        }
+        if (command["type"] == "send") {
+          sent.add(command);
+          final gate = Completer<void>();
+          held.add(gate);
+          await gate.future;
+          if (reject.contains(command["text"])) {
+            code = "invalid_send";
+          } else {
+            messages.add({
+              ...command,
+              "mine": true,
+              "time": 5,
+              "status": "submitted",
+            });
+          }
+        }
+        return jsonEncode({
+          "stage": "registered",
+          "connected": true,
+          "handles": [route.sender],
+          "messages": messages,
+          "errorCode": ?code,
+        });
+      });
+      await network.request("restore");
+      return network;
+    }
+
+    testWidgets("is in the chat at once, then takes the worker's row", (
+      t,
+    ) async {
+      final sent = <Wire>[];
+      final held = <Completer<void>>[];
+      final network = await worker(sent, held);
+      var told = 0;
+      network.addListener(() => told++);
+      final answer = network.send(route, "On my way");
+      // Before the worker has said anything.
+      final echo = network.chats[route]!.values.single;
+      check(echo["text"]).equals("On my way");
+      check(echo["status"]).equals("sending");
+      check(echo["mine"]).equals(true);
+      check(told).isGreaterThan(0);
+      await t.pump();
+      check(sent.single["id"]).equals(echo["id"]);
+      held.single.complete();
+      check(await answer).isTrue();
+      // The same message, not a second one.
+      final row = network.chats[route]!.values.single;
+      check(row["id"]).equals(echo["id"]);
+      check(row["status"]).equals("submitted");
+    });
+
+    testWidgets("waits its turn behind a poll and behind another send", (
+      t,
+    ) async {
+      final sent = <Wire>[];
+      final held = <Completer<void>>[];
+      final poll = Completer<void>();
+      final network = await worker(sent, held, poll: poll);
+      // The poll that follows connecting is now in flight.
+      await t.pump(const Duration(seconds: 2));
+      check(network.busy).isTrue();
+      final first = network.send(route, "One");
+      final second = network.send(route, "Two");
+      check(network.chats[route]!.values.map((r) => r["text"]))
+          .deepEquals(["One", "Two"]);
+      await t.pump();
+      check(sent).isEmpty();
+      poll.complete();
+      await t.pump();
+      check(sent.map((c) => c["text"])).deepEquals(["One"]);
+      held[0].complete();
+      check(await first).isTrue();
+      await t.pump();
+      check(sent.map((c) => c["text"])).deepEquals(["One", "Two"]);
+      held[1].complete();
+      check(await second).isTrue();
+      check(network.chats[route]!.values.map((r) => r["status"]))
+          .deepEquals(["submitted", "submitted"]);
+    });
+
+    testWidgets("leaves the chat again when the worker turns it away", (
+      t,
+    ) async {
+      final sent = <Wire>[];
+      final held = <Completer<void>>[];
+      final network = await worker(sent, held, reject: {"Nope"});
+      final answer = network.send(route, "Nope");
+      check(network.chats[route]!.length).equals(1);
+      await t.pump();
+      held.single.complete();
+      check(await answer).isFalse();
+      check(network.chats[route]!).isEmpty();
+      check(network.error).isNotNull();
+    });
+
+    testWidgets("is not shown when iMessage is not connected", (t) async {
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      var calls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls++;
+        return '{"stage":"stopped"}';
+      });
+      check(await network.send(route, "Hello")).isFalse();
+      check(network.chats[route]).isNull();
+      check(calls).equals(0);
+    });
   });
 }

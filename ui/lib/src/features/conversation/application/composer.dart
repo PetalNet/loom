@@ -7,7 +7,7 @@ import "package:flutter/foundation.dart"
 import "package:flutter/gestures.dart" show kDoubleTapTimeout;
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart"
-    show AppLifecycleListener, FocusNode, TextEditingController;
+    show AppLifecycleListener, FocusNode, TextEditingController, WidgetsBinding;
 import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
@@ -868,12 +868,25 @@ class Composer extends _$Composer {
     _typing.stop();
     _draft.clear();
     saveDraft();
-    final String? issue = await _chat(target.roomId)
-        .send(ref, target.roomId, raw, text, quoted);
+    final chat = _chat(target.roomId);
+    final answer = chat.send(ref, target.roomId, raw, text, quoted);
+    // Where the message shows before the network answers, follow it down
+    // now, on the frame its row comes in, not when the answer lands (#447).
+    if (chat.showsBeforeConfirmed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followSent(target));
+    }
+    final issue = await answer;
     if (issue != null) {
       _putBack(target, raw, quoted);
       if (ref.mounted && _route == target) report(issue);
-    } else if (ref.mounted && _route == target) {
+    } else if (!chat.showsBeforeConfirmed) {
+      _followSent(target);
+    }
+  }
+
+  /// Brings the newest message into view after a send to [target].
+  void _followSent(Endpoint target) {
+    if (ref.mounted && _route == target) {
       _controls.toBottom(const Duration(milliseconds: 150));
     }
   }

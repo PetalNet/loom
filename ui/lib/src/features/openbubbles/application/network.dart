@@ -403,7 +403,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         }
       }
       if (_closed || _scope != scope || !_validRoute(route)) return false;
-      return await request("sendMedia", {
+      return await _inTurn("sendMedia", {
         "id": id,
         "sender": route.sender,
         "recipient": route.peer,
@@ -419,20 +419,61 @@ class OpenBubblesNetwork extends ChangeNotifier {
     }
   }
 
+  /// Shows the message in its chat at once, as still sending, then sends
+  /// it (#447). The worker's own row takes its place under the same id. A
+  /// send the worker never took leaves the chat again, so the caller can
+  /// hand the text back.
   Future<bool> send(Direct route, String text, {String? replyTo}) async {
-    if (!_validRoute(route) ||
+    if (_closed ||
+        !_validRoute(route) ||
         text.trim().isEmpty ||
         text.length > 16384 ||
         (replyTo != null && !canRespond(chats[route]?[replyTo]))) {
       return false;
     }
-    return await request("send", {
-      "id": _uuid(),
+    final id = _uuid();
+    final Wire echo = {
+      "id": id,
+      "sender": route.sender,
+      "recipient": route.peer,
+      "time": DateTime.now().millisecondsSinceEpoch,
+      "text": text,
+      "mine": true,
+      "status": "sending",
+      "actionable": false,
+      "replyTo": ?replyTo,
+    };
+    (chats[route] ??= {})[id] = echo;
+    notifyListeners();
+    final sent = await _inTurn("send", {
+      "id": id,
       "sender": route.sender,
       "recipient": route.peer,
       "text": text,
       "replyTo": ?replyTo,
     });
+    if (!sent && identical(chats[route]?[id], echo)) {
+      chats[route]!.remove(id);
+      if (!_closed) notifyListeners();
+    }
+    return sent;
+  }
+
+  Future<void> _outbox = Future.value();
+  Completer<void>? _idle;
+
+  /// Runs a send once the worker is free and every earlier send has had its
+  /// answer, so a message tapped out during a poll or right behind another
+  /// goes in order instead of being turned away (#447).
+  Future<bool> _inTurn(String type, Wire fields) {
+    final turn = _outbox.then((_) async {
+      while (busy && !_closed) {
+        await (_idle ??= Completer<void>()).future;
+      }
+      return await _request(type, fields);
+    });
+    _outbox = turn.then<void>((_) {}, onError: (_) {});
+    return turn;
   }
 
   Future<bool> changeMessage(
@@ -629,6 +670,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return false;
     } finally {
       busy = false;
+      _idle?.complete();
+      _idle = null;
       if (!_closed && publish) notifyListeners();
       _drainResume();
     }

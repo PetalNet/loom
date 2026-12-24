@@ -86,6 +86,11 @@ abstract class ChatAdapter {
     String markdown,
   );
 
+  /// Whether [send] puts the message in the chat as it is called and only
+  /// answers once the network has, which can take seconds. Elsewhere the
+  /// answer is the message being queued.
+  bool get showsBeforeConfirmed => false;
+
   /// Returns a user-facing failure, or null on acceptance.
   Future<String?> send(
     MutationTarget ref,
