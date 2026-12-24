@@ -609,6 +609,8 @@ mod tests {
             while queue.is_enabled() {
                 sleep(Duration::from_millis(50)).await;
             }
+            // Loom dates what waits once it hears that the queue stopped.
+            sleep(Duration::from_millis(300)).await;
             loom.stop().await;
             drop(loom);
             self.open().await
