@@ -15,6 +15,7 @@ pub mod calls;
 mod contacts;
 mod drafts;
 pub mod edits;
+pub mod log_text;
 mod outbox;
 mod photo;
 pub mod pins;
@@ -576,6 +577,20 @@ pub struct LoomClient {
     /// applied; None in between. See [`response_applied`].
     sync_from: Arc<tokio::sync::watch::Sender<Option<Option<String>>>>,
     timelines: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::OnceCell<Arc<Timeline>>>>>,
+    /// The account's push rules (#253). See [`Self::push_settings`].
+    pub(crate) push_settings:
+        tokio::sync::OnceCell<matrix_sdk::notification_settings::NotificationSettings>,
+    /// Rooms whose `m.fully_read` marker this device moved and the server has
+    /// not echoed yet: where it was, and where it went (#250).
+    pub(crate) marked: Mutex<
+        HashMap<
+            OwnedRoomId,
+            (
+                Option<matrix_sdk::ruma::OwnedEventId>,
+                matrix_sdk::ruma::OwnedEventId,
+            ),
+        >,
+    >,
     /// "room|session" pairs `rescue_utds` already fetched from backup.
     rescued: Arc<Mutex<std::collections::HashSet<String>>>,
     /// "Delete for me": event IDs hidden on this account's devices only.
@@ -837,6 +852,8 @@ impl LoomClient {
             sync_lock: Default::default(),
             sync_from: Arc::new(tokio::sync::watch::channel(None).0),
             timelines: Mutex::new(HashMap::new()),
+            push_settings: Default::default(),
+            marked: Default::default(),
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
             ignored: tokio::sync::watch::channel(Default::default()).0,

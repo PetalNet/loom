@@ -726,6 +726,28 @@ abstract interface class RoomInvites {
   Future<void> declineInvite({required String roomId});
 }
 
+/// The account's own notification rules, kept on its server so every
+/// client of the account follows them (#253). Only a session whose account
+/// has such rules implements this; a page shows the controls for those
+/// sessions and leaves them out for the rest.
+abstract interface class AccountAlerts {
+  /// What alerts by default in chats of two people and in larger ones, and
+  /// the words that alert like a mention.
+  Future<AlertRules> alertRules();
+
+  /// Each change answers with the rules as they now stand.
+  Future<AlertRules> setDefaultAlerts({
+    required bool direct,
+    required AlertLevel level,
+  });
+  Future<AlertRules> addAlertKeyword(String word);
+  Future<AlertRules> removeAlertKeyword(String word);
+
+  /// Whether the room only alerts for mentions and keywords.
+  Future<bool> mentionsOnly({required String roomId});
+  Future<void> setMentionsOnly({required String roomId, required bool on});
+}
+
 abstract interface class EventAnnotations {
   DateTime? readTime(String room, String event);
 }

@@ -4,7 +4,9 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        EnumProperty,
         FlagProperty,
+        ObjectFlagProperty,
         StringProperty,
         kIsWeb;
 import "package:flutter/services.dart";
@@ -97,7 +99,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 _backgroundDeliveryRow(context, widget.session),
               ]),
             if (!apple)
-              SettingsGroup("Alerts", [
+              SettingsGroup(scope == null ? "On this device" : "Alerts", [
                 SettingsRow(
                   "Message alerts",
                   detail: scope == null
@@ -181,6 +183,12 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 ),
                 if (_result case final result?) SettingsRow(result),
               ]),
+            // The account's own rules come last, apart from everything
+            // this device decides above: they follow the account to
+            // every client.
+            if (scope == null)
+              if (widget.session case final AccountAlerts account)
+                AccountAlertControls(account: account),
           ],
         ),
       ),
@@ -745,5 +753,409 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
           },
         ),
     ]);
+  }
+}
+
+/// The longest keyword the account takes, as in the core.
+const alertKeywordLength = 100;
+
+/// Whether [word] can be an alert keyword: the core refuses the rest too.
+/// Matrix reads `*` and `?` in one as "anything", with no way to mean the
+/// character, so a lone `*` would alert for every message; and a rule's
+/// name, which is the word, takes no slash and no leading dot.
+bool alertKeywordFits(String word) =>
+    word.runes.length <= alertKeywordLength &&
+    !word.startsWith(".") &&
+    !word.contains(RegExp(r"[*?/\\\x00-\x1f\x7f]"));
+
+/// The Matrix account's own notification rules (#253): what alerts by
+/// default in chats of two people and in larger ones, and the words that
+/// alert like a mention. They are saved to the account, so Element and
+/// every other client follow them; nothing here is a setting of this
+/// device.
+class AccountAlertControls extends StatefulWidget {
+  const new({required this.account, super.key});
+  final AccountAlerts account;
+
+  @override
+  State<AccountAlertControls> createState() => _AccountAlertState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<AccountAlerts>("account", account));
+  }
+}
+
+class _AccountAlertState extends State<AccountAlertControls> {
+  AlertRules? _rules;
+
+  /// Every keyword on show, the ones on their way out included, so a chip
+  /// closes in place instead of vanishing.
+  final _words = <String>[];
+  final _word = TextEditingController();
+  String? _failure;
+
+  /// What the account last answered, and how many changes it has yet to
+  /// answer. A change that did not save goes back to this, never to what
+  /// an earlier change only hoped for.
+  AlertRules? _held;
+  int _waiting = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_save(widget.account.alertRules, null));
+  }
+
+  @override
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
+
+  /// Shows [hoped] at once, then what the account answers. A change that
+  /// did not save goes back to what the account holds and says so here.
+  Future<void> _save(
+    Future<AlertRules> Function() change,
+    AlertRules? hoped,
+  ) async {
+    _waiting++;
+    setState(() {
+      _failure = null;
+      if (hoped != null) _show(hoped);
+    });
+    var saved = true;
+    try {
+      _held = await change();
+    } on Object {
+      saved = false;
+      // A change is more than one rule, and some may have been saved.
+      try {
+        _held = await widget.account.alertRules();
+      } on Object {
+        // Then what it last answered is the best there is.
+      }
+    }
+    _waiting--;
+    if (!mounted) return;
+    setState(() {
+      if (!saved) _failure = "Couldn’t save to your Matrix account. Try again.";
+      // While another change is on its way what it hopes for stays; the
+      // last answer settles them all.
+      if (_held case final held? when _waiting == 0) _show(held);
+    });
+  }
+
+  void _show(AlertRules rules) {
+    _rules = rules;
+    // With no motion a chip has no closing to show: it goes at once.
+    if (context.motion == Duration.zero) _words.clear();
+    // The account's order first, then the chips still closing.
+    _words
+      ..removeWhere(rules.keywords.contains)
+      ..insertAll(0, rules.keywords);
+  }
+
+  void _level(bool direct, AlertLevel level) {
+    final AlertRules? now = _rules;
+    unawaited(
+      _save(
+        () => widget.account.setDefaultAlerts(direct: direct, level: level),
+        now == null
+            ? null
+            : AlertRules(
+                direct: direct ? level : now.direct,
+                groups: direct ? now.groups : level,
+                keywords: now.keywords,
+              ),
+      ),
+    );
+  }
+
+  void _add() {
+    final String word = _word.text.trim();
+    if (word.isEmpty) return;
+    if (!alertKeywordFits(word)) {
+      setState(
+        () => _failure =
+            "A keyword can’t start with a dot, contain * ? / or \\, or be longer than $alertKeywordLength characters.",
+      );
+      return;
+    }
+    _word.clear();
+    final AlertRules? now = _rules;
+    if (now != null && now.keywords.contains(word)) return;
+    unawaited(
+      _save(
+        () => widget.account.addAlertKeyword(word),
+        now == null
+            ? null
+            : AlertRules(
+                direct: now.direct,
+                groups: now.groups,
+                keywords: [word, ...now.keywords],
+              ),
+      ),
+    );
+  }
+
+  void _remove(String word) {
+    final AlertRules? now = _rules;
+    unawaited(
+      _save(
+        () => widget.account.removeAlertKeyword(word),
+        now == null
+            ? null
+            : AlertRules(
+                direct: now.direct,
+                groups: now.groups,
+                keywords: [...now.keywords.where((w) => w != word)],
+              ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AlertRules? rules = _rules;
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme s = theme.colorScheme;
+    final Duration motion = context.motion;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsGroup("Matrix account", [
+          _LevelRow(
+            "Direct chats",
+            icon: Symbols.person_rounded,
+            level: rules?.direct,
+            onChanged: (level) => _level(true, level),
+          ),
+          _LevelRow(
+            "Group chats",
+            icon: Symbols.group_rounded,
+            level: rules?.groups,
+            onChanged: (level) => _level(false, level),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Keywords",
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: s.onSurface,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  "A message with one of these words alerts like a mention",
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: s.onSurfaceVariant,
+                  ),
+                ),
+                // Each chip opens and closes on its own clock; the rows
+                // below follow frame by frame.
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    children: [
+                      for (final word in _words)
+                        _KeywordChip(
+                          word,
+                          key: ValueKey(word),
+                          show: rules?.keywords.contains(word) ?? false,
+                          duration: motion,
+                          onRemove: () => _remove(word),
+                          onGone: () => setState(() => _words.remove(word)),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _word,
+                  textInputAction: TextInputAction.done,
+                  autocorrect: false,
+                  onSubmitted: (_) => _add(),
+                  decoration: InputDecoration(
+                    hintText: "Add a keyword",
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    // The button is only there while there is a word to add.
+                    suffixIcon: ValueListenableBuilder(
+                      valueListenable: _word,
+                      builder: (_, value, child) {
+                        final bool ready = value.text.trim().isNotEmpty;
+                        return IgnorePointer(
+                          ignoring: !ready,
+                          child: ExcludeSemantics(
+                            excluding: !ready,
+                            child: AnimatedOpacity(
+                              opacity: ready ? 1 : 0,
+                              duration: motion,
+                              child: child,
+                            ),
+                          ),
+                        );
+                      },
+                      child: IconButton(
+                        tooltip: "Add keyword",
+                        icon: const Icon(Symbols.add_rounded),
+                        onPressed: _add,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_failure case final failure?) SettingsRow(failure),
+        ]),
+        const SettingsNote(
+          Symbols.sync_rounded,
+          "Saved to your Matrix account, so Element and your other clients follow the same rules. Everything else on this page stays on this device.",
+        ),
+      ],
+    );
+  }
+}
+
+/// One kind of chat and what alerts in it by default: all messages,
+/// mentions and keywords, or nothing.
+class _LevelRow extends StatelessWidget {
+  const new(
+    this.title, {
+    required this.icon,
+    required this.level,
+    required this.onChanged,
+  });
+  final String title;
+  final IconData icon;
+
+  /// Null until the account's rules are read.
+  final AlertLevel? level;
+  final ValueChanged<AlertLevel> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          Row(
+            spacing: 14,
+            children: [
+              Icon(icon),
+              Text(
+                title,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          Semantics(
+            label: title,
+            container: true,
+            child: SegmentedButton<AlertLevel>(
+              // A tick would push the label sideways as it comes and goes.
+              showSelectedIcon: false,
+              emptySelectionAllowed: true,
+              segments: const [
+                ButtonSegment(value: AlertLevel.all, label: Text("All")),
+                ButtonSegment(
+                  value: AlertLevel.mentions,
+                  label: Text("Mentions"),
+                  tooltip: "Mentions and keywords",
+                ),
+                ButtonSegment(value: AlertLevel.off, label: Text("Off")),
+              ],
+              selected: {?level},
+              onSelectionChanged: (picked) {
+                if (picked.firstOrNull case final next?) onChanged(next);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("title", title))
+      ..add(DiagnosticsProperty<IconData>("icon", icon))
+      ..add(EnumProperty<AlertLevel?>("level", level))
+      ..add(
+        ObjectFlagProperty<ValueChanged<AlertLevel>>.has(
+          "onChanged",
+          onChanged,
+        ),
+      );
+  }
+}
+
+/// A keyword's chip. It opens and closes sideways, its width and opacity
+/// on one clock, so its neighbours slide with it.
+class _KeywordChip extends StatelessWidget {
+  const new(
+    this.word, {
+    required this.show,
+    required this.duration,
+    required this.onRemove,
+    required this.onGone,
+    super.key,
+  });
+  final String word;
+  final bool show;
+  final Duration duration;
+  final VoidCallback onRemove;
+
+  /// The chip has finished closing.
+  final VoidCallback onGone;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: show ? 1 : 0),
+    duration: duration,
+    curve: Curves.easeInOutCubicEmphasized,
+    onEnd: show ? null : onGone,
+    builder: (_, t, child) => ClipRect(
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: t,
+        heightFactor: t,
+        child: Opacity(opacity: t, child: child),
+      ),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.only(top: 10, right: 8),
+      child: InputChip(
+        label: Text(word),
+        deleteButtonTooltipMessage: "Remove $word",
+        onDeleted: show ? onRemove : null,
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("word", word))
+      ..add(FlagProperty("show", value: show, ifTrue: "shown"))
+      ..add(DiagnosticsProperty<Duration>("duration", duration))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onRemove", onRemove))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onGone", onGone));
   }
 }

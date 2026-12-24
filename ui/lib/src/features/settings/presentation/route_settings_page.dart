@@ -141,6 +141,29 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
   bool _busy = false;
   String? _result;
 
+  /// Rooms of this page that only alert for mentions and keywords, as the
+  /// account holds it (#253); a room is absent until that is read.
+  final _mentionsOnly = <String, bool>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readMentionsOnly(_selected));
+  }
+
+  Future<void> _readMentionsOnly(String room, {bool again = false}) async {
+    final Object account = widget.session;
+    if (account is! AccountAlerts) return;
+    if (_mentionsOnly.containsKey(room) && !again) return;
+    try {
+      final bool on = await account.mentionsOnly(roomId: room);
+      if (mounted) setState(() => _mentionsOnly[room] = on);
+    } on Object {
+      // Without an answer the row stays out.
+      if (mounted) setState(() => _mentionsOnly.remove(room));
+    }
+  }
+
   Future<void> _run(Future<String?> Function() action) async {
     if (_busy) return;
     setState(() {
@@ -308,6 +331,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                       ? null
                       : () => setState(() {
                           _selected = r.roomId;
+                          unawaited(_readMentionsOnly(r.roomId));
                           _result = null;
                         }),
                 ),
@@ -414,11 +438,37 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 onChanged: _busy || muted == null
                     ? null
                     : (on) => _run(() async {
-                        await adapter.setMuted(id, on);
+                        try {
+                          await adapter.setMuted(id, on);
+                        } finally {
+                          // Muting replaces the chat's own rule and
+                          // unmuting leaves it with none: the row below
+                          // is read again, not shown as it was.
+                          await _readMentionsOnly(id, again: true);
+                        }
                         if (on) await dismissRoom(id);
                         return null;
                       }),
               ),
+              // The account's rule for this chat, between its default
+              // and Mute. A muted chat has nothing left to narrow.
+              // It opens once the account has answered for this chat.
+              if (session case final AccountAlerts account when !local)
+                SettingsReveal(
+                  show: muted == false && _mentionsOnly.containsKey(id),
+                  child: SettingsRow(
+                    "Mentions and keywords only",
+                    detail: "Other messages in this chat stay quiet on every client",
+                    value: _mentionsOnly[id] ?? false,
+                    onChanged: _busy
+                        ? null
+                        : (on) => _run(() async {
+                            await account.setMentionsOnly(roomId: id, on: on);
+                            _mentionsOnly[id] = on;
+                            return null;
+                          }),
+                  ),
+                ),
             ]),
             SettingsGroup("Read status on this device", [
               SettingsRow(

@@ -94,7 +94,7 @@ the row's status is the same and only its references were refreshed.
 | `m.direct` | Yes | No | partial | core `lib.rs:2931-2934` (`room.is_direct()` plus Beeper bridge overrides) | Read only: no way to start a Matrix DM or write `m.direct`. | #243 | |
 | `m.ignored_user_list` | No | No | missing | no match for `ignore_user` or `ignored_user` | | #252 | |
 | `m.marked_unread` / `com.famedly.marked_unread` | Yes | Yes | full | core `actions.rs:384` `mark_unread`; cleared in `mark_read` (`actions.rs:260`); `marked_unread` core `lib.rs:3104` | | | |
-| Push rules | Partial | Partial | partial | Room mute through `notification_settings` (core `actions.rs:365` `set_muted`); in-app notices follow push rules (core `actions.rs:704` `install_notice_handler`, test `in_app_notifications_follow_push_rules`) | No global, keyword or mention-rule settings on the server. | #253 | |
+| Push rules | Yes | Yes | partial | Room mute through `notification_settings` (core `actions.rs` `set_muted`); in-app notices follow push rules (core `actions.rs` `install_notice_handler`, test `in_app_notifications_follow_push_rules`). Account defaults for chats of two people and larger ones (all, mentions and keywords, off), keywords and a room's mentions-only rule: core `actions.rs` `alert_rules`, `set_default_alerts`, `add_alert_keyword`, `remove_alert_keyword`, `set_mentions_only` (tests `alert_rule_tests`, a mocked server); UI `AccountAlertControls` in `ui/lib/src/features/push/presentation/notification_settings.dart` and the chat's settings in `route_settings_page.dart` | "Off" for a kind of chat is an override rule of Loom's own (`dev.petalnet.loom.direct_off`, `dev.petalnet.loom.groups_off`, matching the room's member count): every client and the push gateway obey it, but Element's settings do not list it. Rules changed on another client show the next time the page opens. Rules per person and per network are #429. | #253 | Was room mute only. Not yet checked against Element on a live account. |
 | Spaces (`m.space.child` / `m.space.parent`) | No | No | missing | no match for `space_child`, `m.space` or `SpaceRoomList` | Spaces are only hidden (row above). | #42, #103 (Beeper channels only); #248 | |
 | Knocks | No | No | missing | Only `KnockAccepted` shown as "joined" text (core `lib.rs:1912`) | No knock, or accepting a knock. | #242 | |
 | Invites (accept/decline) | Yes | Yes | full | Core `summarize_in` and `unanswered_invite` (`inviter`, and no avatar, bridge or people for an unanswered invite); `accept_invite` and `decline_invite` (core `actions.rs`); the Chats list's Invites view and envelope (`ui/lib/src/features/inbox/presentation/view_switcher.dart`); `InviteView` on the chat screen (`ui/lib/src/features/conversation/presentation/invite_view.dart`) | An invite, to a room or a space, is never joined automatically and nothing of its room is fetched before Accept. It posts no notification. Decline leaves and forgets; Ignore in the menu also ignores the sender. Knocking is the row above. | #242 | |
@@ -142,7 +142,7 @@ Open on GitHub, but the code shows the original request is met:
   `org.matrix.msc3245.voice` flag are in, and a sent voice note carries the
   recorder's waveform. What is left is opening a Loom voice note in Element.
 - #250 private read receipts and fully-read marker. The private receipt setting
-  works and the marker is sent. What is left is the "new messages" divider.
+  works, the marker is sent, and a chat draws the "New" line from it.
 
 Open, with only the plumbing done:
 

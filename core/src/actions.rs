@@ -14,11 +14,77 @@ use matrix_sdk::{
             key::verification::VerificationMethod,
             room::message::RoomMessageEventContentWithoutRelation as Message,
         },
+        push::RuleKind,
     },
 };
 use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, SendTarget, Timeline, TimelineEventItemId,
 };
+
+/// What alerts by default in one kind of chat (#253).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertLevel {
+    All,
+    /// Mentions and keywords only.
+    Mentions,
+    Off,
+}
+
+/// The account's push rules the Notifications page edits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlertRules {
+    pub direct: AlertLevel,
+    pub groups: AlertLevel,
+    pub keywords: Vec<String>,
+}
+
+/// The most characters an alert keyword has.
+const ALERT_KEYWORD: usize = 100;
+
+async fn alert_rules(
+    settings: &matrix_sdk::notification_settings::NotificationSettings,
+) -> AlertRules {
+    use matrix_sdk::notification_settings::{
+        IsEncrypted as E, IsOneToOne as O, RoomNotificationMode as M,
+    };
+    let rules = settings.ruleset().await;
+    let level = async |direct: bool| {
+        let silenced = rules
+            .get(RuleKind::Override, off_rule(direct))
+            .is_some_and(|r| r.enabled());
+        if silenced {
+            return AlertLevel::Off;
+        }
+        // A room is encrypted or it is not, and each has its own rule.
+        // "All" is only true when both alert.
+        let one = if direct { O::Yes } else { O::No };
+        for encrypted in [E::Yes, E::No] {
+            if settings
+                .get_default_room_notification_mode(encrypted, one)
+                .await
+                != M::AllMessages
+            {
+                return AlertLevel::Mentions;
+            }
+        }
+        AlertLevel::All
+    };
+    AlertRules {
+        direct: level(true).await,
+        groups: level(false).await,
+        keywords: settings.enabled_keywords().await.into_iter().collect(),
+    }
+}
+
+/// The override rule that silences every chat of two people, or every
+/// larger one.
+fn off_rule(direct: bool) -> &'static str {
+    if direct {
+        "dev.petalnet.loom.direct_off"
+    } else {
+        "dev.petalnet.loom.groups_off"
+    }
+}
 
 pub enum ItemAction {
     Edit(String),
@@ -458,17 +524,225 @@ impl LoomClient {
     pub async fn set_muted(&self, room_id: &str, on: bool) -> Result<()> {
         use matrix_sdk::notification_settings::RoomNotificationMode as M;
         let room = self.room(room_id)?;
-        let settings = self.client.notification_settings().await;
-        if on {
-            settings
-                .set_room_notification_mode(room.room_id(), M::Mute)
-                .await?;
-        } else {
-            settings
-                .delete_user_defined_room_rules(room.room_id())
+        self.set_room_rule(&room, on.then_some(M::Mute)).await?;
+        // Refresh the cached mode the room list reads.
+        room.user_defined_notification_mode().await;
+        Ok(())
+    }
+
+    /// The account's push rules, one copy for the session: it takes each
+    /// change as the server accepts it, so a change that failed halfway is
+    /// told as far as it got, before a sync brings the rules back.
+    async fn push_settings(&self) -> matrix_sdk::notification_settings::NotificationSettings {
+        // Rules that cannot be read now may be the next time.
+        if self.push_settings.get().is_none() && self.client.account().push_rules().await.is_err() {
+            return self.client.notification_settings().await;
+        }
+        self.push_settings
+            .get_or_init(|| self.client.notification_settings())
+            .await
+            .clone()
+    }
+
+    /// Sets the room's own rule, or with no mode takes it away. The SDK
+    /// clears every rule that names the room on the way; where another
+    /// client wrote one of its own, under another ID, only the rules whose
+    /// ID is the room's are touched here.
+    async fn set_room_rule(
+        &self,
+        room: &matrix_sdk::Room,
+        mode: Option<matrix_sdk::notification_settings::RoomNotificationMode>,
+    ) -> Result<()> {
+        use matrix_sdk::{
+            notification_settings::RoomNotificationMode as M,
+            ruma::{
+                api::client::push::{delete_pushrule, set_pushrule},
+                push::{
+                    EventMatchConditionData, NewConditionalPushRule, NewPushRule,
+                    NewSimplePushRule, PushCondition,
+                },
+            },
+        };
+        let settings = self.push_settings().await;
+        let id = room.room_id();
+        let rules = settings.ruleset().await;
+        let names_room = |c: &PushCondition| matches!(c, PushCondition::EventMatch(e) if e.key == "room_id" && e.pattern == *id);
+        let others = rules
+            .override_
+            .iter()
+            .chain(&rules.underride)
+            .any(|r| r.rule_id != *id && r.conditions.iter().any(names_room));
+        if !others {
+            match mode {
+                Some(mode) => settings.set_room_notification_mode(id, mode).await?,
+                None => settings.delete_user_defined_room_rules(id).await?,
+            }
+            return Ok(());
+        }
+        let new = mode.map(|mode| match mode {
+            M::Mute => NewPushRule::Override(NewConditionalPushRule::new(
+                id.to_string(),
+                vec![PushCondition::EventMatch(EventMatchConditionData::new(
+                    "room_id".into(),
+                    id.to_string(),
+                ))],
+                vec![],
+            )),
+            M::MentionsAndKeywordsOnly => {
+                NewPushRule::Room(NewSimplePushRule::new(id.to_owned(), vec![]))
+            }
+            M::AllMessages => NewPushRule::Room(NewSimplePushRule::new(
+                id.to_owned(),
+                vec![matrix_sdk::ruma::push::Action::Notify],
+            )),
+        });
+        let kept = new.as_ref().map(NewPushRule::kind);
+        if let Some(rule) = new {
+            self.client
+                .send(set_pushrule::v3::Request::new(rule))
                 .await?;
         }
-        // Refresh the cached mode the room list reads.
+        for kind in [RuleKind::Override, RuleKind::Room, RuleKind::Underride] {
+            if Some(&kind) != kept.as_ref() && rules.get(kind.clone(), id).is_some() {
+                self.client
+                    .send(delete_pushrule::v3::Request::new(kind, id.to_string()))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The account's push rules as the Notifications page shows them
+    /// (#253): what alerts by default in chats of two people and in larger
+    /// ones, and the words that alert like a mention.
+    pub async fn alert_rules(&self) -> AlertRules {
+        alert_rules(&self.push_settings().await).await
+    }
+
+    /// Sets what alerts by default in chats of two people (`direct`) or in
+    /// larger ones. The spec's own rules cover "all" and "mentions"; "off"
+    /// is one more override rule of this account, which every client and
+    /// the push gateway obey, so a mention stays quiet there too.
+    ///
+    /// Each change answers with the rules as they now stand: the SDK only
+    /// stores them once the server sends them back down the sync.
+    pub async fn set_default_alerts(&self, direct: bool, level: AlertLevel) -> Result<AlertRules> {
+        use matrix_sdk::notification_settings::{
+            IsEncrypted as E, IsOneToOne as O, RoomNotificationMode as M,
+        };
+        use matrix_sdk::ruma::{
+            push::{PushCondition, RoomMemberCountConditionData, RoomMemberCountIs},
+            uint,
+        };
+        let settings = self.push_settings().await;
+        let id = off_rule(direct);
+        let known = settings
+            .ruleset()
+            .await
+            .get(RuleKind::Override, id)
+            .map(|r| r.enabled());
+        if level == AlertLevel::Off {
+            match known {
+                Some(true) => {}
+                Some(false) => {
+                    settings
+                        .set_push_rule_enabled(RuleKind::Override, id, true)
+                        .await?
+                }
+                None => {
+                    let people = if direct {
+                        RoomMemberCountIs::from(uint!(2))
+                    } else {
+                        RoomMemberCountIs::gt(uint!(2))
+                    };
+                    settings
+                        .create_custom_conditional_push_rule(
+                            id.to_owned(),
+                            RuleKind::Override,
+                            vec![],
+                            vec![PushCondition::RoomMemberCount(
+                                RoomMemberCountConditionData::new(people),
+                            )],
+                        )
+                        .await?
+                }
+            }
+            return Ok(alert_rules(&settings).await);
+        }
+        let mode = if level == AlertLevel::All {
+            M::AllMessages
+        } else {
+            M::MentionsAndKeywordsOnly
+        };
+        let one = if direct { O::Yes } else { O::No };
+        for encrypted in [E::Yes, E::No] {
+            settings
+                .set_default_room_notification_mode(encrypted, one, mode)
+                .await?;
+        }
+        if known == Some(true) {
+            settings
+                .set_push_rule_enabled(RuleKind::Override, id, false)
+                .await?;
+        }
+        Ok(alert_rules(&settings).await)
+    }
+
+    /// Adds a word that alerts like a mention, as a content push rule
+    /// other clients list too.
+    pub async fn add_alert_keyword(&self, word: &str) -> Result<AlertRules> {
+        let word = word.trim();
+        ensure!(!word.is_empty(), "empty keyword");
+        // `*` and `?` match anything in a rule's pattern and cannot be
+        // escaped: a lone `*` would alert for every message. The word is
+        // also the rule's ID, which takes no slash and no leading dot.
+        ensure!(
+            word.chars().count() <= ALERT_KEYWORD
+                && !word.starts_with('.')
+                && !word.contains(|c: char| c.is_control() || "*?/\\".contains(c)),
+            "not a keyword"
+        );
+        let settings = self.push_settings().await;
+        // The SDK's own error can name the rule, which is the word.
+        settings
+            .add_keyword(word.to_owned())
+            .await
+            .map_err(|_| anyhow::anyhow!("keyword not added"))?;
+        Ok(alert_rules(&settings).await)
+    }
+
+    pub async fn remove_alert_keyword(&self, word: &str) -> Result<AlertRules> {
+        let settings = self.push_settings().await;
+        settings
+            .remove_keyword(word)
+            .await
+            .map_err(|_| anyhow::anyhow!("keyword not removed"))?;
+        Ok(alert_rules(&settings).await)
+    }
+
+    /// Whether the room only alerts for mentions and keywords: a room push
+    /// rule of this account that does not notify.
+    pub async fn mentions_only(&self, room_id: &str) -> Result<bool> {
+        use matrix_sdk::notification_settings::RoomNotificationMode as M;
+        let room = self.room(room_id)?;
+        let settings = self.push_settings().await;
+        Ok(settings
+            .get_user_defined_room_notification_mode(room.room_id())
+            .await
+            == Some(M::MentionsAndKeywordsOnly))
+    }
+
+    /// Turns mentions-only on for the room, or puts it back on the
+    /// account's default. A muted room is left muted when turning it off.
+    pub async fn set_mentions_only(&self, room_id: &str, on: bool) -> Result<()> {
+        use matrix_sdk::notification_settings::RoomNotificationMode as M;
+        let room = self.room(room_id)?;
+        if on {
+            self.set_room_rule(&room, Some(M::MentionsAndKeywordsOnly))
+                .await?;
+        } else if self.mentions_only(room_id).await? {
+            self.set_room_rule(&room, None).await?;
+        }
         room.user_defined_notification_mode().await;
         Ok(())
     }
@@ -2922,5 +3196,429 @@ mod thumbnail_tests {
         ] {
             assert!(attachment_thumbnail(&video, Some(broken)).is_none());
         }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod alert_rule_tests {
+    use super::{AlertLevel, AlertRules};
+    use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+    use serde_json::{Value, json};
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    /// How many requests [`sent`] has looked at, by mock server.
+    static SEEN: std::sync::Mutex<Vec<(std::net::SocketAddr, usize)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    /// A signed-in account whose server accepts every push rule change.
+    async fn account() -> (MatrixMockServer, crate::LoomClient) {
+        let server = MatrixMockServer::new().await;
+        // Mock servers are pooled: one a finished test used comes back at
+        // the same address with nothing received.
+        SEEN.lock()
+            .unwrap()
+            .retain(|(at, _)| at != server.server().address());
+        let client = server.client_builder().build().await;
+        for verb in ["PUT", "DELETE"] {
+            Mock::given(method(verb))
+                .and(path_regex("^/_matrix/client/v3/pushrules/global/"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .mount(server.server())
+                .await;
+        }
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        (server, loom)
+    }
+
+    /// What reached the server since the last look: verb, the rule's path
+    /// under `pushrules/global/`, and the body.
+    async fn sent(server: &MatrixMockServer) -> Vec<(String, String, Value)> {
+        let all = server.server().received_requests().await.unwrap();
+        let from = {
+            let mut seen = SEEN.lock().unwrap();
+            let at = *server.server().address();
+            let before = seen.iter().position(|(a, _)| *a == at);
+            let from = before.map_or(0, |i| seen[i].1);
+            match before {
+                Some(i) => seen[i].1 = all.len(),
+                None => seen.push((at, all.len())),
+            }
+            from
+        };
+        all[from..]
+            .iter()
+            .filter_map(|r| {
+                let rule = r.url.path().split_once("/pushrules/global/")?.1;
+                let rule = rule.replace("%21", "!").replace("%3A", ":");
+                let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+                Some((r.method.to_string(), rule, body))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_new_account_alerts_for_everything() {
+        let (_server, loom) = account().await;
+        assert_eq!(
+            loom.alert_rules().await,
+            AlertRules {
+                direct: AlertLevel::All,
+                groups: AlertLevel::All,
+                keywords: vec![],
+            }
+        );
+    }
+
+    /// The server sends the account's rules back down the sync, with
+    /// `extra` rules of `kind` added to the ones every account starts with.
+    async fn synced(server: &MatrixMockServer, loom: &crate::LoomClient, kind: &str, extra: Value) {
+        let me = loom.client.user_id().unwrap();
+        let mut global =
+            serde_json::to_value(matrix_sdk::ruma::push::Ruleset::server_default(me)).unwrap();
+        let rules = global
+            .as_object_mut()
+            .unwrap()
+            .entry(kind)
+            .or_insert(json!([]));
+        rules.as_array_mut().unwrap().insert(0, extra);
+        // A sync that ends where the last one did changes nothing.
+        static BATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+        let batch = format!(
+            "s{}",
+            BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": batch, "account_data": {"events": [
+                    {"type": "m.push_rules", "content": {"global": global}}]}}),
+            )
+            .mock_once()
+            .mount()
+            .await;
+        loom.client.sync_once(Default::default()).await.unwrap();
+        sent(server).await;
+    }
+
+    #[tokio::test]
+    async fn mentions_only_in_groups_quiets_both_group_rules() {
+        let (server, loom) = account().await;
+        let rules = loom
+            .set_default_alerts(false, AlertLevel::Mentions)
+            .await
+            .unwrap();
+        let puts = sent(&server).await;
+        for rule in ["underride/.m.rule.message", "underride/.m.rule.encrypted"] {
+            assert!(
+                puts.contains(&(
+                    "PUT".into(),
+                    format!("{rule}/actions"),
+                    json!({"actions": []})
+                )),
+                "{rule} not quieted: {puts:?}"
+            );
+        }
+        // Chats of two people are a different rule and keep alerting.
+        assert!(puts.iter().all(|(_, rule, _)| !rule.contains("one_to_one")));
+        assert_eq!(
+            (rules.direct, rules.groups),
+            (AlertLevel::All, AlertLevel::Mentions)
+        );
+
+        let rules = loom
+            .set_default_alerts(false, AlertLevel::All)
+            .await
+            .unwrap();
+        let puts = sent(&server).await;
+        assert!(puts.iter().any(|(_, rule, body)| {
+            rule == "underride/.m.rule.message/actions" && body["actions"][0] == "notify"
+        }));
+        assert_eq!(rules.groups, AlertLevel::All);
+    }
+
+    #[tokio::test]
+    async fn off_for_direct_chats_is_an_override_rule_and_comes_back() {
+        let (server, loom) = account().await;
+        let rules = loom
+            .set_default_alerts(true, AlertLevel::Off)
+            .await
+            .unwrap();
+        let rule = json!({"actions": [], "conditions": [{"kind": "room_member_count", "is": "2"}]});
+        assert_eq!(
+            sent(&server).await,
+            vec![(
+                "PUT".to_owned(),
+                "override/dev.petalnet.loom.direct_off".to_owned(),
+                rule.clone(),
+            )]
+        );
+        assert_eq!(
+            (rules.direct, rules.groups),
+            (AlertLevel::Off, AlertLevel::All)
+        );
+
+        // Leaving "off" switches the rule off and sets the level asked for.
+        let mut stored = rule;
+        stored["rule_id"] = json!("dev.petalnet.loom.direct_off");
+        stored["default"] = json!(false);
+        stored["enabled"] = json!(true);
+        synced(&server, &loom, "override", stored.clone()).await;
+        assert_eq!(loom.alert_rules().await.direct, AlertLevel::Off);
+        let rules = loom
+            .set_default_alerts(true, AlertLevel::Mentions)
+            .await
+            .unwrap();
+        let puts = sent(&server).await;
+        assert!(puts.contains(&(
+            "PUT".into(),
+            "override/dev.petalnet.loom.direct_off/enabled".into(),
+            json!({"enabled": false}),
+        )));
+        assert!(puts.contains(&(
+            "PUT".into(),
+            "underride/.m.rule.room_one_to_one/actions".into(),
+            json!({"actions": []}),
+        )));
+        assert_eq!(rules.direct, AlertLevel::Mentions);
+
+        // Going back to "off" reuses the rule.
+        stored["enabled"] = json!(false);
+        synced(&server, &loom, "override", stored).await;
+        assert_eq!(loom.alert_rules().await.direct, AlertLevel::All);
+        loom.set_default_alerts(true, AlertLevel::Off)
+            .await
+            .unwrap();
+        assert_eq!(
+            sent(&server).await,
+            vec![(
+                "PUT".to_owned(),
+                "override/dev.petalnet.loom.direct_off/enabled".to_owned(),
+                json!({"enabled": true}),
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn off_for_groups_matches_more_than_two_people() {
+        let (server, loom) = account().await;
+        loom.set_default_alerts(false, AlertLevel::Off)
+            .await
+            .unwrap();
+        let puts = sent(&server).await;
+        assert_eq!(puts[0].1, "override/dev.petalnet.loom.groups_off");
+        assert_eq!(puts[0].2["conditions"][0]["is"], ">2");
+    }
+
+    #[tokio::test]
+    async fn keywords_are_content_rules_other_clients_list() {
+        let (server, loom) = account().await;
+        let rules = loom.add_alert_keyword("  kiln ").await.unwrap();
+        let puts = sent(&server).await;
+        assert_eq!(puts.len(), 1);
+        assert_eq!(
+            (puts[0].0.as_str(), puts[0].1.as_str()),
+            ("PUT", "content/kiln")
+        );
+        assert_eq!(puts[0].2["pattern"], "kiln");
+        assert_eq!(puts[0].2["actions"][0], "notify");
+        assert_eq!(rules.keywords, vec!["kiln".to_owned()]);
+
+        for refused in [
+            "   ",
+            "*",
+            "kiln*",
+            "wh?t",
+            "a/b",
+            "a\\b",
+            ".kiln",
+            "a\nb",
+            &"k".repeat(101),
+        ] {
+            assert!(
+                loom.add_alert_keyword(refused).await.is_err(),
+                "{refused:?}"
+            );
+        }
+        assert!(sent(&server).await.is_empty());
+
+        // A keyword another client added is listed and can be removed here.
+        synced(
+            &server,
+            &loom,
+            "content",
+            json!({"rule_id": "glaze", "default": false, "enabled": true,
+                "pattern": "glaze", "actions": ["notify"]}),
+        )
+        .await;
+        assert_eq!(loom.alert_rules().await.keywords, vec!["glaze".to_owned()]);
+        let rules = loom.remove_alert_keyword("glaze").await.unwrap();
+        let gone = sent(&server).await;
+        assert_eq!(
+            (gone[0].0.as_str(), gone[0].1.as_str()),
+            ("DELETE", "content/glaze")
+        );
+        assert!(rules.keywords.is_empty());
+    }
+
+    /// A keyword is part of its rule's address and is the rule's name. When
+    /// the request never reaches a server, the log says what failed without
+    /// it, and so does the error.
+    #[tokio::test]
+    async fn a_keyword_that_did_not_save_is_not_logged_or_told() {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // The server takes one word, and drops every connection after that.
+        let server = MatrixMockServer::new().await;
+        Mock::given(method("PUT"))
+            .and(path_regex("/pushrules/global/content/zebraglaze$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(server.server())
+            .await;
+        Mock::given(path_regex("/pushrules/"))
+            .respond_with_err(|_: &wiremock::Request| {
+                std::io::Error::from(std::io::ErrorKind::ConnectionReset)
+            })
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        let log = Log::default();
+        let writer = log.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry()
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(false)
+                        .fmt_fields(crate::log_text::Fields)
+                        .with_writer(move || writer.clone())
+                        .with_filter(filter_fn(|m| !crate::log_text::left_out(m))),
+                )
+                .with(EnvFilter::new("warn,loom_core=debug,matrix_sdk=debug")),
+        );
+        loom.add_alert_keyword("zebraglaze").await.unwrap();
+        for failed in [
+            loom.add_alert_keyword("zebrakiln").await,
+            loom.remove_alert_keyword("zebraglaze").await,
+        ] {
+            let failed = failed.unwrap_err();
+            assert!(!format!("{failed:?} {failed:#}").contains("zebra"));
+        }
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("/pushrules/global/content/…"), "{log}");
+        assert!(!log.contains("zebra"), "{log}");
+    }
+
+    /// Rules another client wrote about the same room, word or kind of chat
+    /// are its own: no change here removes or rewrites them.
+    #[tokio::test]
+    async fn a_change_leaves_the_rules_of_other_clients_alone() {
+        let (server, loom) = account().await;
+        let room = room_id!("!pottery:loom.test");
+        server.sync_joined_room(&loom.client, room).await;
+        let foreign = json!({"rule_id": "org.other.noor_in_pottery", "default": false,
+            "enabled": true, "actions": ["notify"], "conditions": [
+                {"kind": "event_match", "key": "room_id", "pattern": room},
+                {"kind": "event_match", "key": "sender", "pattern": "@noor:loom.test"}]});
+        synced(&server, &loom, "override", foreign).await;
+        let id = room.as_str();
+        loom.set_mentions_only(id, true).await.unwrap();
+        loom.set_muted(id, true).await.unwrap();
+        loom.set_muted(id, false).await.unwrap();
+        for level in [AlertLevel::Off, AlertLevel::Mentions, AlertLevel::All] {
+            loom.set_default_alerts(false, level).await.unwrap();
+        }
+        loom.add_alert_keyword("kiln").await.unwrap();
+        loom.remove_alert_keyword("kiln").await.unwrap();
+        let rules: Vec<_> = sent(&server).await.into_iter().map(|(_, r, _)| r).collect();
+        assert!(rules.iter().any(|r| r == "room/!pottery:loom.test"));
+        assert!(rules.iter().any(|r| r == "override/!pottery:loom.test"));
+        assert!(rules.iter().all(|r| !r.contains("org.other")), "{rules:?}");
+    }
+
+    /// A level is more than one rule. When the server takes the first and
+    /// refuses the next, the rules are told as the server now has them.
+    #[tokio::test]
+    async fn a_change_that_fails_halfway_is_told_as_far_as_it_got() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        let answer = |path: &'static str, code: u16| {
+            Mock::given(method("PUT"))
+                .and(path_regex(path))
+                .respond_with(ResponseTemplate::new(code).set_body_json(json!({
+                    "errcode": "M_FORBIDDEN", "error": "no"})))
+        };
+        answer(r"/\.m\.rule\.encrypted/actions$", 200)
+            .mount(server.server())
+            .await;
+        answer(r"/pushrules/", 403).mount(server.server()).await;
+        let failed = loom.set_default_alerts(false, AlertLevel::Mentions).await;
+        assert!(failed.is_err());
+        // Encrypted groups are quiet now, so "All" would not be true.
+        let rules = loom.alert_rules().await;
+        assert_eq!(rules.groups, AlertLevel::Mentions);
+        assert_eq!(rules.direct, AlertLevel::All);
+    }
+
+    #[tokio::test]
+    async fn a_room_can_alert_for_mentions_only() {
+        let (server, loom) = account().await;
+        let room = room_id!("!pottery:loom.test");
+        server.sync_joined_room(&loom.client, room).await;
+        sent(&server).await;
+        assert!(!loom.mentions_only(room.as_str()).await.unwrap());
+
+        loom.set_mentions_only(room.as_str(), true).await.unwrap();
+        assert_eq!(
+            sent(&server).await,
+            vec![(
+                "PUT".to_owned(),
+                "room/!pottery:loom.test".to_owned(),
+                json!({"actions": []}),
+            )]
+        );
+
+        synced(
+            &server,
+            &loom,
+            "room",
+            json!({"rule_id": room, "default": false, "enabled": true, "actions": []}),
+        )
+        .await;
+        assert!(loom.mentions_only(room.as_str()).await.unwrap());
+        loom.set_mentions_only(room.as_str(), false).await.unwrap();
+        let gone = sent(&server).await;
+        assert_eq!(
+            (gone[0].0.as_str(), gone[0].1.as_str()),
+            ("DELETE", "room/!pottery:loom.test")
+        );
+
+        // Turning it off never unmutes a muted room.
+        synced(
+            &server,
+            &loom,
+            "override",
+            json!({"rule_id": room, "default": false, "enabled": true, "actions": [],
+                "conditions": [{"kind": "event_match", "key": "room_id", "pattern": room}]}),
+        )
+        .await;
+        assert!(!loom.mentions_only(room.as_str()).await.unwrap());
+        loom.set_mentions_only(room.as_str(), false).await.unwrap();
+        assert!(sent(&server).await.is_empty());
     }
 }

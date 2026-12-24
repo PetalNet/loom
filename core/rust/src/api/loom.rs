@@ -975,6 +975,40 @@ impl LoomSession {
         on_rt(async move { c.set_muted(&room_id, on).await }).await
     }
 
+    /// The account's push rules (#253): what alerts by default in chats of
+    /// two people and in larger ones, and the keywords.
+    pub async fn alert_rules(&self) -> Result<AlertRules> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.alert_rules().await.into()) }).await
+    }
+
+    /// Each change answers with the rules as they now stand.
+    pub async fn set_default_alerts(&self, direct: bool, level: AlertLevel) -> Result<AlertRules> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.set_default_alerts(direct, level.into()).await?.into()) }).await
+    }
+
+    pub async fn add_alert_keyword(&self, word: String) -> Result<AlertRules> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.add_alert_keyword(&word).await?.into()) }).await
+    }
+
+    pub async fn remove_alert_keyword(&self, word: String) -> Result<AlertRules> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.remove_alert_keyword(&word).await?.into()) }).await
+    }
+
+    /// Whether the room only alerts for mentions and keywords.
+    pub async fn mentions_only(&self, room_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.mentions_only(&room_id).await }).await
+    }
+
+    pub async fn set_mentions_only(&self, room_id: String, on: bool) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_mentions_only(&room_id, on).await }).await
+    }
+
     pub async fn mark_unread(&self, room_id: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.mark_unread(&room_id).await }).await
@@ -1525,6 +1559,49 @@ fn preview(r: loom_core::actions::PushResult) -> PushPreview {
     }
 }
 
+/// What alerts by default in one kind of chat (#253).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertLevel {
+    All,
+    /// Mentions and keywords only.
+    Mentions,
+    Off,
+}
+
+/// The account's push rules the Notifications page edits.
+#[derive(Clone, Debug)]
+pub struct AlertRules {
+    pub direct: AlertLevel,
+    pub groups: AlertLevel,
+    pub keywords: Vec<String>,
+}
+
+impl From<AlertLevel> for loom_core::actions::AlertLevel {
+    fn from(level: AlertLevel) -> Self {
+        match level {
+            AlertLevel::All => Self::All,
+            AlertLevel::Mentions => Self::Mentions,
+            AlertLevel::Off => Self::Off,
+        }
+    }
+}
+
+impl From<loom_core::actions::AlertRules> for AlertRules {
+    fn from(r: loom_core::actions::AlertRules) -> Self {
+        use loom_core::actions::AlertLevel as L;
+        let level = |l| match l {
+            L::All => AlertLevel::All,
+            L::Mentions => AlertLevel::Mentions,
+            L::Off => AlertLevel::Off,
+        };
+        Self {
+            direct: level(r.direct),
+            groups: level(r.groups),
+            keywords: r.keywords,
+        }
+    }
+}
+
 /// A message to notify about in the open app, from `notifications`.
 pub struct InAppNotice {
     pub room_id: String,
@@ -1601,17 +1678,26 @@ pub async fn init_app() {
 #[cfg(not(target_family = "wasm"))]
 fn init_native_logging() {
     flutter_rust_bridge::setup_default_user_utils();
+    use loom_core::log_text::Fields;
     use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
     let filter = EnvFilter::new("loom_core=info,warn");
-    let noise = filter_fn(|m| !crate::known_sdk_noise(m));
+    let noise = filter_fn(|m| !loom_core::log_text::left_out(m));
     #[cfg(target_os = "android")]
     let _ = tracing_subscriber::registry()
-        .with(paranoid_android::layer("loom").with_filter(noise))
+        .with(
+            paranoid_android::layer("loom")
+                .fmt_fields(Fields)
+                .with_filter(noise),
+        )
         .with(filter)
         .try_init();
     #[cfg(not(target_os = "android"))]
     let _ = tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_filter(noise))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .fmt_fields(Fields)
+                .with_filter(noise),
+        )
         .with(filter)
         .try_init();
 }

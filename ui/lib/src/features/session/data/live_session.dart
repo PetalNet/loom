@@ -25,7 +25,8 @@ class LiveSession
         PresenceControl,
         PresenceSource,
         RoomControl,
-        RoomInvites {
+        RoomInvites,
+        AccountAlerts {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -428,6 +429,25 @@ class LiveSession
   @override
   Future<void> setMuted({required String roomId, required bool on}) =>
       ready.then((h) => h.setMuted(roomId: roomId, on_: on));
+  @override
+  Future<AlertRules> alertRules() => ready.then((h) => h.alertRules());
+  @override
+  Future<AlertRules> setDefaultAlerts({
+    required bool direct,
+    required AlertLevel level,
+  }) => ready.then((h) => h.setDefaultAlerts(direct: direct, level: level));
+  @override
+  Future<AlertRules> addAlertKeyword(String word) =>
+      ready.then((h) => h.addAlertKeyword(word: word));
+  @override
+  Future<AlertRules> removeAlertKeyword(String word) =>
+      ready.then((h) => h.removeAlertKeyword(word: word));
+  @override
+  Future<bool> mentionsOnly({required String roomId}) =>
+      ready.then((h) => h.mentionsOnly(roomId: roomId));
+  @override
+  Future<void> setMentionsOnly({required String roomId, required bool on}) =>
+      ready.then((h) => h.setMentionsOnly(roomId: roomId, on_: on));
   @override
   Future<void> markUnread({required String roomId}) =>
       ready.then((h) => h.markUnread(roomId: roomId));

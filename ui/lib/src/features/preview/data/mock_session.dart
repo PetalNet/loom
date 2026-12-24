@@ -103,7 +103,8 @@ class MockLoom
         EventAnnotations,
         RoomControl,
         PresenceSource,
-        RoomInvites {
+        RoomInvites,
+        AccountAlerts {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -1112,10 +1113,61 @@ echo "$sheets sheets written to $out"''';
   bool _isFirstRoute(String roomId) =>
       _people.any((p) => p.routes.first.roomId == roomId);
 
+  var _alerts = const AlertRules(
+    direct: AlertLevel.all,
+    groups: AlertLevel.all,
+    keywords: [],
+  );
+  final _mentionsOnly = <String>{};
+
+  @override
+  Future<AlertRules> alertRules() async => _alerts;
+
+  @override
+  Future<AlertRules> setDefaultAlerts({
+    required bool direct,
+    required AlertLevel level,
+  }) async => _alerts = AlertRules(
+    direct: direct ? level : _alerts.direct,
+    groups: direct ? _alerts.groups : level,
+    keywords: _alerts.keywords,
+  );
+
+  // The newest keyword leads, as a homeserver orders a new rule.
+  @override
+  Future<AlertRules> addAlertKeyword(String word) => _keywords([
+    word.trim(),
+    ..._alerts.keywords.where((w) => w != word.trim()),
+  ]);
+
+  @override
+  Future<AlertRules> removeAlertKeyword(String word) =>
+      _keywords([..._alerts.keywords.where((w) => w != word)]);
+
+  Future<AlertRules> _keywords(List<String> words) async =>
+      _alerts = AlertRules(
+        direct: _alerts.direct,
+        groups: _alerts.groups,
+        keywords: words,
+      );
+
+  @override
+  Future<bool> mentionsOnly({required String roomId}) async =>
+      _mentionsOnly.contains(roomId);
+
+  @override
+  Future<void> setMentionsOnly({
+    required String roomId,
+    required bool on,
+  }) async => on ? _mentionsOnly.add(roomId) : _mentionsOnly.remove(roomId);
+
   @override
   Future<void> setMuted({required String roomId, required bool on}) async {
     final String id = _person(roomId);
     on ? _muted.add(id) : _muted.remove(id);
+    // As on the account: muting replaces the chat's own rule, and
+    // unmuting leaves it with none.
+    _mentionsOnly.remove(roomId);
     _updates.add(null);
   }
 
