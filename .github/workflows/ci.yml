@@ -19,6 +19,17 @@ name: CI
 #            APK is built from changed
 #   sign     on main, signs the arm64 APK on the self-hosted builder for the
 #            F-Droid importer (tool/fdroid)
+#
+# Rust caches come in two kinds, so they fit GitHub's 10 GB for a repository:
+#   *-deps   cargo's whole target directory, hundreds of MB, keyed on what the
+#            dependencies are built from and saved once for each set of them.
+#            Cargo rebuilds a path dependency whose files are newer than its
+#            build, and everything above it, and a checkout makes every file
+#            new. So on an exact hit, which means vendor/ is what the cache was
+#            built from, the job dates vendor/ back and only the core and the
+#            bridge compile. Never do that after a restore-keys match.
+#   core-*   the finished library, tens of MB or less, keyed on the core's
+#            source too. On a hit no Rust compiles.
 on:
   push:
     branches: [main]
@@ -118,6 +129,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.rust-target
+      # flutter test builds the core through core/hook/build.dart, always as a
+      # release, but the tests never call it: build it fast.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 0
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -141,7 +159,6 @@ jobs:
         run: |
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          (cd core/rust && rustup show active-toolchain)
 
       - name: Test the F-Droid importer
         run: |
@@ -149,23 +166,42 @@ jobs:
           flutter pub get --enforce-lockfile
           dart test tool/fdroid
 
-      # flutter test builds the core natively through core/hook/build.dart
-      # (the tests never call it). The hook runner skips the hook when its
-      # recorded inputs are unchanged, and cargo reuses its dependencies.
-      - name: Restore the core's native test build
+      # The hook runner skips the hook while its recorded inputs, environment
+      # and output are unchanged. Runner images change the environment, so it is
+      # part of the key.
+      - name: Hash the hook's environment
+        id: env
+        run: echo "hash=$(env | grep -E '^(ANDROID|CARGO|DOTNET|NUGET|RUSTUP|CONAN)_|^(GOPATH|HOME|PATH)=' | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the core's test library
+        id: core
+        uses: actions/cache@v4
+        with:
+          path: |
+            .dart_tool/hooks_runner
+            .rust-target/x86_64-unknown-linux-gnu/release/librust_lib_loom_spike.so
+          key: core-test-${{ env.FLUTTER_VERSION }}-${{ steps.env.outputs.hash }}-${{ hashFiles('pubspec.lock', 'Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
+
+      - name: Restore the core's test dependencies
+        id: deps
+        if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/registry/src
             ~/.cargo/git/db
-            ~/.cargo/git/checkouts
-            .dart_tool/hooks_runner
-          key: core-native-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
-          restore-keys: |
-            core-native-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock', 'pubspec.lock') }}-
-            core-native-
+            .rust-target
+          key: test-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml') }}
+          restore-keys: test-deps-
+
+      - name: Date vendor/ back
+        if: steps.deps.outputs.cache-hit == 'true'
+        run: find vendor -type f -exec touch -d 2000-01-01 {} +
+
+      - name: Prepare Rust
+        if: steps.core.outputs.cache-hit != 'true'
+        run: (cd core/rust && rustup show active-toolchain)
 
       - name: Test the UI
         working-directory: ui
@@ -187,6 +223,9 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_TARGET_DIR: ${{ github.workspace }}/.rust-target
+      # These cut the cache to about a third. Backtraces keep line numbers.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -201,16 +240,19 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
+        id: deps
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .rust-target
-          key: rust-check-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
-          restore-keys: |
-            rust-check-${{ hashFiles('core/rust/rust-toolchain.toml', 'Cargo.lock') }}-
-            rust-check-
+          key: rust-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml') }}
+          restore-keys: rust-deps-
+
+      - name: Date vendor/ back
+        if: steps.deps.outputs.cache-hit == 'true'
+        run: find vendor -type f -exec touch -d 2000-01-01 {} +
 
       # The workspace leaves out the vendored crates under vendor/, so they
       # are never checked.
@@ -296,8 +338,9 @@ jobs:
           command -v flutter_rust_bridge_codegen || cargo install --locked flutter_rust_bridge_codegen --version 2.13.0
 
       # When the core changed, cargo still reuses every dependency it built
-      # before. The newest cache with the same toolchain and lockfile wins.
-      - name: Restore the core's wasm build
+      # before.
+      - name: Restore the core's wasm dependencies
+        id: deps
         if: steps.core-pkg.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
@@ -306,10 +349,16 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/tool/build_web.dart') }}
-          restore-keys: |
-            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
-            core-wasm-${{ env.LOOM_WASM_TOOLCHAIN }}-
+          key: web-deps-${{ env.LOOM_WASM_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'ui/tool/build_web.dart') }}
+          restore-keys: web-deps-${{ env.LOOM_WASM_TOOLCHAIN }}-
+
+      # This build compiles the standard library too, from the toolchain's
+      # source, which the toolchain in the key pins.
+      - name: Date vendor/ and the standard library back
+        if: steps.deps.outputs.cache-hit == 'true'
+        run: |
+          sysroot=$(rustup run "$LOOM_WASM_TOOLCHAIN" rustc --print sysroot)
+          find ../vendor "$sysroot/lib/rustlib/src" -type f -exec touch -d 2000-01-01 {} +
 
       - name: Build the web release
         run: |
@@ -434,20 +483,14 @@ jobs:
       run:
         working-directory: ui
     env:
-      CARGO_BUILD_JOBS: 3
-      GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.daemon=false
+      CARGO_BUILD_JOBS: 4
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.rust-target
+      GRADLE_OPTS: -Dorg.gradle.workers.max=4 -Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.daemon=false
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0 # The public version is the first-parent count at this SHA.
-
-      # The NDK, the Rust targets and Gradle outgrow the runner's free space.
-      - name: Free disk space
-        working-directory: .
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
-          df -h /
 
       # AGP 9.3's lint needs JDK 21 (see ui/tool/build_apk.dart).
       - uses: actions/setup-java@v4
@@ -457,14 +500,55 @@ jobs:
 
       - uses: actions/cache@v4
         with:
+          path: ~/.pub-cache
+          key: pub-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-
+
+      # Gradle itself, the Android and Kotlin plugins, and what Gradle unpacks
+      # from them.
+      - name: Restore Gradle
+        uses: actions/cache@v4
+        with:
           path: |
-            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'ui/android/**/*.gradle.kts', 'ui/android/gradle.properties', 'ui/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ env.FLUTTER_VERSION }}-
+
+      # The hook runner skips core/hook/build.dart while its recorded inputs,
+      # environment and output are unchanged. Runner images change the
+      # environment, so it is part of the key.
+      - name: Hash the hook's environment
+        id: env
+        run: echo "hash=$(env | grep -E '^(ANDROID|CARGO|DOTNET|NUGET|RUSTUP|CONAN)_|^(GOPATH|HOME|PATH)=' | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the core's Android library
+        id: core
+        uses: actions/cache@v4
+        with:
+          path: |
+            .dart_tool/hooks_runner
+            .rust-target/aarch64-linux-android/release/librust_lib_loom_spike.so
+          key: core-android-${{ env.FLUTTER_VERSION }}-${{ steps.env.outputs.hash }}-${{ hashFiles('pubspec.lock', 'Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**', 'ui/android/app/build.gradle.kts') }}
+
+      - name: Restore the core's Android dependencies
+        id: deps
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: android-deps-${{ hashFiles('pubspec.lock', 'Cargo.lock') }}
+            ~/.cargo/git/db
+            .rust-target
+          key: android-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'core/hook/**', 'ui/android/app/build.gradle.kts') }}
           restore-keys: android-deps-
 
-      - name: Prepare Flutter, the Android SDK and Rust
+      - name: Date vendor/ back
+        if: steps.deps.outputs.cache-hit == 'true'
+        run: find ../vendor -type f -exec touch -d 2000-01-01 {} +
+
+      - name: Prepare Flutter and the Android SDK
         run: |
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -472,8 +556,10 @@ jobs:
           yes | "$manager" --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
           "$manager" 'platform-tools' 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;28.2.13676358' >/dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          (cd ../core/rust && rustup show active-toolchain)
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/loom-rust-target" >> "$GITHUB_ENV"
+
+      - name: Prepare Rust
+        if: steps.core.outputs.cache-hit != 'true'
+        run: (cd ../core/rust && rustup show active-toolchain)
 
       # Main's signing job gives its APK the release signature. A pull request's
       # can't replace an installed Loom, so it is "Loom Test", which installs
