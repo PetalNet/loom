@@ -105,6 +105,11 @@ abstract interface class PresenceSource {
   /// server's claim, so it never carries more than online and a time.
   Stream<PersonPresence?> presence({required String userId});
 }
+/// The sync status once the server keeps refusing this device's encryption
+/// keys: its key store has fallen behind the server (a restored backup, a
+/// copied browser profile) and nothing on the device can catch it up. Sync
+/// has stopped for good, and only signing in again starts it (#333).
+const staleKeys = "stale-keys";
 
 /// What the SDK holds about the people in a chat, for its lock (#414). A
 /// session without it cannot check anyone, and its chats say so.

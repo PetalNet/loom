@@ -27,6 +27,7 @@ pub mod room_details;
 pub mod rooms;
 pub mod search;
 pub mod signin;
+pub mod stale_keys;
 pub mod state;
 pub mod upgrade;
 
@@ -614,6 +615,58 @@ async fn sync_once(
     sync.await
 }
 
+/// One /sync of the loop, starting after `since`, the loop's last response.
+///
+/// Where tabs share the crypto store (`holder` is this tab's name for its
+/// lock), every tab keeps its own copy of the device's keys in memory, and
+/// two that write them at once fork the device: each uploads different
+/// one-time keys under the same IDs (#333). So the response is applied and
+/// the key requests sent under the SDK's crypto store lock, which reloads
+/// the keys whenever another tab wrote since.
+///
+/// The lock is a lease in the shared store, renewed many times a second
+/// while held, and a tab holding it through a 30-second long poll would
+/// keep every other tab from sending. So the long poll runs first, without
+/// the lock and only to learn that there is news; its response is dropped.
+/// The server keeps to-device messages until a later `since` acknowledges
+/// them, so the short sync that follows under the lock gets the same ones.
+async fn guarded_sync(
+    client: &Client,
+    holder: Option<&str>,
+    since: Option<&str>,
+    from: &tokio::sync::watch::Sender<Option<Option<String>>>,
+    members: &members::Members,
+    settings: SyncSettings,
+) -> Result<matrix_sdk::sync::SyncResponse> {
+    use matrix_sdk::ruma::api::client::sync::sync_events;
+    use std::time::Duration;
+    let Some(holder) = holder else {
+        return sync_once(client, from, members, settings).await.sdk();
+    };
+    if let Some(since) = since {
+        let mut news = sync_events::v3::Request::new();
+        news.since = Some(since.to_owned());
+        news.timeout = Some(Duration::from_secs(30));
+        news.use_state_after = true;
+        let patience = client.request_config().timeout(Duration::from_secs(60));
+        client
+            .send(news)
+            .with_request_config(patience)
+            .await
+            .sdk()?;
+    }
+    let encryption = client.encryption();
+    // Creates the lock once; a no-op afterwards.
+    encryption
+        .enable_cross_process_store_lock(holder.to_owned())
+        .await
+        .sdk()?;
+    let _lease = encryption.spin_lock_store(Some(60_000)).await.sdk()?;
+    sync_once(client, from, members, settings.timeout(Duration::ZERO))
+        .await
+        .sdk()
+}
+
 /// Waits while the SDK applies a /sync response and returns whether it was.
 /// The SDK saves the new token before it reports any room, so a token other
 /// than the one the sync started from tells this from an idle long poll.
@@ -635,6 +688,9 @@ async fn response_applied(
 pub struct LoomClient {
     contact_store: Mutex<Option<Arc<matrix_sdk::encryption::secret_storage::SecretStore>>>,
     crypto_store: Option<Arc<matrix_sdk_base::crypto::store::DynCryptoStore>>,
+    /// This tab's name for the crypto store lock; None where only one
+    /// process opens the store. See [`guarded_sync`].
+    store_holder: Option<String>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
     client: Client,
     data_dir: PathBuf,
@@ -795,13 +851,16 @@ async fn build_client(
         // Tabs share these stores, and the SDK's lease only keeps holders with
         // different names apart.
         let holder = format!("loom-{}", matrix_sdk::ruma::TransactionId::new());
-        let builder = builder.store_config(
-            StoreConfig::new(CrossProcessLockConfig::multi_process(holder))
-                .state_store(stores.state)
-                .event_cache_store(stores.event_cache)
-                .media_store(stores.media)
-                .crypto_store(crypto_store.clone()),
-        );
+        let lock = CrossProcessLockConfig::multi_process(holder);
+        let builder = builder
+            .cross_process_store_config(lock.clone())
+            .store_config(
+                StoreConfig::new(lock)
+                    .state_store(stores.state)
+                    .event_cache_store(stores.event_cache)
+                    .media_store(stores.media)
+                    .crypto_store(crypto_store.clone()),
+            );
         (builder, crypto_store)
     };
     let client = builder
@@ -984,10 +1043,19 @@ impl LoomClient {
                 }
             });
         }
+        // Only the browser shares a store between running copies of Loom.
+        #[cfg(target_family = "wasm")]
+        let store_holder = client
+            .cross_process_lock_config()
+            .holder_name()
+            .map(str::to_owned);
+        #[cfg(not(target_family = "wasm"))]
+        let store_holder = None;
         let queue_updates = client.send_queue().subscribe();
         let loom = Self {
             client,
             data_dir,
+            store_holder,
             changes: tokio::sync::broadcast::channel(128).0,
             syncing: Default::default(),
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
@@ -1280,27 +1348,57 @@ impl LoomClient {
         let sync_from = self.sync_from.clone();
         let members = self.members.clone();
         let synced_at = self.synced_at.clone();
+        let holder = self.store_holder.clone();
         self.spawn(async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
 
             let mut backoff = 1;
+            let mut since: Option<String> = None;
+            let mut refused = 0;
+            let refusals = Arc::new(std::sync::atomic::AtomicU64::new(0));
             loop {
+                let conflicts = refusals.load(Ordering::Relaxed);
                 let (sent, res) = {
                     let _g = lock.lock().await;
                     let sent = now_ms();
                     // Drop the expired request before releasing the lock.
                     // The SDK retains its last committed sync token.
                     let res = matrix_sdk_common::timeout::timeout(
-                        sync_once(&client, &sync_from, &members, settings.clone()),
+                        stale_keys::counting(
+                            &refusals,
+                            guarded_sync(
+                                &client,
+                                holder.as_deref(),
+                                since.as_deref(),
+                                &sync_from,
+                                &members,
+                                settings.clone(),
+                            ),
+                        ),
                         SYNC_DEADLINE,
                     )
                     .await
                     .map_err(|_| anyhow!("sync timed out"))
-                    .and_then(|response| response.sdk());
+                    .and_then(|response| response);
                     (sent, res)
                 };
+                // The SDK uploads keys around every /sync and only logs a
+                // refusal. A store the server keeps refusing is behind it
+                // for good (see [`stale_keys`]): stop asking, and leave the
+                // keys where they are until the person signs in again.
+                if refusals.load(Ordering::Relaxed) != conflicts {
+                    refused += 1;
+                } else if res.is_ok() {
+                    refused = 0;
+                }
+                if refused >= stale_keys::STRIKES {
+                    warn!("the server keeps refusing this device's one-time keys; sync stopped");
+                    status.send_replace(stale_keys::STATE.to_owned());
+                    break;
+                }
                 match res {
                     Ok(res) => {
+                        since = Some(res.next_batch.clone());
                         {
                             let mut s = Stale::default();
                             let r = &res.rooms;
@@ -5812,6 +5910,185 @@ mod tests {
         .await
         .unwrap();
         loom.stop().await;
+    }
+
+    /// The /sync requests the mock server has seen, as (since, timeout).
+    #[cfg(not(target_family = "wasm"))]
+    async fn syncs_seen(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+    ) -> Vec<(Option<String>, Option<String>)> {
+        let all = server.server().received_requests().await.unwrap();
+        all.iter()
+            .filter(|r| r.url.path().ends_with("/sync"))
+            .map(|r| {
+                let query = |key: &str| {
+                    r.url
+                        .query_pairs()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.into_owned())
+                };
+                (query("since"), query("timeout"))
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn sync_stops_once_the_server_keeps_refusing_this_devices_keys() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        use tracing_subscriber::prelude::*;
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        // The loop runs on the core's own threads, so the layer that reads
+        // the SDK's log has to be the process's.
+        let _ = tracing_subscriber::registry()
+            .with(crate::stale_keys::KeyConflicts)
+            .try_init();
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1"}))
+            .mount()
+            .await;
+        // Made-up keys, worded as Synapse refuses a key ID it already holds.
+        Mock::given(path_regex("/keys/upload$"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "errcode": "M_UNKNOWN",
+                "error": "One time key signed_curve25519:AAAAAAAAAA0 already exists. \
+                          Old key: {\"key\":\"made-up\"}; new key: {'key': 'made-up-too'}"
+            })))
+            .mount(server.server())
+            .await;
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while states.recv().await.unwrap() != crate::stale_keys::STATE {}
+        })
+        .await
+        .unwrap();
+        // It asked a few times, then stopped for good: no retry every sync.
+        let asked = syncs_seen(&server).await.len();
+        assert_eq!(asked as u32, crate::stale_keys::STRIKES);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(syncs_seen(&server).await.len(), asked);
+        // A UI that attaches later is told the same, and no loop restarts.
+        let (tx, mut later) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        assert_eq!(later.recv().await.unwrap(), crate::stale_keys::STATE);
+        loom.catch_up().await.unwrap();
+        assert_eq!(syncs_seen(&server).await.len(), asked);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn one_refused_upload_does_not_stop_sync() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        use tracing_subscriber::prelude::*;
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let _ = tracing_subscriber::registry()
+            .with(crate::stale_keys::KeyConflicts)
+            .try_init();
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1"}))
+            .mount()
+            .await;
+        Mock::given(path_regex("/keys/upload$"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "errcode": "M_UNKNOWN",
+                "error": "One time key signed_curve25519:AAAAAAAAAA0 already exists."
+            })))
+            .up_to_n_times(1)
+            .mount(server.server())
+            .await;
+        Mock::given(path_regex("/keys/upload$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "one_time_key_counts": {"signed_curve25519": 50}
+            })))
+            .mount(server.server())
+            .await;
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut synced = 0;
+            while synced <= crate::stale_keys::STRIKES {
+                let state = states.recv().await.unwrap();
+                assert_ne!(state, crate::stale_keys::STATE);
+                synced += u32::from(state == "synced");
+            }
+        })
+        .await
+        .unwrap();
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn tabs_sharing_a_store_long_poll_outside_its_lock() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let mut loom = super::LoomClient::new(client, std::env::temp_dir());
+        loom.store_holder = Some("tab-one".to_owned());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1"}))
+            .mount()
+            .await;
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut synced = 0;
+            while synced < 2 {
+                synced += u32::from(states.recv().await.unwrap() == "synced");
+            }
+        })
+        .await
+        .unwrap();
+        loom.stop().await;
+        let seen = syncs_seen(&server).await;
+        let at = |since: Option<&str>, timeout: &str| {
+            (since.map(str::to_owned), Some(timeout.to_owned()))
+        };
+        // First sync: nothing to wait after. Then the wait for news, and
+        // the same `since` again, without waiting, to take what arrived.
+        assert_eq!(
+            seen[..3],
+            [at(None, "0"), at(Some("s1"), "30000"), at(Some("s1"), "0")]
+        );
+        // The lock exists, under this tab's name, and was let go.
+        let encryption = loom.client.encryption();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if encryption.try_lock_store_once().await.unwrap().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok()
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]

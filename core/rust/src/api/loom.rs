@@ -2116,6 +2116,7 @@ fn init_native_logging() {
                 .fmt_fields(Fields)
                 .with_filter(noise),
         )
+        .with(loom_core::stale_keys::KeyConflicts)
         .with(filter)
         .try_init();
     #[cfg(not(target_os = "android"))]
@@ -2125,6 +2126,7 @@ fn init_native_logging() {
                 .fmt_fields(Fields)
                 .with_filter(noise),
         )
+        .with(loom_core::stale_keys::KeyConflicts)
         .with(filter)
         .try_init();
 }

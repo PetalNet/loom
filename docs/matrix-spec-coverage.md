@@ -150,7 +150,7 @@ Open, with only the plumbing done:
 
 - #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
 
-Not on main yet: #236 (threads), #255 (browser sign-in) and #262 (live location).
+Not on main yet: #236 (threads) and #262 (live location).
 
 ## Rules from the 23 December review that apply to these rows
 

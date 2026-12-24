@@ -35,6 +35,7 @@ pub(crate) fn init() {
                     !loom_core::log_text::left_out(m)
                 })),
         )
+        .with(loom_core::stale_keys::KeyConflicts)
         .with(EnvFilter::new(filter))
         .try_init();
 }

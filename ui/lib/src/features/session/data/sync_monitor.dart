@@ -2,6 +2,8 @@ import "dart:async";
 
 import "package:flutter/widgets.dart";
 
+import "../domain/session.dart";
+
 /// The Rust account owns /sync and network retries. This monitor owns only
 /// the UI subscription, which can disappear independently (engine restart,
 /// bridge error or stale stream). It never polls, sends or replays messages.
@@ -53,6 +55,9 @@ Stream<String> monitorSync({
       if (status == "synced") delay = 1;
       output.add(status);
       heartbeat?.cancel();
+      // Sync ended on purpose and says nothing more: silence is not a lost
+      // connection, and reconnecting would only hide why it stopped.
+      if (status == staleKeys) return;
       // Allow the native 90s request deadline and a full 30s backoff.
       heartbeat = Timer(const Duration(seconds: 130), () => lost(attempt));
     }

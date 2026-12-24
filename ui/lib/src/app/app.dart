@@ -38,6 +38,7 @@ import "../features/session/application/account.dart";
 import "../features/session/application/sync.dart";
 import "../features/session/data/live_session.dart";
 import "../features/session/domain/session.dart";
+import "../features/session/presentation/stale_keys_prompt.dart";
 import "../features/settings/application/preferences.dart";
 import "../features/verification/presentation/onboarding.dart";
 import "../shared/debug.dart";
@@ -330,8 +331,10 @@ class _Started extends HookConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) => warmScreens());
       return null;
     }, const []);
-    final bool failed =
-        status.hasError || (status.value?.startsWith("error") ?? false);
+    final failed =
+        status.hasError ||
+        status.value == staleKeys ||
+        (status.value?.startsWith("error") ?? false);
     // An empty list before the first sync is not "No chats yet"; once the
     // shell is up it stays up.
     final ObjectRef<bool> shown = useRef(false);
@@ -342,19 +345,22 @@ class _Started extends HookConsumerWidget {
     }
     // The unlock step goes first: recovery doesn't need the initial sync,
     // which keeps running behind it.
-    return VerifyGate(
+    return StaleKeysPrompt(
       session: session,
-      child: AnimatedSwitcher(
-        duration: c.motion,
-        child: shown.value
-            ? Shell(session: session, room: room)
-            : Splash(
-                status: switch (status.value) {
-                  null => "Connecting…",
-                  "offline" => "Waiting for the network…",
-                  _ => "Syncing conversations…",
-                },
-              ),
+      child: VerifyGate(
+        session: session,
+        child: AnimatedSwitcher(
+          duration: c.motion,
+          child: shown.value
+              ? Shell(session: session, room: room)
+              : Splash(
+                  status: switch (status.value) {
+                    null => "Connecting…",
+                    "offline" => "Waiting for the network…",
+                    _ => "Syncing conversations…",
+                  },
+                ),
+        ),
       ),
     );
   }
