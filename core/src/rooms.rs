@@ -20,11 +20,11 @@ use matrix_sdk::{
 };
 
 use crate::{
-    LoomClient, SdkResult, avatar_source, bridge_accounts, moderation::plain_text, own_bridge_bot,
+    LoomClient, SdkResult, avatar_source, bridge_accounts, own_bridge_bot,
+    pins::{clean_line, name_beside_id},
 };
 
-/// The longest name shown for someone, or given to a group, in characters.
-const SHOWN_NAME_MAX: usize = 100;
+/// The longest name given to a group, in characters.
 const GROUP_NAME_MAX: usize = 255;
 
 /// Someone a chat can be started with: a homeserver directory result, or
@@ -97,31 +97,6 @@ fn strict_user_id(text: &str) -> Result<OwnedUserId> {
         Some(id) => Ok(id),
         None => bail!("{text:?} is not a Matrix ID"),
     }
-}
-
-/// The name a directory or profile gives `user`, to show beside their ID:
-/// one plain line of at most [`SHOWN_NAME_MAX`] characters, and None for a
-/// name written as a Matrix ID other than their own.
-pub(crate) fn shown_name(name: Option<String>, user: &UserId) -> Option<String> {
-    let name: String = plain_text(&name?).chars().take(SHOWN_NAME_MAX).collect();
-    let name = name.trim();
-    (!name.is_empty() && !poses(name, user)).then(|| name.to_owned())
-}
-
-/// Whether `name` holds what reads as a Matrix ID that is not `user`'s own:
-/// an at sign with a colon somewhere after it, in any of the forms either is
-/// drawn in. Where they stand and what is between them does not matter, so
-/// no unseen character can hide one.
-fn poses(name: &str, user: &UserId) -> bool {
-    if name == user.as_str() {
-        return false;
-    }
-    name.find(['@', '\u{fe6b}', '\u{ff20}']).is_some_and(|at| {
-        name[at..].contains([
-            ':', '\u{2d0}', '\u{589}', '\u{5c3}', '\u{2236}', '\u{a789}', '\u{fe13}', '\u{fe55}',
-            '\u{ff1a}',
-        ])
-    })
 }
 
 /// A profile's photo as a `media_bytes` source, when it is Matrix media.
@@ -210,7 +185,7 @@ impl LoomClient {
                     .and_then(|p| p.get(name)?.as_str().map(str::to_owned))
             };
             found.push(DirectoryUser {
-                name: shown_name(field("displayname"), &id),
+                name: field("displayname").and_then(|n| name_beside_id(&n, &id)),
                 avatar: shown_avatar(field("avatar_url").as_deref()),
                 user_id: id.to_string(),
             });
@@ -225,7 +200,9 @@ impl LoomClient {
                         continue;
                     }
                     found.push(DirectoryUser {
-                        name: shown_name(user.display_name, &user.user_id),
+                        name: user
+                            .display_name
+                            .and_then(|n| name_beside_id(&n, &user.user_id)),
                         avatar: shown_avatar(user.avatar_url.as_ref().map(|u| u.as_str())),
                         user_id: user.user_id.to_string(),
                     });
@@ -277,7 +254,7 @@ impl LoomClient {
         avatar: Option<Vec<u8>>,
         invite: &[String],
     ) -> Result<String> {
-        let name = plain_text(name);
+        let name = clean_line(name, usize::MAX);
         ensure!(!name.is_empty(), "a group needs a name");
         ensure!(
             name.chars().count() <= GROUP_NAME_MAX,
@@ -440,34 +417,6 @@ mod tests {
                 .encryption_state()
                 .is_encrypted()
         );
-    }
-
-    #[test]
-    fn a_name_that_reads_as_someone_elses_id_is_not_shown() {
-        let tomas = matrix_sdk::ruma::user_id!("@tomas:loom.test");
-        let shown = |name: &str| shown_name(Some(name.to_owned()), tomas);
-        for name in [
-            "@ines:loom.test",
-            "\u{200d}@ines:loom.test",
-            "\u{ad}@ines:loom.test",
-            "@\u{34f}ines\u{fe0f}:loom.test",
-            "\u{ff20}ines\u{ff1a}loom.test",
-            "\u{fe6b}ines\u{2236}loom.test",
-            "Ines (@ines:loom.test)",
-            "@tomas:loom.test @ines:loom.test",
-            "@tomas:loom.test.evil",
-        ] {
-            assert_eq!(shown(name), None, "{name:?}");
-        }
-        for name in [
-            "Tomas",
-            "@tomas",
-            "Re: Tomas",
-            "tomas@work",
-            "@tomas:loom.test",
-        ] {
-            assert_eq!(shown(name).as_deref(), Some(name));
-        }
     }
 
     /// The state event that makes a room encrypted.
@@ -832,7 +781,11 @@ mod tests {
                 ("@noor:far.test", Some("Noor"), false),
                 ("@mallory:far.test", None, false),
                 ("@ines:loom.test", Some("Ines"), false),
-                ("@otto:loom.test", Some("o".repeat(100).as_str()), true),
+                (
+                    "@otto:loom.test",
+                    Some(format!("{}\u{2026}", "o".repeat(60)).as_str()),
+                    true
+                ),
             ]
         );
         // An ID that isn't strictly one is searched for as a name, never

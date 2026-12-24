@@ -31,7 +31,9 @@ use matrix_sdk::{
 
 use crate::{
     LoomClient, SdkResult, avatar_source, bridge_accounts, bridge_bot, from_own_bridge,
-    made_by_own_local, raw_state,
+    made_by_own_local,
+    pins::{clean_line, clean_name, name_beside_id, shown_id},
+    raw_state,
 };
 
 /// The levels the three roles are granted at, as every client does.
@@ -162,19 +164,6 @@ fn history_name(v: &HistoryVisibility) -> String {
     v.as_str().to_owned()
 }
 
-/// Text someone else wrote, as one plain line: control characters become
-/// spaces, and the marks that reorder or hide the text around them are
-/// dropped, so a name can't
-/// rewrite the sentence it is shown in.
-pub(crate) fn plain_text(text: &str) -> String {
-    text.chars()
-        .filter(|c| !crate::room_details::reorders(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
-
 /// A room address as typed: `#name:server`, or just the name. It is made
 /// on this account's `server`, the only one that will register it, and
 /// spelled with lowercase letters, digits, `-`, `_` and `.` alone: nothing
@@ -205,7 +194,11 @@ fn typed_alias(text: &str, server: &str) -> Result<OwnedRoomAliasId> {
 
 /// A reason as typed, as plain text, or None for an empty one.
 fn given(reason: Option<&str>) -> Result<Option<String>> {
-    let Some(reason) = reason.map(plain_text).filter(|r| !r.is_empty()) else {
+    // Too long is refused below rather than cut.
+    let Some(reason) = reason
+        .map(|r| clean_line(r, usize::MAX))
+        .filter(|r| !r.is_empty())
+    else {
         return Ok(None);
     };
     ensure!(
@@ -336,8 +329,7 @@ impl LoomClient {
                 .client
                 .get_room(id)
                 .and_then(|r| r.name())
-                .map(|n| plain_text(&n))
-                .filter(|n| !n.is_empty()),
+                .and_then(|n| clean_name(&n)),
         };
         if let Some(JoinRule::Restricted(r) | JoinRule::KnockRestricted(r)) = room.join_rule() {
             let rooms: Vec<_> = r
@@ -503,8 +495,10 @@ impl LoomClient {
                     // Cleaned like any name a stranger picks; one that is
                     // empty or poses as another Matrix ID gives way to
                     // the person's own ID.
-                    name: crate::rooms::shown_name(m.display_name().map(str::to_owned), them)
-                        .unwrap_or_else(|| them.to_string()),
+                    name: m
+                        .display_name()
+                        .and_then(|n| name_beside_id(n, them))
+                        .unwrap_or_else(|| shown_id(them.as_str())),
                     // Only Matrix media: nothing is fetched from anywhere
                     // else a profile points.
                     avatar: m
@@ -516,7 +510,7 @@ impl LoomClient {
                     reason: m
                         .event()
                         .reason()
-                        .map(plain_text)
+                        .map(|r| clean_line(r, REASON_MAX))
                         .filter(|r| banned && !r.is_empty()),
                     roles: if banned {
                         Vec::new()
@@ -960,6 +954,11 @@ mod tests {
                 "{name:?} gave {got:?}"
             );
         }
+        // Without a name, an ID that hides something shows that it does.
+        let odd = "@cl\u{200b}eo:loom.test";
+        let (_server, _, loom) = room(50, vec![member(odd, "\u{3164}", "join")]).await;
+        let people = loom.moderated_people(ROOM).await.unwrap();
+        assert_eq!(person(&people, odd).name, r"@cl\u{200b}eo:loom.test");
     }
 
     #[tokio::test]

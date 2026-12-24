@@ -943,7 +943,9 @@ impl LoomSession {
                 .await?
                 .into_iter()
                 .map(|u| Typer {
-                    name: u.name.unwrap_or_else(|| u.user_id.clone()),
+                    name: u
+                        .name
+                        .unwrap_or_else(|| loom_core::pins::shown_id(&u.user_id)),
                     user_id: u.user_id,
                     avatar: u.avatar,
                 })

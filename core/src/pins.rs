@@ -130,7 +130,7 @@ fn poses(name: &str, user: &UserId) -> bool {
 /// almost any character, so whatever is not visible ASCII is spelled out as
 /// `\u{202e}`, and so is the backslash: two IDs that differ never look the
 /// same. Never cut, for the same reason.
-pub(crate) fn shown_id(id: &str) -> String {
+pub fn shown_id(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for c in id.chars() {
         if c.is_ascii_graphic() && c != '\\' {
@@ -418,7 +418,9 @@ mod line_tests {
             "\u{200d}@ines:loom.test",
             "@\u{34f}ines\u{fe0f}:loom.test",
             "\u{ff20}ines\u{ff1a}loom.test",
+            "\u{fe6b}ines\u{2236}loom.test",
             "Ines (@ines:loom.test)",
+            "@tomas:loom.test @ines:loom.test",
             "@tomas:loom.test.evil",
             // Its colon is past where a name is cut.
             &format!("@ines{}:loom.test", "s".repeat(80)),

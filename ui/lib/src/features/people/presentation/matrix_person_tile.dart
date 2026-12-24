@@ -4,6 +4,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/photo.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 
 /// One Matrix user in a list a chat is started from (New chat's search and
@@ -26,9 +27,9 @@ class MatrixPersonTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final bool named =
-        person.name.trim().isNotEmpty && person.name != person.userId;
-    final String clean = (named ? person.name : person.userId)
+    final String id = shownId(person.userId);
+    final bool named = person.name.trim().isNotEmpty && person.name != id;
+    final String clean = (named ? person.name : id)
         .replaceFirst("@", "")
         .trim();
     final fallback = Container(
@@ -63,10 +64,10 @@ class MatrixPersonTile extends StatelessWidget {
       ),
       title: named
           ? Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis)
-          : Text(person.userId),
+          : Text(id),
       // The ID is who this is, so all of it is shown: cut short, its end,
       // the server, is what would be lost.
-      subtitle: named ? Text(person.userId) : null,
+      subtitle: named ? Text(id) : null,
       trailing: trailing,
       onTap: onTap,
     );

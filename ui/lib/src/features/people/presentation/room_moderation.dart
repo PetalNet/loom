@@ -5,6 +5,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
+import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../session/domain/session.dart";
 
@@ -227,7 +228,10 @@ class _Who extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
-        SelectableText(id, style: type(15, FontWeight.w500, s.onSurface)),
+        SelectableText(
+          shownId(id),
+          style: type(15, FontWeight.w500, s.onSurface),
+        ),
         if (onReason != null)
           TextField(
             onChanged: onReason,

@@ -12,6 +12,7 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 import "../application/room_admin.dart";
 import "people_sheet.dart";
@@ -96,7 +97,7 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
         if (name != null)
           Text(name, style: type(15, FontWeight.w600, s.onSurface)),
         SelectableText(
-          id,
+          shownId(id),
           style: type(13.5, FontWeight.w400, s.onSurfaceVariant),
         ),
       ],
@@ -301,7 +302,9 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
           "Address",
           detail: _failed == _Setting.alias
               ? "Not changed. The address may be taken."
-              : alias ?? "None",
+              : alias == null
+              ? "None"
+              : shownId(alias),
           leading: const Icon(Symbols.alternate_email_rounded),
           onTap: () => unawaited(_editAlias(alias)),
         ),
@@ -580,8 +583,8 @@ class _BannedState extends ConsumerState<_Banned> {
         : _lifted.contains(p.userId)
         ? "Ban lifted"
         : p.reason == null
-        ? p.userId
-        : "${p.userId} · ${p.reason}";
+        ? shownId(p.userId)
+        : "${shownId(p.userId)} · ${p.reason}";
     if (banned.isEmpty) {
       return Column(
         mainAxisSize: MainAxisSize.min,

@@ -15,6 +15,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/section.dart";
+import "../../../shared/shown_id.dart";
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -151,7 +152,9 @@ class DirectoryPage extends HookConsumerWidget {
           onOpen(contact, room: room);
         }
       } on Object {
-        if (c.mounted) notice.value = "Couldn’t start a chat with $userId.";
+        if (c.mounted) {
+          notice.value = "Couldn’t start a chat with ${shownId(userId)}.";
+        }
       } finally {
         if (c.mounted) starting.value = null;
       }

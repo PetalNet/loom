@@ -13,6 +13,7 @@ import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/photo.dart";
+import "../../../shared/shown_id.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
@@ -243,7 +244,10 @@ class MessageDialogs extends _$MessageDialogs {
         final bool ok = await context.confirm(
           title: own
               ? "Delete this message?"
-              : "Delete ${e.sender ?? "this person"}'s message?",
+              : "Delete ${switch (e.sender) {
+                  final String id => shownId(id),
+                  null => "this person",
+                }}'s message?",
           action: "Delete",
           icon: Symbols.delete_rounded,
           subject: Align(

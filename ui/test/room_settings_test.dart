@@ -828,6 +828,40 @@ void main() {
     check(askedName("  \u2066\u200f ")).equals("this person");
   });
 
+  testWidgets("an ID that hides something says so where someone is banned", (
+    t,
+  ) async {
+    const odd = "@theo\u200b:example.org";
+    final session = _Runs(_powers(), [_person(odd, "Theo Ellis", ban: true)]);
+    late BuildContext context;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (c) {
+            context = c;
+            return const Scaffold();
+          },
+        ),
+      ),
+    );
+    unawaited(
+      moderate(
+        context,
+        moderator: session,
+        room: _room,
+        person: session.people.single,
+        name: "Theo Ellis",
+        action: (kind: ModerationKind.ban, role: null),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text(r"@theo\u{200b}:example.org")).findsOne();
+    await t.tap(find.widgetWithText(InkWell, "Ban"));
+    await t.pumpAndSettle();
+    // Whom it bans is still the ID itself.
+    check(session.calls.single).contains(odd);
+  });
+
   testWidgets("a room only its listing calls bridged keeps its moderation", (
     t,
   ) async {

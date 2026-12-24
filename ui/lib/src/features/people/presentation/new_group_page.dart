@@ -12,6 +12,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/pick_photo.dart";
 import "../../../components/section.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 import "../application/new_chat.dart";
 import "matrix_person_tile.dart";
@@ -279,11 +280,11 @@ class NewGroupPage extends HookConsumerWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (p.name != p.userId &&
+                                    if (p.name != shownId(p.userId) &&
                                         p.name.trim().isNotEmpty)
                                       Text(p.name),
                                     Text(
-                                      p.userId,
+                                      shownId(p.userId),
                                       style: type(
                                         11.5,
                                         FontWeight.w400,
@@ -292,7 +293,7 @@ class NewGroupPage extends HookConsumerWidget {
                                     ),
                                   ],
                                 ),
-                                tooltip: p.userId,
+                                tooltip: shownId(p.userId),
                                 onDeleted: busy.value ? null : () => toggle(p),
                               ),
                           ],
