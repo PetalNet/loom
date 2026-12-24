@@ -287,11 +287,9 @@ Future<void> showRenameRoom(
         : name.characters.length > 255
         ? "That name is too long"
         : null,
-    submit: (_, name) async {
-      if (name != current.trim()) {
-        await control.setRoomName(roomId: roomId, name: name);
-      }
-      return true;
+    submit: (name) async {
+      if (name == current.trim()) return;
+      await control.setRoomName(roomId: roomId, name: name);
     },
   ),
 );
@@ -316,30 +314,27 @@ Future<void> showInviteToRoom(
     failed: "Could not invite them. Check the ID and try again.",
     check: (id) =>
         _matrixId.hasMatch(id) ? null : "Enter an ID like @name:example.org",
-    submit: (context, id) async {
-      final sure = await context.confirm(
-        title: "Invite this account?",
-        action: "Invite",
-        icon: Symbols.person_add_rounded,
-        destructive: false,
-        subject: Text(
-          id,
-          style: type(
-            16,
-            FontWeight.w600,
-            Theme.of(context).colorScheme.onSurface,
-          ),
+    sure: (context, id) => context.confirm(
+      title: "Invite this account?",
+      action: "Invite",
+      icon: Symbols.person_add_rounded,
+      destructive: false,
+      subject: Text(
+        id,
+        style: type(
+          16,
+          FontWeight.w600,
+          Theme.of(context).colorScheme.onSurface,
         ),
-        network: Network.matrix,
-        note: encrypted
-            ? "They are given the keys to read what is sent from now on, "
-                  "and earlier messages too if this chat shares its history."
-            : "They can read what is sent from now on, and earlier messages "
-                  "too if this chat shares its history.",
-      );
-      if (sure) await control.inviteToRoom(roomId: roomId, userId: id);
-      return sure;
-    },
+      ),
+      network: Network.matrix,
+      note: encrypted
+          ? "They are given the keys to read what is sent from now on, "
+                "and earlier messages too if this chat shares its history."
+          : "They can read what is sent from now on, and earlier messages "
+                "too if this chat shares its history.",
+    ),
+    submit: (id) => control.inviteToRoom(roomId: roomId, userId: id),
   ),
 );
 
@@ -377,6 +372,7 @@ class _EntryDialog extends StatefulWidget {
     required this.check,
     required this.submit,
     this.hint,
+    this.sure,
   });
 
   final String title;
@@ -392,9 +388,10 @@ class _EntryDialog extends StatefulWidget {
   /// What is wrong with the trimmed text, or null.
   final String? Function(String text) check;
 
-  /// Does it, and says whether it was done: false when they backed out, which
-  /// leaves the dialog as it was.
-  final Future<bool> Function(BuildContext context, String text) submit;
+  /// Asked before [submit], when it takes a second yes. A no leaves the
+  /// dialog as it was.
+  final Future<bool> Function(BuildContext context, String text)? sure;
+  final Future<void> Function(String text) submit;
 
   @override
   State<_EntryDialog> createState() => _EntryDialogState();
@@ -411,6 +408,7 @@ class _EntryDialog extends StatefulWidget {
       ..add(StringProperty("note", note))
       ..add(StringProperty("failed", failed))
       ..add(ObjectFlagProperty<Object>.has("check", check))
+      ..add(ObjectFlagProperty<Object>.has("sure", sure))
       ..add(ObjectFlagProperty<Object>.has("submit", submit));
   }
 }
@@ -438,18 +436,16 @@ class _EntryDialogState extends State<_EntryDialog> {
       setState(() => _error = wrong);
       return;
     }
+    if (widget.sure case final sure?) {
+      if (!await sure(context, text) || !mounted) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final done = await widget.submit(context, text);
-      if (!mounted) return;
-      if (done) {
-        Navigator.pop(context);
-      } else {
-        setState(() => _busy = false);
-      }
+      await widget.submit(text);
+      if (mounted) Navigator.pop(context);
     } on Object {
       if (mounted) {
         setState(() {

@@ -92,7 +92,7 @@ void main() {
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
     check(chat).findsOne();
-    check(t.widget<Conversation>(chat).person.id).equals("weekenders");
+    check(t.widget<Conversation>(chat).person.name).equals("Weekend walks");
   });
 
   testWidgets("a member's chat opened over a group goes back to the group", (
@@ -102,13 +102,13 @@ void main() {
     final theo = named(session, "theo");
     openChat(t.element(chat), session, theo);
     await t.pumpAndSettle();
-    check(t.widget<Conversation>(chat).person.id).equals("theo");
+    check(t.widget<Conversation>(chat).person.name).equals("Theo Ellis");
     openContactProfile(t.element(chat), session, theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
     check(chat).findsOne();
-    check(t.widget<Conversation>(chat).person.id).equals("weekenders");
+    check(t.widget<Conversation>(chat).person.name).equals("Weekend walks");
   });
 
   testWidgets("beside another chat, only the page in the sidebar closes", (
@@ -122,7 +122,7 @@ void main() {
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
     check(inbox).findsOne();
-    check(t.widget<Conversation>(chat).person.id).equals("weekenders");
+    check(t.widget<Conversation>(chat).person.name).equals("Weekend walks");
     check(address(t)).equals(before);
   });
 

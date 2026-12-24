@@ -245,12 +245,16 @@ void main() {
         ],
       );
       final rules = find.text("rules body", findRichText: true);
-      check(rules.hitTestable().evaluate()).isEmpty();
+      // Too far up to be built, let alone seen.
+      check(rules.evaluate()).isEmpty();
       pins.add(RoomPins(messages: [_pin("rules", 1)], canPin: false));
       await t.pumpAndSettle();
       await t.tap(find.byType(PinnedBanner));
       await t.pumpAndSettle();
-      check(rules.hitTestable().evaluate()).length.equals(1);
+      check(rules.evaluate()).length.equals(1);
+      final banner = t.getRect(find.byType(PinnedBanner));
+      check(t.getRect(rules).top).isGreaterThan(banner.bottom);
+      check(t.getRect(rules).bottom).isLessThan(600);
       check(find.byType(SelectTextPage).evaluate()).isEmpty();
       check(find.textContaining("too far back").evaluate()).isEmpty();
       await t.pump(const Duration(seconds: 2));

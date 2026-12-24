@@ -1333,7 +1333,11 @@ echo "$sheets sheets written to $out"''';
     final to = _movedTo[roomId];
     if (to == null) throw StateError("This chat has not moved");
     followed.add(roomId);
-    if (arriving case final chat?) _people.add(chat);
+    if (arriving case final chat?) {
+      _people.add(chat);
+      _events[chat.id] = [];
+      _unread[chat.id] = 0;
+    }
     _updates.add(null);
     return to;
   }
