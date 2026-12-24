@@ -2521,6 +2521,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       return _Screen(
                                         state: this,
                                         pane: box.maxWidth,
+                                        offline: offline,
                                         start: start,
                                         // Formatted on two lines to keep this change small beside others.
                                         child: TimeReveal(
@@ -3654,6 +3655,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         e,
                     readers: [for (final x in r.readers) x.receipt],
                     names: (id) => names[id]?.name ?? id,
+                    offline: _Screen.offlineOf(c),
                     onSeenBy: () => unawaited(
                       showSeenBy(
                         c,
@@ -5413,10 +5415,12 @@ class _Screen extends InheritedWidget {
   const new({
     required this.state,
     required this.pane,
+    required this.offline,
     required this.start,
     required super.child,
   });
   final _ConversationState state;
+  final bool offline;
   final double pane;
 
   /// Where history stops, for the oldest row's divider, once that's known.
@@ -5429,12 +5433,15 @@ class _Screen extends InheritedWidget {
   static double paneOf(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()?.pane ?? 0;
 
+  static bool offlineOf(BuildContext c) =>
+      c.dependOnInheritedWidgetOfExactType<_Screen>()?.offline ?? false;
+
   static HistoryStart? startOf(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()?.start;
 
   @override
   bool updateShouldNotify(_Screen old) =>
-      pane != old.pane || start != old.start;
+      pane != old.pane || offline != old.offline || start != old.start;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -5442,6 +5449,7 @@ class _Screen extends InheritedWidget {
     properties
       ..add(DiagnosticsProperty<_ConversationState>("state", state))
       ..add(DoubleProperty("pane", pane))
+      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
       ..add(StringProperty("start", start?.text));
   }
 }

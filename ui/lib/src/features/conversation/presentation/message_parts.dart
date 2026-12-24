@@ -8,6 +8,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         DoubleProperty,
+        FlagProperty,
         IterableProperty,
         ObjectFlagProperty,
         StringProperty,
@@ -1181,7 +1182,8 @@ class _ThreadPainter extends CustomPainter {
 }
 
 /// The line under your message, per msgstates2: "Sending…" with a clock while
-/// in flight; "Tap to retry" in the error colour when it failed; otherwise
+/// in flight, or "Waiting for connection" while [offline] (#458);
+/// "Tap to retry" in the error colour when it failed; otherwise
 /// "Seen by Janet" under the last of your messages each reader read, like
 /// Beeper's (Parker 12-08): two names, then a count; tap for the full list,
 /// which is the caller's shared people sheet ([onSeenBy]).
@@ -1190,10 +1192,14 @@ class DeliveryLine extends StatelessWidget {
     required this.event,
     required this.readers,
     required this.names,
+    this.offline = false,
     this.onSeenBy,
     super.key,
   });
   final Event event;
+
+  /// The chat has no connection, so a queued message isn't being sent.
+  final bool offline;
 
   /// Readers whose last read is at or after this message (and before your
   /// next one), so each face appears once.
@@ -1208,6 +1214,7 @@ class DeliveryLine extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
       ..add(IterableProperty<ReadReceipt>("readers", readers))
       ..add(ObjectFlagProperty<String Function(String)>.has("names", names))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onSeenBy", onSeenBy));
@@ -1218,6 +1225,12 @@ class DeliveryLine extends StatelessWidget {
     final scheme = Theme.of(c).colorScheme;
     final small = type(12, FontWeight.w500, c.muted).merge(figures);
     switch (event.delivery) {
+      case Delivery.queued when offline:
+        return _row([
+          Icon(Symbols.cloud_off_rounded, size: 14, color: c.muted),
+          const SizedBox(width: 4),
+          Flexible(child: Text("Waiting for connection", style: small)),
+        ]);
       case Delivery.queued:
         final progress = event.uploadPercent;
         if (progress != null && progress < 100) {

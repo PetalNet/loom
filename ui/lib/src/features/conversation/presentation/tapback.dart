@@ -172,7 +172,7 @@ class _ReactionPill extends StatelessWidget {
                 : "React",
             onLongPressHint: "Show who reacted",
             label:
-                "$label ${entry.count}${mine ? ", yours, ${s ?? "sent"}" : ""}",
+                "$label ${entry.count}${mine ? ", yours, ${sending ? "not sent yet" : s ?? "sent"}" : ""}",
             child: AnimatedContainer(
               duration: c.motion,
               height: 28,
