@@ -1,11 +1,16 @@
 import "dart:async";
 import "dart:convert";
+import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         EnumProperty,
+        FlagProperty,
+        IntProperty,
+        IterableProperty,
+        ObjectFlagProperty,
         StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -15,6 +20,8 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/avatar.dart";
+import "../../../components/empty_state.dart";
 import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/settings_rows.dart";
@@ -175,7 +182,7 @@ class ChatAccounts extends ConsumerWidget {
 }
 
 /// Moves a network's chats to one of its accounts, a new local label, or
-/// back to what Loom detected.
+/// back to no account: check the chats, then say where they go.
 class AssignChats extends HookConsumerWidget {
   const new(this.session, this.network, {super.key});
   final LoomSession session;
@@ -183,205 +190,240 @@ class AssignChats extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final p = ref.watch(controlProvider(session));
-    final all = ref.watch(roomMapProvider(session)).values;
-    final rooms = all
+    final all = ref
+        .watch(roomMapProvider(session))
+        .values
         .where(
           (r) =>
-              p.account(r.id) != localApple &&
-              networkOf(r.network) == network &&
-              (p.detected(r.id) == null || p.assigned(r.id) != null),
+              networkOf(r.network) == network && p.account(r.id) != localApple,
         )
         .toList();
-    final destinations = {
-      for (final key in p.savedAccounts)
-        if (key.startsWith("account:${network.name}:")) key,
-      for (final room in all)
-        if (networkOf(room.network) == network &&
-            p.account(room.id) != localApple)
-          // Not a bridge bot's chat: that is in the Matrix account.
-          if (p.detected(room.id) case final String key
-              when key.startsWith("account:${network.name}:"))
-            key,
-    };
-    final selected = useState(<String>{});
-    final destination = useState<String?>(null);
-    final text = useTextEditingController();
+    final search = useTextEditingController();
     final query = useState("");
-    final nameError = useState<String?>(null);
-    final nameFocus = useFocusNode();
-    final shown = rooms
-        .where((r) => r.name.toLowerCase().contains(query.value))
-        .toList();
-    Future<void> commit() async {
-      final target = destination.value;
-      if (target == null || selected.value.isEmpty) return;
-      final fresh = target == "create";
-      final clear = target == "clear";
-      if (fresh && text.text.trim().isEmpty) {
-        // Said on the field itself (no snackbars or toasts, #56). The field
-        // stays above the list, so this shows however far the chats have
-        // scrolled, and the cursor goes to it.
-        nameError.value = "Enter an account name first.";
-        nameFocus.requestFocus();
-        return;
+    final selected = useState(const <String>{});
+    final needle = query.value.trim().toLowerCase();
+    // A chat with a login of its own can't be moved to another. One that was
+    // assigned by hand before its bridge reported a different login can only
+    // drop that assignment.
+    final changed = <RoomSummary>[];
+    final loose = <RoomSummary>[];
+    final assigned = <RoomSummary>[];
+    for (final r in all) {
+      if (p.detected(r.id) != null) {
+        if (p.account(r.id) == null) changed.add(r);
+      } else {
+        (p.account(r.id) == null ? loose : assigned).add(r);
       }
-      final label = fresh
-          ? text.text.trim()
-          : clear
-          ? "Use detected account or leave with no account"
-          : p.value("name", originalAccount(target, network), scope: target);
-      final chosen = rooms.where((r) => selected.value.contains(r.id)).toList();
-      if (chosen.isEmpty) return;
-      final ok = await showDialog<bool>(
+    }
+    final chosen = [
+      ...loose,
+      ...assigned,
+    ].where((r) => selected.value.contains(r.id)).toList();
+    List<RoomSummary> found(List<RoomSummary> rooms) => [
+      for (final r in rooms)
+        if (r.name.toLowerCase().contains(needle)) r,
+    ];
+    final groups = [
+      ("No account", found(loose)),
+      ("Assigned by you", found(assigned)),
+    ];
+    final moved = found(changed);
+    // The account's own name, else the login it is.
+    String name(String scope) =>
+        p.local("name", scope) as String? ?? originalAccount(scope, network);
+
+    Future<void> assign() async {
+      final picked = await showDialog<({String? account, String? name})>(
         context: c,
-        builder: (ctx) => AlertDialog(
-          title: Text(label),
-          content: SingleChildScrollView(
-            child: Text(
-              [
-                "${_count(chosen.length)} on this device only",
-                for (final r in chosen) r.name,
-              ].join("\n"),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text("Cancel"),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text("Confirm"),
-            ),
-          ],
+        builder: (_) => _AssignDialog(
+          session: session,
+          network: network,
+          count: chosen.length,
+          accounts: {
+            for (final key in p.savedAccounts)
+              if (key.startsWith("account:${network.name}:")) key,
+            for (final r in all)
+              // Not a bridge bot's chat: that is in the Matrix account.
+              if (p.detected(r.id) case final String key
+                  when key.startsWith("account:${network.name}:"))
+                key,
+          },
+          removable: chosen.any((r) => p.assigned(r.id) != null),
         ),
       );
-      if (ok != true || !c.mounted) return;
-      final id = fresh
-          ? "account:${network.name}:manual-${DateTime.now().microsecondsSinceEpoch}"
-          : target;
-      if (fresh) await p.set("name", label, scope: id);
-      for (final r in chosen) {
-        if (!clear && p.detected(r.id) != null) continue;
-        await p.set("assignment", clear ? null : id, scope: roomScope(r.id));
+      if (picked == null) return;
+      var account = picked.account;
+      if (picked.name case final name?) {
+        account =
+            "account:${network.name}:manual-${DateTime.now().microsecondsSinceEpoch}";
+        await p.set("name", name, scope: account);
       }
-      if (c.mounted) Navigator.pop(c);
+      for (final r in chosen) {
+        // Its bridge may have reported a login while the dialog was open.
+        if (account != null && p.detected(r.id) != null) continue;
+        await p.set("assignment", account, scope: roomScope(r.id));
+      }
+      if (c.mounted) selected.value = const {};
     }
 
+    Future<void> useDetected() async {
+      for (final r in moved) {
+        await p.set("assignment", null, scope: roomScope(r.id));
+      }
+    }
+
+    void toggle(Iterable<RoomSummary> rooms, {required bool on}) {
+      final ids = rooms.map((r) => r.id).toSet();
+      selected.value = on
+          ? selected.value.union(ids)
+          : selected.value.difference(ids);
+    }
+
+    final colors = Theme.of(c).colorScheme;
+    final nothing = loose.isEmpty && assigned.isEmpty && changed.isEmpty;
     return Scaffold(
       appBar: AppBar(title: Text("${network.label} chats")),
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Where the chats go stays put above the list: the button
-            // below acts on it, and its error has to be in view.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Column(
-                children: [
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: "Assign to"),
-                    items: [
-                      for (final id in destinations)
-                        DropdownMenuItem(
-                          value: id,
-                          child: Text(
-                            "${p.scopeName(id, network)} · ${originalAccount(id, network)}",
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      const DropdownMenuItem(
-                        value: "create",
-                        child: Text("New local account label"),
-                      ),
-                      const DropdownMenuItem(
-                        value: "clear",
-                        child: Text("Clear manual assignment"),
-                      ),
-                    ],
-                    onChanged: (v) => destination.value = v,
-                  ),
-                  if (destination.value == "create")
-                    TextField(
-                      controller: text,
-                      focusNode: nameFocus,
-                      onChanged: (_) => nameError.value = null,
-                      decoration: InputDecoration(
-                        labelText: "Account name",
-                        errorText: nameError.value,
-                      ),
-                      maxLength: 40,
-                    ),
-                ],
-              ),
+      bottomNavigationBar: loose.isEmpty && assigned.isEmpty
+          ? null
+          : _AssignBar(
+              count: chosen.length,
+              onAssign: chosen.isEmpty ? null : assign,
             ),
-            Expanded(
-              child: ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                itemCount: shown.length + 1,
-                itemBuilder: (_, i) {
-                  if (i == 0) {
-                    return Column(
-                      children: [
-                        TextField(
-                          onChanged: (v) =>
-                              query.value = v.trim().toLowerCase(),
-                          decoration: const InputDecoration(
-                            hintText: "Find a chat",
-                            prefixIcon: Icon(Symbols.search_rounded),
-                          ),
+      body: nothing
+          ? Center(
+              child: SingleChildScrollView(
+                child: EmptyState(
+                  Symbols.forum_rounded,
+                  "Nothing to assign",
+                  "Every ${network.label} chat already has an account.",
+                  mark: Mark(network, size: 40),
+                ),
+              ),
+            )
+          : LayoutBuilder(
+              builder: (_, size) {
+                final side = 16 + math.max(0, (size.maxWidth - 720) / 2);
+                final inset = EdgeInsets.symmetric(horizontal: side.toDouble());
+                return Column(
+                  children: [
+                    Padding(
+                      padding: inset.copyWith(top: 8, bottom: 8),
+                      child: SearchBar(
+                        controller: search,
+                        hintText: "Search chats",
+                        elevation: const WidgetStatePropertyAll(0),
+                        backgroundColor: WidgetStatePropertyAll(
+                          colors.surfaceContainerHigh,
                         ),
-                        Wrap(
-                          children: [
-                            TextButton(
-                              onPressed: () => selected.value = {
-                                for (final r in shown)
-                                  if (p.detected(r.id) == null ||
-                                      destination.value == "clear")
-                                    r.id,
-                              },
-                              child: const Text("Select visible"),
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        leading: const Icon(Symbols.search_rounded),
+                        trailing: query.value.isEmpty
+                            ? null
+                            : [
+                                IconButton(
+                                  tooltip: "Clear search",
+                                  onPressed: () {
+                                    search.clear();
+                                    query.value = "";
+                                  },
+                                  icon: const Icon(Symbols.close_rounded),
+                                ),
+                              ],
+                        onChanged: (v) => query.value = v,
+                      ),
+                    ),
+                    Expanded(
+                      child: CustomScrollView(
+                        slivers: [
+                          if (moved.isNotEmpty) ...[
+                            SliverPadding(
+                              padding: inset,
+                              sliver: SliverToBoxAdapter(
+                                child: _GroupHeading(
+                                  "Login changed",
+                                  trailing: TextButton(
+                                    onPressed: useDetected,
+                                    child: const Text("Use new login"),
+                                  ),
+                                ),
+                              ),
                             ),
-                            TextButton(
-                              onPressed: () => selected.value = {},
-                              child: const Text("Clear selection"),
+                            SliverPadding(
+                              padding: inset,
+                              sliver: SliverList.builder(
+                                itemCount: moved.length,
+                                itemBuilder: (_, i) => _ChatTile(
+                                  moved[i],
+                                  detail:
+                                      "You chose ${name(p.assigned(moved[i].id)!)}. "
+                                      "It now comes through ${name(p.detected(moved[i].id)!)}.",
+                                  first: i == 0,
+                                  last: i == moved.length - 1,
+                                ),
+                              ),
                             ),
                           ],
-                        ),
-                      ],
-                    );
-                  }
-                  final r = shown[i - 1];
-                  final conflict = p.detected(r.id) != null;
-                  return CheckboxListTile(
-                    title: Text(r.name),
-                    subtitle: Text(
-                      conflict
-                          ? "Account evidence changed. Clear the manual assignment to use the detected login."
-                          : p.account(r.id) != null
-                          ? p.label(r.id, network.label)
-                          : "No account yet",
+                          for (final (title, rooms) in groups)
+                            if (rooms.isNotEmpty) ...[
+                              SliverPadding(
+                                padding: inset,
+                                sliver: SliverToBoxAdapter(
+                                  child: _GroupHeading(
+                                    title,
+                                    checked: switch (rooms
+                                        .where(
+                                          (r) => selected.value.contains(r.id),
+                                        )
+                                        .length) {
+                                      0 => false,
+                                      final n when n == rooms.length => true,
+                                      _ => null,
+                                    },
+                                    onChecked: (on) => toggle(rooms, on: on),
+                                  ),
+                                ),
+                              ),
+                              SliverPadding(
+                                padding: inset,
+                                sliver: SliverList.builder(
+                                  itemCount: rooms.length,
+                                  itemBuilder: (_, i) => _ChatTile(
+                                    rooms[i],
+                                    detail: switch (p.account(rooms[i].id)) {
+                                      final id? => name(id),
+                                      null => null,
+                                    },
+                                    first: i == 0,
+                                    last: i == rooms.length - 1,
+                                    selected: selected.value.contains(
+                                      rooms[i].id,
+                                    ),
+                                    onChanged: (on) =>
+                                        toggle([rooms[i]], on: on),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          if (moved.isEmpty &&
+                              groups.every((g) => g.$2.isEmpty))
+                            const SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: EmptyState(
+                                Symbols.search_off_rounded,
+                                "No matching chats",
+                                "Try another part of the chat’s name.",
+                              ),
+                            ),
+                          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                        ],
+                      ),
                     ),
-                    value: selected.value.contains(r.id),
-                    onChanged: conflict && destination.value != "clear"
-                        ? null
-                        : (v) => selected.value = v == true
-                              ? {...selected.value, r.id}
-                              : ({...selected.value}..remove(r.id)),
-                  );
-                },
-              ),
+                  ],
+                );
+              },
             ),
-            FilledButton(
-              onPressed: selected.value.isNotEmpty && destination.value != null
-                  ? commit
-                  : null,
-              child: Text("Review ${_count(selected.value.length)}"),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -391,6 +433,399 @@ class AssignChats extends HookConsumerWidget {
     properties
       ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(EnumProperty<Network>("network", network));
+  }
+}
+
+/// A group's name over its chats. With [onChecked], the whole heading is the
+/// parent checkbox of the group, in line with the chats' own.
+class _GroupHeading extends StatelessWidget {
+  const new(this.title, {this.checked = false, this.onChecked, this.trailing});
+  final String title;
+
+  /// Null while only some of the group is checked.
+  final bool? checked;
+  final ValueChanged<bool>? onChecked;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext c) {
+    final theme = Theme.of(c);
+    final label = Text(
+      title,
+      style: theme.textTheme.labelLarge?.copyWith(
+        color: theme.colorScheme.primary,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 4),
+      child: onChecked == null
+          ? Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: Row(
+                children: [
+                  Expanded(child: label),
+                  ?trailing,
+                ],
+              ),
+            )
+          : Material(
+              type: MaterialType.transparency,
+              child: CheckboxListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                minTileHeight: 48,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                title: label,
+                checkboxSemanticLabel: "Select all",
+                tristate: true,
+                value: checked,
+                // A partly checked group fills up first.
+                onChanged: (_) => onChecked!(checked != true),
+              ),
+            ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("title", title))
+      ..add(DiagnosticsProperty<bool?>("checked", checked))
+      ..add(ObjectFlagProperty.has("onChecked", onChecked));
+  }
+}
+
+/// One chat of a group, in the shape of a settings row. A checked chat is
+/// tinted and rounded all the way round.
+class _ChatTile extends StatelessWidget {
+  const new(
+    this.room, {
+    required this.first,
+    required this.last,
+    this.detail,
+    this.selected = false,
+    this.onChanged,
+  });
+  final RoomSummary room;
+  final String? detail;
+  final bool first;
+  final bool last;
+  final bool selected;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext c) {
+    final theme = Theme.of(c);
+    final colors = theme.colorScheme;
+    final ink = selected ? colors.onSecondaryContainer : colors.onSurface;
+    final avatar = Avatar(
+      (
+        id: room.id,
+        name: room.name,
+        kind: room.isChannel ? Kind.channels : Kind.chats,
+        routes: [
+          (
+            roomId: room.id,
+            network: networkOf(room.network),
+            handle: room.dmIdentifiers.firstOrNull ?? room.id,
+          ),
+        ],
+      ),
+      size: 40,
+      badges: false,
+    );
+    final title = Text(
+      room.name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.bodyLarge?.copyWith(
+        color: ink,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+    final subtitle = switch (detail) {
+      final d? => Text(
+        d,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: selected ? ink : colors.onSurfaceVariant,
+        ),
+      ),
+      null => null,
+    };
+    const padding = EdgeInsets.symmetric(horizontal: 16);
+    return Padding(
+      padding: EdgeInsets.only(top: first ? 0 : 2),
+      child: Material(
+        color: selected ? colors.secondaryContainer : colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(first || selected ? 22 : 5),
+            bottom: Radius.circular(last || selected ? 22 : 5),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: onChanged == null
+            ? ListTile(
+                contentPadding: padding,
+                minTileHeight: 64,
+                leading: avatar,
+                title: title,
+                subtitle: subtitle,
+              )
+            : CheckboxListTile(
+                contentPadding: padding,
+                minTileHeight: 64,
+                secondary: avatar,
+                title: title,
+                subtitle: subtitle,
+                value: selected,
+                onChanged: (v) => onChanged!(v ?? false),
+              ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<RoomSummary>("room", room))
+      ..add(StringProperty("detail", detail))
+      ..add(FlagProperty("first", value: first, ifTrue: "first"))
+      ..add(FlagProperty("last", value: last, ifTrue: "last"))
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(ObjectFlagProperty.has("onChanged", onChanged));
+  }
+}
+
+/// How many chats are checked, and the button that says where they go.
+class _AssignBar extends StatelessWidget {
+  const new({required this.count, required this.onAssign});
+  final int count;
+  final VoidCallback? onAssign;
+
+  @override
+  Widget build(BuildContext c) {
+    final colors = Theme.of(c).colorScheme;
+    return Material(
+      color: colors.surfaceContainerHigh,
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(32, 8, 16, 8),
+              child: SizedBox(
+                width: double.infinity,
+                // Large text puts the button on a line of its own.
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 16,
+                  runSpacing: 4,
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        count == 0
+                            ? "No chats selected"
+                            : "${_count(count)} selected",
+                        style: Theme.of(c).textTheme.bodyLarge?.copyWith(
+                          color: count == 0
+                              ? colors.onSurfaceVariant
+                              : colors.onSurface,
+                        ),
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: onAssign,
+                      child: const Text("Choose account"),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty("count", count))
+      ..add(ObjectFlagProperty.has("onAssign", onAssign));
+  }
+}
+
+/// Asks which account the checked chats go to. Pops an existing account, the
+/// name of a new one, or neither to leave the chats with no account.
+class _AssignDialog extends HookConsumerWidget {
+  const new({
+    required this.session,
+    required this.network,
+    required this.count,
+    required this.accounts,
+    required this.removable,
+  });
+  final LoomSession session;
+  final Network network;
+  final int count;
+  final Set<String> accounts;
+
+  /// Whether any of the chats has an assignment to drop.
+  final bool removable;
+
+  static const _fresh = "new";
+  static const _none = "none";
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final p = ref.watch(controlProvider(session));
+    final theme = Theme.of(c);
+    final choice = useState<String?>(
+      accounts.isEmpty && !removable ? _fresh : null,
+    );
+    final text = useTextEditingController();
+    final focus = useFocusNode();
+    final error = useState<String?>(null);
+    void submit() {
+      final picked = choice.value;
+      if (picked == null) return;
+      if (picked != _fresh) {
+        Navigator.pop(c, (
+          account: picked == _none ? null : picked,
+          name: null,
+        ));
+        return;
+      }
+      final name = text.text.trim();
+      if (name.isEmpty) {
+        // Said on the field itself (no snackbars or toasts, #56).
+        error.value = "Enter an account name first.";
+        focus.requestFocus();
+        return;
+      }
+      Navigator.pop(c, (account: null, name: name));
+    }
+
+    Widget option(String value, String title, String? detail) =>
+        RadioListTile<String>(
+          value: value,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyLarge,
+          ),
+          subtitle: detail == null
+              ? null
+              : Text(
+                  detail,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+        );
+
+    return AlertDialog(
+      title: Text("Assign ${_count(count)} to"),
+      // The options' own padding brings them in line with the title.
+      contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: RadioGroup<String>(
+            groupValue: choice.value,
+            onChanged: (v) {
+              choice.value = v;
+              error.value = null;
+              if (v == _fresh) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => focus.requestFocus(),
+                );
+              }
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final id in accounts)
+                  option(
+                    id,
+                    p.scopeName(id, network),
+                    // A label made here has no login to name.
+                    id.startsWith("account:${network.name}:manual-")
+                        ? null
+                        : originalAccount(id, network),
+                  ),
+                option(_fresh, "New account", null),
+                if (choice.value == _fresh)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                    child: TextField(
+                      controller: text,
+                      focusNode: focus,
+                      autofocus: true,
+                      maxLength: 40,
+                      onChanged: (_) => error.value = null,
+                      onSubmitted: (_) => submit(),
+                      decoration: InputDecoration(
+                        hintText: "Account name",
+                        errorMaxLines: 2,
+                        errorText: error.value,
+                      ),
+                    ),
+                  ),
+                if (removable) option(_none, "No account", null),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: Text(
+                    "This only changes settings on this device. Messages "
+                    "still go where they went before.",
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text("Cancel"),
+        ),
+        TextButton(
+          onPressed: choice.value == null ? null : submit,
+          child: const Text("Assign"),
+        ),
+      ],
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(EnumProperty<Network>("network", network))
+      ..add(IntProperty("count", count))
+      ..add(IterableProperty<String>("accounts", accounts))
+      ..add(FlagProperty("removable", value: removable, ifTrue: "removable"));
   }
 }
 
