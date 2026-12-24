@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -12,13 +14,14 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
+import "../../../components/unfold.dart";
 import "../../../shared/debug.dart";
 import "../../session/domain/session.dart";
 import "../../verification/presentation/onboarding.dart";
 import "../application/sign_in.dart";
 
 /// The sign-in steps that can fail, each with its own fallback text.
-enum SignInStep { password, requestCode, code }
+enum SignInStep { password, browser, requestCode, code }
 
 /// Short text for a failed sign-in, in the composer-error style. The core's
 /// error (anyhow chains, HTTP bodies) never reaches the screen; it goes to
@@ -41,6 +44,16 @@ String signInError(Object e, SignInStep step) {
   }
   if (s.contains("no homeserver")) {
     return _fullMatrixId;
+  }
+  if (step == SignInStep.browser) {
+    if (s.contains("pop-up blocked")) {
+      return "Allow pop-ups for Loom, then try again";
+    }
+    if (s.contains("no browser")) return "No browser to sign in with";
+    if (s.contains("access_denied")) return "Sign-in was cancelled";
+    if (any(["registration", "not https", "not on the homeserver"])) {
+      return "This server needs a different sign-in";
+    }
   }
   if (any([
     "discovery",
@@ -83,6 +96,10 @@ final _beeperServer = RegExp(
 /// from a full Matrix ID through `.well-known`, or Beeper's emailed code when
 /// the user picks it, offered for a Beeper server or an email address in
 /// place of the Matrix ID. A [SignIn] without passwords gets the code alone.
+///
+/// A homeserver that signs in on its own web page (OAuth or SSO, #255) gets
+/// a button for that, or one for each provider it names: beside the
+/// password when it takes both, in its place when it takes none.
 class LoginPage extends HookConsumerWidget {
   const new({
     super.key,
@@ -134,24 +151,57 @@ class LoginPage extends HookConsumerWidget {
               : typedServer,
         );
 
-    /// The homeserver URL to sign [account] in to. A server typed in the
-    /// visible homeserver field wins over the Matrix ID's.
-    Future<String> discover(String account) async {
-      final ({String homeserver, bool password}) found = await signIn
+    // What the server named so far signs in with, looked up when typing
+    // pauses, so the page offers what will work before anything is sent.
+    final lookedUp = typedServer.isNotEmpty
+        ? "\n$typedServer"
+        : _matrixId.hasMatch(typed)
+        ? typed
+        : "";
+    final found = useState<({String of, SignInServer server})?>(null);
+    final offered = found.value?.of == lookedUp ? found.value?.server : null;
+    final offersBrowser = !beeper.value && (offered?.browser ?? false);
+    // Without a password to take, the fields for one would do nothing.
+    final asksPassword = !offersBrowser || offered!.password;
+    // The browser has the sign-in page open and has not come back.
+    final waiting = useState(false);
+
+    /// The server to sign [account] in to. A server typed in the visible
+    /// homeserver field wins over the Matrix ID's. A lookup the user asked
+    /// for ([asked]) that fails brings up the homeserver field.
+    Future<SignInServer> discover(String account, {bool asked = true}) async {
+      final of = lookedUp;
+      final server = await signIn
           .discover(
             user: typedServer.isEmpty ? account : "",
             homeserver: typedServer,
           )
           .catchError((Object e, StackTrace stack) {
-            if (c.mounted) lookupFailed.value = account;
+            if (c.mounted && asked) lookupFailed.value = account;
             Error.throwWithStackTrace(e, stack);
           });
-      if (c.mounted && typedServer.isEmpty) lookupFailed.value = null;
-      if (!found.password) {
-        throw const FormatException("This server needs a different sign-in");
+      if (c.mounted) {
+        if (typedServer.isEmpty && asked) lookupFailed.value = null;
+        found.value = (of: of, server: server);
       }
-      return found.homeserver;
+      return server;
     }
+
+    // The newest build's lookup, for the timer below to call.
+    final lookup = useRef<VoidCallback>(() {})
+      ..value = () => unawaited(
+        // A failed lookup says so when the user asks to sign in.
+        discover(typed, asked: false).then((_) {}, onError: (Object _) {}),
+      );
+    final known = found.value?.of == lookedUp;
+    useEffect(() {
+      if (beeper.value || lookedUp.isEmpty || known) return null;
+      final pause = Timer(
+        const Duration(milliseconds: 700),
+        () => lookup.value(),
+      );
+      return pause.cancel;
+    }, [lookedUp, beeper.value, known, lookup]);
 
     Future<void> done(LoomSession session) async {
       await VerifyGate.prepare(session);
@@ -172,8 +222,8 @@ class LoginPage extends HookConsumerWidget {
           : request.value == null
           ? SignInStep.requestCode
           : SignInStep.code;
-      TextEditingController field = switch (step) {
-        SignInStep.password => user,
+      var field = switch (step) {
+        SignInStep.password || SignInStep.browser => user,
         SignInStep.requestCode => email,
         SignInStep.code => code,
       };
@@ -193,7 +243,7 @@ class LoginPage extends HookConsumerWidget {
           }
           if (typedServer.isNotEmpty) field = server;
           final String typedAt = server.text;
-          final String homeserver = await discover(account);
+          final found = await discover(account);
           // The fields stay open during the lookup. What is typed there since
           // is for another try, and never for the server just found.
           if (!c.mounted ||
@@ -202,10 +252,17 @@ class LoginPage extends HookConsumerWidget {
               password.text != secret) {
             return;
           }
+          if (!found.password) {
+            // The page has just changed to offer the browser, if it can.
+            if (found.browser) return;
+            throw const FormatException(
+              "This server needs a different sign-in",
+            );
+          }
           field = password;
           await done(
             await signIn.password(
-              homeserver: homeserver,
+              homeserver: found.homeserver,
               user: account,
               password: secret,
             ),
@@ -234,6 +291,76 @@ class LoginPage extends HookConsumerWidget {
       } finally {
         if (c.mounted) busy.value = false;
       }
+    }
+
+    /// Signs in on the server's own page, in the browser. Opens it at
+    /// once, inside the tap, then waits for it to come back.
+    Future<void> viaBrowser(String? provider) async {
+      final homeserver = offered?.homeserver;
+      if (busy.value || homeserver == null) return;
+      error.value = null;
+      busy.value = true;
+      waiting.value = true;
+      try {
+        await done(
+          await signIn.browser(homeserver: homeserver, provider: provider),
+        );
+      } on BrowserSignInCancelled {
+        // The user's own choice needs no message.
+      } on Object catch (e) {
+        trace("sign-in failed: $e");
+        if (c.mounted) {
+          error.value = (
+            field: typedServer.isEmpty ? user : server,
+            text: signInError(e, SignInStep.browser),
+          );
+        }
+      } finally {
+        if (c.mounted) {
+          busy.value = false;
+          waiting.value = false;
+        }
+      }
+    }
+
+    // Leaving the page gives up on the browser.
+    useEffect(() => signIn.cancelBrowser, [signIn]);
+
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+    );
+    // The buttons keep their last shape while they fold away.
+    final drawn = useRef<SignInServer?>(null);
+    if (offersBrowser) drawn.value = offered;
+    final providers = drawn.value?.providers ?? const [];
+    final alone = !(drawn.value?.password ?? true);
+    Widget browserButton(String label, String? provider) {
+      void onPressed() => unawaited(viaBrowser(provider));
+      final child = Text(label, textAlign: TextAlign.center);
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        // The one way in is the page's main button; beside a password it
+        // is the quieter of the two.
+        child: !alone
+            ? OutlinedButton(
+                onPressed: busy.value ? null : onPressed,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 50),
+                  shape: shape,
+                ),
+                child: child,
+              )
+            : FilledButton(
+                onPressed: busy.value ? null : onPressed,
+                style: FilledButton.styleFrom(
+                  backgroundColor: blue,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 50),
+                  shape: shape,
+                ),
+                child: child,
+              ),
+      );
     }
 
     Widget field(
@@ -350,12 +477,15 @@ class LoginPage extends HookConsumerWidget {
                         keyboard: TextInputType.url,
                         autofill: const [AutofillHints.url],
                       ),
-                    field(
-                      "Password",
-                      password,
-                      secret: true,
-                      last: true,
-                      autofill: const [AutofillHints.password],
+                    Unfold(
+                      open: asksPassword,
+                      child: field(
+                        "Password",
+                        password,
+                        secret: true,
+                        last: true,
+                        autofill: const [AutofillHints.password],
+                      ),
                     ),
                   ] else if (verify)
                     field(
@@ -379,22 +509,61 @@ class LoginPage extends HookConsumerWidget {
                       keyboard: TextInputType.emailAddress,
                       autofill: const [AutofillHints.email],
                     ),
-                  FilledButton(
-                    onPressed: busy.value ? null : proceed,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: blue,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 50),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                  Unfold(
+                    open: asksPassword,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton(
+                          onPressed: busy.value ? null : proceed,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: blue,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 50),
+                            shape: shape,
+                          ),
+                          child: Text(
+                            busy.value && !waiting.value
+                                ? "Signing in…"
+                                : verify || !beeper.value
+                                ? "Open inbox"
+                                : "Continue",
+                          ),
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      busy.value
-                          ? "Signing in…"
-                          : verify || !beeper.value
-                          ? "Open inbox"
-                          : "Continue",
+                  ),
+                  Unfold(
+                    open: offersBrowser,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (providers.isEmpty)
+                          browserButton("Continue with SSO", null)
+                        else
+                          for (final p in providers)
+                            browserButton("Continue with ${p.name}", p.id),
+                        Unfold(
+                          open: waiting.value,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    "Finish signing in in your browser.",
+                                    style: type(14, FontWeight.w400, c.muted),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: signIn.cancelBrowser,
+                                  child: const Text("Cancel"),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   if (verify)

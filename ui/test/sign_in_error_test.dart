@@ -32,4 +32,33 @@ void main() {
       ),
     ).equals("Too many tries. Wait a minute and try again.");
   });
+
+  test("a sign-in in the browser fails in words about the browser", () {
+    for (final (error, text) in [
+      ("Bad state: pop-up blocked", "Allow pop-ups for Loom, then try again"),
+      ("Bad state: no browser to sign in with", "No browser to sign in with"),
+      (
+        "AnyhowException(oauth: authorization code grant failed: access_denied)",
+        "Sign-in was cancelled",
+      ),
+      (
+        "AnyhowException(oauth: client registration failed: invalid_redirect_uri)",
+        "This server needs a different sign-in",
+      ),
+      (
+        "AnyhowException(browser sign-in: the server's sign-in page is not https)",
+        "This server needs a different sign-in",
+      ),
+      (
+        "AnyhowException(discovery\n\nCaused by:\n    error sending request)",
+        "Can't reach that server",
+      ),
+      ("AnyhowException(something new)", "Couldn't sign in. Try again."),
+    ]) {
+      check(
+        because: error,
+        signInError(error, SignInStep.browser),
+      ).equals(text);
+    }
+  });
 }

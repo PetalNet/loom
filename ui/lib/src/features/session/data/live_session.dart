@@ -9,6 +9,8 @@ import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 
 import "../../../shared/console.dart";
+import "../../auth/data/browser_trip.dart"
+    if (dart.library.js_interop) "../../auth/data/browser_trip_web.dart";
 import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
 import "../../settings/application/control.dart";
@@ -16,6 +18,13 @@ import "../domain/session.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 import "sync_monitor.dart";
+
+/// The user gave up on a sign-in in the browser.
+final class BrowserSignInCancelled implements Exception {
+  const new();
+  @override
+  String toString() => "browser sign-in cancelled";
+}
 
 class LiveSession
     implements
@@ -34,7 +43,9 @@ class LiveSession
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
-      restoringDeviceId = null;
+      restoringDeviceId = null {
+    _keepRecord(session);
+  }
   new restoring(
     this._user,
     this.restoringDeviceId,
@@ -47,9 +58,55 @@ class LiveSession
       if (session == null || await session.userId() != _user) {
         throw StateError("Saved account changed during restore");
       }
+      _keepRecord(session);
       return resolved = session;
     });
   }
+
+  static void Function()? _stopKeeping;
+
+  /// For a sign-out: nothing more is written to the saved record.
+  static void stopKeepingRecord() {
+    _stopKeeping?.call();
+    _stopKeeping = null;
+  }
+
+  /// An OAuth session's tokens are renewed every few minutes, and the saved
+  /// record with them (#255): the old one no longer signs in. On the web
+  /// another tab may renew first; this one then takes that tab's record.
+  /// The newest handle of this isolate keeps the record.
+  static void _keepRecord(rust.LoomSession session) {
+    _stopKeeping?.call();
+    rust.SubscriptionCancellation? stop;
+    var stopped = false;
+    void Function()? unwatch;
+    _stopKeeping = () {
+      stopped = true;
+      unwatch?.call();
+      unawaited(stop?.cancel());
+    };
+    unawaited(() async {
+      try {
+        final dir = await _dir;
+        final signal = stop = await rust.SubscriptionCancellation.create();
+        if (stopped) return await signal.cancel();
+        unwatch = onSessionRecordSaved(
+          dir,
+          (record) => session.adoptSessionRecord(record: record).ignore(),
+        );
+        await for (final record in session.sessionRecords(
+          cancellation: signal,
+        )) {
+          if (stopped) break;
+          await writeSessionRecord(dir, record);
+        }
+      } on Object catch (e) {
+        // The session still works; only its next start is at risk.
+        consoleError("Session record not kept: $e");
+      }
+    }());
+  }
+
   @override
   Future<void> setGhostPresence({required bool offline}) async =>
       await (await ready).setGhostPresence(offline: offline);
@@ -170,6 +227,63 @@ class LiveSession
       ),
     );
   }
+
+  static BrowserTrip? _trip;
+
+  /// The core's `signin::NOT_OURS`: a callback it refused without using.
+  static const _notOurs = "not a callback this app is waiting for";
+
+  /// Sign-in on the homeserver's own web page: OAuth where the server has
+  /// it, else `m.login.sso`, through [provider] if one was chosen. Call at
+  /// once from the tap that asks for it. Waits for the browser to come
+  /// back, until [cancelBrowser]; then throws [BrowserSignInCancelled].
+  static Future<LiveSession> browser({
+    required String homeserver,
+    String? provider,
+  }) async {
+    _trip?.close();
+    final trip = _trip = BrowserTrip.start();
+    try {
+      await _init;
+      final dir = await _dir;
+      final url = await rust.browserSignInUrl(
+        dataDir: dir,
+        homeserver: homeserver,
+        redirect: trip.redirect,
+        clientUri: trip.clientUri,
+        web: kIsWeb,
+        provider: provider,
+      );
+      // Given up on while the core was asking the server.
+      if (trip.closed) throw const BrowserSignInCancelled();
+      await trip.open(url);
+      await for (final callback in trip.callbacks) {
+        try {
+          return await _signedIn(
+            await rust.browserSignInFinish(
+              dataDir: dir,
+              callback: callback,
+              deviceName: _device,
+            ),
+          );
+        } on Object catch (e) {
+          // Someone else's callback, or a second copy: keep waiting.
+          if (!e.toString().contains(_notOurs)) rethrow;
+        }
+      }
+      throw const BrowserSignInCancelled();
+    } finally {
+      trip.close();
+      if (identical(_trip, trip)) {
+        _trip = null;
+        // Whatever comes back later is refused.
+        rust.browserSignInCancel().ignore();
+      }
+    }
+  }
+
+  /// Stops waiting for the browser.
+  static void cancelBrowser() => _trip?.close();
 
   @override
   String userId() => _user;

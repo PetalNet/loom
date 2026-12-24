@@ -555,10 +555,20 @@ pub async fn beeper_login(
     .await
 }
 
+/// An `m.login.sso` identity provider to sign in through.
+pub struct SsoProvider {
+    pub id: String,
+    pub name: String,
+}
+
 /// Where a sign-in goes. See `loom_core::discover_login`.
 pub struct LoginServer {
     pub homeserver: String,
     pub password: bool,
+    /// The server signs in on its own web page: `browser_sign_in_url`.
+    pub browser: bool,
+    /// Providers to offer one button each for; empty for a single button.
+    pub providers: Vec<SsoProvider>,
 }
 
 pub async fn discover_login(user: String, homeserver: String) -> Result<LoginServer> {
@@ -567,9 +577,61 @@ pub async fn discover_login(user: String, homeserver: String) -> Result<LoginSer
         Ok(LoginServer {
             homeserver: s.homeserver,
             password: s.password,
+            browser: s.browser,
+            providers: s
+                .providers
+                .into_iter()
+                .map(|(id, name)| SsoProvider { id, name })
+                .collect(),
         })
     })
     .await
+}
+
+/// Starts a sign-in on the homeserver's own web page (OAuth, else
+/// `m.login.sso`) and returns the URL to open in the browser. `redirect` is
+/// where the browser comes back to and `client_uri` the app's home page;
+/// `web` says the app is the web app. See `loom_core::signin`.
+pub async fn browser_sign_in_url(
+    data_dir: String,
+    homeserver: String,
+    redirect: String,
+    client_uri: String,
+    web: bool,
+    provider: Option<String>,
+) -> Result<String> {
+    on_rt(async move {
+        loom_core::signin::begin(
+            data_dir.as_ref(),
+            &homeserver,
+            &redirect,
+            &client_uri,
+            web,
+            provider.as_deref(),
+        )
+        .await
+    })
+    .await
+}
+
+/// Finishes that sign-in with the URL (or its query) the browser came back
+/// with. Fails with `loom_core::signin::NOT_OURS`, and keeps waiting, for
+/// a callback that is not the waiting sign-in's own.
+pub async fn browser_sign_in_finish(
+    data_dir: String,
+    callback: String,
+    device_name: String,
+) -> Result<(LoomSession, String)> {
+    on_rt(async move {
+        let (c, record) = loom_core::signin::finish(&callback, &device_name).await?;
+        Ok((session(&data_dir, c), record))
+    })
+    .await
+}
+
+/// Stops waiting for the browser: a later callback is refused.
+pub async fn browser_sign_in_cancel() {
+    loom_core::signin::cancel();
 }
 
 /// Matrix password login (m.login.password) against any homeserver URL.
@@ -1397,6 +1459,27 @@ impl LoomSession {
     pub async fn write_draft(&self, room_id: String, data: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.write_draft(&room_id, &data).await }).await
+    }
+
+    /// The session record to keep in place of the saved one, each time an
+    /// OAuth session's tokens are renewed.
+    pub async fn session_records(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<String>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_session_record_until(stop, move |r| sink.add(r).is_ok())
+                .await
+        })
+        .await
+    }
+
+    /// Web: the record another tab saved for this session.
+    pub async fn adopt_session_record(&self, record: String) -> Result<()> {
+        self.inner.adopt_session_record(&record)
     }
 
     pub async fn contacts_updates(

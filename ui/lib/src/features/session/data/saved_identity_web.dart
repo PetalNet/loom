@@ -28,8 +28,12 @@ Future<_Seal?> _seal() async {
   }
 }
 
+/// The record's secrets: the access token, and an OAuth session's refresh
+/// token (#255).
+const _secrets = ["access_token", "refresh_token"];
+
 /// The record the core returned from a login, which [writeSessionRecord]
-/// saved, with its access token unsealed; null when there is none.
+/// saved, with its tokens unsealed; null when there is none.
 Future<String?> readSessionRecord(String dir) async {
   final key = "$dir/session.json";
   final String? raw = web.window.localStorage.getItem(key);
@@ -40,7 +44,11 @@ Future<String?> readSessionRecord(String dir) async {
   final _Seal? seal = await _seal();
   if (token.startsWith("e1:")) {
     if (seal == null) throw StateError("The saved session can't be unsealed");
-    record["access_token"] = (await seal.open(key, token).toDart).toDart;
+    for (final name in _secrets) {
+      if (record[name] case final String sealed when sealed.startsWith("e1:")) {
+        record[name] = (await seal.open(key, sealed).toDart).toDart;
+      }
+    }
     return jsonEncode(record);
   }
   // An older build saved the token in plaintext: seal it in place, unless
@@ -54,10 +62,10 @@ Future<String?> readSessionRecord(String dir) async {
   return raw;
 }
 
-/// Keeps the record with its access token sealed under the page's
+/// Keeps the record with its tokens sealed under the page's
 /// non-extractable key. index.html reads this key before Dart starts, and
 /// other tabs watch it, so the rest of the record stays as it was. Without
-/// a key (no IndexedDB or WebCrypto) the token is not stored at all: the
+/// a key (no IndexedDB or WebCrypto) the tokens are not stored at all: the
 /// session lasts until the tab closes.
 Future<void> writeSessionRecord(String dir, String record) async {
   final key = "$dir/session.json";
@@ -68,10 +76,30 @@ Future<void> writeSessionRecord(String dir, String record) async {
 
 Future<String> _sealToken(_Seal seal, String key, String record) async {
   final map = jsonDecode(record) as Map<String, Object?>;
-  final token = map["access_token"]! as String;
-  // The record's own key is bound in, as for the caches.
-  map["access_token"] = (await seal.seal(key, token).toDart).toDart;
+  for (final name in _secrets) {
+    if (map[name] case final String token) {
+      // The record's own key is bound in, as for the caches.
+      map[name] = (await seal.seal(key, token).toDart).toDart;
+    }
+  }
   return jsonEncode(map);
+}
+
+/// Calls [saved] with the unsealed record each time another tab saves it:
+/// that tab renewed an OAuth session's tokens, and this tab's are now
+/// spent. (A tab does not hear its own writes.)
+void Function() onSessionRecordSaved(
+  String dir,
+  void Function(String record) saved,
+) {
+  final listener = ((web.StorageEvent event) {
+    if (event.key != "$dir/session.json" || event.newValue == null) return;
+    readSessionRecord(dir).then((record) {
+      if (record != null) saved(record);
+    }).ignore();
+  }).toJS;
+  web.window.addEventListener("storage", listener);
+  return () => web.window.removeEventListener("storage", listener);
 }
 
 Map<String, Object?>? _saved() {

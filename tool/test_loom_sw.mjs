@@ -35,7 +35,7 @@ async function install(respond, { files = FILES, renderer = "skwasm.wasm" } = {}
   let done;
   handlers.install({ waitUntil: (promise) => (done = promise) });
   await done;
-  return { stored, fetches };
+  return { stored, fetches, handlers };
 }
 
 test("a partly cached splash video is downloaded whole", async () => {
@@ -67,4 +67,23 @@ test("each compiler's deferred parts are kept with its entrypoint", async () => 
   assert.deepEqual([...skwasm.stored.keys()], ["./", RENDERER, ...wasm]);
   const fallback = await install(() => 200, { files, renderer: "canvaskit.wasm" });
   assert.deepEqual([...fallback.stored.keys()], ["./", canvaskit, ...js]);
+});
+
+test("the page a sign-in comes back to is left to the browser", async () => {
+  const { handlers } = await install(() => 200);
+  const handled = (url) => {
+    let hit = false;
+    handlers.fetch({
+      request: { method: "GET", url, mode: "navigate", headers: new Map() },
+      respondWith: (reply) => {
+        hit = true;
+        Promise.resolve(reply).catch(() => {});
+      },
+    });
+    return hit;
+  };
+  // Its address carries a one-time code, and it must never become the
+  // cached app page.
+  assert.equal(handled("https://example.org/loom/signin.html?code=one-time&state=abc"), false);
+  assert.equal(handled("https://example.org/loom/"), true);
 });

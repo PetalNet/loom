@@ -6,6 +6,17 @@ import "package:loom_spike/src/rust/api/loom.dart" show LoginServer;
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 
+export "../../session/data/live_session.dart" show BrowserSignInCancelled;
+
+/// What a homeserver signs in with. `browser`: on its own web page (OAuth
+/// or SSO), through one of `providers` when it names any.
+typedef SignInServer = ({
+  String homeserver,
+  bool password,
+  bool browser,
+  List<({String id, String name})> providers,
+});
+
 /// What the sign-in page signs in with. The page only knows this; the app
 /// uses [LiveSignIn], and the offline preview and tests supply their own.
 abstract interface class SignIn {
@@ -18,11 +29,18 @@ abstract interface class SignIn {
   String? note({required bool codeSent});
 
   /// The homeserver to sign [user] in to, found from a full Matrix ID or
-  /// from [homeserver], and whether it takes a password.
-  Future<({String homeserver, bool password})> discover({
+  /// from [homeserver], and what it signs in with.
+  Future<SignInServer> discover({
     required String user,
     String homeserver = "",
   });
+
+  /// Signs in on [homeserver]'s own web page, opened in the browser. Call
+  /// at once from the tap. Waits until the browser comes back or
+  /// [cancelBrowser], which makes it throw [BrowserSignInCancelled].
+  Future<LoomSession> browser({required String homeserver, String? provider});
+
+  void cancelBrowser();
 
   Future<LoomSession> password({
     required String homeserver,
@@ -47,7 +65,7 @@ final class LiveSignIn implements SignIn {
   String? note({required bool codeSent}) => null;
 
   @override
-  Future<({String homeserver, bool password})> discover({
+  Future<SignInServer> discover({
     required String user,
     String homeserver = "",
   }) async {
@@ -55,8 +73,22 @@ final class LiveSignIn implements SignIn {
       user: user,
       homeserver: homeserver,
     );
-    return (homeserver: found.homeserver, password: found.password);
+    return (
+      homeserver: found.homeserver,
+      password: found.password,
+      browser: found.browser,
+      providers: [for (final p in found.providers) (id: p.id, name: p.name)],
+    );
   }
+
+  @override
+  Future<LoomSession> browser({
+    required String homeserver,
+    String? provider,
+  }) => LiveSession.browser(homeserver: homeserver, provider: provider);
+
+  @override
+  void cancelBrowser() => LiveSession.cancelBrowser();
 
   @override
   Future<LoomSession> password({

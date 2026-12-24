@@ -234,6 +234,127 @@ void main() {
     check(opened).isA<MockLoom>();
   });
 
+  Future<void> openWith(
+    WidgetTester t,
+    SignIn signIn, {
+    ValueChanged<LoomSession>? onSession,
+  }) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [signInProvider.overrideWithValue(signIn)],
+        child: MaterialApp(home: LoginPage(onSession: onSession)),
+      ),
+    );
+    await t.enterText(find.byType(TextField).first, "@quill:example.org");
+    await t.pump();
+    // The lookup waits for a pause in typing.
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+  }
+
+  bool shows(String text) => find.text(text).evaluate().isNotEmpty;
+
+  testWidgets(
+    "a server that signs in on its own page gets that button, not a password",
+    (t) async {
+      final signIn = _Browser();
+      LoomSession? opened;
+      await openWith(t, signIn, onSession: (s) => opened = s);
+      // A password field that could never work is not there to fill in.
+      check(shows("Password")).isFalse();
+      check(shows("Open inbox")).isFalse();
+      check(shows("Finish signing in in your browser.")).isFalse();
+
+      await t.tap(find.text("Continue with SSO"));
+      await t.pumpAndSettle();
+      check(signIn.trips).deepEquals([("https://matrix.example.org/", null)]);
+      check(shows("Finish signing in in your browser.")).isTrue();
+      // One trip at a time.
+      await t.tap(find.text("Continue with SSO"));
+      await t.pumpAndSettle();
+      check(signIn.trips).length.equals(1);
+
+      signIn.comeBack();
+      await t.pumpAndSettle();
+      check(opened).isNotNull().identicalTo(signIn.account);
+    },
+  );
+
+  testWidgets(
+    "a server that takes both keeps the password beside a button per provider",
+    (t) async {
+      final signIn = _Browser(
+        takesPassword: true,
+        providers: [
+          (id: "oidc-example", name: "Example ID"),
+          (id: "saml-works", name: "Works Login"),
+        ],
+      );
+      await openWith(t, signIn);
+      check(shows("Password")).isTrue();
+      check(shows("Open inbox")).isTrue();
+      check(shows("Continue with SSO")).isFalse();
+      check(shows("Continue with Example ID")).isTrue();
+
+      await t.tap(find.text("Continue with Works Login"));
+      await t.pumpAndSettle();
+      check(
+        signIn.trips,
+      ).deepEquals([("https://matrix.example.org/", "saml-works")]);
+      // The password button is not the one that is busy.
+      check(shows("Open inbox")).isTrue();
+      check(shows("Signing in…")).isFalse();
+    },
+  );
+
+  testWidgets(
+    "giving up on the browser, or being refused there, ends the wait",
+    (
+      t,
+    ) async {
+      final signIn = _Browser();
+      await openWith(t, signIn);
+      await t.tap(find.text("Continue with SSO"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(shows("Finish signing in in your browser.")).isFalse();
+      // Their own choice: nothing to report.
+      check(find.byIcon(Symbols.error_rounded).evaluate()).isEmpty();
+
+      await t.tap(find.text("Continue with SSO"));
+      await t.pumpAndSettle();
+      check(signIn.trips).length.equals(2);
+      signIn.comeBack(
+        error:
+            "AnyhowException(oauth: authorization code grant failed: "
+            "access_denied)",
+      );
+      await t.pumpAndSettle();
+      check(shows("Sign-in was cancelled")).isTrue();
+      check(shows("Finish signing in in your browser.")).isFalse();
+    },
+  );
+
+  testWidgets(
+    "a changed server is looked up again before anything is offered",
+    (
+      t,
+    ) async {
+      final signIn = _Browser();
+      await openWith(t, signIn);
+      check(shows("Continue with SSO")).isTrue();
+      // What one server offers says nothing about the next.
+      await t.enterText(find.byType(TextField).first, "@quill:other.example");
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      check(shows("Password")).isTrue();
+      check(shows("Continue with SSO")).isFalse();
+    },
+  );
+
   testWidgets("the app's own sign-in says nothing about a preview", (t) async {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
@@ -241,6 +362,64 @@ void main() {
     check(find.textContaining("preview").evaluate()).isEmpty();
     check(find.text("Matrix ID").evaluate()).isNotEmpty();
   });
+}
+
+/// A homeserver that signs in on its own web page.
+class _Browser implements SignIn {
+  new({this.takesPassword = false, this.providers = const []});
+  final bool takesPassword;
+  final List<({String id, String name})> providers;
+  final account = MockLoom();
+
+  /// The browser trips asked for, as (homeserver, provider).
+  final trips = <(String, String?)>[];
+  Completer<LoomSession>? _back;
+
+  /// The browser comes back signed in, or with [error].
+  void comeBack({Object? error}) =>
+      error == null ? _back!.complete(account) : _back!.completeError(error);
+
+  @override
+  bool get passwords => true;
+  @override
+  String? note({required bool codeSent}) => null;
+  @override
+  Future<SignInServer> discover({
+    required String user,
+    String homeserver = "",
+  }) async => (
+    homeserver: "https://matrix.example.org/",
+    password: takesPassword,
+    browser: true,
+    providers: providers,
+  );
+  @override
+  Future<LoomSession> browser({
+    required String homeserver,
+    String? provider,
+  }) {
+    trips.add((homeserver, provider));
+    return (_back = Completer()).future;
+  }
+
+  @override
+  void cancelBrowser() {
+    if (_back case final back? when !back.isCompleted) {
+      back.completeError(const BrowserSignInCancelled());
+    }
+  }
+
+  @override
+  Future<LoomSession> password({
+    required String homeserver,
+    required String user,
+    required String password,
+  }) => throw UnimplementedError();
+  @override
+  Future<String> requestCode(String email) => throw UnimplementedError();
+  @override
+  Future<LoomSession> code({required String request, required String code}) =>
+      throw UnimplementedError();
 }
 
 class _Scripted implements SignIn {
@@ -253,10 +432,17 @@ class _Scripted implements SignIn {
   String? note({required bool codeSent}) =>
       codeSent ? "The code is 222222." : "Nothing is sent from here.";
   @override
-  Future<({String homeserver, bool password})> discover({
+  Future<SignInServer> discover({
     required String user,
     String homeserver = "",
   }) => throw UnimplementedError();
+  @override
+  Future<LoomSession> browser({
+    required String homeserver,
+    String? provider,
+  }) => throw UnimplementedError();
+  @override
+  void cancelBrowser() {}
   @override
   Future<LoomSession> password({
     required String homeserver,

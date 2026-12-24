@@ -130,7 +130,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
-  if (path === BASE + "version.json" || path === BASE + "sw.js" || path.startsWith("/_preview/") ||
+  // signin.html is where a sign-in comes back with a one-time code (#255):
+  // it is neither the app's page nor anything to keep.
+  if (path === BASE + "version.json" || path === BASE + "sw.js" || path === BASE + "signin.html" ||
+    path.startsWith("/_preview/") ||
     path.startsWith("/outpost.goauthentik.io/")) return;
   if (req.headers.has("range")) return;
   if (req.mode === "navigate") return event.respondWith(page(req));

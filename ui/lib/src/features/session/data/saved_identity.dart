@@ -1,5 +1,6 @@
 import "dart:convert";
 import "dart:io";
+import "dart:isolate";
 
 Future<bool> hasSavedSession(String dir) async =>
     File("$dir/session.json").existsSync();
@@ -11,9 +12,18 @@ Future<String?> readSessionRecord(String dir) async {
   return file.existsSync() ? await file.readAsString() : null;
 }
 
+var _writes = 0;
+
+/// Replaces the record whole: an OAuth session's is rewritten every few
+/// minutes (#255), and a half-written one would sign the account out.
 Future<void> writeSessionRecord(String dir, String record) async {
   await Directory(dir).create(recursive: true);
-  await File("$dir/session.json").writeAsString(record, flush: true);
+  // The app and a push callback can both be writing, each in its isolate.
+  final fresh = File(
+    "$dir/session.json.${Isolate.current.hashCode}-${_writes++}.new",
+  );
+  await fresh.writeAsString(record, flush: true);
+  await fresh.rename("$dir/session.json");
 }
 
 /// Select a cache from the same app-private record Rust is about to restore.
@@ -46,3 +56,10 @@ Future<({String user, String device})?> readSavedIdentity(String dir) async {
 }
 
 void Function() onPageExit(void Function() save) => () {};
+
+/// Web only: another tab saved the session record. Here nothing else
+/// writes it.
+void Function() onSessionRecordSaved(
+  String dir,
+  void Function(String record) saved,
+) => () {};

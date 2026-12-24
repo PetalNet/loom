@@ -4,21 +4,22 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **35 are full, 20 partial and 9 missing** (the first
+**Summary.** Of 65 items, **38 are full, 20 partial and 7 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
 and private read receipts, typing in both directions, tags, marked-unread,
 undecryptable messages with key-backup rescue, self-verification with recovery,
-sign out, device management and profile editing. The gaps fall in three groups:
+sign out, device management, profile editing, and sign-in by password, SSO or
+OAuth. The gaps fall in three groups:
 
 - **Information the core has but the UI does not draw.** Emote and notice
   styling, thread indicators and every state event. `RoomEvents` still skips
   every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
 - **Room management that has no code at all.** Joining (other than by
-  accepting an invite or following an upgrade) and SSO login. (Room settings,
-  power levels, kick and ban arrived with #245, for Matrix's own rooms.)
+  accepting an invite or following an upgrade). (Room settings, power levels,
+  kick and ban arrived with #245, for Matrix's own rooms.)
 - **Event types that show only a placeholder.** Calls, stickers and live
   location.
 
@@ -106,8 +107,9 @@ the row's status is the same and only its references were refreshed.
 | Encrypted files (`EncryptedFile`) | Yes | Yes | full | Decrypt in `media_bytes`; encrypt through `send_attachment` and the send queue in `send_media` | | | |
 | Sync (v3 vs sliding) | Yes | n/a | full | v3 `sync_once` loop, core `lib.rs:805` `start_sync` and `lib.rs:366` | Sliding sync is not used: Beeper's sliding sync omits bridged rooms (comment at `lib.rs:801`). | #13 (open, perf); #14, #16 (closed) | The unused sliding-sync setup is gone. |
 | Login: password | Yes | n/a | full | core `lib.rs:559` `discover_login`, `lib.rs:734` `login_password`; UI `ui/lib/src/features/auth/presentation/login_page.dart` | Beeper email code signs in with a JWT (core `lib.rs:712` `login_jwt`). | | |
-| Login: SSO | No | n/a | missing | `discover_login` checks only `LoginType::Password` (core `lib.rs:586`) | | #255 | |
-| Login: `m.login.token` | No | n/a | missing | no match for `login_token` or `LoginToken` | No QR or token sign-in. | #255 | |
+| Login: SSO | Yes | n/a | full | core `signin.rs` `begin` and `finish`; `discover_login` reports `browser` and the identity providers; buttons in `ui/lib/src/features/auth/presentation/login_page.dart` | The page opens in the browser and returns to `signin.html` (web) or Loom's URL scheme (Android). | #255 | Was missing. |
+| Login: `m.login.token` | Yes | n/a | full | core `signin.rs` `finish` ends an SSO sign-in with `login_token` | No QR sign-in. | #255 | Was missing. |
+| Login: OAuth 2.0 (MSC3861) | Yes | n/a | full | core `signin.rs`: authorization code with PKCE, dynamic client registration, refresh tokens kept in the session record (`TokenKeeper`) | Preferred over SSO when a server has both. Account management links and QR sign-in are not offered. | #255 | New row. |
 | Room creation | n/a | Yes | full | core `rooms.rs`: `start_direct_chat`, `create_group`, `find_people`; `ui/lib/src/features/people/presentation/directory_page.dart`, `new_group_page.dart` | New chat starts a direct chat with a typed Matrix ID, a homeserver directory result or a Matrix contact, reusing the chat that already exists (listed in `m.direct`, with them in it and nobody else), and has New group (name, optional photo, people). Both are end-to-end encrypted. IDs are taken only strictly written; a group photo is uploaded without its metadata (core `photo.rs`). | #243 | |
 | Search | Partial | n/a | partial | `core/src/search.rs` `search_messages` sends `POST /search` only for joined rooms known not to be encrypted (one whose encryption is unknown is kept from the server) and drops results from other rooms, redacted or hidden messages, ignored people and edits not by the message's author; `ui/lib/src/features/people/presentation/contact_search_page.dart` searches one contact's chats from their page and opens the chat on a hit | Encrypted rooms are searched only over what is loaded on the device, and the page says so. Inbox search is still client-side over names and previews; there is no search across every chat's messages. | #256 | Server search and a per-contact message search were added. |
 | Notifications / push | Yes | n/a | full | Pusher (UnifiedPush) core `actions.rs:546` `set_pusher`; resolve `actions.rs:631` `notification`; Android conversation notifications with avatars, pictures and inline reply, and web notifications, in `ui/lib/src/features/push/application/push.dart` | | #123, #95 (closed) | Was partial: bare Android notifications, no web. |

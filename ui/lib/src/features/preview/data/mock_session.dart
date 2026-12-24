@@ -23,10 +23,19 @@ final class MockSignIn implements SignIn {
       : "UI preview. No email will be sent.";
 
   @override
-  Future<({String homeserver, bool password})> discover({
+  Future<SignInServer> discover({
     required String user,
     String homeserver = "",
   }) async => throw UnsupportedError("The preview has no homeserver.");
+
+  @override
+  Future<LoomSession> browser({
+    required String homeserver,
+    String? provider,
+  }) async => throw UnsupportedError("The preview has no homeserver.");
+
+  @override
+  void cancelBrowser() {}
 
   @override
   Future<LoomSession> password({

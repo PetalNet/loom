@@ -56,6 +56,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Where the browser comes back to after a sign-in on the
+                 homeserver's own page (#255). The scheme is the reverse of
+                 the host of Loom's home page, as OAuth servers require.
+                 Another app can claim it too: the core only takes a callback
+                 carrying the state it sent out, and an OAuth code is no use
+                 without the PKCE verifier that never leaves it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="io.github.petalnet.loom"/>
+            </intent-filter>
         </activity>
         <!-- Serves cached avatars and photo previews to the notification
              shade (#123); see ui/lib/src/features/push/application/push.dart. -->

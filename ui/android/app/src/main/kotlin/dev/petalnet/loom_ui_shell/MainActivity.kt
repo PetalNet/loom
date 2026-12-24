@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.content.pm.ShortcutManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import dev.petalcat.loom.openbubbles.IMessageAlerts
@@ -24,9 +25,55 @@ class MainActivity : FlutterActivity() {
     private var picker: OpenBubblesPicker? = null
     private var transcripts: VoiceTranscripts? = null
     private var wallpaper: WallpaperPalette? = null
+    private var signIn: MethodChannel? = null
+    // What the browser came back with while Dart was not listening.
+    private var signInCallback: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Before Flutter reads the intent: the callback is not a route.
+        takeSignIn(intent)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        takeSignIn(intent)
+        super.onNewIntent(intent)
+    }
+
+    /// The browser coming back from a sign-in (#255, browser_trip.dart).
+    /// The URL carries a one-time code, so it goes to Dart once and is
+    /// taken off the intent: it is never a Flutter route, never logged, and
+    /// not delivered again when the activity is recreated.
+    private fun takeSignIn(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "io.github.petalnet.loom") return
+        intent.data = null
+        if (uri.path != "/signin") return
+        val callback = uri.toString()
+        val channel = signIn
+        if (channel == null) {
+            signInCallback = callback
+            return
+        }
+        channel.invokeMethod("callback", callback, object : MethodChannel.Result {
+            override fun success(result: Any?) {}
+            override fun error(code: String, message: String?, details: Any?) {}
+            override fun notImplemented() { signInCallback = callback }
+        })
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        signIn = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.petalnet.loom/sign_in").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "take") {
+                    result.success(signInCallback)
+                    signInCallback = null
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         MatrixDelivery.register(this, flutterEngine)
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
@@ -128,6 +175,8 @@ class MainActivity : FlutterActivity() {
         localAlerts = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
+        signIn?.setMethodCallHandler(null)
+        signIn = null
         contacts.detach()
         engines.detach()
         MatrixDelivery.detach(flutterEngine)

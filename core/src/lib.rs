@@ -26,6 +26,7 @@ pub mod presence;
 pub mod room_details;
 pub mod rooms;
 pub mod search;
+pub mod signin;
 pub mod state;
 pub mod upgrade;
 
@@ -137,6 +138,12 @@ struct StoredSession {
     user_id: String,
     device_id: String,
     access_token: String,
+    /// Only an OAuth sign-in has these two: its access token is short-lived
+    /// and is renewed with the refresh token, as the registered client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
     /// SQLite directory name (native) or IndexedDB name (web).
     #[serde(default = "default_store")]
     store: String,
@@ -696,6 +703,9 @@ pub struct LoomClient {
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,
     fill: Arc<Mutex<FillState>>,
+    /// An OAuth session's record after its tokens were last renewed; None
+    /// until then, and always for a session whose token never changes.
+    pub(crate) tokens: signin::TokenKeeper,
 }
 
 /// The SDK store. Native keeps it under the app's private directory; the
@@ -724,8 +734,15 @@ async fn build_client(
     data_dir: &Path,
     store: &str,
     homeserver: &str,
+    refresh: bool,
 ) -> Result<(Client, Arc<matrix_sdk_base::crypto::store::DynCryptoStore>)> {
     let builder = Client::builder().homeserver_url(homeserver);
+    // Only an OAuth session has a refresh token to renew its access token with.
+    let builder = if refresh {
+        builder.handle_refresh_tokens()
+    } else {
+        builder
+    };
     #[cfg(not(target_family = "wasm"))]
     let (builder, crypto_store) = {
         use matrix_sdk::{
@@ -805,6 +822,12 @@ pub struct LoginServer {
     pub homeserver: String,
     /// It offers `m.login.password`.
     pub password: bool,
+    /// It signs in on its own web page: OAuth (MSC3861), or `m.login.sso`
+    /// with `m.login.token`. See [`signin`].
+    pub browser: bool,
+    /// The `m.login.sso` identity providers to choose from, as (ID, name).
+    /// Empty when the server offers OAuth, which has its own chooser.
+    pub providers: Vec<(String, String)>,
 }
 
 /// Resolves the homeserver for a sign-in: a full Matrix ID's server name
@@ -833,11 +856,25 @@ pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer>
         .context("login flows")?;
     use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
     let homeserver = client.homeserver().to_string();
+    let oauth = signin::offers_oauth(&client).await;
+    let sso = flows.flows.iter().find_map(|f| match f {
+        LoginType::Sso(sso) => Some(sso),
+        _ => None,
+    });
     Ok(LoginServer {
         password: flows
             .flows
             .iter()
             .any(|f| matches!(f, LoginType::Password(_))),
+        browser: oauth || sso.is_some(),
+        providers: match sso {
+            Some(sso) if !oauth => sso
+                .identity_providers
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone()))
+                .collect(),
+            _ => Vec::new(),
+        },
         homeserver,
     })
 }
@@ -980,6 +1017,7 @@ impl LoomClient {
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
+            tokens: Default::default(),
         };
         loom.spawn(loom.outbox.clone().run(loom.client.clone(), queue_updates));
         loom
@@ -1015,31 +1053,39 @@ impl LoomClient {
         let data_dir = data_dir.as_ref().to_path_buf();
         let s: StoredSession = serde_json::from_str(record)?;
         let start = Instant::now();
-        let (client, crypto_store) = build_client(&data_dir, &s.store, &s.homeserver).await?;
+        let (client, crypto_store) =
+            build_client(&data_dir, &s.store, &s.homeserver, s.client_id.is_some()).await?;
         let opened = Instant::now();
-        client
-            .restore_session(MatrixSession {
-                meta: SessionMeta {
-                    user_id: s.user_id.parse()?,
-                    device_id: s.device_id.into(),
-                },
-                tokens: SessionTokens {
-                    access_token: s.access_token,
-                    refresh_token: None,
-                },
-            })
-            .await
-            .sdk()?;
+        let meta = SessionMeta {
+            user_id: s.user_id.parse()?,
+            device_id: s.device_id.as_str().into(),
+        };
+        let tokens = SessionTokens {
+            access_token: s.access_token.clone(),
+            refresh_token: s.refresh_token.clone(),
+        };
+        let keeper = match &s.client_id {
+            Some(id) => {
+                let keeper = signin::TokenKeeper::watch(&client, &s.store).await?;
+                signin::restore_oauth(&client, id, meta, tokens).await?;
+                keeper
+            }
+            None => {
+                client
+                    .restore_session(MatrixSession { meta, tokens })
+                    .await
+                    .sdk()?;
+                Default::default()
+            }
+        };
         info!(
             store_client_ms = (opened - start).as_millis() as u64,
             restore_crypto_ms = opened.elapsed().as_millis() as u64,
             "restored session"
         );
-        Ok(Self::with_crypto_store(
-            client,
-            data_dir,
-            Some(crypto_store),
-        ))
+        let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
+        loom.tokens = keeper;
+        Ok(loom)
     }
 
     /// Logs in with a JWT (Beeper's `org.matrix.login.jwt`) as a new device.
@@ -1090,14 +1136,18 @@ impl LoomClient {
         F: FnOnce(Client) -> Fut,
         Fut: Future<Output = Result<matrix_sdk::ruma::api::client::session::login::v3::Response>>,
     {
+        // A browser sign-in left waiting holds the store this one replaces.
+        signin::cancel();
         let store = disk::fresh_store(data_dir);
-        let (client, crypto_store) = build_client(data_dir, &store, homeserver).await?;
+        let (client, crypto_store) = build_client(data_dir, &store, homeserver, false).await?;
         let resp = send(client.clone()).await?;
         let stored = StoredSession {
             homeserver: client.homeserver().to_string(),
             user_id: resp.user_id.to_string(),
             device_id: resp.device_id.to_string(),
             access_token: resp.access_token.clone(),
+            refresh_token: None,
+            client_id: None,
             store,
         };
         info!(user = %stored.user_id, device = %stored.device_id, "logged in");

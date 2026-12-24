@@ -61,7 +61,8 @@ F87F8ABA330DB2A495A524B217A5CDDB1EF7F37B7CE2032C599CD731D0D23872
 ### Web
 
 The [demo](https://petalnet.github.io/loom/) is the full app. Sign in with a
-Beeper email or a password on any Matrix homeserver. It connects straight to the
+Beeper email, a password on any Matrix homeserver, or on the homeserver's own
+sign-in page where it has one (matrix.org, single sign-on). It connects straight to the
 homeserver, with no Loom server in between. Link previews don't work in the demo.
 
 ## Building
