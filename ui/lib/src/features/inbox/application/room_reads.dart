@@ -1,17 +1,29 @@
 import "dart:async";
+import "dart:convert";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/experimental/persist.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show NotifierProviderFamily;
 
+import "../../../shared/storage.dart";
 import "../../ghost/ghost_store.dart";
 import "../../networks/registry.dart";
 import "../../push/application/push.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 
-final NotifierProviderFamily<RoomReads, Set<String>, LoomSession>
+/// How far a read whose badge is already hidden has got.
+enum PendingRead {
+  sending,
+
+  /// It waits on this device for a connection (#462).
+  waiting,
+}
+
+final NotifierProviderFamily<RoomReads, Map<String, PendingRead>, LoomSession>
 roomReadsProvider = NotifierProvider.autoDispose
-    .family<RoomReads, Set<String>, LoomSession>(RoomReads.new);
+    .family<RoomReads, Map<String, PendingRead>, LoomSession>(RoomReads.new);
 
 Future<void> markRoomRead(WidgetRef ref, LoomSession session, String id) =>
     ref.read(roomReadsProvider(session).notifier).mark(id);
@@ -19,47 +31,163 @@ Future<void> markRoomRead(WidgetRef ref, LoomSession session, String id) =>
 void forgetRoomRead(WidgetRef ref, LoomSession session, String id) =>
     ref.read(roomReadsProvider(session).notifier).forget(id);
 
-/// An in-memory override for the exact inbox snapshot being acknowledged.
-/// A new message, another device marking unread, a failure or expiry restores
-/// the SDK's badge. Never write this speculative state to the offline cache.
-class RoomReads extends Notifier<Set<String>> {
+/// The parts of a room's summary that tell whether it changed since it was
+/// read.
+typedef _Seen = ({
+  int? ts,
+  String? sender,
+  String? message,
+  int unread,
+  bool marked,
+});
+
+_Seen _seen(RoomSummary room) => (
+  ts: room.lastTs?.toInt(),
+  sender: room.lastSender,
+  message: room.lastMessage,
+  unread: room.unread.toInt(),
+  marked: room.markedUnread,
+);
+
+/// A read the server has not accepted yet: the room as it was, and the event
+/// it was read up to, so what comes in before the receipt goes out stays
+/// unread. The event is null until the core has named it.
+typedef _Read = ({_Seen seen, String? upTo});
+
+/// The rooms whose unread badge is hidden because they were read here and the
+/// server hasn't said so yet. A new message, another device marking the room
+/// unread, a refusal or expiry restores the SDK's badge.
+///
+/// A read made without a connection is kept on the device, and its receipt
+/// goes out once there is one (#462). Ghost Mode and the private receipts
+/// setting count as they are then.
+class RoomReads extends Notifier<Map<String, PendingRead>> {
   new(this._session);
   final LoomSession _session;
-  final _pending = <String, RoomSummary>{};
+  final _hidden = <String, _Seen>{};
+  final _queue = <String, _Read>{};
+  final _sending = <String>{};
   final _deadlines = <String, Timer>{};
+  Timer? _flushing;
+  bool _connected = false;
+  late final Storage<String, String>? _storage = ref.read(cacheStorageProvider);
+  late final _key = "reads.${_session.userId()}";
 
   @override
-  Set<String> build() {
+  Map<String, PendingRead> build() {
     ref.onDispose(() {
+      _flushing?.cancel();
       for (final timer in _deadlines.values) {
         timer.cancel();
       }
     });
+    _load();
+    if (ref.read(unifiedRoomsProvider(_session)).value case final rooms?) {
+      _settle(rooms);
+    }
     ref.listen(unifiedRoomsProvider(_session), (_, next) {
-      if (_pending.isEmpty || next.value == null) return;
-      final rooms = {for (final room in next.requireValue) room.id: room};
-      final count = _pending.length;
-      _pending.removeWhere((id, before) {
-        final room = rooms[id];
-        final done =
-            room == null ||
-            (room.unread == BigInt.zero && !room.markedUnread) ||
-            room.lastTs != before.lastTs ||
-            room.lastSender != before.lastSender ||
-            room.lastMessage != before.lastMessage ||
-            room.unread > before.unread ||
-            (room.markedUnread && !before.markedUnread);
-        if (done) _deadlines.remove(id)?.cancel();
-        return done;
-      });
-      if (_pending.length != count) state = _pending.keys.toSet();
+      if (next.value case final rooms? when _settle(rooms)) _changed();
     });
-    return const {};
+    var built = false;
+    final matrix = ref
+        .read(networkRegistryProvider(_session))
+        .adapters
+        .firstWhere((a) => !a.deviceOnly);
+    final stop = matrix.chat.listenConnection(ref, (connected) {
+      final before = _connected;
+      _connected = connected;
+      if (connected) _flushIn(const Duration(seconds: 1));
+      // The current status is reported before build returns.
+      if (built && before != connected && _queue.isNotEmpty) _changed();
+    });
+    ref.onDispose(stop);
+    built = true;
+    return _state();
+  }
+
+  Map<String, PendingRead> _state() => {
+    for (final id in _hidden.keys)
+      id: _queue.containsKey(id) && !(_connected && _sending.contains(id))
+          ? PendingRead.waiting
+          : PendingRead.sending,
+  };
+
+  void _changed() {
+    if (!ref.mounted) return;
+    state = _state();
+    final storage = _storage;
+    if (storage == null) return;
+    unawaited(
+      Future.sync(
+        () => _queue.isEmpty
+            ? storage.delete(_key)
+            : storage.write(_key, _encode(), offlineCache),
+      ).catchError((Object _) {}),
+    );
+  }
+
+  String _encode() => jsonEncode({
+    for (final MapEntry(:key, value: (:seen, :upTo)) in _queue.entries)
+      key: {
+        "to": upTo,
+        "ts": seen.ts,
+        "s": seen.sender,
+        "m": seen.message,
+        "n": seen.unread,
+        "mu": seen.marked,
+      },
+  });
+
+  void _load() {
+    if (_storage?.read(_key) case final PersistedData<String> saved) {
+      for (final MapEntry(:key, :value)
+          in (jsonDecode(saved.data) as Map<String, Object?>).entries) {
+        final m = value! as Map<String, Object?>;
+        final seen = (
+          ts: m["ts"] as int?,
+          sender: m["s"] as String?,
+          message: m["m"] as String?,
+          unread: m["n"]! as int,
+          marked: m["mu"]! as bool,
+        );
+        _hidden[key] = seen;
+        _queue[key] = (seen: seen, upTo: m["to"] as String?);
+      }
+    }
+  }
+
+  /// Drops what the room list has overtaken. Returns whether that was any.
+  bool _settle(IList<RoomSummary> list) {
+    if (_hidden.isEmpty && _queue.isEmpty) return false;
+    final rooms = {for (final room in list) room.id: _seen(room)};
+    final count = _hidden.length + _queue.length;
+    bool read(_Seen now) => now.unread == 0 && !now.marked;
+    _hidden.removeWhere((id, before) {
+      final now = rooms[id];
+      final done =
+          now == null ||
+          read(now) ||
+          now.ts != before.ts ||
+          now.sender != before.sender ||
+          now.message != before.message ||
+          now.unread > before.unread ||
+          (now.marked && !before.marked);
+      if (done) _deadlines.remove(id)?.cancel();
+      return done;
+    });
+    // A new message leaves the older ones read. Reading the room on another
+    // device, or marking it unread there, is later news than this read.
+    _queue.removeWhere((id, before) {
+      final now = rooms[id];
+      return now != null && (read(now) || (now.marked && !before.seen.marked));
+    });
+    return _hidden.length + _queue.length != count;
   }
 
   void forget(String id) {
     _deadlines.remove(id)?.cancel();
-    if (_pending.remove(id) != null) state = _pending.keys.toSet();
+    final hidden = _hidden.remove(id) != null;
+    if (_queue.remove(id) != null || hidden) _changed();
   }
 
   Future<void> mark(String id) async {
@@ -76,31 +204,105 @@ class RoomReads extends Notifier<Set<String>> {
         .value
         ?.where((r) => r.id == id)
         .firstOrNull;
-    Timer? deadline;
     if (room != null && (room.unread > BigInt.zero || room.markedUnread)) {
       _deadlines.remove(id)?.cancel();
-      _pending[id] = room;
-      deadline = _deadlines[id] = Timer(
-        const Duration(seconds: 20),
-        () => forget(id),
-      );
-      state = _pending.keys.toSet();
+      final seen = _hidden[id] = _seen(room);
+      if (!adapter.deviceOnly) _queue[id] = (seen: seen, upTo: null);
     }
-    try {
-      await adapter.markRead(id, room);
+    if (_queue[id] case final read?) {
+      _sending.add(id);
+      _changed();
+      String? upTo;
+      try {
+        upTo = await _session.newestEvent(roomId: id);
+      } on Object {
+        // Without it, the read only goes out while the room is unchanged.
+      }
+      if (_queue[id] == read) _queue[id] = (seen: read.seen, upTo: upTo);
+      if (!ref.mounted) return;
+      if (_connected) {
+        await _send(id);
+      } else {
+        _sending.remove(id);
+        prefs.record(id, "Waiting for a connection");
+        _changed();
+      }
+    } else {
+      _changed();
+      try {
+        await adapter.markRead(id, room);
+      } on Object {
+        prefs.record(id, "Failed");
+        if (ref.mounted) forget(id);
+        rethrow;
+      }
       prefs.record(
         id,
         adapter.deviceOnly ? "Read on this device" : "Accepted · awaiting sync",
       );
-    } on Object {
-      prefs.record(id, "Failed");
-      if (ref.mounted && deadline != null && _deadlines[id] == deadline) {
-        forget(id);
-      }
-      rethrow;
+      if (ref.mounted) _expect(id);
     }
     // A notification cleanup failure must never cause a second receipt.
     if (adapter.deviceOnly) return;
     unawaited(dismissRoom(id, startedAtMs: started).catchError((Object _) {}));
+  }
+
+  /// The room list should follow an accepted read soon.
+  void _expect(String id) {
+    if (!_hidden.containsKey(id)) return;
+    _deadlines.remove(id)?.cancel();
+    _deadlines[id] = Timer(const Duration(seconds: 20), () => forget(id));
+  }
+
+  /// Sends a queued read. Throws, and gives the badge back, if the server
+  /// refuses it.
+  Future<void> _send(String id) async {
+    final read = _queue[id];
+    if (read == null) return;
+    final prefs = ref.read(controlProvider(_session));
+    final adapter = ref.read(networkRegistryProvider(_session)).forRoom(id);
+    _sending.add(id);
+    _changed();
+    try {
+      await adapter.markRead(id, null, upTo: read.upTo);
+      prefs.record(id, "Accepted · awaiting sync");
+      if (_queue[id] == read) _queue.remove(id);
+      if (ref.mounted) _expect(id);
+    } on ServerUnreachable {
+      prefs.record(id, "Waiting for a connection");
+      if (ref.mounted) _flushIn(const Duration(seconds: 30));
+    } on Object {
+      prefs.record(id, "Failed");
+      if (ref.mounted) forget(id);
+      rethrow;
+    } finally {
+      _sending.remove(id);
+      _changed();
+    }
+  }
+
+  void _flushIn(Duration delay) {
+    if (_queue.isEmpty) return;
+    _flushing?.cancel();
+    // On reconnecting, the first sync's room list gets here just after the
+    // status does.
+    _flushing = Timer(delay, _flush);
+  }
+
+  void _flush() {
+    if (!_connected) return;
+    final ghost = ref.read(ghostProvider(_session));
+    for (final MapEntry(key: id, value: read) in {..._queue}.entries) {
+      if (_sending.contains(id)) continue;
+      if (ghost.isRoomProtected(id)) {
+        ref.read(controlProvider(_session)).record(id, "Skipped · Ghost Mode");
+        forget(id);
+      } else if (read.upTo == null && !_hidden.containsKey(id)) {
+        // The newest event is no longer the one that was read.
+        forget(id);
+      } else {
+        unawaited(_send(id).catchError((Object _) {}));
+      }
+    }
   }
 }

@@ -14,10 +14,11 @@ class _Room extends Fake implements rust.LoomSession {
   Future<String> userId() async => "@me:example";
 
   @override
-  Future<bool> markRead({
+  Future<rust.ReadMark> markRead({
     required String roomId,
     required bool private,
-  }) async => accepted;
+    String? upTo,
+  }) async => accepted ? rust.ReadMark.sent : rust.ReadMark.nothing;
 }
 
 void main() {

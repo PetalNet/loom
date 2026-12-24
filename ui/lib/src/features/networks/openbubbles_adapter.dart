@@ -132,7 +132,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   }
 
   @override
-  Future<void> markRead(String id, RoomSummary? room) async {
+  Future<void> markRead(String id, RoomSummary? room, {String? upTo}) async {
     if (room == null ||
         (await GhostController.forSession(session)).isRoomProtected(id)) {
       return;

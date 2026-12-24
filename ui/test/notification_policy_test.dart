@@ -12,7 +12,11 @@ import "package:shared_preferences/shared_preferences.dart";
 class _Session extends MockLoom {
   final calls = <String>[];
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     calls.add("read $private");
   }
 

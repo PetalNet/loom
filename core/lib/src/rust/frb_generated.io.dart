@@ -260,6 +260,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PushPreview dco_decode_push_preview(dynamic raw);
 
   @protected
+  ReadMark dco_decode_read_mark(dynamic raw);
+
+  @protected
   ReadReceipt dco_decode_read_receipt(dynamic raw);
 
   @protected
@@ -590,6 +593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer);
+
+  @protected
+  ReadMark sse_decode_read_mark(SseDeserializer deserializer);
 
   @protected
   ReadReceipt sse_decode_read_receipt(SseDeserializer deserializer);
@@ -997,6 +1003,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_read_mark(ReadMark self, SseSerializer serializer);
 
   @protected
   void sse_encode_read_receipt(ReadReceipt self, SseSerializer serializer);

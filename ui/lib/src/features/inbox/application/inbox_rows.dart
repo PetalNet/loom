@@ -67,7 +67,9 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           )
           .toList();
     }
-    return book.inbox(session.userId(), list, readRooms: reads).lock;
+    return book
+        .inbox(session.userId(), list, readRooms: reads.keys.toSet())
+        .lock;
   }
 
   // Riverpod restores a persisted stream as AsyncLoading with a cached value.

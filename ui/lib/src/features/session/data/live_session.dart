@@ -322,19 +322,34 @@ class LiveSession
   );
 
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<String?> newestEvent({required String roomId}) async =>
+      await (await ready).newestEvent(roomId: roomId);
+
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     final session = await ready;
     if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
       throw StateError("Ghost Mode is active");
     }
     final policy = await Control.forSession(this);
-    if (!await session.markRead(
+    final mark = await session.markRead(
       roomId: roomId,
       private:
           private ||
           policy.value("privateReceipts", false, scope: roomScope(roomId)),
-    )) {
-      throw StateError("No event available for the read marker.");
+      upTo: upTo,
+    );
+    switch (mark) {
+      case rust.ReadMark.sent:
+        return;
+      case rust.ReadMark.nothing:
+        throw StateError("No event available for the read marker.");
+      case rust.ReadMark.unreachable:
+        throw const ServerUnreachable();
     }
   }
 

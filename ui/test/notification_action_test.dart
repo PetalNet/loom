@@ -14,7 +14,11 @@ class _Session extends MockLoom {
   }
 
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     calls.add("read $roomId");
     if (failReceipt) throw StateError("offline");
   }

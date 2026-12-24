@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2028604183;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 416658054;
 
 // Section: executor
 
@@ -694,6 +694,7 @@ fn wire__crate__api__loom__LoomSession_mark_read_impl(
             >>::sse_decode(&mut deserializer);
             let api_room_id = <String>::sse_decode(&mut deserializer);
             let api_private = <bool>::sse_decode(&mut deserializer);
+            let api_up_to = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -719,6 +720,7 @@ fn wire__crate__api__loom__LoomSession_mark_read_impl(
                             &*api_that_guard,
                             api_room_id,
                             api_private,
+                            api_up_to,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -918,6 +920,66 @@ fn wire__crate__api__loom__LoomSession_mention_candidates_impl(
                         }
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok = crate::api::loom::LoomSession::mention_candidates(
+                            &*api_that_guard,
+                            api_room_id,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__loom__LoomSession_newest_event_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LoomSession_newest_event",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_room_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::loom::LoomSession::newest_event(
                             &*api_that_guard,
                             api_room_id,
                         )
@@ -4401,6 +4463,19 @@ impl SseDecode for crate::api::loom::PushPreview {
     }
 }
 
+impl SseDecode for crate::api::loom::ReadMark {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::loom::ReadMark::Sent,
+            1 => crate::api::loom::ReadMark::Nothing,
+            2 => crate::api::loom::ReadMark::Unreachable,
+            _ => unreachable!("Invalid variant for ReadMark: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::loom::ReadReceipt {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4900,196 +4975,199 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        15 => wire__crate__api__loom__LoomSession_notifications_impl(
+        15 => {
+            wire__crate__api__loom__LoomSession_newest_event_impl(port, ptr, rust_vec_len, data_len)
+        }
+        16 => wire__crate__api__loom__LoomSession_notifications_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => {
+        17 => {
             wire__crate__api__loom__LoomSession_own_avatar_impl(port, ptr, rust_vec_len, data_len)
         }
-        17 => wire__crate__api__loom__LoomSession_paginate_back_impl(
+        18 => wire__crate__api__loom__LoomSession_paginate_back_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => {
+        19 => {
             wire__crate__api__loom__LoomSession_people_links_impl(port, ptr, rust_vec_len, data_len)
         }
-        19 => wire__crate__api__loom__LoomSession_read_contacts_impl(
+        20 => wire__crate__api__loom__LoomSession_read_contacts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => {
+        21 => {
             wire__crate__api__loom__LoomSession_read_draft_impl(port, ptr, rust_vec_len, data_len)
         }
-        21 => wire__crate__api__loom__LoomSession_recover_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__loom__LoomSession_rename_session_impl(
+        22 => wire__crate__api__loom__LoomSession_recover_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__loom__LoomSession_rename_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__loom__LoomSession_request_self_verification_impl(
+        24 => wire__crate__api__loom__LoomSession_request_self_verification_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__loom__LoomSession_request_user_verification_impl(
+        25 => wire__crate__api__loom__LoomSession_request_user_verification_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__loom__LoomSession_resolve_notification_impl(
+        26 => wire__crate__api__loom__LoomSession_resolve_notification_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__api__loom__LoomSession_revoke_session_impl(
+        27 => wire__crate__api__loom__LoomSession_revoke_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__loom__LoomSession_rooms_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__loom__LoomSession_send_location_impl(
+        28 => wire__crate__api__loom__LoomSession_rooms_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__loom__LoomSession_send_location_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => {
+        30 => {
             wire__crate__api__loom__LoomSession_send_media_impl(port, ptr, rust_vec_len, data_len)
         }
-        30 => wire__crate__api__loom__LoomSession_send_text_impl(port, ptr, rust_vec_len, data_len),
-        31 => {
+        31 => wire__crate__api__loom__LoomSession_send_text_impl(port, ptr, rust_vec_len, data_len),
+        32 => {
             wire__crate__api__loom__LoomSession_send_typing_impl(port, ptr, rust_vec_len, data_len)
         }
-        32 => {
+        33 => {
             wire__crate__api__loom__LoomSession_set_archived_impl(port, ptr, rust_vec_len, data_len)
         }
-        33 => wire__crate__api__loom__LoomSession_set_favourite_impl(
+        34 => wire__crate__api__loom__LoomSession_set_favourite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__loom__LoomSession_set_ghost_presence_impl(
+        35 => wire__crate__api__loom__LoomSession_set_ghost_presence_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => {
+        36 => {
             wire__crate__api__loom__LoomSession_set_ignored_impl(port, ptr, rust_vec_len, data_len)
         }
-        36 => wire__crate__api__loom__LoomSession_set_low_priority_impl(
+        37 => wire__crate__api__loom__LoomSession_set_low_priority_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__loom__LoomSession_set_muted_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__loom__LoomSession_set_people_links_impl(
+        38 => wire__crate__api__loom__LoomSession_set_muted_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__loom__LoomSession_set_people_links_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => {
+        40 => {
             wire__crate__api__loom__LoomSession_set_pusher_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => wire__crate__api__loom__LoomSession_setup_recovery_impl(
+        41 => wire__crate__api__loom__LoomSession_setup_recovery_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => {
+        42 => {
             wire__crate__api__loom__LoomSession_start_sync_impl(port, ptr, rust_vec_len, data_len)
         }
-        42 => wire__crate__api__loom__LoomSession_timeline_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__loom__LoomSession_timeline_action_impl(
+        43 => wire__crate__api__loom__LoomSession_timeline_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__loom__LoomSession_timeline_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__loom__LoomSession_typing_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__loom__LoomSession_unlock_contacts_impl(
+        45 => wire__crate__api__loom__LoomSession_typing_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__loom__LoomSession_unlock_contacts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__loom__LoomSession_update_avatar_impl(
+        47 => wire__crate__api__loom__LoomSession_update_avatar_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__loom__LoomSession_update_display_name_impl(
+        48 => wire__crate__api__loom__LoomSession_update_display_name_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__loom__LoomSession_user_id_impl(port, ptr, rust_vec_len, data_len),
-        49 => {
+        49 => wire__crate__api__loom__LoomSession_user_id_impl(port, ptr, rust_vec_len, data_len),
+        50 => {
             wire__crate__api__loom__LoomSession_user_trust_impl(port, ptr, rust_vec_len, data_len)
         }
-        50 => wire__crate__api__loom__LoomSession_verification_action_impl(
+        51 => wire__crate__api__loom__LoomSession_verification_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__loom__LoomSession_verification_state_impl(
+        52 => wire__crate__api__loom__LoomSession_verification_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__loom__LoomSession_write_contacts_impl(
+        53 => wire__crate__api__loom__LoomSession_write_contacts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => {
+        54 => {
             wire__crate__api__loom__LoomSession_write_draft_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => {
+        55 => {
             wire__crate__api__loom__MediaCancellation_cancel_impl(port, ptr, rust_vec_len, data_len)
         }
-        55 => {
+        56 => {
             wire__crate__api__loom__MediaCancellation_create_impl(port, ptr, rust_vec_len, data_len)
         }
-        56 => wire__crate__api__loom__SubscriptionCancellation_cancel_impl(
+        57 => wire__crate__api__loom__SubscriptionCancellation_cancel_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__loom__SubscriptionCancellation_create_impl(
+        58 => wire__crate__api__loom__SubscriptionCancellation_create_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__loom__beeper_login_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__loom__beeper_request_code_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__loom__discover_login_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__loom__init_app_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__loom__password_login_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__loom__restore_session_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__loom__beeper_login_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__loom__beeper_request_code_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__loom__discover_login_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__loom__init_app_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__loom__password_login_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__loom__restore_session_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5329,6 +5407,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::PushPreview>
     for crate::api::loom::PushPreview
 {
     fn into_into_dart(self) -> crate::api::loom::PushPreview {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::ReadMark {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Sent => 0.into_dart(),
+            Self::Nothing => 1.into_dart(),
+            Self::Unreachable => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::ReadMark {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::ReadMark> for crate::api::loom::ReadMark {
+    fn into_into_dart(self) -> crate::api::loom::ReadMark {
         self
     }
 }
@@ -6165,6 +6260,23 @@ impl SseEncode for crate::api::loom::PushPreview {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::api::loom::ReadMark {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::loom::ReadMark::Sent => 0,
+                crate::api::loom::ReadMark::Nothing => 1,
+                crate::api::loom::ReadMark::Unreachable => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

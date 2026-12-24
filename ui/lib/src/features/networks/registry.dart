@@ -37,7 +37,9 @@ abstract interface class NetworkAdapter {
   Stream<List<Typer>> typing(Ref ref, String id);
   Future<List<Typer>> members(String id);
   Future<void> sendTyping(String id, bool active);
-  Future<void> markRead(String id, RoomSummary? room);
+
+  /// Reads [room] up to the event [upTo], or the newest.
+  Future<void> markRead(String id, RoomSummary? room, {String? upTo});
   Future<void> markUnread(String id);
   Future<void> setMuted(String id, bool on);
   Future<void> setArchived(String id, bool on);

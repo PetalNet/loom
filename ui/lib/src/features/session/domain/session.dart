@@ -28,6 +28,11 @@ abstract interface class RestoringDevice {
   String? get restoringDeviceId;
 }
 
+/// The server could not be reached, or could not answer.
+class ServerUnreachable implements Exception {
+  const new();
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();
@@ -94,10 +99,18 @@ abstract interface class LoomSession {
   /// This account's avatar, a source for [mediaBytes].
   Future<String?> ownAvatar();
 
-  /// Marks the room read up to its newest event: the fully-read marker
-  /// and a read receipt, private when [private] (#250). Clears its unread
-  /// count.
-  Future<void> markRead({required String roomId, bool private = false});
+  /// The newest event the server has given the room.
+  Future<String?> newestEvent({required String roomId});
+
+  /// Marks the room read up to the event [upTo], or its newest: the
+  /// fully-read marker and a read receipt, private when [private] (#250).
+  /// Clears its unread count. Throws [ServerUnreachable] when it is worth
+  /// sending again later.
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  });
 
   /// Starts or stops this account's typing notice in the room (#249).
   Future<void> sendTyping({required String roomId, required bool typing});

@@ -95,8 +95,12 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<void> logoutHere();
 
   /// Fully-read marker and read receipt (private when `private`) on the
-  /// newest event, plus clearing "marked unread".
-  Future<bool> markRead({required String roomId, required bool private});
+  /// event `up_to`, or the newest, plus clearing "marked unread".
+  Future<ReadMark> markRead({
+    required String roomId,
+    required bool private,
+    String? upTo,
+  });
 
   Future<void> markUnread({required String roomId});
 
@@ -111,6 +115,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// People who can be @mentioned in a room, sorted by name.
   Future<List<Typer>> mentionCandidates({required String roomId});
+
+  /// The newest event the server has given the room, which `mark_read`
+  /// reads up to by default.
+  Future<String?> newestEvent({required String roomId});
 
   /// New messages the account's push rules say should notify, while the
   /// app is open (web notifications, #95). Subscribe once per session.
@@ -504,6 +512,18 @@ sealed class PushPreview with _$PushPreview {
   const factory PushPreview.filtered() = PushPreview_Filtered;
   const factory PushPreview.redacted() = PushPreview_Redacted;
   const factory PushPreview.notFound() = PushPreview_NotFound;
+}
+
+/// What became of `LoomSession.mark_read`.
+enum ReadMark {
+  sent,
+
+  /// The room has no event to read up to.
+  nothing,
+
+  /// The server could not be reached, or could not answer: worth sending
+  /// again later.
+  unreachable,
 }
 
 class ReadReceipt {

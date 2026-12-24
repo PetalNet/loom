@@ -971,7 +971,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
     final group = rooms.group;
     final reads = ref.watch(
       roomReadsProvider(widget.chat.session).select(
-        (read) => ISet({...chips.map((r) => r.roomId).where(read.contains)}),
+        (read) => ISet({...chips.map((r) => r.roomId).where(read.containsKey)}),
       ),
     );
     final names = ref.watch(networkNamesProvider).unlockView;

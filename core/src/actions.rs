@@ -8,7 +8,7 @@ use matrix_sdk::{
     },
     room::edit::EditedContent,
     ruma::{
-        EventId, RoomId,
+        EventId, OwnedEventId, RoomId,
         api::client::receipt::create_receipt::v3::ReceiptType,
         events::{
             key::verification::VerificationMethod,
@@ -17,7 +17,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, SendTarget, TimelineEventItemId,
+    AttachmentConfig, AttachmentSource, SendTarget, Timeline, TimelineEventItemId,
 };
 
 pub enum ItemAction {
@@ -271,48 +271,36 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Moves the fully-read marker and the selected receipt. An empty timeline
-    /// can still clear a manual unread marker. Return false when the timeline
-    /// has no remote target and there is no marker to clear.
-    pub async fn mark_read(&self, room_id: &str, private: bool) -> Result<bool> {
-        use matrix_sdk::room::Receipts;
-        let room = self.room(room_id)?;
+    /// The newest event the server has given this room, which
+    /// [`mark_read`](Self::mark_read) reads up to by default.
+    pub async fn newest_event(&self, room_id: &str) -> Result<Option<String>> {
+        let newest = self.timeline(room_id).await?.latest_event_id().await;
+        Ok(newest.map(|id| id.to_string()))
+    }
+
+    /// Moves the fully-read marker and the selected receipt to `up_to`, or to
+    /// the newest event. An empty timeline can still clear a manual unread
+    /// marker.
+    pub async fn mark_read(
+        &self,
+        room_id: &str,
+        private: bool,
+        up_to: Option<&str>,
+    ) -> Result<ReadMark> {
         let tl = self.timeline(room_id).await?;
-        let Some(newest) = tl.latest_event_id().await else {
-            if room.is_marked_unread() {
-                room.set_unread_flag(false).await.sdk()?;
-                return Ok(true);
-            }
-            return Ok(false);
+        let newest = tl.latest_event_id().await;
+        let target = match up_to {
+            Some(id) => Some(OwnedEventId::try_from(id)?),
+            None => newest.clone(),
         };
-        // The SDK's batch path suppresses receipts when the only events
-        // loaded are ours. Its whole-room path has a specific fallback that
-        // lets the server recompute badges in that case. Hidden events may
-        // have no visible item, so use the same path if ownership is unknown.
-        if tl
-            .item_by_event_id(&newest)
-            .await
-            .is_none_or(|e| e.is_own())
-        {
-            let kind = if private {
-                ReceiptType::ReadPrivate
-            } else {
-                ReceiptType::Read
-            };
-            tl.mark_as_read(kind).await.sdk()?;
-            tl.send_multiple_receipts(Receipts::new().fully_read_marker(newest))
-                .await
-                .sdk()?;
-        } else {
-            let markers = Receipts::new().fully_read_marker(newest.clone());
-            let markers = if private {
-                markers.private_read_receipt(newest)
-            } else {
-                markers.public_read_receipt(newest)
-            };
-            tl.send_multiple_receipts(markers).await.sdk()?;
-        }
-        Ok(true)
+        let Some(target) = target else {
+            let room = self.room(room_id)?;
+            if !room.is_marked_unread() {
+                return Ok(ReadMark::Nothing);
+            }
+            return read_mark(room.set_unread_flag(false).await);
+        };
+        read_mark(send_read(&tl, target, newest.as_ref(), private).await)
     }
 
     /// Tells the room this account is typing, or has stopped. The SDK
@@ -1427,8 +1415,69 @@ mod audio_metadata_tests {
     }
 }
 
+/// What became of a request to mark a room read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadMark {
+    Sent,
+    /// The room has no event to read up to.
+    Nothing,
+    /// The server could not be reached, or could not answer: worth sending
+    /// again later.
+    Unreachable,
+}
+
+fn read_mark(sent: Result<(), matrix_sdk::Error>) -> Result<ReadMark> {
+    match sent {
+        Ok(()) => Ok(ReadMark::Sent),
+        Err(matrix_sdk::Error::Http(e))
+            if e.as_client_api_error().is_none_or(|e| {
+                e.status_code.is_server_error() || e.status_code.as_u16() == 429
+            }) =>
+        {
+            Ok(ReadMark::Unreachable)
+        }
+        Err(e) => Err(e).sdk(),
+    }
+}
+
+async fn send_read(
+    tl: &Timeline,
+    target: OwnedEventId,
+    newest: Option<&OwnedEventId>,
+    private: bool,
+) -> Result<(), matrix_sdk::Error> {
+    use matrix_sdk::room::Receipts;
+    let marker = Receipts::new().fully_read_marker(target.clone());
+    // The SDK's batch path suppresses receipts when the only events
+    // loaded are ours. Its whole-room path has a specific fallback that
+    // lets the server recompute badges in that case. Hidden events may
+    // have no visible item, so use the same path if ownership is unknown.
+    // It always reads the whole room, so not when newer events came in.
+    let whole = newest == Some(&target)
+        && tl
+            .item_by_event_id(&target)
+            .await
+            .is_none_or(|e| e.is_own());
+    if whole {
+        let kind = if private {
+            ReceiptType::ReadPrivate
+        } else {
+            ReceiptType::Read
+        };
+        tl.mark_as_read(kind).await?;
+        return tl.send_multiple_receipts(marker).await;
+    }
+    tl.send_multiple_receipts(if private {
+        marker.private_read_receipt(target)
+    } else {
+        marker.public_read_receipt(target)
+    })
+    .await
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod read_tests {
+    use super::ReadMark;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::json;
     use wiremock::{
@@ -1534,10 +1583,59 @@ mod read_tests {
             .expect(1)
             .mount(server.server())
             .await;
-        assert!(!loom.mark_read("!empty:loom.test", false).await.unwrap());
-        assert!(loom.mark_read("!flagged:loom.test", false).await.unwrap());
-        assert!(loom.mark_read("!mine:loom.test", true).await.unwrap());
-        assert!(loom.mark_read("!peer:loom.test", false).await.unwrap());
+        for (room, private, mark) in [
+            ("!empty:loom.test", false, ReadMark::Nothing),
+            ("!flagged:loom.test", false, ReadMark::Sent),
+            ("!mine:loom.test", true, ReadMark::Sent),
+            ("!peer:loom.test", false, ReadMark::Sent),
+        ] {
+            let sent = loom.mark_read(room, private, None).await.unwrap();
+            assert_eq!(sent, mark, "{room}");
+        }
+    }
+
+    /// A read sent after a wait leaves what came in since unread (#462).
+    #[tokio::test]
+    async fn mark_read_stops_at_the_event_that_was_read() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = "!r:loom.test";
+        let sync = |id: &str| {
+            json!({"next_batch": id, "rooms": {"join": {room: {"timeline": {"events": [{
+                "type": "m.room.message", "sender": "@bob:loom.test", "event_id": id,
+                "origin_server_ts": 100, "content": {"msgtype": "m.text", "body": "hi"}
+            }]}}}}})
+        };
+        for id in ["$read", "$since"] {
+            let _sync = server
+                .mock_sync()
+                .respond_with_code_and_json(200, sync(id))
+                .mount_as_scoped()
+                .await;
+            client.sync_once(Default::default()).await.unwrap();
+            assert_eq!(loom.newest_event(room).await.unwrap().unwrap(), id);
+        }
+        for (status, body, times) in [
+            (502, json!({}), 1),
+            (403, json!({"errcode": "M_FORBIDDEN", "error": "no"}), 1),
+            (200, json!({}), 1),
+        ] {
+            Mock::given(method("POST"))
+                .and(path_regex("/read_markers$"))
+                .and(body_json(
+                    json!({"m.fully_read": "$read", "m.read.private": "$read"}),
+                ))
+                .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                .up_to_n_times(times)
+                .expect(times)
+                .mount(server.server())
+                .await;
+        }
+        let read = || loom.mark_read(room, true, Some("$read"));
+        assert_eq!(read().await.unwrap(), ReadMark::Unreachable);
+        assert!(read().await.is_err());
+        assert_eq!(read().await.unwrap(), ReadMark::Sent);
     }
 
     #[tokio::test]

@@ -1017,6 +1017,19 @@ class Inbox extends HookConsumerWidget {
                                                             child: _Count(
                                                               unread,
                                                             ),
+                                                          )
+                                                        else
+                                                          Positioned(
+                                                            top: -2,
+                                                            right: -2,
+                                                            child:
+                                                                ReadWaitingMark(
+                                                                  session:
+                                                                      session,
+                                                                  contact:
+                                                                      person,
+                                                                  onPhoto: true,
+                                                                ),
                                                           ),
                                                       ],
                                                     ),
@@ -2047,7 +2060,12 @@ class _RowText extends ConsumerWidget {
                   duration: c.motion,
                   child: _Count(unread),
                 ),
-              ],
+              ] else
+                AnimatedOpacity(
+                  opacity: covered ? 0 : 1,
+                  duration: c.motion,
+                  child: ReadWaitingMark(session: session, contact: contact),
+                ),
             ],
           ),
       ],
@@ -2069,6 +2087,66 @@ class _RowText extends ConsumerWidget {
       ..add(StringProperty("query", query))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
       ..add(FlagProperty("covered", value: covered, ifTrue: "covered"));
+  }
+}
+
+/// In the unread count's place on a chat read here whose receipt still waits
+/// for a connection (#462).
+class ReadWaitingMark extends ConsumerWidget {
+  const new({
+    required this.session,
+    required this.contact,
+    this.onPhoto = false,
+    super.key,
+  });
+  final LoomSession session;
+  final Contact contact;
+
+  /// Over a pin's photo, it needs a fill of its own.
+  final bool onPhoto;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final waiting = ref.watch(
+      roomReadsProvider(session).select(
+        (reads) =>
+            contact.routes.any((r) => reads[r.roomId] == PendingRead.waiting),
+      ),
+    );
+    if (!waiting) return const SizedBox.shrink();
+    const label = "Read here. Waiting for a connection to sync";
+    final cs = Theme.of(c).colorScheme;
+    final icon = Icon(
+      Symbols.cloud_off_rounded,
+      size: onPhoto ? 14 : 16,
+      color: cs.onSurfaceVariant,
+    );
+    return Tooltip(
+      message: label,
+      child: onPhoto
+          ? Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest,
+                shape: BoxShape.circle,
+              ),
+              child: icon,
+            )
+          : Padding(
+              padding: const EdgeInsetsDirectional.only(start: 8),
+              child: icon,
+            ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<Contact>("contact", contact))
+      ..add(FlagProperty("onPhoto", value: onPhoto, ifTrue: "on photo"));
   }
 }
 

@@ -1307,7 +1307,13 @@ echo "$sheets sheets written to $out"''';
     required bool typing,
   }) async {}
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<String?> newestEvent({required String roomId}) async => null;
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     for (final p in _people) {
       if (p.routes.any((r) => r.roomId == roomId)) _unread[p.id] = 0;
     }

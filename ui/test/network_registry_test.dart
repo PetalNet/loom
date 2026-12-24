@@ -55,8 +55,11 @@ class _Session extends MockLoom {
   @override
   Future<void> setPeopleLinks(String json) async => writes.add(json);
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async =>
-      writes.add(roomId);
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async => writes.add(roomId);
   @override
   Future<void> setMuted({required String roomId, required bool on}) async =>
       writes.add(roomId);

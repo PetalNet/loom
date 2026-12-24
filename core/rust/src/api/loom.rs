@@ -767,11 +767,29 @@ impl LoomSession {
         on_rt(async move { c.mark_unread(&room_id).await }).await
     }
 
-    /// Fully-read marker and read receipt (private when `private`) on the
-    /// newest event, plus clearing "marked unread".
-    pub async fn mark_read(&self, room_id: String, private: bool) -> Result<bool> {
+    /// The newest event the server has given the room, which `mark_read`
+    /// reads up to by default.
+    pub async fn newest_event(&self, room_id: String) -> Result<Option<String>> {
         let c = self.inner.clone();
-        on_rt(async move { c.mark_read(&room_id, private).await }).await
+        on_rt(async move { c.newest_event(&room_id).await }).await
+    }
+
+    /// Fully-read marker and read receipt (private when `private`) on the
+    /// event `up_to`, or the newest, plus clearing "marked unread".
+    pub async fn mark_read(
+        &self,
+        room_id: String,
+        private: bool,
+        up_to: Option<String>,
+    ) -> Result<ReadMark> {
+        let c = self.inner.clone();
+        on_rt(async move { c.mark_read(&room_id, private, up_to.as_deref()).await })
+            .await
+            .map(|mark| match mark {
+                loom_core::ReadMark::Sent => ReadMark::Sent,
+                loom_core::ReadMark::Nothing => ReadMark::Nothing,
+                loom_core::ReadMark::Unreachable => ReadMark::Unreachable,
+            })
     }
 
     /// Starts or stops this account's typing notice in the room (#249).
@@ -1079,6 +1097,16 @@ impl LoomSession {
         })
         .await
     }
+}
+
+/// What became of `LoomSession.mark_read`.
+pub enum ReadMark {
+    Sent,
+    /// The room has no event to read up to.
+    Nothing,
+    /// The server could not be reached, or could not answer: worth sending
+    /// again later.
+    Unreachable,
 }
 
 pub enum TimelineAction {

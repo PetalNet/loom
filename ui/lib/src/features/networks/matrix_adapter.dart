@@ -66,10 +66,12 @@ class MatrixAdapter implements NetworkAdapter {
   Future<void> sendTyping(String id, bool active) =>
       session.sendTyping(roomId: id, typing: active);
   @override
-  Future<void> markRead(String id, RoomSummary? room) => session.markRead(
-    roomId: id,
-    private: prefs.value("privateReceipts", false, scope: roomScope(id)),
-  );
+  Future<void> markRead(String id, RoomSummary? room, {String? upTo}) =>
+      session.markRead(
+        roomId: id,
+        private: prefs.value("privateReceipts", false, scope: roomScope(id)),
+        upTo: upTo,
+      );
   @override
   Future<void> markUnread(String id) => session.markUnread(roomId: id);
   @override

@@ -33,7 +33,11 @@ class _Session extends MockLoom implements PresenceControl {
   }
 
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     reads.add((roomId, private));
     if (fail) throw StateError("not synced yet");
   }

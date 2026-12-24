@@ -10,7 +10,11 @@ import "package:material_ui/material_ui.dart";
 class _Session extends MockLoom {
   final attempts = <String, int>{};
   @override
-  Future<void> markRead({required String roomId, bool private = false}) async {
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async {
     final count = attempts.update(roomId, (n) => n + 1, ifAbsent: () => 1);
     if (count == 1) throw StateError("not synced yet");
   }

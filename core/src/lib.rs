@@ -17,7 +17,7 @@ mod drafts;
 mod outbox;
 pub mod state;
 
-pub use actions::MediaThumbnail;
+pub use actions::{MediaThumbnail, ReadMark};
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
 use calls::Calls;
