@@ -9,6 +9,7 @@ import "../../../app/theme.dart";
 import "../../conversation/application/derived.dart";
 import "../../conversation/presentation/conversation_page.dart";
 import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../data/mock_session.dart";
 import "openbubbles_reply_line.dart";
@@ -17,8 +18,7 @@ import "openbubbles_reply_line.dart";
 /// phone width, by Loom's own chat window and by the direct OpenBubbles port.
 /// Debug builds only, opened from sign-in beside the offline preview.
 class ReplyLineLab extends ConsumerWidget {
-  const new({required this.session, required this.onClose, super.key});
-  final LoomSession session;
+  const new({required this.onClose, super.key});
   final VoidCallback onClose;
 
   /// A phone's width, which each drawing gets.
@@ -26,6 +26,7 @@ class ReplyLineLab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Contact? person = ref
         .watch(contactsProvider(session))
         .where((p) => p.id == MockLoom.replyLinesChat)
@@ -113,8 +114,6 @@ class ReplyLineLab extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onClose", onClose));
+    properties.add(ObjectFlagProperty<VoidCallback>.has("onClose", onClose));
   }
 }

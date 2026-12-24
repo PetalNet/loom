@@ -80,9 +80,7 @@ void main() {
         await t.pumpWidget(
           ProviderScope(
             overrides: previewOverrides(session),
-            child: MaterialApp(
-              home: Shell(session: session, room: route.roomId),
-            ),
+            child: MaterialApp(home: Shell(room: route.roomId)),
           ),
         );
         await t.pumpAndSettle();

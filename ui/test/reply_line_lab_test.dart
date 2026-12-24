@@ -201,9 +201,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(
-          home: ReplyLineLab(session: session, onClose: () => closed = true),
-        ),
+        child: MaterialApp(home: ReplyLineLab(onClose: () => closed = true)),
       ),
     );
     await t.pumpAndSettle();

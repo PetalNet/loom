@@ -285,10 +285,10 @@ class _AccountHome extends HookConsumerWidget {
           )
         // The reply-line comparison (#350) is a preview session of its own.
         : kDebugMode && session is MockLoom && session.replyLines
-        ? ReplyLineLab(session: session, onClose: () => preview.value = null)
+        ? ReplyLineLab(onClose: () => preview.value = null)
         : settings
         ? settingsPage()
-        : _Started(key: ObjectKey(session), session: session, room: room);
+        : _Started(key: ObjectKey(session), room: room);
   }
 
   @override
@@ -303,11 +303,11 @@ class _AccountHome extends HookConsumerWidget {
 /// Keeps the splash up until the first sync answer, so the inbox never
 /// flashes empty while the Matrix client starts.
 class _Started extends HookConsumerWidget {
-  const new({required this.session, this.room, super.key});
-  final LoomSession session;
+  const new({this.room, super.key});
   final String? room;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<IList<rust.RoomSummary>> rooms = ref.watch(
       unifiedRoomsProvider(session),
     );
@@ -354,7 +354,7 @@ class _Started extends HookConsumerWidget {
         child: AnimatedSwitcher(
           duration: c.motion,
           child: shown.value
-              ? Shell(session: session, room: room)
+              ? Shell(room: room)
               : Splash(
                   status: switch (status.value) {
                     null => "Connecting…",
@@ -370,9 +370,7 @@ class _Started extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("room", room));
+    properties.add(StringProperty("room", room));
   }
 }
 

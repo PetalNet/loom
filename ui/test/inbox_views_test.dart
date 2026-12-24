@@ -209,7 +209,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: MaterialApp(home: Shell(session: session)),
+        child: const MaterialApp(home: Shell()),
       ),
     );
     await t.pumpAndSettle();

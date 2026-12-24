@@ -39,7 +39,7 @@ void main() {
       await t.pumpWidget(
         ProviderScope(
           overrides: previewOverrides(session),
-          child: MaterialApp(home: Shell(session: session)),
+          child: const MaterialApp(home: Shell()),
         ),
       );
       await t.pumpAndSettle();
@@ -105,9 +105,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(
-          home: Shell(session: session, room: recent.routes.first.roomId),
-        ),
+        child: MaterialApp(home: Shell(room: recent.routes.first.roomId)),
       ),
     );
     await t.pumpAndSettle();
@@ -195,7 +193,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: Shell(session: session)),
+        child: const MaterialApp(home: Shell()),
       ),
     );
     await t.pumpAndSettle();

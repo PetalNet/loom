@@ -1,6 +1,6 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -15,6 +15,7 @@ import "../features/openbubbles/application/alerts.dart";
 import "../features/openbubbles/application/network.dart"
     show localIMessageProvider;
 import "../features/people/application/people.dart";
+import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
 import "theme.dart";
@@ -49,12 +50,12 @@ class SelectedSidebarChat extends InheritedWidget {
 /// on the window background. The sidebar starts at 384 dp and drags between
 /// 320 and 560 dp.
 class Shell extends HookConsumerWidget {
-  const new({required this.session, this.room, super.key});
-  final LoomSession session;
+  const new({this.room, super.key});
   final String? room;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     // The alerts hook listens to Control itself and diffs what it needs.
     // Selecting the instance keeps the shell from rebuilding the whole
     // window on every unrelated preference write.
@@ -197,8 +198,6 @@ class Shell extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("room", room));
+    properties.add(StringProperty("room", room));
   }
 }
