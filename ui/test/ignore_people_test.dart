@@ -109,7 +109,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: IgnoredPeople(session: session)),
+        child: const MaterialApp(home: IgnoredPeople()),
       ),
     );
     await tester.pumpAndSettle();

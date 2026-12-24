@@ -13,16 +13,12 @@ import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart" show previewOf;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "inbox_rows.dart";
 
 part "inbox_view.freezed.dart";
 part "inbox_view.g.dart";
-
-/// The session an inbox lists. Each `Inbox` overrides it in a `ProviderScope`
-/// of its own, so its filter and ticks last as long as that page does.
-@Riverpod(dependencies: [])
-LoomSession inboxSession(Ref ref) => throw UnimplementedError();
 
 /// The tab an inbox opens on.
 @Riverpod(dependencies: [])
@@ -161,9 +157,9 @@ abstract class InboxView with _$InboxView {
   }) = _InboxView;
 }
 
-@Riverpod(dependencies: [inboxSession, InboxFilters])
+@Riverpod(dependencies: [InboxFilters])
 InboxView inboxView(Ref ref) {
-  final LoomSession session = ref.watch(inboxSessionProvider);
+  final LoomSession session = ref.watch(currentSessionProvider);
   final InboxFilter filter = ref.watch(inboxFiltersProvider);
   final bool searching = filter.searching;
   final AsyncValue<IList<ThreadRow>> rows = ref.watch(

@@ -30,27 +30,22 @@ final class InboxActionsProvider
         retry: null,
         name: r'inboxActionsProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          inboxSessionProvider,
-          inboxPicksProvider,
-        ],
+        dependencies: <ProviderOrFamily>[inboxPicksProvider],
         $allTransitiveDependencies: <ProviderOrFamily>{
           InboxActionsProvider.$allTransitiveDependencies0,
           InboxActionsProvider.$allTransitiveDependencies1,
           InboxActionsProvider.$allTransitiveDependencies2,
           InboxActionsProvider.$allTransitiveDependencies3,
-          InboxActionsProvider.$allTransitiveDependencies4,
         },
       );
 
-  static final $allTransitiveDependencies0 = inboxSessionProvider;
-  static final $allTransitiveDependencies1 = inboxPicksProvider;
-  static final $allTransitiveDependencies2 =
+  static final $allTransitiveDependencies0 = inboxPicksProvider;
+  static final $allTransitiveDependencies1 =
       InboxPicksProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 =
+      InboxPicksProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies3 =
       InboxPicksProvider.$allTransitiveDependencies2;
-  static final $allTransitiveDependencies4 =
-      InboxPicksProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$inboxActionsHash();
@@ -68,7 +63,7 @@ final class InboxActionsProvider
   }
 }
 
-String _$inboxActionsHash() => r'e3199f16f04c782a5b29b6de9d3a0731164d3399';
+String _$inboxActionsHash() => r'd2e4ead51bf52fb693638b7ca5b71b80c842b9ab';
 
 /// Runs the inbox's chat actions. Its state is the contact whose last action
 /// failed: their row says so in place of its preview until the next action

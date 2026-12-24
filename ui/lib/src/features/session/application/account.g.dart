@@ -53,6 +53,76 @@ abstract class _$Account extends $AsyncNotifier<LoomSession?> {
   }
 }
 
+/// The signed-in account's session, for every screen shown while one is open.
+///
+/// Signing out empties the account a moment before its last screens fade out,
+/// so until then this keeps the session they were showing.
+
+@ProviderFor(CurrentSession)
+final currentSessionProvider = CurrentSessionProvider._();
+
+/// The signed-in account's session, for every screen shown while one is open.
+///
+/// Signing out empties the account a moment before its last screens fade out,
+/// so until then this keeps the session they were showing.
+final class CurrentSessionProvider
+    extends $NotifierProvider<CurrentSession, LoomSession> {
+  /// The signed-in account's session, for every screen shown while one is open.
+  ///
+  /// Signing out empties the account a moment before its last screens fade out,
+  /// so until then this keeps the session they were showing.
+  CurrentSessionProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'currentSessionProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$currentSessionHash();
+
+  @$internal
+  @override
+  CurrentSession create() => CurrentSession();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(LoomSession value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<LoomSession>(value),
+    );
+  }
+}
+
+String _$currentSessionHash() => r'abc99f72a778d21f0c0ae092e6e2e89dee4ebd71';
+
+/// The signed-in account's session, for every screen shown while one is open.
+///
+/// Signing out empties the account a moment before its last screens fade out,
+/// so until then this keeps the session they were showing.
+
+abstract class _$CurrentSession extends $Notifier<LoomSession> {
+  LoomSession build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<LoomSession, LoomSession>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<LoomSession, LoomSession>,
+              LoomSession,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// Whether the app runs the offline preview: the fixture account with every
 /// network to explore. Only `previewOverrides` sets it; screens read it to
 /// label the preview, never to ask what kind of session they hold.

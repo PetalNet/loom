@@ -42,7 +42,7 @@ void main() {
 
   testWidgets("the sidebar fades both edges behind its controls", (t) async {
     final session = MockLoom();
-    await show(t, session, Inbox(session: session));
+    await show(t, session, const Inbox());
     final Rect viewport = t.getRect(find.byType(CustomScrollView));
     check(t.getRect(top).top).equals(viewport.top);
     check(t.getRect(bottom).bottom).equals(viewport.bottom);
@@ -241,7 +241,7 @@ void main() {
     }
 
     final session = MockLoom();
-    await show(t, session, Inbox(session: session));
+    await show(t, session, const Inbox());
     barOver(find.byType(CustomScrollView));
 
     final Contact person = session.book.contacts.firstWhere(

@@ -1,6 +1,4 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -11,22 +9,16 @@ import "../../../shared/shown_id.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/domain/app_profile.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 
 /// Settings › Privacy › Ignored people (#252): everyone on the
 /// account's Matrix ignore list, each with a way off it.
 class IgnoredPeople extends ConsumerStatefulWidget {
-  const new({required this.session, super.key});
-  final LoomSession session;
+  const new({super.key});
 
   @override
   ConsumerState<IgnoredPeople> createState() => _IgnoredPeopleState();
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
-  }
 }
 
 class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
@@ -40,7 +32,9 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
       _failed = null;
     });
     try {
-      await widget.session.setIgnored(userId: user, on: false);
+      await ref
+          .read(currentSessionProvider)
+          .setIgnored(userId: user, on: false);
     } on Object {
       if (mounted) setState(() => _failed = user);
     } finally {
@@ -52,10 +46,11 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
   Widget build(BuildContext c) {
     final ColorScheme s = Theme.of(c).colorScheme;
     final TextTheme text = Theme.of(c).textTheme;
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<IList<String>> list = ref.watch(
-      ignoredUsersProvider(widget.session),
+      ignoredUsersProvider(session),
     );
-    final Profiles profiles = ref.watch(profilesProvider(widget.session));
+    final Profiles profiles = ref.watch(profilesProvider(session));
     return Scaffold(
       appBar: AppBar(title: const Text("Ignored people")),
       body: SafeArea(

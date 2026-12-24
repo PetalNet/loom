@@ -6,6 +6,7 @@ import "../../ghost/ghost_ui.dart" show contactGhosted;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "inbox_view.dart";
@@ -32,12 +33,12 @@ enum ChatAction {
 /// Runs the inbox's chat actions. Its state is the contact whose last action
 /// failed: their row says so in place of its preview until the next action
 /// (no snackbars, Eli).
-@Riverpod(dependencies: [inboxSession, InboxPicks])
+@Riverpod(dependencies: [InboxPicks])
 class InboxActions extends _$InboxActions {
   @override
   String? build() => null;
 
-  LoomSession get _session => ref.read(inboxSessionProvider);
+  LoomSession get _session => ref.read(currentSessionProvider);
   AddressBook get _book => ref.read(addressBookProvider(_session));
   GhostController get _ghost => ref.read(ghostProvider(_session));
 

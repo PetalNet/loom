@@ -394,7 +394,7 @@ class SettingsPage extends HookConsumerWidget {
       "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
       "verification" => VerificationPage(session: session),
-      "ignored" => IgnoredPeople(session: session),
+      "ignored" => const IgnoredPeople(),
       "swipes" => SwipeSettings(session: session),
       "reactions" => ReactionSettings(session: session),
       "transcripts" when transcripts => const VoiceNoteSettings(),

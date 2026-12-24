@@ -2,14 +2,14 @@ part of "inbox_page.dart";
 
 /// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
 /// the account button.
-@Dependencies([inboxSession, InboxFilters])
+@Dependencies([InboxFilters])
 class _SearchBar extends ConsumerWidget {
   const new({required this.onBack});
   final VoidCallback onBack;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: Container(
@@ -68,13 +68,13 @@ class _SearchBar extends ConsumerWidget {
 }
 
 /// Search's logins, each with its chip name, in room order.
-@Dependencies([inboxSession, InboxFilters])
+@Dependencies([InboxFilters])
 class _AccountChips extends ConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
     final String? account = ref.watch(
       inboxFiltersProvider.select((f) => f.account),
@@ -158,7 +158,7 @@ class _FolderChips extends ConsumerWidget {
 }
 
 /// The page of the inbox's current tab.
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 class _InboxList extends ConsumerWidget {
   const new({required this.scroll, required this.onView});
   final ScrollController scroll;
@@ -168,7 +168,7 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final (:bool searching, :bool channels, :bool chats) = ref.watch(
       inboxFiltersProvider.select(
         (f) => (searching: f.searching, channels: f.channels, chats: f.chats),
@@ -397,12 +397,11 @@ class _EmptyInbox extends ConsumerWidget {
 
 /// Opens [entry]'s chat. A filter is a property of the inbox only, so this is
 /// the complete person and the same initial send route as the unfiltered row.
-@Dependencies([inboxSession])
 void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
   ref.read(preferencesProvider.notifier).tick();
   openChat(
     c,
-    ref.read(inboxSessionProvider),
+    ref.read(currentSessionProvider),
     entry.person,
     room: entry.full.latest.roomId,
   );
@@ -410,7 +409,7 @@ void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
 
 /// Chat-row long-press (stock1, 4); right-click on desktop and web. [at] is
 /// the row, or the pin's tile when not [row].
-@Dependencies([inboxSession, InboxActions])
+@Dependencies([InboxActions])
 Future<void> _openMenu(
   BuildContext at,
   WidgetRef ref,
@@ -419,7 +418,7 @@ Future<void> _openMenu(
   Offset? pointer,
   bool row = true,
 }) async {
-  final LoomSession session = ref.read(inboxSessionProvider);
+  final LoomSession session = ref.read(currentSessionProvider);
   final InboxActions actions = ref.read(inboxActionsProvider.notifier);
   final GhostController ghost = ref.read(ghostProvider(session));
   final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
@@ -472,7 +471,7 @@ Future<void> _openMenu(
 
 /// One chat row, under a scope of its own: a new order moves the rows and
 /// builds none of them again.
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 Widget _tile(InboxRowSpec spec) => ProviderScope(
   key: ValueKey("${spec.prefix}${spec.id}"),
   overrides: [inboxRowProvider.overrideWithValue(spec)],
@@ -480,14 +479,7 @@ Widget _tile(InboxRowSpec spec) => ProviderScope(
 );
 
 /// A chat row with its swipe, ghost wash, hover actions and hold menu.
-@Dependencies([
-  inboxSession,
-  inboxView,
-  inboxRow,
-  InboxFilters,
-  InboxPicks,
-  InboxActions,
-])
+@Dependencies([inboxView, inboxRow, InboxFilters, InboxPicks, InboxActions])
 class _InboxTile extends ConsumerWidget {
   const new();
 
@@ -495,7 +487,7 @@ class _InboxTile extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final (:String id, prefix: _, :bool tagged, :bool compact, :bool hash) = ref
         .watch(inboxRowProvider);
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final InboxEntry? entry = ref.watch(
       inboxViewProvider.select((v) => v.entries[id]),
     );
@@ -550,7 +542,6 @@ class _InboxTile extends ConsumerWidget {
             ),
           ),
           _InboxRow(
-            session: session,
             contact: r.contact,
             roomId: room,
             time: r.latest.time,
@@ -595,7 +586,6 @@ class _InboxTile extends ConsumerWidget {
         run: swipe,
         backdrop: _RowFill(selected: selected, ticked: ticked),
         child: _InboxRow(
-          session: session,
           contact: r.contact,
           roomId: room,
           time: r.latest.time,
@@ -646,7 +636,7 @@ String? _openChatId(BuildContext c, WidgetRef ref) {
 
 /// A pin lifts as a full-width row, from a grid tile or a channel chip.
 @Dependencies([InboxActions])
-Widget _liftedPin(WidgetRef ref, LoomSession session, InboxEntry entry) {
+Widget _liftedPin(WidgetRef ref, InboxEntry entry) {
   final InboxEntry(full: r, :person) = entry;
   return Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -656,13 +646,14 @@ Widget _liftedPin(WidgetRef ref, LoomSession session, InboxEntry entry) {
         Avatar(person, size: 40),
         Expanded(
           child: _RowText(
-            session: session,
             roomId: r.latest.roomId,
             contact: person,
             time: r.latest.time,
             preview: _preview(
               r,
-              ref.read(roomMapProvider(session))[r.latest.roomId],
+              ref.read(
+                roomMapProvider(ref.read(currentSessionProvider)),
+              )[r.latest.roomId],
             ),
             unread: r.unread,
             delivery: r.latest.delivery,
@@ -675,13 +666,13 @@ Widget _liftedPin(WidgetRef ref, LoomSession session, InboxEntry entry) {
 }
 
 /// The pins, six of them until expanded, or all while one is dragged.
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxActions])
 class _PinGrid extends HookConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final IList<String> ids = ref.watch(
       inboxViewProvider.select((v) => v.pinIds),
     );
@@ -733,7 +724,7 @@ class _PinGrid extends HookConsumerWidget {
 }
 
 /// One pin of the grid.
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxActions])
 class _PinTile extends ConsumerWidget {
   const new(this.id, {required this.onDrag, super.key});
   final String id;
@@ -741,7 +732,7 @@ class _PinTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final InboxPin? pin = ref.watch(
       inboxViewProvider.select((v) => v.pins[id]),
     );
@@ -762,7 +753,7 @@ class _PinTile extends ConsumerWidget {
             person.routes.every((e) => rooms[e.roomId]?.isDirect ?? false),
       ),
     );
-    @Dependencies([inboxSession, InboxActions])
+    @Dependencies([InboxActions])
     void menu(BuildContext pin, Offset? pointer) {
       if (entry != null) {
         unawaited(
@@ -770,7 +761,7 @@ class _PinTile extends ConsumerWidget {
             pin,
             ref,
             entry,
-            _liftedPin(ref, session, entry),
+            _liftedPin(ref, entry),
             pointer: pointer,
             row: false,
           ),
@@ -843,11 +834,7 @@ class _PinTile extends ConsumerWidget {
                   Positioned(
                     top: -2,
                     right: -2,
-                    child: ReadWaitingMark(
-                      session: session,
-                      contact: person,
-                      onPhoto: true,
-                    ),
+                    child: ReadWaitingMark(contact: person, onPhoto: true),
                   ),
               ],
             ),
@@ -915,14 +902,14 @@ class _PinTile extends ConsumerWidget {
 
 /// The toolbar, or what the ticked chats can do while there are any: one
 /// state for all, so a mixed selection ends up alike.
-@Dependencies([inboxSession, inboxView, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxPicks, InboxActions])
 class _SelectionBar extends ConsumerWidget {
   const new({required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ISet<String> picks = ref.watch(inboxPicksProvider);
     final IList<InboxEntry> chosen = ref.watch(
       inboxViewProvider.select(

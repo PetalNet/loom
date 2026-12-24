@@ -55,6 +55,7 @@ import "../../people/application/people.dart";
 import "../../people/presentation/contact_link_page.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../people/presentation/directory_page.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -87,14 +88,12 @@ String pinLabel(String name, {required bool direct}) {
 }
 
 class Inbox extends StatelessWidget {
-  const new({required this.session, super.key, this.search = false});
-  final LoomSession session;
+  const new({super.key, this.search = false});
   final bool search;
 
   @override
   Widget build(BuildContext context) => ProviderScope(
     overrides: [
-      inboxSessionProvider.overrideWithValue(session),
       inboxStartProvider.overrideWithValue(search ? "Search" : "Chats"),
     ],
     child: const _InboxPage(),
@@ -103,21 +102,19 @@ class Inbox extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<bool>("search", search));
+    properties.add(DiagnosticsProperty<bool>("search", search));
   }
 }
 
 /// The inbox inside its scope: the page under the toolbar, and how the two
 /// move between tabs. What the page lists is in [_InboxList].
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 class _InboxPage extends HookConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
@@ -422,7 +419,6 @@ AsyncValue<String> _preview(ThreadRow r, RoomSummary? room) =>
 /// row rebuilds that row, not the whole inbox (#287).
 class _InboxRow extends HookWidget {
   const new({
-    required this.session,
     required this.contact,
     required this.roomId,
     required this.time,
@@ -443,7 +439,6 @@ class _InboxRow extends HookWidget {
     this.invite = false,
     this.onPick,
   });
-  final LoomSession session;
   final Contact contact;
   final String roomId;
 
@@ -601,7 +596,6 @@ class _InboxRow extends HookWidget {
           SizedBox(width: compact ? 12 : 16),
           Expanded(
             child: _RowText(
-              session: session,
               roomId: roomId,
               contact: contact,
               time: time,
@@ -712,7 +706,6 @@ class _InboxRow extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(StringProperty("roomId", roomId))
       ..add(DiagnosticsProperty<DateTime>("time", time))
@@ -779,7 +772,6 @@ class _RowFill extends StatelessWidget {
 /// a rename rebuilds this row, not the inbox.
 class _RowText extends ConsumerWidget {
   const new({
-    required this.session,
     required this.roomId,
     required this.contact,
     required this.time,
@@ -792,7 +784,6 @@ class _RowText extends ConsumerWidget {
     this.invite = false,
     this.covered = false,
   });
-  final LoomSession session;
   final String roomId;
 
   /// The name shown until the room has its own.
@@ -825,6 +816,7 @@ class _RowText extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final String name =
         ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
     final ColorScheme cs = Theme.of(c).colorScheme;
@@ -1010,7 +1002,7 @@ class _RowText extends ConsumerWidget {
                 AnimatedOpacity(
                   opacity: covered ? 0 : 1,
                   duration: c.motion,
-                  child: ReadWaitingMark(session: session, contact: contact),
+                  child: ReadWaitingMark(contact: contact),
                 ),
             ],
           ),
@@ -1022,7 +1014,6 @@ class _RowText extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("roomId", roomId))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(DiagnosticsProperty<DateTime>("time", time))
@@ -1040,13 +1031,7 @@ class _RowText extends ConsumerWidget {
 /// In the unread count's place on a chat read here whose receipt still waits
 /// for a connection (#462).
 class ReadWaitingMark extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.contact,
-    this.onPhoto = false,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.contact, this.onPhoto = false, super.key});
   final Contact contact;
 
   /// Over a pin's photo, it needs a fill of its own.
@@ -1054,6 +1039,7 @@ class ReadWaitingMark extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool waiting = ref.watch(
       roomReadsProvider(session).select(
         (reads) =>
@@ -1091,7 +1077,6 @@ class ReadWaitingMark extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(FlagProperty("onPhoto", value: onPhoto, ifTrue: "on photo"));
   }

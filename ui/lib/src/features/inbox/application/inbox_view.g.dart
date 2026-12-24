@@ -8,55 +8,6 @@ part of 'inbox_view.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// The session an inbox lists. Each `Inbox` overrides it in a `ProviderScope`
-/// of its own, so its filter and ticks last as long as that page does.
-
-@ProviderFor(inboxSession)
-final inboxSessionProvider = InboxSessionProvider._();
-
-/// The session an inbox lists. Each `Inbox` overrides it in a `ProviderScope`
-/// of its own, so its filter and ticks last as long as that page does.
-
-final class InboxSessionProvider
-    extends $FunctionalProvider<LoomSession, LoomSession, LoomSession>
-    with $Provider<LoomSession> {
-  /// The session an inbox lists. Each `Inbox` overrides it in a `ProviderScope`
-  /// of its own, so its filter and ticks last as long as that page does.
-  InboxSessionProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'inboxSessionProvider',
-        isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[],
-        $allTransitiveDependencies: <ProviderOrFamily>[],
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$inboxSessionHash();
-
-  @$internal
-  @override
-  $ProviderElement<LoomSession> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
-
-  @override
-  LoomSession create(Ref ref) {
-    return inboxSession(ref);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(LoomSession value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<LoomSession>(value),
-    );
-  }
-}
-
-String _$inboxSessionHash() => r'af1a7f666df68806e6e4d3ef7acf941928bc17ad';
-
 /// The tab an inbox opens on.
 
 @ProviderFor(inboxStart)
@@ -172,20 +123,15 @@ final class InboxViewProvider
         retry: null,
         name: r'inboxViewProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          inboxSessionProvider,
-          inboxFiltersProvider,
-        ],
+        dependencies: <ProviderOrFamily>[inboxFiltersProvider],
         $allTransitiveDependencies: <ProviderOrFamily>[
           InboxViewProvider.$allTransitiveDependencies0,
           InboxViewProvider.$allTransitiveDependencies1,
-          InboxViewProvider.$allTransitiveDependencies2,
         ],
       );
 
-  static final $allTransitiveDependencies0 = inboxSessionProvider;
-  static final $allTransitiveDependencies1 = inboxFiltersProvider;
-  static final $allTransitiveDependencies2 =
+  static final $allTransitiveDependencies0 = inboxFiltersProvider;
+  static final $allTransitiveDependencies1 =
       InboxFiltersProvider.$allTransitiveDependencies0;
 
   @override
@@ -210,7 +156,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'83a105e05f8f1881f05171c19fc1e5500269869b';
+String _$inboxViewHash() => r'bc2e257280c82d123db671ead83dfdc5cf6bdb21';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also
@@ -235,12 +181,11 @@ final class InboxPicksProvider
         name: r'inboxPicksProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[inboxViewProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>{
+        $allTransitiveDependencies: <ProviderOrFamily>[
           InboxPicksProvider.$allTransitiveDependencies0,
           InboxPicksProvider.$allTransitiveDependencies1,
           InboxPicksProvider.$allTransitiveDependencies2,
-          InboxPicksProvider.$allTransitiveDependencies3,
-        },
+        ],
       );
 
   static final $allTransitiveDependencies0 = inboxViewProvider;
@@ -248,8 +193,6 @@ final class InboxPicksProvider
       InboxViewProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       InboxViewProvider.$allTransitiveDependencies1;
-  static final $allTransitiveDependencies3 =
-      InboxViewProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$inboxPicksHash();

@@ -61,6 +61,19 @@ class Account extends _$Account {
   }
 }
 
+/// The signed-in account's session, for every screen shown while one is open.
+///
+/// Signing out empties the account a moment before its last screens fade out,
+/// so until then this keeps the session they were showing.
+@riverpod
+class CurrentSession extends _$CurrentSession {
+  @override
+  LoomSession build() =>
+      ref.watch(accountProvider).value ??
+      stateOrNull ??
+      (throw StateError("No account is signed in"));
+}
+
 /// Whether the app runs the offline preview: the fixture account with every
 /// network to explore. Only `previewOverrides` sets it; screens read it to
 /// label the preview, never to ask what kind of session they hold.

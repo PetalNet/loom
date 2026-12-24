@@ -46,13 +46,13 @@ String _detail(_Group g, String label) {
 ///
 /// The rows are the inbox's own ([_tile]), so swipes, the hold menu
 /// and the selected highlight are the same code as in Chats.
-@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 class _ChannelsView extends HookConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(currentSessionProvider);
     final InboxView view = ref.watch(inboxViewProvider);
     // Every channel in the inbox, pinned ones included.
     final List<ThreadRow> rows = [
@@ -175,13 +175,7 @@ class _ChannelsView extends HookConsumerWidget {
         ),
       ),
     );
-    @Dependencies([
-      inboxSession,
-      inboxView,
-      InboxFilters,
-      InboxPicks,
-      InboxActions,
-    ])
+    @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
     List<Widget> channels(_Group g, Iterable<ThreadRow> of) => [
       for (final r in of)
         _tile((
@@ -346,7 +340,7 @@ class _ChannelsView extends HookConsumerWidget {
                               chip,
                               ref,
                               entry,
-                              _liftedPin(ref, session, entry),
+                              _liftedPin(ref, entry),
                               pointer: pointer,
                               row: false,
                             ),

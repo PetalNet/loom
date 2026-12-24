@@ -21,7 +21,7 @@ void main() {
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: Inbox(session: session)),
+        child: const MaterialApp(home: Inbox()),
       ),
     );
     await t.pumpAndSettle();

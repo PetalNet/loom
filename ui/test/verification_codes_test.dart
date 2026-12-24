@@ -62,7 +62,7 @@ void main() {
               ref.watch(codeArrivalsProvider(session));
               return child!;
             },
-            child: Inbox(session: session),
+            child: const Inbox(),
           ),
         ),
       ),

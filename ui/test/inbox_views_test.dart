@@ -48,9 +48,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: Inbox(session: session, search: search),
-        ),
+        child: MaterialApp(home: Inbox(search: search)),
       ),
     );
     await t.pumpAndSettle();

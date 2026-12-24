@@ -122,7 +122,7 @@ class Shell extends HookConsumerWidget {
             initialRoom: room ?? selected?.roomId,
           );
     if (!expanded) {
-      return room != null && chat != null ? chat : Inbox(session: session);
+      return room != null && chat != null ? chat : const Inbox();
     }
     // The inbox and the open chat show the same person's avatar side by side
     // in one page, and a page may hold only one hero per tag.
@@ -151,7 +151,7 @@ class Shell extends HookConsumerWidget {
                       child: Navigator(
                         key: sidebarNav,
                         onGenerateRoute: (_) => MaterialPageRoute<void>(
-                          builder: (_) => Inbox(session: session),
+                          builder: (_) => const Inbox(),
                         ),
                       ),
                     ),
