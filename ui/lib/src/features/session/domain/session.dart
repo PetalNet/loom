@@ -520,6 +520,39 @@ String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
 /// matched the bot to a bridge this account has.
 bool ownBridgeBot(RoomSummary r) => r.isBridgeBot && r.bridgeHost != null;
 
+/// A Matrix app someone is known to use: their Matrix chat wears its mark and
+/// name in place of Matrix's (#434).
+enum MatrixApp {
+  beeper("Beeper", "assets/badges/beeper.svg"),
+
+  /// Drawn in the design preview only; nothing detects it.
+  element("Element", "assets/element.svg");
+
+  new(this.label, this.asset);
+
+  final String label;
+  final String asset;
+}
+
+/// The app the other person in a Matrix direct chat uses, when their address
+/// proves it: an account on beeper.com is a Beeper account.
+///
+/// The address is the one this account's own list of direct chats names
+/// (`dmUser`), and only beeper.com can speak for an address on it, so nobody
+/// can put the badge on someone else. Names, profiles and room state are not
+/// evidence: whoever sets them could claim any app.
+MatrixApp? matrixAppOf(RoomSummary r) {
+  if (!r.isDirect || r.isBridgeBot) return null;
+  if (networkOf(r.network) != Network.matrix) return null;
+  final user = r.dmUser;
+  if (user == null || !user.startsWith("@")) return null;
+  final colon = user.indexOf(":");
+  if (colon < 0) return null;
+  return user.substring(colon + 1).toLowerCase() == "beeper.com"
+      ? MatrixApp.beeper
+      : null;
+}
+
 /// The name of a bridge bot's management chat: the network it bridges,
 /// not the bot's own name. A bridge Loom can't name keeps the bot's own name.
 String bridgeChatName(RoomSummary r, {bool hosted = false}) {

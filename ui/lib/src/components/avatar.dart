@@ -150,8 +150,8 @@ class Avatar extends ConsumerWidget {
     final double chip = extra == 0 ? 0.0 : mark * .6 + ring;
     final double step = mark * (extra == 0 ? .75 : .55);
     Widget badge(Endpoint r) {
-      final Widget icon = art?.element.contains(p.id) ?? false
-          ? Mark(r.network, size: mark, element: true)
+      final icon = art?.element.contains(p.id) ?? false
+          ? Mark(r.network, size: mark, app: MatrixApp.element)
           : roomMark(control, r.roomId, r.network, mark);
       if (enabled(r, NetworkOption.colour)) {
         return icon;

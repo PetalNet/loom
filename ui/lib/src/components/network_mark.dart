@@ -17,10 +17,12 @@ double markRadius(double size) => size * .35;
 /// a pointer, and a change of art (the theme, another network) cross-fades in
 /// place. Only unrecognized protocols use the generic bridge mark.
 class Mark extends StatefulWidget {
-  const new(this.net, {this.size = 20, this.element = false, super.key});
+  const new(this.net, {this.size = 20, this.app, super.key});
   final Network net;
   final double size;
-  final bool element;
+
+  /// The Matrix app this person uses, drawn in place of [net]'s mark.
+  final MatrixApp? app;
 
   @override
   State<Mark> createState() => _MarkState();
@@ -31,7 +33,7 @@ class Mark extends StatefulWidget {
     properties
       ..add(EnumProperty<Network>("net", net))
       ..add(DoubleProperty("size", size))
-      ..add(DiagnosticsProperty<bool>("element", element));
+      ..add(EnumProperty<MatrixApp?>("app", app, defaultValue: null));
   }
 }
 
@@ -40,13 +42,13 @@ class _MarkState extends State<Mark> {
 
   @override
   Widget build(BuildContext c) {
-    final Mark(:Network net, :double size, :bool element) = widget;
-    final bool dark = c.dark;
-    final asset = element
-        ? "assets/element.svg"
-        : "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
-    final int? tile = element ? null : net.tile;
-    final double inner = tile == null ? size : size * (1 - 2 * net.inset);
+    final Mark(:net, :size, :app) = widget;
+    final dark = c.dark;
+    final asset =
+        app?.asset ??
+        "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
+    final tile = app != null ? null : net.tile;
+    final inner = tile == null ? size : size * (1 - 2 * net.inset);
     Widget art = asset.endsWith(".png")
         ? Image.asset(asset, width: inner, height: inner)
         : SvgPicture.asset(asset, width: inner, height: inner);
@@ -61,7 +63,7 @@ class _MarkState extends State<Mark> {
     final radius = BorderRadius.circular(markRadius(size));
     final bool still = MediaQuery.disableAnimationsOf(c);
     return Semantics(
-      label: element ? "Element" : net.label,
+      label: app?.label ?? net.label,
       image: true,
       child: MouseRegion(
         // The chip or row under the mark keeps its own hover.

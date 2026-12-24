@@ -24,6 +24,9 @@ const localApple = "local:imessage";
 /// Prefixes icon data that is a media source rather than a chosen icon.
 const mediaMark = "media:";
 
+/// Prefix of a [Control.mark] that is a [MatrixApp]'s own mark, by name.
+const appMark = "app:";
+
 abstract interface class PresenceControl {
   Future<void> setGhostPresence({required bool offline});
 }
@@ -146,6 +149,9 @@ class Control extends ChangeNotifier {
   final _services = <String, String>{};
   final _bridges = <String, ({String? name, String? icon})>{};
 
+  /// The app the other person in a Matrix direct chat is known to use (#434).
+  final _apps = <String, MatrixApp>{};
+
   /// Who runs each bridged room's bridge, and Beeper's name for that bridge
   /// when the room's account gives it.
   final _hosts = <String, ({String host, String? bridge})>{};
@@ -207,6 +213,12 @@ class Control extends ChangeNotifier {
         : networkOf(room.network).name;
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
+    switch (matrixAppOf(room)) {
+      case final app?:
+        _apps[room.id] = app;
+      case null:
+        _apps.remove(room.id);
+    }
     switch (room.bridgeHost) {
       case final String host? when !room.isBridgeBot:
         _hosts[room.id] = (host: host, bridge: _bridgeOf(id));
@@ -292,14 +304,15 @@ class Control extends ChangeNotifier {
     final present = <String>{};
     for (final room in rooms) {
       present.add(room.id);
-      final String? previous = _rooms[room.id];
-      final String? service = _services[room.id];
-      final ({String? icon, String? name}) bridge =
-          _bridges[room.id] ?? (name: null, icon: null);
+      final previous = _rooms[room.id];
+      final service = _services[room.id];
+      final bridge = _bridges[room.id] ?? (name: null, icon: null);
+      final app = _apps[room.id];
       observe(room);
       if (networkOf(room.network).generic && bridge != _bridges[room.id]) {
         redraw = true;
       }
+      if (app != _apps[room.id]) redraw = true;
       if (previous != _rooms[room.id] || service != _services[room.id]) {
         changed = true;
       }
@@ -319,6 +332,7 @@ class Control extends ChangeNotifier {
     // A bridge that was removed takes its rooms with it; they must stop
     // counting, or the bridge that is left keeps its "· Beeper" for good.
     _hosts.removeWhere((id, _) => !present.contains(id));
+    _apps.removeWhere((id, _) => !present.contains(id));
     // Per network, per host: the bridge names seen there.
     final hosts = <String, Map<String, Set<String>>>{};
     for (final MapEntry(:key, :value) in _hosts.entries) {
@@ -490,18 +504,35 @@ class Control extends ChangeNotifier {
   }
 
   /// A bridge Loom doesn't know goes by its own name, not "Bridge".
+  /// What a room's network chip says: the name chosen for its account, else
+  /// the app its person is known to use (#434), else [accountLabel].
   String label(String id, String fallback) => value(
     "name",
-    fallback == Network.bridge.label
-        ? _bridges[id]?.name ?? fallback
-        : _hosted(id, fallback),
+    _apps[id]?.label ?? _networkLabel(id, fallback),
     scope: roomScope(id),
   );
+
+  /// The name of the account a room belongs to. A Matrix chat with someone
+  /// on Beeper is still in the Matrix account.
+  String accountLabel(String id, String fallback) =>
+      value("name", _networkLabel(id, fallback), scope: roomScope(id));
+
+  String _networkLabel(String id, String fallback) =>
+      fallback == Network.bridge.label
+      ? _bridges[id]?.name ?? fallback
+      : _hosted(id, fallback);
   String? icon(String id) => local("iconData", account(id)) as String?;
 
   /// What a room's network badge shows, for `customMark`: the icon chosen
-  /// for its account, else the bridge's own when Loom has no logo for it.
-  String mark(String id) => icon(id) ?? _bridgeMark(id) ?? "";
+  /// for its account, else the bridge's own when Loom has no logo for it,
+  /// else the mark of the app its person is known to use.
+  String mark(String id) =>
+      icon(id) ??
+      _bridgeMark(id) ??
+      switch (_apps[id]) {
+        final app? => "$appMark${app.name}",
+        null => "",
+      };
 
   /// [mark] for an account or room [scope].
   String scopeMark(String scope) {
