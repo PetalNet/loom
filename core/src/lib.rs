@@ -1856,6 +1856,26 @@ impl LoomClient {
         Ok(people)
     }
 
+    /// Everyone joined to the room by the name they gave themselves in it,
+    /// with this account and the bridge's bots: who a mention in a message
+    /// names (#239). Someone without a name has their Matrix ID.
+    ///
+    /// Out of reach of the server it is the members already known here.
+    pub async fn room_people(&self, room_id: &str) -> Result<Vec<Typer>> {
+        let room = self.room(room_id)?;
+        if !room.are_members_synced()
+            && let Err(e) = room.sync_members().await
+        {
+            warn!(room = %room.room_id(), "members: {e}");
+        }
+        Ok(Roster::default()
+            .members(&room)
+            .await
+            .iter()
+            .filter_map(|m| joined_person(m, ToOwned::to_owned))
+            .collect())
+    }
+
     /// Whether this account may call on the whole room with "@room" (#239):
     /// a Matrix group whose power levels let it. A chat of two has no one
     /// else to call, and a bridged network is not known to carry it.
@@ -4337,34 +4357,37 @@ async fn joined_people(
         .members(room)
         .await
         .iter()
+        .filter(|m| m["content"]["com.beeper.bridge.is_bridge_bot"] != true)
         .filter_map(|m| {
-            let user = m["state_key"].as_str()?;
-            let c = &m["content"];
-            (c["membership"] == "join"
-                && user != me
-                && !excluded.contains(user)
-                && c["com.beeper.bridge.is_bridge_bot"] != true)
-                .then(|| Typer {
-                    user_id: user.to_owned(),
-                    name: c["displayname"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .map_or_else(
-                            || {
-                                user.trim_start_matches('@')
-                                    .split(':')
-                                    .next()
-                                    .unwrap_or(user)
-                                    .to_owned()
-                            },
-                            ToOwned::to_owned,
-                        ),
-                    avatar: c["avatar_url"]
-                        .as_str()
-                        .and_then(|u| avatar_source(<&matrix_sdk::ruma::MxcUri>::from(u))),
-                })
+            joined_person(m, |user| {
+                user.trim_start_matches('@')
+                    .split(':')
+                    .next()
+                    .unwrap_or(user)
+                    .to_owned()
+            })
         })
+        .filter(|p| p.user_id != me && !excluded.contains(&p.user_id))
         .collect()
+}
+
+/// The joined person an `m.room.member` event is about; `unnamed` names one
+/// without a display name from their Matrix ID. Only a join counts: its
+/// profile is the person's own, where an invite or a removal is written by
+/// someone else.
+fn joined_person(event: &serde_json::Value, unnamed: impl Fn(&str) -> String) -> Option<Typer> {
+    let user = event["state_key"].as_str()?;
+    let c = &event["content"];
+    (c["membership"] == "join").then(|| Typer {
+        user_id: user.to_owned(),
+        name: c["displayname"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map_or_else(|| unnamed(user), ToOwned::to_owned),
+        avatar: c["avatar_url"]
+            .as_str()
+            .and_then(|u| avatar_source(<&matrix_sdk::ruma::MxcUri>::from(u))),
+    })
 }
 
 /// [`RoomSummary::faces`]: joined people other than this account and the
@@ -7307,6 +7330,66 @@ mod tests {
             ]
         );
         assert_eq!(without, vec![("$nolevels".to_owned(), false)]);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// #239: a mention pill is named from here, so it takes in this account,
+    /// says the Matrix ID of whoever has no name, and never takes a name
+    /// someone else wrote for a person.
+    async fn room_people_are_named_as_they_named_themselves() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let (ava, noor, theo) = ("@ava:loom.test", "@noor:loom.test", "@theo:loom.test");
+        let member = |user: &str, sender: &str, content: serde_json::Value| {
+            json!({"type": "m.room.member", "state_key": user, "sender": sender,
+            "event_id": format!("$member{user}"), "origin_server_ts": 1, "content": content})
+        };
+        let events = json!([
+            member(
+                &me,
+                &me,
+                json!({"membership": "join", "displayname": "Tavi"})
+            ),
+            member(
+                ava,
+                ava,
+                json!({"membership": "join", "displayname": "Ava Quill"})
+            ),
+            member(noor, noor, json!({"membership": "join"})),
+            // Removed by Noor, who put another name on it.
+            member(
+                theo,
+                noor,
+                json!({"membership": "leave", "displayname": "Ava Quill"})
+            ),
+        ]);
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {"!group:loom.test": {
+                    "state": {"events": events}, "timeline": {"events": []}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        // The server doesn't answer for the member list: what is known stands.
+        let people = loom.room_people("!group:loom.test").await.unwrap();
+        loom.stop().await;
+        let mut names: Vec<_> = people.into_iter().map(|p| (p.user_id, p.name)).collect();
+        names.sort();
+        let mut expected = vec![
+            (me, "Tavi".to_owned()),
+            (ava.to_owned(), "Ava Quill".to_owned()),
+            (noor.to_owned(), noor.to_owned()),
+        ];
+        expected.sort();
+        assert_eq!(names, expected);
     }
 
     #[test]

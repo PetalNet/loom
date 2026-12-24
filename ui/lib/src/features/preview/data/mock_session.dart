@@ -918,6 +918,13 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
+  /// Whoever can be mentioned, and this account.
+  @override
+  Future<List<Typer>> roomPeople({required String roomId}) async => [
+    ...await mentionCandidates(roomId: roomId),
+    Typer(userId: userId(), name: "Me"),
+  ];
+
   /// A group can be called on as a whole.
   @override
   Future<bool> canMentionRoom({required String roomId}) async =>

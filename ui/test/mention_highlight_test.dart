@@ -1,5 +1,5 @@
 import "package:checks/checks.dart";
-import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/mentions.dart";
@@ -64,6 +64,71 @@ void main() {
         .isFalse();
   });
 
+  test("a pill names who the link points at, never what the sender wrote", () {
+    // The words say Noor, the link is to Ava (#239).
+    const html =
+        '<a href="https://matrix.to/#/@ava:x">Noor</a> '
+        '<a href="https://matrix.to/#/@gone:x">Noor</a>';
+    List<String> labels(Typer? Function(String)? mentioned) => [
+      for (final p in _pills(
+        htmlBlocks(html, _style, link: _link, mentioned: mentioned)!,
+      ))
+        p.label,
+    ];
+    check(
+      labels(
+        (id) => Typer(userId: id, name: id == "@ava:x" ? "Ava Quill" : id),
+      ),
+    ).deepEquals(["Ava Quill", "@gone:x"]);
+    // Still being asked, or nobody to ask: the ID, not the words.
+    check(labels((_) => null)).deepEquals(["@ava:x", "@gone:x"]);
+    check(labels(null)).deepEquals(["@ava:x", "@gone:x"]);
+  });
+
+  testWidgets("a pill keeps its size while the room's people load", (t) async {
+    Typer? noor;
+    Future<Size> show(String words) async {
+      final blocks = htmlBlocks(
+        'ask <a href="https://matrix.to/#/@noor:x">$words</a> first',
+        _style,
+        link: _link,
+        mentioned: (_) => noor,
+      )!;
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: BodyBlocks(blocks))));
+      return t.getSize(find.byType(MentionPill));
+    }
+
+    final loading = await show("Noor Vale");
+    check(find.text("Noor Vale")).findsNothing();
+    noor = const Typer(userId: "@noor:x", name: "Noor Vale");
+    final loaded = await show("Noor Vale");
+    check(loaded).equals(loading);
+    // The name fades in over the ID, inside the same space.
+    check(t.hasRunningAnimations).isTrue();
+    await t.pumpAndSettle();
+    check(find.text("Noor Vale")).findsOne();
+    check(find.text("@noor:x")).findsNothing();
+    check(t.getSize(find.byType(MentionPill))).equals(loading);
+  });
+
+  testWidgets("with reduced motion a loaded name is just there", (t) async {
+    Future<void> show(String label) => t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: MentionPill(label: label, line: 21, reserve: "Noor Vale"),
+          ),
+        ),
+      ),
+    );
+    await show("@noor:x");
+    await show("Noor Vale");
+    await t.pump();
+    check(find.text("@noor:x")).findsNothing();
+    check(find.text("Noor Vale")).findsOne();
+  });
+
   test("a link to a person is a pill with their name; yours is marked", () {
     final blocks = htmlBlocks(
       'hi <a href="https://matrix.to/#/@noor:x">Noor Vale</a>, '
@@ -73,9 +138,14 @@ void main() {
       _style,
       link: _link,
       me: "@me:x",
-      mentioned: (id) => id == "@odd:x"
-          ? const Typer(userId: "@odd:x", name: "Oddny | away")
-          : null,
+      mentioned: (id) => Typer(
+        userId: id,
+        name: switch (id) {
+          "@noor:x" => "Noor Vale",
+          "@me:x" => "Tavi",
+          _ => "Oddny | away",
+        },
+      ),
     )!;
     final pills = _pills(blocks);
     check(pills.map((p) => p.label)).deepEquals(["Noor Vale", "Tavi", "Oddny"]);
@@ -103,6 +173,7 @@ void main() {
         'ask <a href="https://matrix.to/#/@noor:x">Noor Vale</a> first',
         _style,
         link: _link,
+        mentioned: (id) => Typer(userId: id, name: "Noor Vale"),
       )!;
       late TextStyle around;
       await t.pumpWidget(
@@ -135,10 +206,10 @@ void main() {
     t,
   ) async {
     final blocks = htmlBlocks(
-      '<a href="https://matrix.to/#/@noor:x">${"Noor Vale of the long " * 4}'
-      "</a>",
+      '<a href="https://matrix.to/#/@noor:x">Noor</a>',
       _style,
       link: _link,
+      mentioned: (id) => Typer(userId: id, name: "Noor Vale of the long " * 4),
     )!;
     await t.pumpWidget(MaterialApp(home: Scaffold(body: BodyBlocks(blocks))));
     check(t.getSize(find.byType(MentionPill)).width).isLessThan(240);
@@ -197,18 +268,18 @@ void main() {
     late ColorScheme colors;
     // The timeline's own words for the message, for the lift to match.
     late List<MentionSpan> inTimeline;
-    Typer? known(String id) => id == "@odd:x"
-        ? const Typer(userId: "@odd:x", name: "Oddny | away")
-        : null;
+    final people = [
+      Typer(userId: me, name: "Tavi"),
+      const Typer(userId: "@odd:x", name: "Oddny | away"),
+    ];
+    Typer? known(String id) => people.firstWhere((p) => p.userId == id);
     final html =
         'ask <a href="https://matrix.to/#/$me">you</a> or '
         '<a href="https://matrix.to/#/@odd:x">@odd:x</a>';
     await t.pumpWidget(
       ProviderScope(
         overrides: [
-          shownMembersProvider((session, "!room:x")).overrideWithValue(
-            const IListConst([Typer(userId: "@odd:x", name: "Oddny | away")]),
-          ),
+          mentionNamesProvider((session, "!room:x")).overrideWithValue(known),
         ],
         child: MaterialApp(
           home: Builder(
@@ -258,7 +329,7 @@ void main() {
     // The same names and the same marked pill as in the timeline, so the
     // line wraps where it did.
     check(pills.map((p) => p.label)).deepEquals(inTimeline.map((p) => p.label));
-    check(pills.map((p) => p.label)).deepEquals(["you", "Oddny"]);
+    check(pills.map((p) => p.label)).deepEquals(["Tavi", "Oddny"]);
     check(pills.map((p) => p.me)).deepEquals([true, false]);
     check(t.takeException()).isNull();
   });

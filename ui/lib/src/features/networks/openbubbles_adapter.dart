@@ -126,6 +126,8 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   @override
   Future<List<Typer>> members(String id) => Future.syncValue(const []);
   @override
+  Future<List<Typer>> people(String id) => Future.syncValue(const []);
+  @override
   Future<bool> canMentionRoom(String id) => Future.syncValue(false);
   @override
   Future<void> sendTyping(String id, bool active) async {

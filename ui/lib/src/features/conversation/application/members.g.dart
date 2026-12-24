@@ -105,3 +105,91 @@ final class RoomMembersFamily extends $Family
   @override
   String toString() => r'roomMembersProvider';
 }
+
+/// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+
+@ProviderFor(roomPeople)
+final roomPeopleProvider = RoomPeopleFamily._();
+
+/// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+
+final class RoomPeopleProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<IList<Typer>>,
+          IList<Typer>,
+          FutureOr<IList<Typer>>
+        >
+    with $FutureModifier<IList<Typer>>, $FutureProvider<IList<Typer>> {
+  /// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+  RoomPeopleProvider._({
+    required RoomPeopleFamily super.from,
+    required (LoomSession, String) super.argument,
+  }) : super(
+         retry: null,
+         name: r'roomPeopleProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$roomPeopleHash();
+
+  @override
+  String toString() {
+    return r'roomPeopleProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<IList<Typer>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<IList<Typer>> create(Ref ref) {
+    final argument = this.argument as (LoomSession, String);
+    return roomPeople(ref, argument.$1, argument.$2);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is RoomPeopleProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$roomPeopleHash() => r'3dd579fb8a96d0684db4b1aa319e8d7bc5f67910';
+
+/// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+
+final class RoomPeopleFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<IList<Typer>>,
+          (LoomSession, String)
+        > {
+  RoomPeopleFamily._()
+    : super(
+        retry: null,
+        name: r'roomPeopleProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+
+  RoomPeopleProvider call(LoomSession session, String roomId) =>
+      RoomPeopleProvider._(argument: (session, roomId), from: this);
+
+  @override
+  String toString() => r'roomPeopleProvider';
+}

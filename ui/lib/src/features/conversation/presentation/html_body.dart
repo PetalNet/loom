@@ -34,9 +34,12 @@ const monoFamily = "IBM Plex Mono";
 /// With a [session], `<img>` Matrix media (custom emoji) is drawn in the
 /// line; without one, and for any other address, its alt text stands in.
 ///
-/// A matrix.to link to a person is a mention, drawn as a pill with their
-/// name (#239): filled when it names [me], and with the face [mentioned]
-/// knows for them.
+/// A matrix.to link to a person is a mention, drawn as a pill (#239): filled
+/// when it names [me], and with the name and face [mentioned] gives them.
+/// The link's own words are the sender's and may name someone else, so they
+/// are never shown: while [mentioned] has no answer the pill has the Matrix
+/// ID, in the space those words would take, which is nearly always the
+/// space the name then needs.
 List<BodyBlock>? htmlBlocks(
   String html,
   TextStyle style, {
@@ -385,9 +388,7 @@ class _Writer {
       case "a" when !_hidden && mentionedUser(n.attributes["href"]) != null:
         final user = mentionedUser(n.attributes["href"])!;
         final who = mentioned?.call(user);
-        // The name the sender wrote, which a contact's own name has already
-        // replaced; a bare ID, or nothing, becomes the room's name for them.
-        final written = n.text.trim();
+        final written = n.text.trim().replaceFirst(RegExp("^@"), "");
         final around = base.merge(st);
         final fontSize = around.fontSize ?? 14;
         _open();
@@ -395,14 +396,10 @@ class _Writer {
           MentionSpan(
             session: session,
             userId: user,
-            label: mentionLabel(
-              written.isEmpty || written == user
-                  ? who?.name ?? ""
-                  : written.startsWith("@")
-                  ? written.substring(1)
-                  : written,
-              user,
-            ),
+            label: who == null ? user : mentionLabel(who.name, user),
+            reserve: mentioned != null && who == null && written.isNotEmpty
+                ? mentionLabel(written, user)
+                : null,
             avatar: who?.avatar,
             me: user == me,
             line: fontSize * (around.height ?? 1.2),

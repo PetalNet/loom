@@ -2,7 +2,6 @@ import "dart:async";
 import "dart:math" as math;
 import "dart:ui" show ImageFilter;
 
-import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -104,7 +103,7 @@ class PlainBubble extends StatelessWidget {
   Widget build(BuildContext c) {
     final s = Theme.of(c).colorScheme;
     final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
-    Widget body(IList<Typer>? people) {
+    Widget body(MentionNames? names) {
       final rich = html == null
           ? null
           : htmlBlocks(
@@ -113,8 +112,7 @@ class PlainBubble extends StatelessWidget {
               link: own ? s.onPrimaryContainer : s.primary,
               session: session,
               me: session?.userId(),
-              mentioned: (id) =>
-                  people?.where((p) => p.userId == id).firstOrNull,
+              mentioned: names,
             );
       return rich == null ? Text(text, style: style) : BodyBlocks(rich);
     }
@@ -145,7 +143,7 @@ class PlainBubble extends StatelessWidget {
             when (html ?? "").contains("matrix.to/#/") =>
           Consumer(
             builder: (_, ref, _) =>
-                body(ref.watch(shownMembersProvider((session, room)))),
+                body(ref.watch(mentionNamesProvider((session, room)))),
           ),
         _ => body(null),
       },

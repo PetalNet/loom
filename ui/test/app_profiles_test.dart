@@ -110,6 +110,7 @@ class _Session extends MockLoom {
     this.entries = const [],
     this.callRoom = false,
     this.roomAnswer,
+    this.peopleAnswer,
   });
   final List<RoomSummary> _rooms;
 
@@ -119,6 +120,9 @@ class _Session extends MockLoom {
   /// While set and open, the answer about "@room" waits for it.
   final Completer<void>? roomAnswer;
   int roomAsked = 0;
+
+  /// While set and open, the answer about who is in the room waits for it.
+  final Completer<void>? peopleAnswer;
 
   @override
   Future<bool> canMentionRoom({required String roomId}) async {
@@ -144,6 +148,12 @@ class _Session extends MockLoom {
     asked.add(roomId);
     if (roomId == "!broken:x") throw StateError("no roster");
     return rosters[roomId] ?? const [];
+  }
+
+  @override
+  Future<List<Typer>> roomPeople({required String roomId}) async {
+    await peopleAnswer?.future;
+    return [...?rosters[roomId], Typer(userId: userId(), name: "Tavi")];
   }
 
   @override
@@ -509,6 +519,79 @@ void main() {
       ..contains("[samwise_92](https://matrix.to/#/")
       ..contains("sam")
       ..not((it) => it.contains("Landlord"));
+  });
+
+  testWidgets("a mention's pill says who it points at, not what it says", (
+    t,
+  ) async {
+    _view(t);
+    final answer = Completer<void>();
+    String link(String id, String words) =>
+        '<a href="https://matrix.to/#/$id">$words</a>';
+    final me = MockLoom().userId();
+    final s = _Session(
+      [_dm, _group],
+      rosters: const {
+        "!group:x": [_roomSam, Typer(userId: "@ava:x", name: "Ava Quill")],
+      },
+      entries: [
+        // Every link says Noor, and none points at her.
+        _entry(
+          "theirs",
+          sender: "@bo:x",
+          body: "Noor Noor Noor Noor",
+          html: [
+            link("@ava:x", "Noor"),
+            link(_sam, "Noor"),
+            link(me, "Noor"),
+            link("@gone:x", "Noor"),
+          ].join(" "),
+        ),
+      ],
+      peopleAnswer: answer,
+    );
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s))
+      ..listen(addressBookProvider(s), (_, _) {});
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (_, ref, _) {
+              final person = ref
+                  .watch(contactsProvider(s))
+                  .where((p) => p.name == "Climbing")
+                  .firstOrNull;
+              return person == null
+                  ? const SizedBox()
+                  : Conversation(session: s, person: person);
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    Iterable<String> labels() =>
+        t.widgetList<MentionPill>(find.byType(MentionPill)).map((p) => p.label);
+    // A saved contact is known at once; the others are their ID until the
+    // room answers.
+    check(labels()).deepEquals(["@ava:x", "Sam Ortiz", me, "@gone:x"]);
+    answer.complete();
+    await t.pumpAndSettle();
+    check(labels()).deepEquals(["Ava Quill", "Sam Ortiz", "Tavi", "@gone:x"]);
+    check(find.widgetWithText(MentionPill, "Noor")).findsNothing();
+
+    // Held, the message lifts with the same names.
+    await t.longPress(find.widgetWithText(MentionPill, "Ava Quill"));
+    await t.pumpAndSettle();
+    check(find.widgetWithText(MentionPill, "Ava Quill")).findsAtLeast(2);
+    check(find.widgetWithText(MentionPill, "Noor")).findsNothing();
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets("a group offers @room last, and only where it can be sent", (

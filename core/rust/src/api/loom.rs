@@ -171,6 +171,14 @@ pub struct PersonPresence {
     pub last_active: Option<u64>,
 }
 
+fn typer(t: loom_core::Typer) -> Typer {
+    Typer {
+        user_id: t.user_id,
+        name: t.name,
+        avatar: t.avatar,
+    }
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -619,15 +627,7 @@ impl LoomSession {
                             archived: r.archived,
                             local_bridge: r.local_bridge,
                             avatar: r.avatar,
-                            faces: r
-                                .faces
-                                .into_iter()
-                                .map(|t| Typer {
-                                    user_id: t.user_id,
-                                    name: t.name,
-                                    avatar: t.avatar,
-                                })
-                                .collect(),
+                            faces: r.faces.into_iter().map(typer).collect(),
                             reactions: r.reactions,
                             formatting: r.formatting,
                             replies: r.replies,
@@ -792,11 +792,21 @@ impl LoomSession {
             Ok(c.mention_candidates(&room_id)
                 .await?
                 .into_iter()
-                .map(|t| Typer {
-                    user_id: t.user_id,
-                    name: t.name,
-                    avatar: t.avatar,
-                })
+                .map(typer)
+                .collect())
+        })
+        .await
+    }
+
+    /// Everyone joined to a room by their own name in it, this account and
+    /// bots included, or their Matrix ID: who a mention names (#239).
+    pub async fn room_people(&self, room_id: String) -> Result<Vec<Typer>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.room_people(&room_id)
+                .await?
+                .into_iter()
+                .map(typer)
                 .collect())
         })
         .await
@@ -887,17 +897,7 @@ impl LoomSession {
         let c = self.inner.clone();
         on_rt(async move {
             c.subscribe_typing(&room_id, move |typers| {
-                sink.add(
-                    typers
-                        .into_iter()
-                        .map(|t| Typer {
-                            user_id: t.user_id,
-                            name: t.name,
-                            avatar: t.avatar,
-                        })
-                        .collect(),
-                )
-                .is_ok()
+                sink.add(typers.into_iter().map(typer).collect()).is_ok()
             })
             .await
         })

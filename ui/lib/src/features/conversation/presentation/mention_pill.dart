@@ -22,7 +22,8 @@ TextStyle _nameStyle(Color? ink) => type(14, FontWeight.w500, ink);
 ///
 /// In the composer it is 24 high and as wide as its name. In a message it
 /// takes [line], the height of the text's lines at text scale 1, and the
-/// width [sizeIn] gives, which is known before it is drawn.
+/// width [sizeIn] gives, which is known before it is drawn: that of [reserve]
+/// while the name to come is being asked, so it arrives in its own space.
 class MentionPill extends StatelessWidget {
   const new({
     required this.label,
@@ -31,6 +32,7 @@ class MentionPill extends StatelessWidget {
     this.room = false,
     this.me = false,
     this.line,
+    this.reserve,
     super.key,
   });
 
@@ -41,6 +43,9 @@ class MentionPill extends StatelessWidget {
   final bool room;
   final bool me;
   final double? line;
+
+  /// Measured in place of [label], and never drawn.
+  final String? reserve;
 
   /// The space a pill named [label] takes in text with lines [line] high,
   /// scaled by [scaler], where the text around it is in [around].
@@ -73,7 +78,7 @@ class MentionPill extends StatelessWidget {
     final size = switch (line) {
       null => null,
       final line => sizeIn(
-        label,
+        reserve ?? label,
         line,
         MediaQuery.textScalerOf(c),
         DefaultTextStyle.of(c).style,
@@ -83,6 +88,7 @@ class MentionPill extends StatelessWidget {
     final face = height - 4;
     final name = Text(
       label,
+      key: ValueKey(label),
       maxLines: 1,
       softWrap: false,
       overflow: TextOverflow.ellipsis,
@@ -117,7 +123,21 @@ class MentionPill extends StatelessWidget {
                     },
                   ),
           ),
-          if (size == null) name else Expanded(child: name),
+          if (size == null)
+            name
+          else
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(c)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 150),
+                layoutBuilder: (now, before) => Stack(
+                  alignment: AlignmentDirectional.centerStart,
+                  children: [...before, ?now],
+                ),
+                child: name,
+              ),
+            ),
         ],
       ),
     );
@@ -132,7 +152,8 @@ class MentionPill extends StatelessWidget {
       ..add(StringProperty("avatar", avatar))
       ..add(FlagProperty("room", value: room, ifTrue: "room"))
       ..add(FlagProperty("me", value: me, ifTrue: "me"))
-      ..add(DoubleProperty("line", line));
+      ..add(DoubleProperty("line", line))
+      ..add(StringProperty("reserve", reserve));
   }
 }
 
@@ -146,6 +167,7 @@ class MentionSpan extends WidgetSpan {
     LoomSession? session,
     String? avatar,
     this.me = false,
+    this.reserve,
   }) : super(
          alignment: PlaceholderAlignment.middle,
          child: MentionPill(
@@ -154,6 +176,7 @@ class MentionSpan extends WidgetSpan {
            avatar: avatar,
            me: me,
            line: line,
+           reserve: reserve,
          ),
        );
 
@@ -164,11 +187,14 @@ class MentionSpan extends WidgetSpan {
   /// The height of the lines around it at text scale 1.
   final double line;
 
+  /// See [MentionPill.reserve].
+  final String? reserve;
+
   /// Its space in text drawn with [scaler] inside [around], for measuring
   /// without a widget.
   PlaceholderDimensions dimensions(TextScaler scaler, TextStyle around) =>
       PlaceholderDimensions(
-        size: MentionPill.sizeIn(label, line, scaler, around),
+        size: MentionPill.sizeIn(reserve ?? label, line, scaler, around),
         alignment: alignment,
       );
 
@@ -179,6 +205,7 @@ class MentionSpan extends WidgetSpan {
       ..add(StringProperty("label", label))
       ..add(StringProperty("userId", userId))
       ..add(FlagProperty("me", value: me, ifTrue: "me"))
-      ..add(DoubleProperty("line", line));
+      ..add(DoubleProperty("line", line))
+      ..add(StringProperty("reserve", reserve));
   }
 }

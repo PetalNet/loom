@@ -58,6 +58,8 @@ class MatrixAdapter implements NetworkAdapter {
   Future<List<Typer>> members(String id) =>
       session.mentionCandidates(roomId: id);
   @override
+  Future<List<Typer>> people(String id) => session.roomPeople(roomId: id);
+  @override
   Future<bool> canMentionRoom(String id) => session.canMentionRoom(roomId: id);
   @override
   Future<void> sendTyping(String id, bool active) =>

@@ -36,6 +36,45 @@ shownMembersProvider = Provider.autoDispose
           .toIList();
     });
 
+/// Who the person a mention points at is, by Matrix ID, or null while that
+/// is being asked.
+typedef MentionNames = Typer? Function(String userId);
+
+/// Everyone in a room, whom its mentions can name. A failed fetch is no one.
+@riverpod
+Future<IList<Typer>> roomPeople(Ref ref, LoomSession session, String roomId) =>
+    ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(roomId)
+        .people(roomId)
+        .then(IList.new, onError: (Object _) => const IListConst(<Typer>[]));
+
+/// Who a room's mentions name, as this account knows them (#239): the saved
+/// contact, else the room's member, else the bare Matrix ID. The words of
+/// the link are the sender's and can say anyone, so they are never asked.
+final ProviderFamily<MentionNames, (LoomSession, String)> mentionNamesProvider =
+    Provider.autoDispose.family<MentionNames, (LoomSession, String)>((
+      ref,
+      key,
+    ) {
+      final (session, roomId) = key;
+      final profiles = ref.watch(profilesProvider(session));
+      final people = ref.watch(roomPeopleProvider(session, roomId)).value;
+      final byId = people == null
+          ? null
+          : {for (final p in people) p.userId: p};
+      return (id) {
+        final contact = profiles[id];
+        if (contact == null && byId == null) return null;
+        final member = byId?[id];
+        return Typer(
+          userId: id,
+          name: contact?.name ?? member?.name ?? id,
+          avatar: contact?.avatar ?? member?.avatar,
+        );
+      };
+    });
+
 /// Whether the composer offers "@room" in a room (#239). If the answer
 /// can't be had, or is not in within a few seconds, it doesn't. An open
 /// chat keeps this alive, so its @ picker is not asked again at each "@"

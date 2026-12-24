@@ -398,6 +398,10 @@ class LiveSession
       ready.then((h) => h.mentionCandidates(roomId: roomId));
 
   @override
+  Future<List<Typer>> roomPeople({required String roomId}) =>
+      ready.then((h) => h.roomPeople(roomId: roomId));
+
+  @override
   Future<bool> canMentionRoom({required String roomId}) =>
       ready.then((h) => h.canMentionRoom(roomId: roomId));
 

@@ -214,6 +214,10 @@ abstract interface class LoomSession {
   /// members other than this account and the bridge's bots (#140).
   Future<List<Typer>> mentionCandidates({required String roomId});
 
+  /// Everyone joined to the room by their own name in it, this account and
+  /// bots included, or their Matrix ID: who a mention names (#239).
+  Future<List<Typer>> roomPeople({required String roomId});
+
   /// Whether "@room" can be offered in the room (#239): a Matrix group
   /// where this account's power level lets it notify everyone.
   Future<bool> canMentionRoom({required String roomId});

@@ -91,9 +91,13 @@ class ComposerBar extends HookConsumerWidget {
     final widePicker = c.isWide;
     // Whether "@room" can be sent is asked as the chat opens and kept while
     // it is open, so the @ picker never opens without the row and then
-    // grows it (#239). Listening does not rebuild the bar.
+    // grows it (#239). So are the people its messages' pills name, which
+    // then have their names while the chat is scrolled. Listening does not
+    // rebuild the bar.
     if (adapter.members) {
-      ref.listen(roomMentionProvider((session, route.roomId)), (_, _) {});
+      ref
+        ..listen(roomMentionProvider((session, route.roomId)), (_, _) {})
+        ..listen(mentionNamesProvider((session, route.roomId)), (_, _) {});
     }
     // The attach popover follows the state on wide layouts, and closes for
     // the inline panel when the window narrows. A menu can't open or close

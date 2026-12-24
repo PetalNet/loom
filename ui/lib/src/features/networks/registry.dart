@@ -37,6 +37,9 @@ abstract interface class NetworkAdapter {
   Stream<List<Typer>> typing(Ref ref, String id);
   Future<List<Typer>> members(String id);
 
+  /// Everyone in the room, whom a mention in a message can name (#239).
+  Future<List<Typer>> people(String id);
+
   /// Whether "@room" can be offered in the room (#239).
   Future<bool> canMentionRoom(String id);
   Future<void> sendTyping(String id, bool active);
