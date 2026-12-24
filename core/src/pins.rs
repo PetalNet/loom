@@ -113,9 +113,10 @@ pub(crate) fn name_beside_id(raw: &str, user: &UserId) -> Option<String> {
 /// Whether `name` holds what reads as a Matrix ID that is not `user`'s own:
 /// an at sign with a colon somewhere after it, in any of the forms either is
 /// drawn in. Where they stand and what is between them does not matter, so
-/// no unseen character can hide one.
+/// no unseen character can hide one. Their own is let through only when all
+/// of it shows plainly: otherwise it is for [`shown_id`] to spell out.
 fn poses(name: &str, user: &UserId) -> bool {
-    if name == user.as_str() {
+    if name == user.as_str() && shown_id(name) == name {
         return false;
     }
     name.find(['@', '\u{fe6b}', '\u{ff20}']).is_some_and(|at| {
@@ -435,6 +436,15 @@ mod line_tests {
             "@tomas:loom.test",
         ] {
             assert_eq!(name_beside_id(name, tomas).as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn an_own_id_that_does_not_show_plainly_is_no_name() {
+        // A Cyrillic letter, and a joiner, which shows nothing.
+        for id in ["@tom\u{430}s:loom.test", "@tom\u{200d}as:loom.test"] {
+            let user = <&matrix_sdk::ruma::UserId>::try_from(id).unwrap();
+            assert_eq!(name_beside_id(id, user), None, "{id:?}");
         }
     }
 
