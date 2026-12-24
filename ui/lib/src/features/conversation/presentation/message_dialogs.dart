@@ -189,6 +189,7 @@ class MessageDialogs extends _$MessageDialogs {
           e.kind != "emote" &&
           // By its kind: a poll from an older offline cache has no answers.
           e.kind != "poll" &&
+          e.kind != "location" &&
           adapter.canChange(e, unsend: false) &&
           _actions.carries(e.roomId, (r) => r.edits) &&
           (powers?.canEdit ?? true),

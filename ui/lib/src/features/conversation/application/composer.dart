@@ -805,6 +805,10 @@ class Composer extends _$Composer {
 
   (TextEditingValue, Event?)? _beforeEdit;
 
+  /// The words of [e] an edit changes: of a file, its caption. The body of a
+  /// file with no caption is its name.
+  String _words(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
+
   void edit(Event e) {
     if (_now.hasMedia || _now.busy || _chat(e.roomId).readOnly) return;
     if (_route.roomId != e.roomId) {
@@ -832,9 +836,10 @@ class Composer extends _$Composer {
       ),
     );
     _setReply(null);
+    final String words = _words(e);
     _draft.value = TextEditingValue(
-      text: e.body,
-      selection: TextSelection.collapsed(offset: e.body.length),
+      text: words,
+      selection: TextSelection.collapsed(offset: words.length),
     );
     _field.requestFocus();
   }
@@ -858,7 +863,7 @@ class Composer extends _$Composer {
     final Event? quoted = _now.reply;
     final String text = _controls.text.draft.toMarkdown(raw);
     if (_now.editing case final e?) {
-      if (raw == e.body) return cancelEdit();
+      if (raw == _words(e)) return cancelEdit();
       if (await _chat(e.roomId).edit(ref, e, raw, text)) {
         if (ref.mounted) cancelEdit();
       } else if (ref.mounted) {

@@ -698,6 +698,48 @@ mod tests {
         content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str()
     }
 
+    /// An edit of a photo changes its caption, sent or still waiting.
+    #[tokio::test]
+    async fn editing_a_photo_changes_its_caption_and_keeps_the_photo() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        let photo = async |name: &str| {
+            loom.send_media(
+                ROOM,
+                vec![1; 100],
+                name,
+                "image/jpeg",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        };
+        home.online.store(true, Ordering::SeqCst);
+        photo("sent.jpg").await;
+        let sent = home.accepted(1).await[0].clone();
+        act(&loom, "sent.jpg", ItemAction::Edit("**sunset**".into())).await;
+        let edit = home.accepted(2).await[1]["m.new_content"].clone();
+        assert_eq!(edit["msgtype"], "m.image");
+        assert_eq!(edit["url"], sent["url"]);
+        assert_eq!(edit["filename"], "sent.jpg");
+        assert_eq!(edit["body"], "**sunset**");
+        assert_eq!(edit["formatted_body"], "<strong>sunset</strong>");
+
+        home.online.store(false, Ordering::SeqCst);
+        photo("waiting.jpg").await;
+        act(&loom, "waiting.jpg", ItemAction::Edit("sunrise".into())).await;
+        home.reconnect(&loom).await;
+        let late = home.accepted(3).await[2].clone();
+        assert_eq!(late["msgtype"], "m.image");
+        assert_eq!(late["filename"], "waiting.jpg");
+        assert_eq!(late["body"], "sunrise");
+    }
+
     #[tokio::test]
     async fn replies_to_unsent_messages_wait_for_them_across_a_restart() {
         let home = Homeserver::new().await;

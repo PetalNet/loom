@@ -16,7 +16,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
-    show Contact, Delivery, Event, MediaThumbnail;
+    show Contact, Delivery, Event, MediaInfo, MediaThumbnail;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -313,6 +313,36 @@ void main() {
     await t.tap(find.byTooltip("Remove b.pdf"));
     await t.pumpAndSettle();
     check(bar(t)).equals("trip");
+  });
+
+  testWidgets("editing a photo edits its caption, not its file name", (
+    t,
+  ) async {
+    final session = _Sends();
+    await open(t, session);
+    final Composer composer = chatContainer(t).read(composerProvider.notifier);
+    for (final String? caption in [null, "Sunset"]) {
+      composer.edit(
+        Event(
+          id: "photo",
+          roomId: session.book.contacts
+              .firstWhere((p) => p.id == "ines")
+              .routes
+              .first
+              .roomId,
+          body: caption ?? "IMG_1.jpg",
+          time: DateTime(2026),
+          delivery: Delivery.sent,
+          media: MediaInfo(
+            source: "camera",
+            filename: "IMG_1.jpg",
+            caption: caption,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(bar(t)).equals(caption ?? "");
+    }
   });
 
   testWidgets("nothing attaches to a message being edited", (t) async {

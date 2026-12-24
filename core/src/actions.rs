@@ -192,8 +192,32 @@ impl LoomClient {
         };
         match action {
             ItemAction::Edit(body) => {
+                use matrix_sdk::ruma::events::room::message::MessageType;
                 self.ensure_may_change(room_id, true, false).await?;
-                let content = EditedContent::RoomMessage(text(&body).await);
+                let new = text(&body).await;
+                let content = match event.content().as_message().map(|m| m.msgtype()) {
+                    // The words with a photo, video, audio or file are its
+                    // caption; a message in its place would drop the file.
+                    Some(
+                        MessageType::Image(_)
+                        | MessageType::Video(_)
+                        | MessageType::Audio(_)
+                        | MessageType::File(_),
+                    ) => {
+                        let MessageType::Text(caption) = new.msgtype else {
+                            anyhow::bail!("a caption is text");
+                        };
+                        EditedContent::MediaCaption {
+                            caption: Some(caption.body),
+                            formatted_caption: caption.formatted,
+                            mentions: new.mentions,
+                        }
+                    }
+                    Some(MessageType::Location(_)) => {
+                        anyhow::bail!("a location cannot be edited")
+                    }
+                    _ => EditedContent::RoomMessage(new),
+                };
                 let edit = async { tl.edit(&id, content).await.sdk() };
                 // Editing a queued reply to an unsent message would send it
                 // without its original.
