@@ -94,6 +94,8 @@ class LiveSession
     }
     // Only absence skips the bridge. Rust diagnoses unreadable records.
     if (!await hasSavedSession(dir)) return null;
+    // It starts while the record is read.
+    _init.ignore();
     return await restore();
   }
 

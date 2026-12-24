@@ -77,3 +77,96 @@ final class SyncStatusFamily extends $Family
   @override
   String toString() => r'syncStatusProvider';
 }
+
+/// How many chats' history an explicit recovery has decrypted, of how many.
+/// The core has no event for it, so this asks each second, and only while a
+/// screen that shows it is in front.
+
+@ProviderFor(historyProgress)
+final historyProgressProvider = HistoryProgressFamily._();
+
+/// How many chats' history an explicit recovery has decrypted, of how many.
+/// The core has no event for it, so this asks each second, and only while a
+/// screen that shows it is in front.
+
+final class HistoryProgressProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<int>?>,
+          List<int>?,
+          Stream<List<int>?>
+        >
+    with $FutureModifier<List<int>?>, $StreamProvider<List<int>?> {
+  /// How many chats' history an explicit recovery has decrypted, of how many.
+  /// The core has no event for it, so this asks each second, and only while a
+  /// screen that shows it is in front.
+  HistoryProgressProvider._({
+    required HistoryProgressFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: noRetry,
+         name: r'historyProgressProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$historyProgressHash();
+
+  @override
+  String toString() {
+    return r'historyProgressProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $StreamProviderElement<List<int>?> $createElement($ProviderPointer pointer) =>
+      $StreamProviderElement(pointer);
+
+  @override
+  Stream<List<int>?> create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return historyProgress(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is HistoryProgressProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$historyProgressHash() => r'8e15468f1d46a9f008111508ffd73de2e1af987d';
+
+/// How many chats' history an explicit recovery has decrypted, of how many.
+/// The core has no event for it, so this asks each second, and only while a
+/// screen that shows it is in front.
+
+final class HistoryProgressFamily extends $Family
+    with $FunctionalFamilyOverride<Stream<List<int>?>, LoomSession> {
+  HistoryProgressFamily._()
+    : super(
+        retry: noRetry,
+        name: r'historyProgressProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// How many chats' history an explicit recovery has decrypted, of how many.
+  /// The core has no event for it, so this asks each second, and only while a
+  /// screen that shows it is in front.
+
+  HistoryProgressProvider call(LoomSession session) =>
+      HistoryProgressProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'historyProgressProvider';
+}

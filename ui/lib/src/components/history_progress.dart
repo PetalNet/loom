@@ -1,29 +1,20 @@
-import "dart:async";
-
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty;
-import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
+import "../features/session/application/sync.dart";
 import "../features/session/domain/session.dart";
 
 /// Reports explicit history recovery; opening the inbox never paginates rooms.
-class HistoryProgress extends HookWidget {
+class HistoryProgress extends ConsumerWidget {
   const new(this.session, {super.key});
   final LoomSession session;
 
   @override
-  Widget build(BuildContext c) {
-    final s = session;
-    final history = useStream(
-      useMemoized(
-        () => Stream<void>.periodic(
-          const Duration(seconds: 1),
-        ).asyncMap((_) => s.historyProgress()),
-        [s],
-      ),
-    ).data;
+  Widget build(BuildContext c, WidgetRef ref) {
+    final history = ref.watch(historyProgressProvider(session)).value;
     if (history == null || history.length != 2) return const SizedBox.shrink();
     final done = history[0];
     final total = history[1];
