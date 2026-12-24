@@ -141,8 +141,9 @@ void main() {
     final names = senderLabels(prefs, all, senderLabel: label);
     check(names["a"]).equals("iMessage · +15550123456");
     check(names["b"]).equals("iMessage · me@example.org");
-    check(names["personal"]).equals("1 · Discord");
-    check(names["work"]).equals("2 · Discord");
+    // Nothing tells these two apart: counted after the name, never before.
+    check(names["personal"]).equals("Discord");
+    check(names["work"]).equals("Discord (2)");
     final reversed = senderLabels(
       prefs,
       all.reversed.toList(),
@@ -153,6 +154,27 @@ void main() {
     }
     check(senderLabels(prefs, [a, discord], senderLabel: label)["a"])
         .equals("iMessage");
+    // One login, two chats: the number or address each goes to.
+    const phone = (
+      roomId: "p",
+      network: Network.messages,
+      handle: "tel:+15550100",
+    );
+    const mail = (
+      roomId: "m",
+      network: Network.messages,
+      handle: "mailto:sam@example.org",
+    );
+    const bare = (roomId: "r", network: Network.messages, handle: "!r:x");
+    final to = senderLabels(
+      prefs,
+      [phone, mail, bare],
+      senderLabel: (_) => "+15550199",
+    );
+    check(to["p"]).equals("Google Messages · to +15550100");
+    check(to["m"]).equals("Google Messages · to sam@example.org");
+    // A room ID tells nobody anything.
+    check(to["r"]).equals("Google Messages");
   });
 
   testWidgets(

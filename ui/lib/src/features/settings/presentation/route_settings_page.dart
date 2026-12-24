@@ -25,33 +25,52 @@ import "inherited.dart";
 
 bool combinedChat(Control prefs) => prefs.value("combined", true);
 
-/// These labels are only for presentation. A recipient handle alone never
-/// identifies the account that will send. Unresolved duplicates get a stable
-/// number instead of changing as messages reorder the chip row.
+/// These labels are only for presentation. Two chats on one network are told
+/// apart by what is known about each, never by a number in front (#427):
+/// the name chosen for the account or who runs its bridge ([Control.label]),
+/// then the login that sends, then the number or address the chat goes to.
+/// A recipient handle alone never identifies the account that will send, so
+/// it is worded "to …". Only chats nothing tells apart are counted, after
+/// the name, in an order that stays put as messages reorder the chip row.
 Map<String, String> senderLabels(
   Control prefs,
   List<Endpoint> routes, {
   required String? Function(String room) senderLabel,
 }) {
-  final names = {
+  final result = {
     for (final r in routes) r.roomId: prefs.label(r.roomId, r.network.label),
   };
-  final detailed = Map.of(names);
-  for (final r in routes) {
-    final id = r.roomId;
-    final name = names[id]!;
-    if (!routes.any((a) => a.roomId != id && names[a.roomId] == name)) continue;
-    final sender = senderLabel(id)?.trim();
-    if (sender != null && sender.isNotEmpty) detailed[id] = "$name · $sender";
+  // Adds what [detail] knows to every label another chat shares.
+  void tell(String? Function(Endpoint route) detail) {
+    final before = Map.of(result);
+    for (final r in routes) {
+      final name = before[r.roomId]!;
+      final same = routes.where((a) => before[a.roomId] == name);
+      if (same.length < 2) continue;
+      // A detail every one of them shares tells nothing.
+      if (same.map(detail).toSet().length < 2) continue;
+      if (detail(r) case final more?) result[r.roomId] = "$name · $more";
+    }
   }
-  final result = Map.of(detailed);
+
+  String? clean(String? text) => switch (text?.trim()) {
+    final t? when t.isNotEmpty => t,
+    _ => null,
+  };
+  tell((r) => clean(senderLabel(r.roomId)));
+  tell((r) {
+    final h = r.handle;
+    if (!h.startsWith("tel:") && !h.startsWith("mailto:")) return null;
+    final to = clean(h.substring(h.indexOf(":") + 1));
+    return to == null ? null : "to $to";
+  });
+  final settled = Map.of(result);
   for (final r in routes) {
-    final name = detailed[r.roomId]!;
-    final same = routes.where((a) => detailed[a.roomId] == name).toList()
+    final name = settled[r.roomId]!;
+    final same = routes.where((a) => settled[a.roomId] == name).toList()
       ..sort((a, b) => a.roomId.compareTo(b.roomId));
-    if (same.length < 2) continue;
-    final number = same.indexWhere((a) => a.roomId == r.roomId) + 1;
-    result[r.roomId] = "$number · $name";
+    final place = same.indexWhere((a) => a.roomId == r.roomId);
+    if (place > 0) result[r.roomId] = "$name (${place + 1})";
   }
   return result;
 }
@@ -263,7 +282,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                       network: r.network,
                       scope: account,
                     ),
-                    null => customMark(prefs.mark(r.roomId), r.network, 24),
+                    null => roomMark(prefs, r.roomId, r.network, 24),
                   },
                   title: Text(label(r)),
                   subtitle: Text("${r.network.label} · ${r.handle}"),

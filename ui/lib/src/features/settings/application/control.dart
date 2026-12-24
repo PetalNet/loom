@@ -391,6 +391,17 @@ class Control extends ChangeNotifier {
             .firstOrNull
       : null;
 
+  /// Whether Beeper hosts a room's bridge while another bridge reaches the
+  /// same network (#427): the room's mark then carries Beeper's own. Like
+  /// [_by], it rests only on the core's `bridgeHost`, never on a name.
+  bool beeperHosted(String id) =>
+      _hosts[id]?.host == "beeper" && _shared.contains(_services[id]);
+
+  /// [beeperHosted] for an account: whether its chats come through a bridge
+  /// Beeper hosts.
+  bool scopeBeeperHosted(String scope) =>
+      _hosts.keys.any((id) => beeperHosted(id) && account(id) == scope);
+
   bool knows(String id) => _rooms.containsKey(id);
   String? service(String id) => _services[id];
   String? detected(String id) =>

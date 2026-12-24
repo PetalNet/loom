@@ -3344,7 +3344,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       start: gap.start,
       network: gap.network
           ? (
-              mark: customMark(controls?.mark(e.roomId) ?? "", r.network, 16),
+              mark: roomMark(controls, e.roomId, r.network, 16),
               label:
                   controls?.label(e.roomId, r.network.label) ?? r.network.label,
             )

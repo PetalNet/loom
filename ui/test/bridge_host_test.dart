@@ -72,6 +72,50 @@ void main() {
         .equals("Work phone");
   });
 
+  // #427: the two chats' marks are the same picture, so the Beeper-hosted
+  // one carries Beeper's own; one bridge alone needs no explaining.
+  test("Beeper's mark is for a network two bridges reach", () async {
+    final p = await Control.load("@me:test");
+    final cloud = _room(
+      "!a:x",
+      "gmessages",
+      host: "beeper",
+      account: '["gmessages","1"]',
+    );
+    p.updateRooms([
+      cloud,
+      _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
+      _room("!c:x", "whatsapp", host: "beeper", account: '["whatsapp","2"]'),
+      _room("!d:x", "matrix"),
+    ]);
+    check(p.beeperHosted("!a:x")).isTrue();
+    check(p.beeperHosted("!b:x")).isFalse();
+    check(p.beeperHosted("!c:x")).isFalse();
+    check(p.beeperHosted("!d:x")).isFalse();
+    check(p.beeperHosted("!nowhere:x")).isFalse();
+    check(p.scopeBeeperHosted(p.account("!a:x")!)).isTrue();
+    check(p.scopeBeeperHosted(p.account("!b:x")!)).isFalse();
+    check(p.scopeBeeperHosted(p.account("!c:x")!)).isFalse();
+    // The self-hosted bridge is removed: the mark goes with the label.
+    p.updateRooms([cloud]);
+    check(p.beeperHosted("!a:x")).isFalse();
+    check(p.scopeBeeperHosted(p.account("!a:x")!)).isFalse();
+  });
+
+  // What a room calls itself or its bridge is no say in who hosts it: only
+  // the core's `bridgeHost` is.
+  test("a name that says Beeper earns no Beeper mark", () async {
+    final p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("!a:x", "gmessages", name: "Beeper", account: '["beeper","1"]'),
+      _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
+      _room("!c:x", "gmessages", host: "local", name: "Hosted by Beeper"),
+    ]);
+    check(p.beeperHosted("!a:x")).isFalse();
+    check(p.beeperHosted("!c:x")).isFalse();
+    check(p.scopeBeeperHosted(p.account("!a:x")!)).isFalse();
+  });
+
   test("the plain name returns when only one bridge is left", () async {
     final p = await Control.load("@me:test");
     var redraws = 0;

@@ -56,12 +56,16 @@ class AccountMark extends ConsumerWidget {
   final double size;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final data = ref.watch(
+    final (data, beeper) = ref.watch(
       controlProvider(
         session,
-      ).select((c) => c.scopeMark(scope)),
+      ).select((c) => (c.scopeMark(scope), c.scopeBeeperHosted(scope))),
     );
-    return customMark(data, network, size);
+    return HostedMark(
+      customMark(data, network, size),
+      size: size,
+      beeper: beeper,
+    );
   }
 
   @override
@@ -149,7 +153,17 @@ String routeName(BuildContext context, Endpoint r) =>
     currentControls(context)?.label(r.roomId, r.network.label) ??
     r.network.label;
 Widget routeMark(BuildContext context, Endpoint r, double size) =>
-    customMark(currentControls(context)?.mark(r.roomId) ?? "", r.network, size);
+    roomMark(currentControls(context), r.roomId, r.network, size);
+
+/// A room's network mark: the icon chosen for its account or its bridge's
+/// own ([Control.mark]), with Beeper's mark on it when Beeper hosts its
+/// bridge and another bridge reaches the same network.
+Widget roomMark(Control? controls, String room, Network network, double size) =>
+    HostedMark(
+      customMark(controls?.mark(room) ?? "", network, size),
+      size: size,
+      beeper: controls?.beeperHosted(room) ?? false,
+    );
 
 Future<String?> _picture(BuildContext c) async {
   final input = await ImagePicker().pickImage(

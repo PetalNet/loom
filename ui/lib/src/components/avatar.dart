@@ -118,7 +118,7 @@ class Avatar extends ConsumerWidget {
     Widget badge(Endpoint r) {
       final icon = art?.element.contains(p.id) ?? false
           ? Mark(r.network, size: mark, element: true)
-          : customMark(control?.mark(r.roomId) ?? "", r.network, mark);
+          : roomMark(control, r.roomId, r.network, mark);
       if (enabled(r, NetworkOption.colour)) {
         return icon;
       }

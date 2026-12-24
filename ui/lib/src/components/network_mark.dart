@@ -36,3 +36,78 @@ class Mark extends StatelessWidget {
       ..add(DiagnosticsProperty<bool>("element", element));
   }
 }
+
+/// A network's [mark] with Beeper's own on its lower left corner, for a
+/// bridge Beeper hosts when another bridge reaches the same network (#427):
+/// the two chats' marks are otherwise the same picture. The corner is the
+/// one a neighbouring mark never covers where an avatar fans several out.
+/// The small mark grows out of that corner and shrinks back into it, so a
+/// bridge that is added or removed never pops it in.
+class HostedMark extends StatelessWidget {
+  const new(this.mark, {required this.size, required this.beeper, super.key});
+  final Widget mark;
+  final double size;
+  final bool beeper;
+  @override
+  Widget build(BuildContext c) {
+    final ring = size < 20 ? 1.0 : 1.5;
+    final glyph = size * .6 - 2 * ring;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        children: [
+          mark,
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(c)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              switchInCurve: swift,
+              switchOutCurve: swift,
+              transitionBuilder: (child, grow) => AnimatedBuilder(
+                animation: grow,
+                builder: (_, child) => Transform.scale(
+                  scale: grow.value,
+                  alignment: Alignment.bottomLeft,
+                  child: child,
+                ),
+                child: child,
+              ),
+              child: beeper
+                  ? Semantics(
+                      key: const ValueKey("beeper"),
+                      label: "Hosted by Beeper",
+                      image: true,
+                      child: Container(
+                        padding: EdgeInsets.all(ring),
+                        decoration: BoxDecoration(
+                          color: Theme.of(c).colorScheme.surface,
+                          borderRadius: BorderRadius.circular(
+                            glyph * .35 + ring,
+                          ),
+                        ),
+                        child: SvgPicture.asset(
+                          "assets/badges/beeper.svg",
+                          width: glyph,
+                          height: glyph,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty("size", size))
+      ..add(DiagnosticsProperty<bool>("beeper", beeper));
+  }
+}
