@@ -65,6 +65,14 @@ Beeper email, a password on any Matrix homeserver, or on the homeserver's own
 sign-in page where it has one (matrix.org, single sign-on). It connects straight to the
 homeserver, with no Loom server in between. Link previews don't work in the demo.
 
+### Error reports
+
+The project's own builds can send error reports to the maintainers. They are
+off unless you turn on **Settings › Advanced & about › Send error reports**. A
+report says where in the code Loom broke and which version and platform it
+was; it has no messages, names, IDs or keys. Builds you make yourself have no
+reporting.
+
 ## Building
 
 Needs Flutter 3.50.1 and [rustup](https://rustup.rs/). Android builds also need

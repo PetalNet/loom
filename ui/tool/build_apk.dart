@@ -63,6 +63,9 @@ Future<void> main(List<String> arguments) async {
       ...["build", "apk", "--release", "--target-platform"],
       args.firstOrNull ?? "android-arm64",
       "--dart-define=GIT_SHA=$sha",
+      // Where opt-in error reports go (#96). Unset, the app has no reports.
+      if (env["LOOM_REPORT_DSN"] case final dsn? when dsn.isNotEmpty)
+        "--dart-define=LOOM_REPORT_DSN=$dsn",
       if (testApp) "--dart-define=LOOM_TEST_APP=true",
       ...args.skip(1),
     ]);

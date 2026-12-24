@@ -1,6 +1,7 @@
 // Inbox ListTile adapted from OpenBubbles / BlueBubbles CupertinoConversationTile
 // (Apache-2.0). Loom supplies merged rows, badge fan and unread tint; see third_party/openbubbles/NOTICE.
 import "dart:async";
+import "dart:ui" show PlatformDispatcher;
 
 import "package:flutter/foundation.dart" show kDebugMode, kIsWeb, kReleaseMode;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
@@ -28,6 +29,7 @@ import "src/features/settings/presentation/licenses_page.dart";
 import "src/shared/cache_seal.dart"
     if (dart.library.js_interop) "src/shared/cache_seal_web.dart";
 import "src/shared/console.dart";
+import "src/shared/error_reports.dart";
 import "src/shared/storage.dart";
 
 /// Android runs notification actions in a background isolate from here.
@@ -55,6 +57,13 @@ Future<void> main(List<String> args) async {
         "${d.stack}",
       );
     }
+    reports.flutterError(d);
+  };
+  // Errors outside Flutter's own callbacks. Not handled here: they still
+  // reach the console as before.
+  PlatformDispatcher.instance.onError = (error, stack) {
+    reports.capture(error, stack);
+    return false;
   };
   // A widget that fails to build shows one muted line in its place, not
   // the grey box Flutter sizes to whatever room it is given, which in the
@@ -84,6 +93,8 @@ Future<void> main(List<String> args) async {
     findDialer(),
     readWallpaper(),
   ).wait;
+  // Error reports are off unless this device turned them on (#96).
+  reports.enabled = settings.getBool(errorReportsKey) ?? false;
   void run(MockLoom? session) => runApp(
     // Starting the offline preview runs the app again in a fresh scope.
     ProviderScope(

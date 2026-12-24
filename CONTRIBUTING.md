@@ -152,6 +152,28 @@ to the URL for Loom diagnostics, or `?debugRust=1` for matrix-sdk INFO logs
 (including every sync request). Remove the parameter and reload to return to
 the default.
 
+### Error reports
+
+Loom can send error reports to a GlitchTip (or any Sentry-compatible) server.
+They are off until someone turns on **Settings › Advanced & about › Send error
+reports**, and a build has that setting only if it was given an address:
+
+```bash
+LOOM_REPORT_DSN=https://<key>@<host>/<project> dart tool/build_web.dart
+```
+
+`tool/build_apk.dart` reads the same variable. CI sets it from the
+`LOOM_REPORT_DSN` secret, so local builds and forks have no reports at all.
+
+A report holds the type of a Dart error and its stack, or the module, file
+and line of a Rust warning, error or panic, with the app version and the
+platform. It never holds the text of an error or log line, which is where
+messages, names, Matrix and room IDs and keys would be, so there is nothing to
+scrub. Keep it that way: add to a report only what is compiled into the app
+(`ui/lib/src/shared/error_reports.dart`, `core/src/faults.rs`). Each fault is
+sent once a run, at most 30 a run. Stacks from the web build are not mapped
+back to source yet.
+
 ### Load times of the web build
 
 Every main build reports how fast it loads: the CI run's summary has a "Load

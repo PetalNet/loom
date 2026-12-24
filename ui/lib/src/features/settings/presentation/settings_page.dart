@@ -11,6 +11,7 @@ import "../../../app/wallpaper.dart";
 import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/error_reports.dart";
 import "../../conversation/application/codes.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../conversation/domain/room_events.dart" show roomChangesKey;
@@ -64,6 +65,7 @@ class SettingsPage extends HookConsumerWidget {
       wallpaperProvider.select((palette) => palette != null),
     );
     final bool autoCopyCodes = ref.watch(autoCopyCodesProvider);
+    final ErrorReporter reporter = ref.watch(errorReporterProvider);
     final Control controls = ref.watch(controlProvider(session));
     final (
       :bool ghostAny,
@@ -163,7 +165,9 @@ class SettingsPage extends HookConsumerWidget {
         title: "About",
         detail: buildLabel,
         icon: Symbols.info_rounded,
-        aliases: "advanced version build licenses open source",
+        aliases:
+            "advanced version build licenses open source"
+            "${reporter.available ? " error reports crash bugs" : ""}",
       ),
       if (query.value.isNotEmpty) ...[
         if (transcripts)
@@ -575,6 +579,19 @@ class SettingsPage extends HookConsumerWidget {
             onTap: () => showLicensePage(context: c, applicationName: "Loom"),
           ),
         ]),
+        // Only in a build with somewhere to send them (#96).
+        if (reporter.available)
+          SettingsGroup("Help fix Loom", [
+            SettingsRow(
+              "Send error reports",
+              detail:
+                  "Where in the code Loom broke. Never messages, names, "
+                  "IDs or keys.",
+              value: ref.watch(errorReportsProvider),
+              onChanged: (v) =>
+                  ref.read(errorReportsProvider.notifier).change(enabled: v),
+            ),
+          ]),
       ]),
     };
     final bool direct = !wide && initialPage != null;

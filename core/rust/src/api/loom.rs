@@ -2100,6 +2100,37 @@ pub async fn init_app() {
     crate::web_logging::init();
     #[cfg(not(target_family = "wasm"))]
     init_native_logging();
+    // After the bridge's own hook, which prints the panic.
+    loom_core::faults::report_panics();
+}
+
+/// One place in the core that warned, failed or panicked: the module, the
+/// source file and the line, and none of the log's text. See
+/// `loom_core::faults`.
+pub struct CoreFault {
+    /// "warning", "error" or "fatal".
+    pub level: String,
+    pub target: String,
+    pub file: String,
+    pub line: u32,
+}
+
+/// Starts handing the core's faults to `sink`, for error reports the person
+/// has turned on (#96). Until this is called nothing is collected.
+pub fn core_faults(sink: StreamSink<CoreFault>) {
+    loom_core::faults::listen(move |f| {
+        let _ = sink.add(CoreFault {
+            level: f.level.to_owned(),
+            target: f.target,
+            file: f.file,
+            line: f.line,
+        });
+    });
+}
+
+/// Stops what `core_faults` started.
+pub fn stop_core_faults() {
+    loom_core::faults::stop();
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -2116,6 +2147,9 @@ fn init_native_logging() {
                 .fmt_fields(Fields)
                 .with_filter(noise),
         )
+        .with(
+            loom_core::faults::Faults.with_filter(filter_fn(|m| !loom_core::log_text::left_out(m))),
+        )
         .with(loom_core::stale_keys::KeyConflicts)
         .with(filter)
         .try_init();
@@ -2125,6 +2159,9 @@ fn init_native_logging() {
             tracing_subscriber::fmt::layer()
                 .fmt_fields(Fields)
                 .with_filter(noise),
+        )
+        .with(
+            loom_core::faults::Faults.with_filter(filter_fn(|m| !loom_core::log_text::left_out(m))),
         )
         .with(loom_core::stale_keys::KeyConflicts)
         .with(filter)

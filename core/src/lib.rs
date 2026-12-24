@@ -26,6 +26,7 @@ pub mod presence;
 pub mod room_details;
 pub mod rooms;
 pub mod search;
+pub mod faults;
 pub mod signin;
 pub mod stale_keys;
 pub mod state;

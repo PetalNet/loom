@@ -347,7 +347,11 @@ jobs:
         if: steps.deps.outputs.cache-hit == 'true'
         run: find ../vendor -type f -exec touch -d 2000-01-01 {} +
 
+      # The address for opt-in error reports (#96). Unset on forks and pull
+      # requests from them: the app then has no reports and no setting.
       - name: Build the web release
+        env:
+          LOOM_REPORT_DSN: ${{ secrets.LOOM_REPORT_DSN }}
         run: |
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
@@ -554,6 +558,7 @@ jobs:
       - name: Build the arm64 APK
         env:
           TEST_APP: ${{ github.event_name == 'pull_request' && '--test-app' || '' }}
+          LOOM_REPORT_DSN: ${{ secrets.LOOM_REPORT_DSN }}
         run: |
           flutter config --no-analytics
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")

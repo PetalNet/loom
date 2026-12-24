@@ -35,6 +35,11 @@ pub(crate) fn init() {
                     !loom_core::log_text::left_out(m)
                 })),
         )
+        .with(
+            loom_core::faults::Faults.with_filter(tracing_subscriber::filter::filter_fn(|m| {
+                !loom_core::log_text::left_out(m)
+            })),
+        )
         .with(loom_core::stale_keys::KeyConflicts)
         .with(EnvFilter::new(filter))
         .try_init();

@@ -9,6 +9,7 @@ import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
 
 import "../../../shared/console.dart";
+import "../../../shared/error_reports.dart";
 import "../../auth/data/browser_trip.dart"
     if (dart.library.js_interop) "../../auth/data/browser_trip_web.dart";
 import "../../ghost/ghost_store.dart";
@@ -133,6 +134,16 @@ class LiveSession
   // initialise once. A failed fetch must not poison every subsequent login.
   static Future<void>? _initializing;
   static Future<void> get _init => _initializing ??= initLoomBridge()
+      .then(
+        // The core's warnings and panics join error reports, if those are on.
+        (_) => reports.coreStarted(
+          listen: () => rust.coreFaults().map(
+            (f) =>
+                (level: f.level, target: f.target, file: f.file, line: f.line),
+          ),
+          stop: rust.stopCoreFaults,
+        ),
+      )
       .catchError((Object e, StackTrace stack) {
         _initializing = null;
         Error.throwWithStackTrace(e, stack);

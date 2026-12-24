@@ -70,6 +70,10 @@ Future<void> build(String stage) async {
     ...["--no-web-resources-cdn", "--dart-define=LOOM_CORE_REV=$revision"],
     ...["--build-name", "0.1.$n", "--build-number", n],
     "--dart-define=GIT_SHA=$commit",
+    // Where opt-in error reports go (#96). Unset, the app has no reports.
+    if (Platform.environment["LOOM_REPORT_DSN"] case final dsn?
+        when dsn.isNotEmpty)
+      "--dart-define=LOOM_REPORT_DSN=$dsn",
   ]);
   // Flutter also copies any old local web/pkg. Never ship that accidental pair.
   final shipped = Directory("$site/pkg");

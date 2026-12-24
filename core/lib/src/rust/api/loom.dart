@@ -61,6 +61,14 @@ Future<LoomSession> restoreSession({
   record: record,
 );
 
+/// Starts handing the core's faults to `sink`, for error reports the person
+/// has turned on (#96). Until this is called nothing is collected.
+Stream<CoreFault> coreFaults() => RustLib.instance.api.crateApiLoomCoreFaults();
+
+/// Stops what `core_faults` started.
+Future<void> stopCoreFaults() =>
+    RustLib.instance.api.crateApiLoomStopCoreFaults();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>>
 abstract class LoomSession implements RustOpaqueInterface {
   /// Joins a room this account was invited to. Loom never joins unasked.
@@ -522,6 +530,38 @@ class BridgeStatus {
           status == other.status &&
           reason == other.reason &&
           message == other.message;
+}
+
+/// One place in the core that warned, failed or panicked: the module, the
+/// source file and the line, and none of the log's text. See
+/// `loom_core::faults`.
+class CoreFault {
+  /// "warning", "error" or "fatal".
+  final String level;
+  final String target;
+  final String file;
+  final int line;
+
+  const CoreFault({
+    required this.level,
+    required this.target,
+    required this.file,
+    required this.line,
+  });
+
+  @override
+  int get hashCode =>
+      level.hashCode ^ target.hashCode ^ file.hashCode ^ line.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoreFault &&
+          runtimeType == other.runtimeType &&
+          level == other.level &&
+          target == other.target &&
+          file == other.file &&
+          line == other.line;
 }
 
 class E2eeStatus {
