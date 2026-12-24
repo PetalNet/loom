@@ -19,12 +19,9 @@ void main() {
     check(has(MockLoom(longMessages: true))).isTrue();
   });
 
-  testWidgets("every long-message case is cut off, the caption included", (
-    t,
-  ) async {
+  Future<void> open(WidgetTester t, Size window) async {
     SharedPreferences.setMockInitialValues({});
-    // Tall enough to build the whole chat at a phone's width.
-    t.view.physicalSize = const Size(390, 6000);
+    t.view.physicalSize = window;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final session = MockLoom(longMessages: true);
@@ -46,18 +43,71 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+  }
 
-    // Plain text, the long answer, the link, the code block and the caption.
-    check(find.byType(ExpandableBody)).findsExactly(6);
+  // Plain text, the long answer, the link, the code block and the caption.
+  void cutOff(WidgetTester t) {
+    for (final part in [
+      "Notes from the zine meeting",
+      "proofs.example.org",
+      "Nothing missing",
+      "sheets written to",
+      "tram depot",
+    ]) {
+      final body = find.ancestor(
+        of: find.textContaining(part, findRichText: true),
+        matching: find.byType(ExpandableBody),
+      );
+      check(because: part, body).findsOne();
+      check(
+        because: part,
+        find.descendant(of: body, matching: find.text("Show more")),
+      ).findsOne();
+    }
     check(find.text("Show more")).findsExactly(5);
     check(find.text("Show less")).findsNothing();
-    // Both replies show a small copy of a long original.
-    check(find.byType(ReplyQuoteView)).findsExactly(2);
-    for (final quote in t.widgetList<ReplyQuoteView>(
-      find.byType(ReplyQuoteView),
-    )) {
-      check(quote.quote.body ?? "").length.isGreaterThan(400);
-    }
+  }
+
+  // The test font's glyphs are a full em wide, about twice a real font's, so
+  // this window holds about what a 1920-wide desktop window does, and more
+  // than a narrower one.
+  testWidgets("every long-message case is cut off in a wide window too", (
+    t,
+  ) async {
+    await open(t, const Size(3840, 9000));
+    cutOff(t);
+  });
+
+  testWidgets("a long run of replies to one message shows every reply", (
+    t,
+  ) async {
+    await open(t, const Size(390, 9000));
+    final ask = find.textContaining(
+      "what do we cut first?",
+      findRichText: true,
+    );
+    // The message itself, and a small copy of it over each reply but the
+    // one right under it.
+    check(ask).findsExactly(12);
+    check(
+      find.textContaining("It goes out tonight.", findRichText: true),
+    ).findsOne();
+  });
+
+  testWidgets("every long-message case is cut off, the caption included", (
+    t,
+  ) async {
+    // Tall enough to build the whole chat at a phone's width.
+    await open(t, const Size(390, 9000));
+    cutOff(t);
+    // Two replies show a small copy of a long original.
+    final long = [
+      for (final quote in t.widgetList<ReplyQuoteView>(
+        find.byType(ReplyQuoteView),
+      ))
+        if ((quote.quote.body ?? "").length > 400) quote,
+    ];
+    check(long).length.equals(2);
     for (final copy in t.renderObjectList<RenderBox>(
       find.byType(ReplyQuoteView),
     )) {

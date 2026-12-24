@@ -684,7 +684,9 @@ class MockLoom implements LoomSession, EventAnnotations {
 
   /// A chat where everything runs long, to see where each kind is cut off: a
   /// plain message, one long link, a code block, a reply with a long original
-  /// and a long answer, and a photo with a long caption.
+  /// and a long answer, a photo with a long caption, and a long run of
+  /// replies to one message. Each is long enough to be cut off in a wide
+  /// desktop window too, where a bubble holds far more on a line.
   static const longMessagesChat = "odile";
 
   void _addLongMessages(
@@ -719,7 +721,7 @@ class MockLoom implements LoomSession, EventAnnotations {
     final link =
         "The printer sent the proof as one link and it is a monster: "
         "https://proofs.example.org/jobs/zine-issue-four/review?"
-        "${[for (var page = 1; page <= 24; page++) "page$page=approved-with-notes"].join("&")}"
+        "${[for (var page = 1; page <= 24; page++) "page$page=approved-with-notes-from-the-second-reader-and-held-for-${page.isEven ? "the-red-plate" : "the-teal-plate"}-until-the-drum-is-clean"].join("&")}"
         "&paper=recycled-cream-120gsm&ink=teal-and-warm-red"
         "&trim=148x210&staples=2&copies=200&deliver=upstairs-studio";
     const code = r'''
@@ -752,7 +754,7 @@ echo "$sheets sheets written to $out"''';
         "${const HtmlEscape(HtmlEscapeMode.element).convert(code)}"
         "</code></pre>";
     const answer =
-        "Nothing missing, but three things I would change.\n\n"
+        "Nothing missing, but a few things I would change.\n\n"
         "The centre spread should not be the map. It folds badly across the "
         "staples and the tram lines are the whole point of it, so give it "
         "the inside back cover where it lies flat.\n\n"
@@ -762,6 +764,13 @@ echo "$sheets sheets written to $out"''';
         "And keep the ferry strike. Cut the long answer about the print shop "
         "instead. Everybody has heard that story and nobody has heard the "
         "ferry one.\n\n"
+        "The small serif is too small under the photos.\n\n"
+        "Go up one size.\n\n"
+        "Leave the back page alone until the date is fixed.\n\n"
+        "Forty for the library sale is right.\n\n"
+        "Clean the drum before the red, not after.\n\n"
+        "Open windows upstairs means the stacks need weights.\n\n"
+        "Bring the brass ones from the bindery.\n\n"
         "I can do the proofread on Thursday evening if somebody leaves me a "
         "copy at the desk.";
     final caption =
@@ -778,6 +787,8 @@ echo "$sheets sheets written to $out"''';
       String? html,
       MediaInfo? media,
       (int, String)? reply,
+      // Whose message [reply] answers: the other side's, unless said.
+      bool? toMine,
     }) => (
       id: "long-$n",
       roomId: room,
@@ -791,7 +802,7 @@ echo "$sheets sheets written to $out"''';
       reply: switch (reply) {
         (final target, final quoted) => ReplyQuote(
           eventId: "long-$target",
-          sender: own ? "@$longMessagesChat:example.org" : userId(),
+          sender: toMine ?? !own ? userId() : "@$longMessagesChat:example.org",
           body: quoted,
         ),
         null => null,
@@ -835,9 +846,37 @@ echo "$sheets sheets written to $out"''';
             caption: caption,
           ),
         ),
-        at(5, "Short version: yes.", reply: (3, code)),
+        // A long run of replies to one message. The chat window does not
+        // fold a run like this away yet, so every reply shows.
+        at(5, _threadAsk),
+        for (final (n, line) in _threadReplies.indexed)
+          at(
+            6 + n,
+            line,
+            own: n.isOdd,
+            reply: (5, _threadAsk),
+            toMine: false,
+          ),
+        at(6 + _threadReplies.length, "Short version: yes.", reply: (3, code)),
       ]);
   }
+
+  static const _threadAsk =
+      "If the run comes in over budget, what do we cut first?";
+  static const _threadReplies = [
+    "The second colour on the inside pages.",
+    "Not the colour. Cut the heavier cover stock first.",
+    "The cover is what people pick it up for.",
+    "Then four pages. Twenty is still five sheets.",
+    "Which four, though? Nobody will give theirs up.",
+    "The listings. They are out of date by the launch anyway.",
+    "Fine by me. The listings go on a loose slip instead.",
+    "A slip costs almost nothing on the offcuts.",
+    "Agreed. Listings out, slip in, colour and cover stay.",
+    "I will tell Pell before the meeting.",
+    "Tell the printer too. The sheet count changes the quote.",
+    "Already drafted. It goes out tonight.",
+  ];
 
   /// The Matrix space each of these rooms sits in, by room. Such a room is
   /// a chat until it is sent to Channels by hand (#436).
