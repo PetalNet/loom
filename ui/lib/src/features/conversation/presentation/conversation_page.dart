@@ -51,6 +51,7 @@ import "../../composer/application/room_drafts.dart";
 import "../../composer/application/send.dart";
 import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
+import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
 import "../../composer/presentation/emoji_panel.dart";
@@ -60,7 +61,6 @@ import "../../inbox/application/room_reads.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/data/save_attachment.dart";
 import "../../media/data/staged_drafts.dart";
-import "../../media/data/video_source.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/link_card.dart";
 import "../../media/presentation/review.dart";
@@ -4177,56 +4177,21 @@ class _ConversationState extends ConsumerState<Conversation> {
       _processed = 0;
       _retry = false;
     });
-    for (final item in batch) {
+    // Every file is read and measured at once, so none waits on another's
+    // upload; they still go out in pick order.
+    final loads = [
+      for (final item in batch)
+        // A failed read is reported at its turn below.
+        loadAttachment(item, voiceMs: native ? audio?.durationMs : null)
+          ..ignore(),
+    ];
+    for (final (i, item) in batch.indexed) {
       final x = item.file;
-      final caption = item.caption.trim();
       var reading = true;
       try {
-        final bytes = await x.readAsBytes();
-        final name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
-        final ext = name.split(".").last.toLowerCase();
-        final mime =
-            x.mimeType ??
-            switch (ext) {
-              "jpg" || "jpeg" => "image/jpeg",
-              "png" => "image/png",
-              "gif" => "image/gif",
-              "webp" => "image/webp",
-              "heic" => "image/heic",
-              "m4a" => "audio/mp4",
-              "mp4" || "m4v" => "video/mp4",
-              "mov" => "video/quicktime",
-              "webm" => "video/webm",
-              "pdf" => "application/pdf",
-              _ => "application/octet-stream",
-            };
-        int? w;
-        int? h;
-        int? ms;
-        if (mime.startsWith("video/")) {
-          // The player reads the length and frame size from the file's
-          // metadata (the browser's video element on web).
-          (w, h, ms) = await videoInfo(bytes, mime, name);
-        } else if (mime.startsWith("image/")) {
-          try {
-            final img = await decodeImageFromList(bytes);
-            (w, h) = (img.width, img.height);
-            img.dispose();
-          } on Object {
-            // Size is optional metadata.
-          }
-        }
+        final file = await loads[i];
         reading = false;
-        final problem = await adapter.media(target.roomId, (
-          bytes: bytes,
-          name: name,
-          mime: mime,
-          caption: caption,
-          width: w,
-          height: h,
-          durationMs: native && audio != null ? audio.durationMs : ms,
-          voice: native && audio != null,
-        ));
+        final problem = await adapter.media(target.roomId, file);
         if (problem != null) {
           if (mounted) error = problem;
           break;
