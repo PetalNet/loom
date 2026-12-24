@@ -18,6 +18,7 @@ pub mod edits;
 mod outbox;
 pub mod search;
 pub mod pins;
+pub mod presence;
 pub mod room_details;
 pub mod state;
 pub mod upgrade;

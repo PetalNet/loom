@@ -136,6 +136,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<PersonPresence?>
+  dco_decode_StreamSink_opt_box_autoadd_person_presence_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<RoomMove?> dco_decode_StreamSink_opt_box_autoadd_room_move_Sse(
     dynamic raw,
   );
@@ -163,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaThumbnail dco_decode_box_autoadd_media_thumbnail(dynamic raw);
+
+  @protected
+  PersonPresence dco_decode_box_autoadd_person_presence(dynamic raw);
 
   @protected
   ReplyQuote dco_decode_box_autoadd_reply_quote(dynamic raw);
@@ -265,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaThumbnail? dco_decode_opt_box_autoadd_media_thumbnail(dynamic raw);
 
   @protected
+  PersonPresence? dco_decode_opt_box_autoadd_person_presence(dynamic raw);
+
+  @protected
   ReplyQuote? dco_decode_opt_box_autoadd_reply_quote(dynamic raw);
 
   @protected
@@ -278,6 +288,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint16List? dco_decode_opt_list_prim_u_16_strict(dynamic raw);
+
+  @protected
+  PersonPresence dco_decode_person_presence(dynamic raw);
 
   @protected
   PinnedMessage dco_decode_pinned_message(dynamic raw);
@@ -483,6 +496,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<PersonPresence?>
+  sse_decode_StreamSink_opt_box_autoadd_person_presence_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<RoomMove?> sse_decode_StreamSink_opt_box_autoadd_room_move_Sse(
     SseDeserializer deserializer,
   );
@@ -516,6 +535,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaThumbnail sse_decode_box_autoadd_media_thumbnail(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PersonPresence sse_decode_box_autoadd_person_presence(
     SseDeserializer deserializer,
   );
 
@@ -636,6 +660,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PersonPresence? sse_decode_opt_box_autoadd_person_presence(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReplyQuote? sse_decode_opt_box_autoadd_reply_quote(
     SseDeserializer deserializer,
   );
@@ -653,6 +682,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint16List? sse_decode_opt_list_prim_u_16_strict(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PersonPresence sse_decode_person_presence(SseDeserializer deserializer);
 
   @protected
   PinnedMessage sse_decode_pinned_message(SseDeserializer deserializer);
@@ -882,6 +914,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_opt_box_autoadd_person_presence_Sse(
+    RustStreamSink<PersonPresence?> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_opt_box_autoadd_room_move_Sse(
     RustStreamSink<RoomMove?> self,
     SseSerializer serializer,
@@ -923,6 +961,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_media_thumbnail(
     MediaThumbnail self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_person_presence(
+    PersonPresence self,
     SseSerializer serializer,
   );
 
@@ -1077,6 +1121,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_person_presence(
+    PersonPresence? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_reply_quote(
     ReplyQuote? self,
     SseSerializer serializer,
@@ -1097,6 +1147,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_prim_u_16_strict(
     Uint16List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_person_presence(
+    PersonPresence self,
     SseSerializer serializer,
   );
 

@@ -91,7 +91,7 @@ the row's status is the same and only its references were refreshed.
 | `m.read.private` | No | Yes | full | `mark_read(private)` sends `ReceiptType::ReadPrivate` (core `actions.rs:273-290`); the "Private Matrix receipts" setting drives it, app wide (`settings_page.dart:398`) and per chat account (`ui/lib/src/features/settings/presentation/chat_accounts.dart:688`), read in `matrix_adapter.dart:60` and for notification "mark read" in `ui/lib/src/features/push/application/push.dart:1022` | Private receipts are never shown to anyone, by design. | #250 | Was missing: no Dart caller. |
 | Fully-read marker (`m.fully_read`) | No | Yes | partial | `mark_read` sets the marker with every read (core `actions.rs:281-290`), tested by `mark_read_falls_back_to_own_event_and_batches_peer_receipts` | The marker is never read back: `timeline_divider.dart` draws only start, network and day dividers, so there is no "new messages" line. | #250 | Was missing: the marker is now sent. |
 | Typing (`m.typing`) | Yes | Yes | full | Receive core `lib.rs:1533` `subscribe_typing`, typing bubble in `conversation_page.dart`; send core `actions.rs:298` `send_typing`, driven by `ui/lib/src/features/conversation/application/outgoing_typing.dart` and the typing setting (`settings_page.dart:393`) | | #24, #249 (closed) | Was partial: never sent. |
-| Presence | No | Partial | partial | core `account.rs:25` `set_ghost_presence` sets this account online or offline for Ghost Mode (`ui/lib/src/features/ghost/ghost_store.dart` `_presence`) | Other people's presence is never read or shown. | #251 | Was missing: own presence is now set. |
+| Presence | Yes | Partial | partial | Receive core `presence.rs` `subscribe_presence_until` (asks `/presence/{userId}/status` once, then follows `m.presence` from /sync), shown as "Online" or "Active on Matrix · 12m" in a direct Matrix chat's header (`conversation_page.dart` `_HeaderStatus`, `ui/lib/src/features/conversation/application/presence.dart`). Send core `account.rs:25` `set_ghost_presence` sets this account online or offline for Ghost Mode (`ui/lib/src/features/ghost/ghost_store.dart` `_presence`) | Only online and a last-active time are taken; the status message is never read. A server with presence off shows nothing. Not shown for groups, bridged chats or ignored people, or anywhere but the chat header. This account can't set a status message or "unavailable". Not yet checked against a live Synapse with presence on. | #251 | Was missing. |
 | `m.tag` (`m.favourite`, `m.lowpriority`) | Yes | Yes | full | core `actions.rs:306` `set_favourite`, `actions.rs:357` `set_low_priority`; pin order core `lib.rs:3341` `apply_favourites_order` | | #115 (closed) | |
 | `m.direct` | Yes | No | partial | core `lib.rs:2931-2934` (`room.is_direct()` plus Beeper bridge overrides) | Read only: no way to start a Matrix DM or write `m.direct`. | #243 | |
 | `m.ignored_user_list` | No | No | missing | no match for `ignore_user` or `ignored_user` | | #252 | |
@@ -151,7 +151,7 @@ Open, with only the plumbing done:
 - #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
 
 Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
-#244, #245, #248, #251 (only this account's own presence is set),
+#244, #245, #248,
 #252, #253, #254, #255, #256, #257, #258, #262, #413, #414.
 
 ## Rules from the 23 December review that apply to these rows

@@ -23,6 +23,7 @@ class LiveSession
         DeviceVerification,
         RestoringDevice,
         PresenceControl,
+        PresenceSource,
         RoomControl {
   new(rust.LoomSession session, this._user)
     : resolved = session,
@@ -496,6 +497,17 @@ class LiveSession
     final stop = await rust.SubscriptionCancellation.create();
     try {
       yield* session.roomMove(roomId: roomId, cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
+  Stream<PersonPresence?> presence({required String userId}) async* {
+    final session = await ready;
+    final stop = await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.presence(userId: userId, cancellation: stop);
     } finally {
       unawaited(stop.cancel());
     }

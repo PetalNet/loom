@@ -52,7 +52,8 @@ final class MockSignIn implements SignIn {
   }
 }
 
-class MockLoom implements LoomSession, EventAnnotations, RoomControl {
+class MockLoom
+    implements LoomSession, EventAnnotations, RoomControl, PresenceSource {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -1279,6 +1280,20 @@ echo "$sheets sheets written to $out"''';
     if (on) pinned.add(eventId);
     _updates.add(null);
   }
+
+  /// What each person's server says of them. The preview has none.
+  final _presence = <String, PersonPresence>{};
+
+  /// Sets what [userId]'s server says of them, or takes it away.
+  void setPresence(String userId, PersonPresence? presence) {
+    presence == null ? _presence.remove(userId) : _presence[userId] = presence;
+    _updates.add(null);
+  }
+
+  /// Someone this account ignores has no presence, as in the core.
+  @override
+  Stream<PersonPresence?> presence({required String userId}) =>
+      _watch(() => _ignored.contains(userId) ? null : _presence[userId]);
 
   /// Rooms that were upgraded, old to new. The preview has none of its own.
   final _movedTo = <String, String>{};

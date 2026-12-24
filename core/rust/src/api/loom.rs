@@ -159,6 +159,13 @@ pub struct RoomMove {
     pub joined: bool,
 }
 
+/// What another person's server says of them (#251): online now, or when
+/// they were last active (milliseconds since 1970; None while online).
+pub struct PersonPresence {
+    pub online: bool,
+    pub last_active: Option<u64>,
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -1158,6 +1165,31 @@ impl LoomSession {
                 sink.add(to.map(|m| RoomMove {
                     successor: m.successor,
                     joined: m.joined,
+                }))
+                .is_ok()
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Whether the Matrix account `user_id` is online, or when it was last
+    /// active (#251): once its server has answered and on every change.
+    /// None when there is nothing to show: the server keeps no presence or
+    /// would not say, or this account ignores them.
+    pub async fn presence(
+        &self,
+        user_id: String,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Option<PersonPresence>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_presence_until(&user_id, stop, move |p| {
+                sink.add(p.map(|p| PersonPresence {
+                    online: p.online,
+                    last_active: p.last_active,
                 }))
                 .is_ok()
             })

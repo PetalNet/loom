@@ -149,6 +149,15 @@ abstract class LoomSession implements RustOpaqueInterface {
     required SubscriptionCancellation cancellation,
   });
 
+  /// Whether the Matrix account `user_id` is online, or when it was last
+  /// active (#251): once its server has answered and on every change.
+  /// None when there is nothing to show: the server keeps no presence or
+  /// would not say, or this account ignores them.
+  Stream<PersonPresence?> presence({
+    required String userId,
+    required SubscriptionCancellation cancellation,
+  });
+
   Future<String?> readContacts();
 
   /// The room's unsent draft as synced through the account (#413), as the
@@ -523,6 +532,29 @@ class MediaThumbnail {
           mimetype == other.mimetype &&
           width == other.width &&
           height == other.height;
+}
+
+/// What another person's server says of them (#251): online now, or when
+/// they were last active (milliseconds since 1970; None while online).
+class PersonPresence {
+  final bool online;
+  final BigInt? lastActive;
+
+  const PersonPresence({
+    required this.online,
+    this.lastActive,
+  });
+
+  @override
+  int get hashCode => online.hashCode ^ lastActive.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonPresence &&
+          runtimeType == other.runtimeType &&
+          online == other.online &&
+          lastActive == other.lastActive;
 }
 
 /// One of a room's pinned messages (#247), as the conversation's banner

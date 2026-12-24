@@ -28,6 +28,7 @@ import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
+import "../application/presence.dart";
 import "typing.dart";
 
 /// Per the mocks: 64 dp, a 40 dp avatar with its badge, the name, and a
@@ -327,6 +328,37 @@ class _HeaderStatus extends ConsumerWidget {
         ),
       ),
     );
+    // Their server's word on them (#251), in a chat with one person on
+    // Matrix itself: online now, or when they were last active if that is
+    // later than their last message here.
+    final who = direct && !inGroup
+        ? ref.watch(
+            roomMapProvider(session).select((rooms) => presenceOf(p, rooms)),
+          )
+        : null;
+    final presence = who == null
+        ? null
+        : ref.watch(presenceProvider((session, who.userId))).value;
+    if (who != null && presence != null) {
+      final on = p.routes.length == 1
+          ? labels.route
+          : ref.watch(networkNamesProvider)[who.roomId] ?? Network.matrix.label;
+      if (presence.online) {
+        return Text(
+          p.routes.length > 1 ? "Online on $on" : "Online",
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      }
+      if (presence.lastActive case final ms?) {
+        final at = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+        final last = labels.heard == null ? null : heard?.time;
+        if (last == null || at.isAfter(last)) {
+          return Ago(at, prefix: "Active on $on · ", style: style);
+        }
+      }
+    }
     if (heard != null && labels.heard != null) {
       return Ago(
         heard.time,

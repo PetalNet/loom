@@ -7,6 +7,7 @@ export "package:loom_spike/src/rust/api/loom.dart"
         MediaThumbnail,
         MessageHit,
         MessageSearchPage,
+        PersonPresence,
         PinnedMessage,
         PushPreview,
         ReadReceipt,

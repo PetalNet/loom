@@ -84,6 +84,15 @@ abstract interface class RoomControl {
   Future<String> joinSuccessor({required String roomId});
 }
 
+/// A session that can say whether another Matrix account is online (#251).
+abstract interface class PresenceSource {
+  /// What [userId]'s server says of them: once it has answered, and on
+  /// every change. Null when there is nothing to show: the server keeps no
+  /// presence or would not say, or this account ignores them. It is their
+  /// server's claim, so it never carries more than online and a time.
+  Stream<PersonPresence?> presence({required String userId});
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();
