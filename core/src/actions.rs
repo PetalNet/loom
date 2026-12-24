@@ -2501,7 +2501,7 @@ async fn send_read(
 const WHOLE_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The most pixels a side of such a file. Decoded whole it is at most 64 MB;
-/// the app decodes it smaller (`thumbnailCache` in `media.dart`).
+/// the app decodes it smaller (`SmallImage` in `small_image.dart`).
 const WHOLE_FILE_SIDE: u32 = 4096;
 
 /// A response's body, read only as far as `most` bytes.
@@ -2555,8 +2555,11 @@ fn check_whole_file(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The pixel size a PNG, JPEG, GIF, WebP or BMP file's header gives, read
-/// without decoding anything.
+/// The pixel size a JPEG, PNG or WebP file's header gives, read without
+/// decoding anything. None for everything else, and wherever a decoder might
+/// read the file differently from this: the decoder in the app has the last
+/// word (`SmallImage` in `small_image.dart`), and this only keeps the plain
+/// cases from reaching it. No GIF: its frames can be larger than its header.
 fn image_size(b: &[u8]) -> Option<(u32, u32)> {
     let be16 = |at: usize| {
         Some(u32::from(u16::from_be_bytes(
@@ -2571,15 +2574,8 @@ fn image_size(b: &[u8]) -> Option<(u32, u32)> {
     let be32 = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let le32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let le24 = |at: usize| Some(le16(at)? | u32::from(*b.get(at + 2)?) << 16);
-    if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
         return Some((be32(16)?, be32(20)?));
-    }
-    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
-        return Some((le16(6)?, le16(8)?));
-    }
-    if b.starts_with(b"BM") {
-        // The height is negative for rows stored top first.
-        return Some((le32(18)?, (le32(22)? as i32).unsigned_abs()));
     }
     if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
         return match b.get(12..16)? {
@@ -2597,23 +2593,20 @@ fn image_size(b: &[u8]) -> Option<(u32, u32)> {
     if b.starts_with(&[0xff, 0xd8]) {
         // Segment by segment to the frame header, which holds the size.
         let mut at = 2;
-        loop {
-            if *b.get(at)? != 0xff {
-                return None;
-            }
-            let marker = *b.get(at + 1)?;
-            match marker {
-                // Padding before a marker.
-                0xff => at += 1,
-                // Markers with nothing after them.
-                0x01 | 0xd0..=0xd8 => at += 2,
-                // Every start-of-frame kind; C4, C8 and CC are tables.
-                0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
-                    return Some((be16(at + 7)?, be16(at + 5)?));
+        while b.get(at) == Some(&0xff) {
+            match b.get(at + 1)? {
+                // Baseline, extended and progressive frames.
+                0xc0..=0xc2 => return Some((be16(at + 7)?, be16(at + 5)?)),
+                // The only segments a photo has before its frame: tables,
+                // the restart interval, application data and comments.
+                0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => {
+                    let length = be16(at + 2)?;
+                    if length < 2 {
+                        return None;
+                    }
+                    at += 2 + length as usize;
                 }
-                // The picture's data, or its end, before any size.
-                0xda | 0xd9 => return None,
-                _ => at += 2 + be16(at + 2)? as usize,
+                _ => return None,
             }
         }
     }
@@ -2850,21 +2843,12 @@ mod read_tests {
         use super::image_size;
         assert_eq!(image_size(&png(640, 480, 0)), Some((640, 480)));
         assert_eq!(image_size(&png(640, 480, 0)[..20]), None);
-        assert_eq!(
-            image_size(b"GIF89a\x40\x01\xf0\x00\x00\x00\x00"),
-            Some((320, 240))
-        );
-        let mut bmp = b"BM".to_vec();
-        bmp.resize(18, 0);
-        bmp.extend(300i32.to_le_bytes());
-        bmp.extend((-200i32).to_le_bytes());
-        assert_eq!(image_size(&bmp), Some((300, 200)));
         // JPEG: an application segment that holds what looks like a frame
         // header is stepped over, to the real one.
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0b];
         jpeg.extend([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01]);
         jpeg.extend([0xff, 0xdb, 0x00, 0x02]);
-        jpeg.extend([0xff, 0xff, 0xc2, 0x00, 0x11, 0x08, 0x0b, 0xb8, 0x0f, 0xa0]);
+        jpeg.extend([0xff, 0xc2, 0x00, 0x11, 0x08, 0x0b, 0xb8, 0x0f, 0xa0]);
         assert_eq!(image_size(&jpeg), Some((4000, 3000)));
         // One that reaches its data with no frame header has no size.
         assert_eq!(image_size(&[0xff, 0xd8, 0xff, 0xda, 0x00, 0x02]), None);
@@ -2897,12 +2881,68 @@ mod read_tests {
             b"<svg/>",
             b"\0\0\0\x1cftypavif",
             b"RIFF\0\0\0\0WAVE",
+            // Pictures, but not kinds a profile picture needs.
+            b"GIF89a\x40\x01\xf0\x00\x00\x00\x00",
+            b"BM\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x40\0\0\0\x40\0\0\0",
         ] {
             assert_eq!(image_size(unknown), None);
         }
         assert!(super::check_whole_file(&png(4096, 4096, 0)).is_ok());
         assert!(super::check_whole_file(&png(4097, 1, 0)).is_err());
         assert!(super::check_whole_file(&png(0, 10, 0)).is_err());
+    }
+
+    /// A GIF's header gives the size of its canvas, and a frame may be far
+    /// larger: this one says 1x1 and holds a 65535x65535 frame. No GIF is
+    /// taken in place of a thumbnail.
+    #[tokio::test]
+    async fn a_gif_is_not_taken_in_place_of_a_thumbnail() {
+        let mut gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00".to_vec();
+        gif.extend(b"\x2c\0\0\0\0\xff\xff\xff\xff\0\x02\0\x3b");
+        let (server, loom) = media_client().await;
+        refuse_thumbnail(&server).await;
+        server
+            .mock_authed_media_download()
+            .ok_bytes(gif)
+            .mount()
+            .await;
+        assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
+    }
+
+    /// A decoder does not step over everything a reader might. Where the two
+    /// could part ways, the size is not known and the file is refused.
+    #[test]
+    fn a_jpeg_that_could_hide_its_frame_header_has_no_size() {
+        use super::image_size;
+        let frame = |side: u16| {
+            let [a, b] = side.to_be_bytes();
+            [0xff, 0xc0, 0x00, 0x11, 0x08, a, b, a, b]
+        };
+        let jpeg = |middle: &[u8]| {
+            let mut bytes = vec![0xff, 0xd8];
+            bytes.extend(middle);
+            bytes.extend(frame(64));
+            bytes
+        };
+        assert_eq!(image_size(&jpeg(&[])), Some((64, 64)));
+        // A huge frame header where a skipped "segment" would be.
+        let mut hidden = vec![0xff, 0x00, 0x00, 0x0b];
+        hidden.extend(frame(65_535));
+        assert_eq!(image_size(&jpeg(&hidden)), None);
+        for middle in [
+            // Reserved and stray markers, and a second start of image.
+            &[0xff, 0x02, 0x00, 0x02][..],
+            &[0xff, 0xf0, 0x00, 0x02],
+            &[0xff, 0xc8, 0x00, 0x02],
+            &[0xff, 0x01],
+            &[0xff, 0xd0],
+            &[0xff, 0xd8],
+            // A length that does not cover itself.
+            &[0xff, 0xe0, 0x00, 0x01],
+            &[0xff, 0xe0, 0x00, 0x00],
+        ] {
+            assert_eq!(image_size(&jpeg(middle)), None, "{middle:02x?}");
+        }
     }
 
     /// A stalled thumbnail gives way to the whole file, and a stalled file
