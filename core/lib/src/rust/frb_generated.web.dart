@@ -149,6 +149,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AlertLevel dco_decode_alert_level(dynamic raw);
+
+  @protected
+  AlertRules dco_decode_alert_rules(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -165,6 +171,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonPresence dco_decode_box_autoadd_person_presence(dynamic raw);
+
+  @protected
+  Poll dco_decode_box_autoadd_poll(dynamic raw);
+
+  @protected
+  ReadMarker dco_decode_box_autoadd_read_marker(dynamic raw);
 
   @protected
   ReplyQuote dco_decode_box_autoadd_reply_quote(dynamic raw);
@@ -207,6 +219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PinnedMessage> dco_decode_list_pinned_message(dynamic raw);
+
+  @protected
+  List<PollAnswer> dco_decode_list_poll_answer(dynamic raw);
 
   @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
@@ -285,6 +300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonPresence? dco_decode_opt_box_autoadd_person_presence(dynamic raw);
 
   @protected
+  Poll? dco_decode_opt_box_autoadd_poll(dynamic raw);
+
+  @protected
+  ReadMarker? dco_decode_opt_box_autoadd_read_marker(dynamic raw);
+
+  @protected
   ReplyQuote? dco_decode_opt_box_autoadd_reply_quote(dynamic raw);
 
   @protected
@@ -309,10 +330,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PinnedMessage dco_decode_pinned_message(dynamic raw);
 
   @protected
+  Poll dco_decode_poll(dynamic raw);
+
+  @protected
+  PollAnswer dco_decode_poll_answer(dynamic raw);
+
+  @protected
   PushPreview dco_decode_push_preview(dynamic raw);
 
   @protected
   ReadMark dco_decode_read_mark(dynamic raw);
+
+  @protected
+  ReadMarker dco_decode_read_marker(dynamic raw);
 
   @protected
   ReadReceipt dco_decode_read_receipt(dynamic raw);
@@ -533,6 +563,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AlertLevel sse_decode_alert_level(SseDeserializer deserializer);
+
+  @protected
+  AlertRules sse_decode_alert_rules(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -555,6 +591,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonPresence sse_decode_box_autoadd_person_presence(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Poll sse_decode_box_autoadd_poll(SseDeserializer deserializer);
+
+  @protected
+  ReadMarker sse_decode_box_autoadd_read_marker(SseDeserializer deserializer);
 
   @protected
   ReplyQuote sse_decode_box_autoadd_reply_quote(SseDeserializer deserializer);
@@ -601,6 +643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PinnedMessage> sse_decode_list_pinned_message(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PollAnswer> sse_decode_list_poll_answer(SseDeserializer deserializer);
 
   @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
@@ -695,6 +740,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Poll? sse_decode_opt_box_autoadd_poll(SseDeserializer deserializer);
+
+  @protected
+  ReadMarker? sse_decode_opt_box_autoadd_read_marker(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReplyQuote? sse_decode_opt_box_autoadd_reply_quote(
     SseDeserializer deserializer,
   );
@@ -725,10 +778,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PinnedMessage sse_decode_pinned_message(SseDeserializer deserializer);
 
   @protected
+  Poll sse_decode_poll(SseDeserializer deserializer);
+
+  @protected
+  PollAnswer sse_decode_poll_answer(SseDeserializer deserializer);
+
+  @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer);
 
   @protected
   ReadMark sse_decode_read_mark(SseDeserializer deserializer);
+
+  @protected
+  ReadMarker sse_decode_read_marker(SseDeserializer deserializer);
 
   @protected
   ReadReceipt sse_decode_read_receipt(SseDeserializer deserializer);
@@ -988,6 +1050,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_alert_level(AlertLevel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_alert_rules(AlertRules self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1014,6 +1082,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_person_presence(
     PersonPresence self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_poll(Poll self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_read_marker(
+    ReadMarker self,
     SseSerializer serializer,
   );
 
@@ -1071,6 +1148,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_pinned_message(
     List<PinnedMessage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_poll_answer(
+    List<PollAnswer> self,
     SseSerializer serializer,
   );
 
@@ -1198,6 +1281,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_poll(Poll? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_read_marker(
+    ReadMarker? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_reply_quote(
     ReplyQuote? self,
     SseSerializer serializer,
@@ -1237,10 +1329,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pinned_message(PinnedMessage self, SseSerializer serializer);
 
   @protected
+  void sse_encode_poll(Poll self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_poll_answer(PollAnswer self, SseSerializer serializer);
+
+  @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer);
 
   @protected
   void sse_encode_read_mark(ReadMark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_read_marker(ReadMarker self, SseSerializer serializer);
 
   @protected
   void sse_encode_read_receipt(ReadReceipt self, SseSerializer serializer);

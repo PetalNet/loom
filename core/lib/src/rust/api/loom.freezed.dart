@@ -411,13 +411,14 @@ extension TimelineActionPatterns on TimelineAction {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TimelineAction_Edit value)?  edit,TResult Function( TimelineAction_Reply value)?  reply,TResult Function( TimelineAction_Reaction value)?  reaction,TResult Function( TimelineAction_Read value)?  read,TResult Function( TimelineAction_Retry value)?  retry,TResult Function( TimelineAction_Cancel value)?  cancel,TResult Function( TimelineAction_RetryReaction value)?  retryReaction,TResult Function( TimelineAction_RetryEdit value)?  retryEdit,TResult Function( TimelineAction_RetryRedaction value)?  retryRedaction,TResult Function( TimelineAction_Redact value)?  redact,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TimelineAction_Edit value)?  edit,TResult Function( TimelineAction_Reply value)?  reply,TResult Function( TimelineAction_Reaction value)?  reaction,TResult Function( TimelineAction_Vote value)?  vote,TResult Function( TimelineAction_Read value)?  read,TResult Function( TimelineAction_Retry value)?  retry,TResult Function( TimelineAction_Cancel value)?  cancel,TResult Function( TimelineAction_RetryReaction value)?  retryReaction,TResult Function( TimelineAction_RetryEdit value)?  retryEdit,TResult Function( TimelineAction_RetryRedaction value)?  retryRedaction,TResult Function( TimelineAction_Redact value)?  redact,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case TimelineAction_Edit() when edit != null:
 return edit(_that);case TimelineAction_Reply() when reply != null:
 return reply(_that);case TimelineAction_Reaction() when reaction != null:
-return reaction(_that);case TimelineAction_Read() when read != null:
+return reaction(_that);case TimelineAction_Vote() when vote != null:
+return vote(_that);case TimelineAction_Read() when read != null:
 return read(_that);case TimelineAction_Retry() when retry != null:
 return retry(_that);case TimelineAction_Cancel() when cancel != null:
 return cancel(_that);case TimelineAction_RetryReaction() when retryReaction != null:
@@ -442,13 +443,14 @@ return redact(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TimelineAction_Edit value)  edit,required TResult Function( TimelineAction_Reply value)  reply,required TResult Function( TimelineAction_Reaction value)  reaction,required TResult Function( TimelineAction_Read value)  read,required TResult Function( TimelineAction_Retry value)  retry,required TResult Function( TimelineAction_Cancel value)  cancel,required TResult Function( TimelineAction_RetryReaction value)  retryReaction,required TResult Function( TimelineAction_RetryEdit value)  retryEdit,required TResult Function( TimelineAction_RetryRedaction value)  retryRedaction,required TResult Function( TimelineAction_Redact value)  redact,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TimelineAction_Edit value)  edit,required TResult Function( TimelineAction_Reply value)  reply,required TResult Function( TimelineAction_Reaction value)  reaction,required TResult Function( TimelineAction_Vote value)  vote,required TResult Function( TimelineAction_Read value)  read,required TResult Function( TimelineAction_Retry value)  retry,required TResult Function( TimelineAction_Cancel value)  cancel,required TResult Function( TimelineAction_RetryReaction value)  retryReaction,required TResult Function( TimelineAction_RetryEdit value)  retryEdit,required TResult Function( TimelineAction_RetryRedaction value)  retryRedaction,required TResult Function( TimelineAction_Redact value)  redact,}){
 final _that = this;
 switch (_that) {
 case TimelineAction_Edit():
 return edit(_that);case TimelineAction_Reply():
 return reply(_that);case TimelineAction_Reaction():
-return reaction(_that);case TimelineAction_Read():
+return reaction(_that);case TimelineAction_Vote():
+return vote(_that);case TimelineAction_Read():
 return read(_that);case TimelineAction_Retry():
 return retry(_that);case TimelineAction_Cancel():
 return cancel(_that);case TimelineAction_RetryReaction():
@@ -469,13 +471,14 @@ return redact(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TimelineAction_Edit value)?  edit,TResult? Function( TimelineAction_Reply value)?  reply,TResult? Function( TimelineAction_Reaction value)?  reaction,TResult? Function( TimelineAction_Read value)?  read,TResult? Function( TimelineAction_Retry value)?  retry,TResult? Function( TimelineAction_Cancel value)?  cancel,TResult? Function( TimelineAction_RetryReaction value)?  retryReaction,TResult? Function( TimelineAction_RetryEdit value)?  retryEdit,TResult? Function( TimelineAction_RetryRedaction value)?  retryRedaction,TResult? Function( TimelineAction_Redact value)?  redact,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TimelineAction_Edit value)?  edit,TResult? Function( TimelineAction_Reply value)?  reply,TResult? Function( TimelineAction_Reaction value)?  reaction,TResult? Function( TimelineAction_Vote value)?  vote,TResult? Function( TimelineAction_Read value)?  read,TResult? Function( TimelineAction_Retry value)?  retry,TResult? Function( TimelineAction_Cancel value)?  cancel,TResult? Function( TimelineAction_RetryReaction value)?  retryReaction,TResult? Function( TimelineAction_RetryEdit value)?  retryEdit,TResult? Function( TimelineAction_RetryRedaction value)?  retryRedaction,TResult? Function( TimelineAction_Redact value)?  redact,}){
 final _that = this;
 switch (_that) {
 case TimelineAction_Edit() when edit != null:
 return edit(_that);case TimelineAction_Reply() when reply != null:
 return reply(_that);case TimelineAction_Reaction() when reaction != null:
-return reaction(_that);case TimelineAction_Read() when read != null:
+return reaction(_that);case TimelineAction_Vote() when vote != null:
+return vote(_that);case TimelineAction_Read() when read != null:
 return read(_that);case TimelineAction_Retry() when retry != null:
 return retry(_that);case TimelineAction_Cancel() when cancel != null:
 return cancel(_that);case TimelineAction_RetryReaction() when retryReaction != null:
@@ -499,12 +502,13 @@ return redact(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String body)?  edit,TResult Function( String body)?  reply,TResult Function( String key)?  reaction,TResult Function( bool private)?  read,TResult Function()?  retry,TResult Function()?  cancel,TResult Function( String key)?  retryReaction,TResult Function()?  retryEdit,TResult Function()?  retryRedaction,TResult Function( String? reason)?  redact,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String body)?  edit,TResult Function( String body)?  reply,TResult Function( String key)?  reaction,TResult Function( List<String> answers)?  vote,TResult Function( bool private)?  read,TResult Function()?  retry,TResult Function()?  cancel,TResult Function( String key)?  retryReaction,TResult Function()?  retryEdit,TResult Function()?  retryRedaction,TResult Function( String? reason)?  redact,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case TimelineAction_Edit() when edit != null:
 return edit(_that.body);case TimelineAction_Reply() when reply != null:
 return reply(_that.body);case TimelineAction_Reaction() when reaction != null:
-return reaction(_that.key);case TimelineAction_Read() when read != null:
+return reaction(_that.key);case TimelineAction_Vote() when vote != null:
+return vote(_that.answers);case TimelineAction_Read() when read != null:
 return read(_that.private);case TimelineAction_Retry() when retry != null:
 return retry();case TimelineAction_Cancel() when cancel != null:
 return cancel();case TimelineAction_RetryReaction() when retryReaction != null:
@@ -529,12 +533,13 @@ return redact(_that.reason);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String body)  edit,required TResult Function( String body)  reply,required TResult Function( String key)  reaction,required TResult Function( bool private)  read,required TResult Function()  retry,required TResult Function()  cancel,required TResult Function( String key)  retryReaction,required TResult Function()  retryEdit,required TResult Function()  retryRedaction,required TResult Function( String? reason)  redact,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String body)  edit,required TResult Function( String body)  reply,required TResult Function( String key)  reaction,required TResult Function( List<String> answers)  vote,required TResult Function( bool private)  read,required TResult Function()  retry,required TResult Function()  cancel,required TResult Function( String key)  retryReaction,required TResult Function()  retryEdit,required TResult Function()  retryRedaction,required TResult Function( String? reason)  redact,}) {final _that = this;
 switch (_that) {
 case TimelineAction_Edit():
 return edit(_that.body);case TimelineAction_Reply():
 return reply(_that.body);case TimelineAction_Reaction():
-return reaction(_that.key);case TimelineAction_Read():
+return reaction(_that.key);case TimelineAction_Vote():
+return vote(_that.answers);case TimelineAction_Read():
 return read(_that.private);case TimelineAction_Retry():
 return retry();case TimelineAction_Cancel():
 return cancel();case TimelineAction_RetryReaction():
@@ -555,12 +560,13 @@ return redact(_that.reason);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String body)?  edit,TResult? Function( String body)?  reply,TResult? Function( String key)?  reaction,TResult? Function( bool private)?  read,TResult? Function()?  retry,TResult? Function()?  cancel,TResult? Function( String key)?  retryReaction,TResult? Function()?  retryEdit,TResult? Function()?  retryRedaction,TResult? Function( String? reason)?  redact,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String body)?  edit,TResult? Function( String body)?  reply,TResult? Function( String key)?  reaction,TResult? Function( List<String> answers)?  vote,TResult? Function( bool private)?  read,TResult? Function()?  retry,TResult? Function()?  cancel,TResult? Function( String key)?  retryReaction,TResult? Function()?  retryEdit,TResult? Function()?  retryRedaction,TResult? Function( String? reason)?  redact,}) {final _that = this;
 switch (_that) {
 case TimelineAction_Edit() when edit != null:
 return edit(_that.body);case TimelineAction_Reply() when reply != null:
 return reply(_that.body);case TimelineAction_Reaction() when reaction != null:
-return reaction(_that.key);case TimelineAction_Read() when read != null:
+return reaction(_that.key);case TimelineAction_Vote() when vote != null:
+return vote(_that.answers);case TimelineAction_Read() when read != null:
 return read(_that.private);case TimelineAction_Retry() when retry != null:
 return retry();case TimelineAction_Cancel() when cancel != null:
 return cancel();case TimelineAction_RetryReaction() when retryReaction != null:
@@ -773,6 +779,80 @@ class _$TimelineAction_ReactionCopyWithImpl<$Res>
   return _then(TimelineAction_Reaction(
 key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class TimelineAction_Vote extends TimelineAction {
+  const TimelineAction_Vote({required  List<String> answers}): _answers = answers,super._();
+  
+
+ final  List<String> _answers;
+ List<String> get answers {
+  if (_answers is EqualUnmodifiableListView) return _answers;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_answers);
+}
+
+
+/// Create a copy of TimelineAction
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$TimelineAction_VoteCopyWith<TimelineAction_Vote> get copyWith => _$TimelineAction_VoteCopyWithImpl<TimelineAction_Vote>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is TimelineAction_Vote&&const DeepCollectionEquality().equals(other.answers, _answers));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_answers));
+}
+
+@override
+String toString() {
+    return 'TimelineAction.vote(answers: $answers)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $TimelineAction_VoteCopyWith<$Res> implements $TimelineActionCopyWith<$Res> {
+  factory $TimelineAction_VoteCopyWith(TimelineAction_Vote value, $Res Function(TimelineAction_Vote) _then) = _$TimelineAction_VoteCopyWithImpl;
+@useResult
+$Res call({
+ List<String> answers
+});
+
+
+
+
+}
+/// @nodoc
+class _$TimelineAction_VoteCopyWithImpl<$Res>
+    implements $TimelineAction_VoteCopyWith<$Res> {
+  _$TimelineAction_VoteCopyWithImpl(this._self, this._then);
+
+  final TimelineAction_Vote _self;
+  final $Res Function(TimelineAction_Vote) _then;
+
+/// Create a copy of TimelineAction
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? answers = null,}) {
+  return _then(TimelineAction_Vote(
+answers: null == answers ? _self._answers : answers // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

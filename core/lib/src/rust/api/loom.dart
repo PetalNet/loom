@@ -10,6 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `session`, `typer`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -69,6 +70,12 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<String> accountProfile();
 
+  Future<AlertRules> addAlertKeyword({required String word});
+
+  /// The account's push rules (#253): what alerts by default in chats of
+  /// two people and in larger ones, and the keywords.
+  Future<AlertRules> alertRules();
+
   /// Whether "@room" can be offered in a room: a Matrix group where this
   /// account's power level lets it notify everyone (#239).
   Future<bool> canMentionRoom({required String roomId});
@@ -85,6 +92,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
   Future<void> fillPreviews();
+
+  /// The room's `m.fully_read` marker as the server holds it: where the
+  /// account last read up to, on any device (#250).
+  Future<ReadMarker?> fullyRead({required String roomId});
 
   /// "Delete for me": hides a message on this account's devices only.
   Future<void> hideForMe({required String roomId, required String itemId});
@@ -136,6 +147,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// People who can be @mentioned in a room, sorted by name.
   Future<List<Typer>> mentionCandidates({required String roomId});
 
+  /// Whether the room only alerts for mentions and keywords.
+  Future<bool> mentionsOnly({required String roomId});
+
   /// The newest event the server has given the room, which `mark_read`
   /// reads up to by default.
   Future<String?> newestEvent({required String roomId});
@@ -175,6 +189,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<String?> readDraft({required String roomId});
 
   Future<void> recover({required String recoveryKey});
+
+  Future<AlertRules> removeAlertKeyword({required String word});
 
   Future<void> renameSession({required String id, required String name});
 
@@ -256,6 +272,12 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings it back.
   Future<void> setArchived({required String roomId, required bool on_});
 
+  /// Each change answers with the rules as they now stand.
+  Future<AlertRules> setDefaultAlerts({
+    required bool direct,
+    required AlertLevel level,
+  });
+
   /// Pin (`m.favourite`), Low (`m.lowpriority`), Mute and Mark unread
   /// from the chat-row long-press.
   Future<void> setFavourite({required String roomId, required bool on_});
@@ -267,6 +289,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<void> setIgnored({required String userId, required bool on_});
 
   Future<void> setLowPriority({required String roomId, required bool on_});
+
+  Future<void> setMentionsOnly({required String roomId, required bool on_});
 
   Future<void> setMuted({required String roomId, required bool on_});
 
@@ -360,6 +384,40 @@ abstract class SubscriptionCancellation implements RustOpaqueInterface {
 
   static Future<SubscriptionCancellation> create() =>
       RustLib.instance.api.crateApiLoomSubscriptionCancellationCreate();
+}
+
+/// What alerts by default in one kind of chat (#253).
+enum AlertLevel {
+  all,
+
+  /// Mentions and keywords only.
+  mentions,
+  off,
+}
+
+/// The account's push rules the Notifications page edits.
+class AlertRules {
+  final AlertLevel direct;
+  final AlertLevel groups;
+  final List<String> keywords;
+
+  const AlertRules({
+    required this.direct,
+    required this.groups,
+    required this.keywords,
+  });
+
+  @override
+  int get hashCode => direct.hashCode ^ groups.hashCode ^ keywords.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AlertRules &&
+          runtimeType == other.runtimeType &&
+          direct == other.direct &&
+          groups == other.groups &&
+          keywords == other.keywords;
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.
@@ -695,6 +753,82 @@ class PinnedMessage {
           ts == other.ts;
 }
 
+/// A poll in the timeline (#237).
+class Poll {
+  final String question;
+  final List<PollAnswer> answers;
+
+  /// How many answers one person may choose.
+  final int maxSelections;
+
+  /// Whether results are out: once it ended, or before that unless the
+  /// poll keeps them until then.
+  final bool revealed;
+  final bool ended;
+
+  const Poll({
+    required this.question,
+    required this.answers,
+    required this.maxSelections,
+    required this.revealed,
+    required this.ended,
+  });
+
+  @override
+  int get hashCode =>
+      question.hashCode ^
+      answers.hashCode ^
+      maxSelections.hashCode ^
+      revealed.hashCode ^
+      ended.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Poll &&
+          runtimeType == other.runtimeType &&
+          question == other.question &&
+          answers == other.answers &&
+          maxSelections == other.maxSelections &&
+          revealed == other.revealed &&
+          ended == other.ended;
+}
+
+/// One answer of a poll and who chose it.
+class PollAnswer {
+  /// What a vote names it by.
+  final String id;
+  final String text;
+
+  /// Who chose it, once each. Empty while the poll keeps its results
+  /// until it ends.
+  final List<String> voters;
+
+  /// This account chose it.
+  final bool mine;
+
+  const PollAnswer({
+    required this.id,
+    required this.text,
+    required this.voters,
+    required this.mine,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ text.hashCode ^ voters.hashCode ^ mine.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PollAnswer &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          text == other.text &&
+          voters == other.voters &&
+          mine == other.mine;
+}
+
 @freezed
 sealed class PushPreview with _$PushPreview {
   const PushPreview._();
@@ -731,6 +865,26 @@ enum ReadMark {
   /// The server could not be reached, or could not answer: worth sending
   /// again later.
   unreachable,
+}
+
+/// The event an account has read up to in a room, and when it was sent
+/// (milliseconds), if this device holds the event (#250).
+class ReadMarker {
+  final String eventId;
+  final BigInt? ts;
+
+  const ReadMarker({required this.eventId, this.ts});
+
+  @override
+  int get hashCode => eventId.hashCode ^ ts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReadMarker &&
+          runtimeType == other.runtimeType &&
+          eventId == other.eventId &&
+          ts == other.ts;
 }
 
 class ReadReceipt {
@@ -1207,6 +1361,11 @@ sealed class TimelineAction with _$TimelineAction {
       TimelineAction_Reply;
   const factory TimelineAction.reaction({required String key}) =
       TimelineAction_Reaction;
+
+  /// Votes in a poll for these answer IDs, replacing this account's
+  /// earlier vote; none takes the vote back.
+  const factory TimelineAction.vote({required List<String> answers}) =
+      TimelineAction_Vote;
   const factory TimelineAction.read({required bool private}) =
       TimelineAction_Read;
 
@@ -1308,6 +1467,9 @@ class TimelineEntry {
   /// The message's sanitized HTML `formatted_body`, if it has one.
   final String? html;
 
+  /// `kind` "poll" only: its answers and votes; `body` is the question.
+  final Poll? poll;
+
   const TimelineEntry({
     required this.id,
     required this.sender,
@@ -1339,6 +1501,7 @@ class TimelineEntry {
     this.threadRoot,
     this.geoUri,
     this.html,
+    this.poll,
   });
 
   @override
@@ -1372,7 +1535,8 @@ class TimelineEntry {
       reply.hashCode ^
       threadRoot.hashCode ^
       geoUri.hashCode ^
-      html.hashCode;
+      html.hashCode ^
+      poll.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1408,7 +1572,8 @@ class TimelineEntry {
           reply == other.reply &&
           threadRoot == other.threadRoot &&
           geoUri == other.geoUri &&
-          html == other.html;
+          html == other.html &&
+          poll == other.poll;
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.

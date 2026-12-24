@@ -30,6 +30,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
           currentChatProvider,
           shownTimelineProvider,
           chatFailingProvider,
+          newMessagesProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ReceiptsProvider.$allTransitiveDependencies0,
@@ -38,6 +39,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
           ReceiptsProvider.$allTransitiveDependencies3,
           ReceiptsProvider.$allTransitiveDependencies4,
           ReceiptsProvider.$allTransitiveDependencies5,
+          ReceiptsProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -50,6 +52,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   static final $allTransitiveDependencies4 =
       ShownTimelineProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 = chatFailingProvider;
+  static final $allTransitiveDependencies6 = newMessagesProvider;
 
   @override
   String debugGetCreateSourceHash() => _$receiptsHash();
@@ -67,7 +70,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   }
 }
 
-String _$receiptsHash() => r'da3079fc5e4ba28ee33a70623a2186f18c6a5e72';
+String _$receiptsHash() => r'3e2c81c9afddf30de63866e1c9986635e5aaefb8';
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.

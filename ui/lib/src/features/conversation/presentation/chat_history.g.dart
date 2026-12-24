@@ -48,6 +48,7 @@ final class ChatHistoryProvider
           ChatHistoryProvider.$allTransitiveDependencies8,
           ChatHistoryProvider.$allTransitiveDependencies9,
           ChatHistoryProvider.$allTransitiveDependencies10,
+          ChatHistoryProvider.$allTransitiveDependencies11,
         },
       );
 
@@ -66,6 +67,8 @@ final class ChatHistoryProvider
   static final $allTransitiveDependencies9 = receiptsProvider;
   static final $allTransitiveDependencies10 =
       ReceiptsProvider.$allTransitiveDependencies5;
+  static final $allTransitiveDependencies11 =
+      ReceiptsProvider.$allTransitiveDependencies6;
 
   @override
   String debugGetCreateSourceHash() => _$chatHistoryHash();
