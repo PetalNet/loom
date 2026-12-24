@@ -352,7 +352,6 @@ mod tests {
         test_utils::mocks::MatrixMockServer,
     };
     use serde_json::json;
-    use std::time::Duration;
     use wiremock::{
         Mock, ResponseTemplate,
         matchers::{body_partial_json, method, path_regex, query_param},
@@ -413,7 +412,11 @@ mod tests {
 
     /// The server's one answer to every search, which has to be asked for
     /// `times` times.
-    async fn searches(server: &MatrixMockServer, answer: ResponseTemplate, times: u64) {
+    async fn searches(
+        server: &MatrixMockServer,
+        answer: impl wiremock::Respond + 'static,
+        times: u64,
+    ) {
         Mock::given(method("POST"))
             .and(path_regex(".*/search$"))
             .respond_with(answer)
@@ -680,18 +683,33 @@ mod tests {
     /// is the device's to search: what the server said of it is not shown.
     async fn a_room_found_encrypted_before_the_answer_is_left_out_of_it() {
         let server = MatrixMockServer::new().await;
+        // A mock server answers one request at a time. The search is sent on
+        // to another one, which holds it while this one answers the sync.
+        let holds = MatrixMockServer::new().await;
         let (client, loom) = in_open_room(&server).await;
         let open = room_id!("!open:loom.test");
+        let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = std::sync::Mutex::new(released);
+        let found = answer(vec![message(open, "$a", QUILL, 1, "ferry")], None);
+        let tell = asked.clone();
+        // Held until the test lets go, or has failed and dropped its end.
+        let hold = move |_: &wiremock::Request| {
+            tell.notify_one();
+            let _ = released.lock().unwrap().recv();
+            found.clone()
+        };
+        searches(&holds, hold, 1).await;
+        let there = format!("{}/search", holds.server().uri());
         searches(
             &server,
-            answer(vec![message(open, "$a", QUILL, 1, "ferry")], None)
-                .set_delay(Duration::from_millis(400)),
+            ResponseTemplate::new(307).insert_header("location", there.as_str()),
             1,
         )
         .await;
         let rooms = [open.to_string()];
         let (page, ()) = tokio::join!(loom.search_messages(&rooms, "ferry", None), async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            asked.notified().await;
             server
                 .mock_sync()
                 .respond_with_code_and_json(
@@ -705,14 +723,10 @@ mod tests {
                 .mount()
                 .await;
             client.sync_once(Default::default()).await.unwrap();
+            let room = client.get_room(open).unwrap();
+            assert!(room.encryption_state().is_encrypted());
+            release.send(()).unwrap();
         });
-        assert!(
-            client
-                .get_room(open)
-                .unwrap()
-                .encryption_state()
-                .is_encrypted()
-        );
         assert_eq!(page.unwrap(), MessagePage::default());
     }
 
