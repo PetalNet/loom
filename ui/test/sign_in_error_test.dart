@@ -23,6 +23,12 @@ void main() {
         SignInStep.code,
       ),
     ).equals("Wrong or expired code");
+    check(
+      signInError(
+        "AnyhowException(homeserver: an @ in the address)",
+        SignInStep.password,
+      ),
+    ).equals("Enter the server's address without an @");
     check(signInError("AnyhowException(something new)", SignInStep.requestCode))
         .equals("Couldn't send a code. Try again.");
     check(

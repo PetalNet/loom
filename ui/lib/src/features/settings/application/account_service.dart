@@ -1,6 +1,11 @@
 import "dart:convert";
 import "dart:typed_data";
 
+// The generated FRB binding lives in the sibling package, as in
+// live_session.dart.
+// ignore: implementation_imports
+import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
+
 import "../../push/application/matrix_delivery.dart";
 import "../../session/data/live_session.dart";
 
@@ -31,6 +36,9 @@ abstract class AccountService {
   /// Ends this device's session on the homeserver, the one step of signing
   /// out that needs the server. Throws while the server hasn't confirmed it.
   Future<void> signOut();
+
+  /// Which saved session record is this session's own.
+  Future<SavedAs> savedAs();
 }
 
 class LiveAccountService implements AccountService {
@@ -80,9 +88,13 @@ class LiveAccountService implements AccountService {
     } on Object {
       // Never strand a user in a session. The service also checks scope.
     }
+    await LiveSession.checkEnded(await session.ready);
     // The core keeps no renewed record from here on, or again if this fails.
     await (await session.ready).logoutHere();
     // One it handed over before that must not outlive the sign-out.
     await LiveSession.stopKeepingRecord();
   }
+
+  @override
+  Future<SavedAs> savedAs() async => await (await session.ready).savedAs();
 }

@@ -512,36 +512,40 @@ impl std::ops::Deref for Shared {
     }
 }
 
-/// One client per process. A push handler that starts while the app is open
-/// (or the app opening after one) reuses it instead of opening the SQLite
-/// store twice.
-static CURRENT: std::sync::Mutex<Option<(String, Arc<Shared>)>> = std::sync::Mutex::new(None);
+/// The account's client. See `loom_core::current`.
+static CURRENT: std::sync::Mutex<loom_core::current::Current<Shared>> =
+    std::sync::Mutex::new(loom_core::current::Current::new());
 
-fn session(data_dir: &str, c: LoomClient) -> LoomSession {
+fn shared(c: LoomClient) -> Arc<Shared> {
     #[cfg(not(target_family = "wasm"))]
     let shared = c;
     #[cfg(target_family = "wasm")]
     let shared = Shared(c);
-    let inner = Arc::new(shared);
-    *CURRENT.lock().unwrap() = Some((data_dir.to_owned(), inner.clone()));
+    Arc::new(shared)
+}
+
+/// The session of a login that succeeded.
+fn session(data_dir: &str, c: LoomClient) -> LoomSession {
+    let inner = shared(c);
+    CURRENT.lock().unwrap().signed_in(data_dir, inner.clone());
     LoomSession { inner }
 }
 
 /// `c` is over: nothing that asks for the current session gets it.
 fn forget(c: &Arc<Shared>) {
-    let mut slot = CURRENT.lock().unwrap();
-    if slot.as_ref().is_some_and(|(_, now)| Arc::ptr_eq(now, c)) {
-        *slot = None;
-    }
+    CURRENT.lock().unwrap().forget(c);
 }
 
 fn current(data_dir: &str) -> Option<LoomSession> {
-    match &*CURRENT.lock().unwrap() {
-        Some((dir, inner)) if dir == data_dir => Some(LoomSession {
-            inner: inner.clone(),
-        }),
-        _ => None,
-    }
+    let inner = CURRENT.lock().unwrap().get(data_dir)?;
+    Some(LoomSession { inner })
+}
+
+/// Which saved session record is a session's own.
+pub struct SavedAs {
+    pub user: String,
+    pub device: String,
+    pub store: String,
 }
 
 pub async fn beeper_request_code(email: String) -> Result<String> {
@@ -649,17 +653,25 @@ pub async fn browser_sign_in_cancel() {
     loom_core::signin::cancel();
 }
 
-/// Off the web: saves the record a login returned, then deletes the stores it
-/// does not name. See `loom_core::keep_sign_in`. The web app seals and keeps
-/// its own.
+/// Saves the record a login returned, then deletes the stores it does not
+/// name (see `loom_core::keep_sign_in`), and stops the client the login
+/// replaced. The web app has sealed and saved the record itself by now.
 pub async fn keep_sign_in(data_dir: String, record: String) -> Result<()> {
-    #[cfg(not(target_family = "wasm"))]
-    return on_rt(async move { loom_core::keep_sign_in(data_dir.as_ref(), &record) }).await;
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = (data_dir, record);
-        anyhow::bail!("the web app keeps its own session record")
-    }
+    on_rt(async move {
+        #[cfg(not(target_family = "wasm"))]
+        loom_core::keep_sign_in(data_dir.as_ref(), &record)?;
+        #[cfg(target_family = "wasm")]
+        drop(record);
+        if let Some(now) = current(&data_dir) {
+            now.inner.record_kept();
+        }
+        let before = CURRENT.lock().unwrap().kept(&data_dir);
+        if let Some(before) = before {
+            before.replaced().await;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Matrix password login (m.login.password) against any homeserver URL.
@@ -694,10 +706,16 @@ pub async fn restore_session(data_dir: String, record: String) -> Result<LoomSes
         if let Some(s) = current(&data_dir) {
             return Ok(s);
         }
-        Ok(session(
-            &data_dir,
-            LoomClient::restore(&data_dir, &record).await?,
-        ))
+        let restored = shared(LoomClient::restore(&data_dir, &record).await?);
+        let inner = CURRENT
+            .lock()
+            .unwrap()
+            .restored(&data_dir, restored.clone());
+        if !Arc::ptr_eq(&inner, &restored) {
+            // Someone signed in meanwhile.
+            restored.replaced().await;
+        }
+        Ok(LoomSession { inner })
     })
     .await
 }
@@ -768,6 +786,16 @@ impl LoomSession {
 
     pub async fn user_id(&self) -> String {
         self.inner.user_id()
+    }
+
+    /// Which saved session record is this session's own.
+    pub async fn saved_as(&self) -> SavedAs {
+        let (user, device, store) = self.inner.saved_as();
+        SavedAs {
+            user,
+            device,
+            store,
+        }
     }
 
     pub async fn start_sync(&self, sink: StreamSink<String>) -> Result<()> {

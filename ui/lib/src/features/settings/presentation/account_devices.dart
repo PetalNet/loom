@@ -56,9 +56,15 @@ bool isAccountCache(String key, String user) =>
 /// iMessage runs on this phone. Text drafts travel with the account (#413),
 /// so only what hasn't reached it is counted: [text] drafts that couldn't
 /// sync, and [media] drafts, which stay on the device.
-String signOutNote({required bool apple, required int text, int? media}) => [
+String signOutNote({
+  required bool apple,
+  required int text,
+  int? media,
+  bool ended = false,
+}) => [
   "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
   "Make sure you can recover your encrypted history first.",
+  if (ended) "Your server has ended this session. This device may still be listed there.",
   if (text > 0 || media != 0)
     [
       if (text > 0) "Text drafts not synced yet: $text",
@@ -323,7 +329,12 @@ class _Devices extends ConsumerState<AccountDevices> {
             action: "Sign out",
             icon: Symbols.logout_rounded,
             subject: Text(user),
-            note: signOutNote(apple: apple, text: text, media: media),
+            note: signOutNote(
+              apple: apple,
+              text: text,
+              media: media,
+              ended: ref.read(syncStatusProvider(login)).value == signedOut,
+            ),
           )) {
         return;
       }
@@ -356,7 +367,7 @@ class _Devices extends ConsumerState<AccountDevices> {
         }
       }
     }
-    await purgeStore(user);
+    await purgeStore(await _service!.savedAs());
     // One sign-out covers every account chats come through. iMessage has no
     // server step: its login and messages only exist on this phone. Until
     // that is confirmed this page stays, so the next login can't inherit it.

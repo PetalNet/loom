@@ -102,16 +102,12 @@ class LiveSession
         final rust.SubscriptionCancellation signal = stop =
             await rust.SubscriptionCancellation.create();
         if (stopped) return await signal.cancel();
-        unwatch = followSavedRecord(
-          listen: (saved) => onSessionRecordSaved(dir, saved),
-          read: () => readSessionRecord(dir),
-          adopt: (record) => session.adoptSessionRecord(record: record),
-        );
+        unwatch = _savedRecord(session, dir).follow();
         await for (final String record in session.sessionRecords(
           cancellation: signal,
         )) {
           if (stopped) break;
-          final Future<void> write = writeSessionRecord(dir, record);
+          final Future<void> write = renewSessionRecord(dir, record);
           _keeping = write.then((_) {}, onError: (Object _) {});
           await write;
         }
@@ -120,6 +116,25 @@ class LiveSession
         consoleError("Session record not kept: ${e.runtimeType}");
       }
     }());
+  }
+
+  static final _records = Expando<SavedRecord>();
+
+  /// What this tab knows of the record other tabs save for [session].
+  static SavedRecord _savedRecord(rust.LoomSession session, String dir) =>
+      _records[session] ??= SavedRecord(
+        listen: (saved) => onSessionRecordSaved(dir, saved),
+        read: () => readSessionRecord(dir),
+        adopt: (record) => session.adoptSessionRecord(record: record),
+        openAgain: openAgain,
+      );
+
+  /// Before a sign-out: throws if another tab goes on with this session after
+  /// all, in which case the page starts over from its record.
+  static Future<void> checkEnded(rust.LoomSession session) async {
+    if (kIsWeb && !await _savedRecord(session, await _dir).maySignOut()) {
+      throw StateError("The session goes on in another tab");
+    }
   }
 
   @override
@@ -209,7 +224,9 @@ class LiveSession
     final (rust.LoomSession session, String record) = login;
     try {
       if (givenUp?.call() ?? false) throw const BrowserSignInCancelled();
-      await writeSessionRecord(await _dir, record);
+      final String dir = await _dir;
+      await writeSessionRecord(dir, record);
+      await rust.keepSignIn(dataDir: dir, record: record);
     } on Object {
       session.abandon().ignore();
       rethrow;
@@ -382,21 +399,11 @@ class LiveSession
         ? handle.startSync().asyncMap((status) async {
             // Before the person is told to sign out, which would end the
             // session for every tab.
-            if (status != signedOut || !await _goesOnElsewhere(handle)) {
-              return status;
-            }
-            openAgain();
-            return "running";
+            if (status != signedOut) return status;
+            final SavedRecord saved = _savedRecord(handle, await _dir);
+            return await saved.refused() ? status : "running";
           })
         : handle.startSync();
-  }
-
-  Future<bool> _goesOnElsewhere(rust.LoomSession handle) async {
-    final String dir = await _dir;
-    return await goesOnElsewhere(
-      read: () => readSessionRecord(dir),
-      adopt: (record) => handle.adoptSessionRecord(record: record),
-    );
   }
 
   Future<void> _applyPresence(rust.LoomSession handle) async {

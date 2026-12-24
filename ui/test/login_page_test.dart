@@ -421,6 +421,21 @@ void main() {
     check(signIn.sent).deepEquals([("https://matrix.example.org/", "made-up")]);
   });
 
+  // The keyboard's "done" can come before the page is drawn again.
+  testWidgets("an account typed over another doesn't go to that one's server", (
+    t,
+  ) async {
+    final signIn = _Browser(takesPassword: true);
+    await openWith(t, signIn);
+    await t.enterText(find.byType(TextField).last, "made-up");
+    await t.pumpAndSettle();
+    t.widget<TextField>(find.byType(TextField).first).controller!.text =
+        "@wren:elsewhere.example";
+    t.widget<TextField>(find.byType(TextField).last).onSubmitted!("made-up");
+    await t.pumpAndSettle();
+    check(signIn.sent).isEmpty();
+  });
+
   testWidgets("the server that was typed takes the password at once", (
     t,
   ) async {

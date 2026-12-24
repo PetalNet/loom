@@ -1,37 +1,32 @@
-import "dart:convert";
 import "dart:js_interop";
 
+// The generated FRB binding lives in the sibling package, as in
+// live_session.dart.
+// ignore: implementation_imports
+import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:web/web.dart" as web;
 
-Future<void> purgeStore(String user) async {
+import "record_owner.dart";
+
+/// Removes the session [own], which has ended, from this browser: its record
+/// and every database. If the saved record is another sign-in's, that and its
+/// databases stay, and only [own]'s go.
+Future<void> purgeStore(rust.SavedAs own) async {
   final web.Storage storage = web.window.localStorage;
   const key = "loom/session.json";
-  final String? raw = storage.getItem(key);
-  if (raw == null) return;
-  final record = jsonDecode(raw) as Map<String, Object?>;
-  final Object? prefix = record["store"];
-  if (record["user_id"] != user ||
-      prefix is! String ||
-      !RegExp(r"^loom-[0-9]+$").hasMatch(prefix)) {
-    throw StateError("Session changed");
-  }
-  storage.removeItem(key);
+  final List<String> present = await _stores();
+  // From here to the deletions nothing is waited for, so that no other tab's
+  // sign-in can come between.
+  final String? saved = storage.getItem(key);
+  final Set<String> names = databasesToDelete(
+    own: own,
+    saved: saved,
+    present: present,
+    now: DateTime.now(),
+  );
+  if (saved != null && recordOwner(saved) == own) storage.removeItem(key);
   // Deletion waits for outstanding SDK handles. Reload after clearing local
   // preferences to release the current tab's connections.
-  final Set<String> names = {
-    for (final suffix in [
-      "",
-      "::matrix-sdk-state",
-      "::matrix-sdk-crypto",
-      "::matrix-sdk-crypto-meta",
-      "::event_cache",
-      "::media",
-    ])
-      "$prefix$suffix",
-    // And those of sign-ins that never finished, or were replaced: no
-    // record names any of them now.
-    ...await _stores(),
-  };
   // A browser's own function can't be torn off.
   // ignore: prefer_foreach
   for (final name in names) {

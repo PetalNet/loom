@@ -13,6 +13,7 @@ pub mod beeper;
 pub mod bridged;
 pub mod calls;
 mod contacts;
+pub mod current;
 mod drafts;
 pub mod edits;
 pub mod faults;
@@ -815,15 +816,52 @@ mod disk {
     #[cfg(not(target_family = "wasm"))]
     use std::path::PathBuf;
 
+    /// Held by whoever writes the record, from before it looks at the one
+    /// that is there.
+    #[cfg(not(target_family = "wasm"))]
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(not(target_family = "wasm"))]
+    fn writing() -> std::sync::MutexGuard<'static, ()> {
+        WRITING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits for a renewal's write that is under way.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn wait_for_writes() {
+        drop(writing());
+    }
+
+    /// Replaces the saved record with the one `renewed` gives, of the session
+    /// whose store is `store`, if the saved record is that session's. False if
+    /// it is not: another device has signed in since, or the account signed
+    /// out, and an older client must not put its own record back. `renewed`
+    /// may answer None, for a session that is over.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn renew_record(
+        dir: &Path,
+        store: &str,
+        renewed: impl FnOnce() -> Option<String>,
+    ) -> std::io::Result<bool> {
+        let _one = writing();
+        if saved_store(dir)?.as_deref() != Some(store) {
+            return Ok(false);
+        }
+        let Some(record) = renewed() else {
+            return Ok(false);
+        };
+        write_record(dir, &record)?;
+        Ok(true)
+    }
+
     /// Replaces the session record in `dir` whole, readable by this user
     /// only: an OAuth session's is rewritten every few minutes (#255), and
     /// a half-written one would sign the account out. The app reads the same
-    /// file (`saved_identity.dart`) and never writes it.
+    /// file (`saved_identity.dart`) and never writes it. The caller holds
+    /// [`WRITING`].
     #[cfg(not(target_family = "wasm"))]
-    pub fn keep_record(dir: &Path, record: &str) -> std::io::Result<()> {
+    fn write_record(dir: &Path, record: &str) -> std::io::Result<()> {
         use std::io::Write;
-        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let fresh = dir.join("session.json.core.new");
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -850,8 +888,15 @@ mod disk {
     #[cfg(not(target_family = "wasm"))]
     pub fn keep_sign_in(dir: &Path, record: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        keep_record(dir, record)?;
-        sweep(dir);
+        {
+            let _one = writing();
+            write_record(dir, record)?;
+        }
+        // The new record must be the one a power cut leaves before what the
+        // old one names goes. Where that can't be had, the next start sweeps.
+        if std::fs::File::open(dir).and_then(|d| d.sync_all()).is_ok() {
+            sweep(dir);
+        }
         Ok(())
     }
 
@@ -1137,6 +1182,9 @@ async fn find_login(user: &str, homeserver: &str, sso: bool) -> Result<LoginServ
     if server.is_empty() {
         anyhow::bail!("no homeserver");
     }
+    // In `https://matrix.org@evil.example` all before the @ is a user name,
+    // and the server is the other one. No homeserver's address needs it.
+    anyhow::ensure!(!server.contains('@'), "homeserver: an @ in the address");
     let builder = Client::builder().server_name_or_homeserver_url(&server);
     #[cfg(not(target_family = "wasm"))]
     let builder = builder.http_client(sdk_http()?);
@@ -1515,6 +1563,28 @@ impl LoomClient {
         let mut loom = Self::with_crypto_store(client, data_dir.to_path_buf(), Some(crypto_store));
         loom.store = Some(store);
         Ok((loom, record))
+    }
+
+    /// Which saved record is this session's: its user, device and store.
+    pub fn saved_as(&self) -> (String, String, String) {
+        (
+            self.user_id(),
+            self.client
+                .device_id()
+                .map(|d| d.to_string())
+                .unwrap_or_default(),
+            self.store
+                .as_ref()
+                .map(|s| s.name().to_owned())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// For a client whose account another sign-in has taken over: it never
+    /// writes the saved record again, and stops.
+    pub async fn replaced(&self) {
+        self.tokens.retire();
+        self.stop().await;
     }
 
     /// For a login that succeeded but is not wanted, because it was given up

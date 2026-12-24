@@ -3,6 +3,8 @@ import "dart:js_interop";
 
 import "package:web/web.dart" as web;
 
+import "record_owner.dart";
+
 Future<bool> hasSavedSession(String dir) async {
   try {
     return web.window.localStorage.getItem("$dir/session.json") != null;
@@ -62,7 +64,7 @@ Future<String?> readSessionRecord(String dir) async {
   return raw;
 }
 
-/// Keeps the record with its tokens sealed under the page's
+/// Keeps a sign-in's record, whatever is there, with its tokens sealed under the page's
 /// non-extractable key. index.html reads this key before Dart starts, and
 /// other tabs watch it, so the rest of the record stays as it was. Without
 /// a key (no IndexedDB or WebCrypto) the tokens are not stored at all: the
@@ -72,6 +74,19 @@ Future<void> writeSessionRecord(String dir, String record) async {
   final _Seal? seal = await _seal();
   if (seal == null) return;
   web.window.localStorage.setItem(key, await _sealToken(seal, key, record));
+}
+
+/// Keeps a renewed record, unless the one saved is another sign-in's by now, or
+/// the account is signed out and there is none.
+Future<void> renewSessionRecord(String dir, String record) async {
+  final key = "$dir/session.json";
+  final _Seal? seal = await _seal();
+  if (seal == null) return;
+  final String sealed = await _sealToken(seal, key, record);
+  // Looked at only now: sealing took a moment, and from here to the write
+  // nothing is waited for.
+  if (!renews(web.window.localStorage.getItem(key), record)) return;
+  web.window.localStorage.setItem(key, sealed);
 }
 
 Future<String> _sealToken(_Seal seal, String key, String record) async {

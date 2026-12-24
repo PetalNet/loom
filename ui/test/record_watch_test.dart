@@ -14,14 +14,15 @@ void main() {
     // before anything here listens.
     final saved = _Storage("first")..save("second");
     final adopted = <String>[];
-    final void Function() stop = followSavedRecord(
+    final void Function() stop = SavedRecord(
       listen: saved.listen,
       read: saved.read,
       adopt: (record) async {
         adopted.add(record);
         return true;
       },
-    );
+      openAgain: () => fail("nothing was refused"),
+    ).follow();
     await pumpEventQueue();
     check(adopted).deepEquals(["second"]);
     saved.save("third");
@@ -36,7 +37,7 @@ void main() {
   test("one saved as the listener starts is not lost either", () async {
     final saved = _Storage("first");
     final adopted = <String>[];
-    followSavedRecord(
+    SavedRecord(
       listen: (heard) {
         // The last moment at which nobody would be told.
         saved.save("second");
@@ -47,7 +48,8 @@ void main() {
         adopted.add(record);
         return true;
       },
-    );
+      openAgain: () => fail("nothing was refused"),
+    ).follow();
     await pumpEventQueue();
     check(adopted).deepEquals(["second"]);
   });
@@ -55,27 +57,84 @@ void main() {
   test(
     "a refusal counts only if no other tab goes on with the session",
     () async {
-      Future<bool> elsewhere(String? record, {bool news = true}) =>
-          goesOnElsewhere(read: () async => record, adopt: (_) async => news);
-      check(await elsewhere("theirs")).isTrue();
-      check(await elsewhere("ours", news: false)).isFalse();
-      check(await elsewhere(null)).isFalse();
+      var opened = 0;
+      Future<bool> ended(
+        Future<String?> Function() read,
+        Future<bool> Function(String record) adopt,
+      ) => SavedRecord(
+        listen: (_) => () {},
+        read: read,
+        adopt: adopt,
+        openAgain: () => opened++,
+      ).refused();
+      check(await ended(() async => "theirs", (_) async => true)).isFalse();
+      check(opened).equals(1);
+      check(await ended(() async => "ours", (_) async => false)).isTrue();
+      check(await ended(() async => null, (_) async => true)).isTrue();
       // A record that can't be read, or is another account's, is no reason to
       // hide that sync has stopped.
       check(
-        await goesOnElsewhere(
-          read: () async => throw StateError("sealed"),
-          adopt: (_) async => true,
-        ),
-      ).isFalse();
+        await ended(() async => throw StateError("sealed"), (_) async => true),
+      ).isTrue();
       check(
-        await goesOnElsewhere(
-          read: () async => "someone else's",
-          adopt: (_) async => throw StateError("another session's record"),
+        await ended(
+          () async => "someone else's",
+          (_) async => throw StateError("another session's record"),
         ),
-      ).isFalse();
+      ).isTrue();
+      check(opened).equals(1);
     },
   );
+
+  // The other tab may still be sealing its record when this one is refused.
+  test("a session that was said to have ended opens again", () async {
+    final saved = _Storage("ours");
+    var opened = 0;
+    final record = SavedRecord(
+      listen: saved.listen,
+      read: saved.read,
+      adopt: (record) async => switch (record) {
+        "ours" => false,
+        "theirs" => true,
+        _ => throw StateError("another session's record"),
+      },
+      openAgain: () => opened++,
+    )..follow();
+    await pumpEventQueue();
+    check(await record.refused()).isTrue();
+    saved.save("another device's");
+    await pumpEventQueue();
+    check(opened).equals(0);
+    saved.save("theirs");
+    await pumpEventQueue();
+    check(opened).equals(1);
+  });
+
+  test("signing out reads the record once more, if sync had ended", () async {
+    final saved = _Storage("ours");
+    var opened = 0;
+    final record = SavedRecord(
+      // An event that never came.
+      listen: (_) => () {},
+      read: saved.read,
+      adopt: (record) async => record == "theirs",
+      openAgain: () => opened++,
+    );
+    check(await record.refused()).isTrue();
+    check(await record.maySignOut()).isTrue();
+    saved.save("theirs");
+    check(await record.maySignOut()).isFalse();
+    check(opened).equals(1);
+    // A session that works is signed out whatever another tab renewed.
+    final working = SavedRecord(
+      listen: (_) => () {},
+      read: saved.read,
+      adopt: (_) async => true,
+      openAgain: () => opened++,
+    );
+    check(await working.maySignOut()).isTrue();
+    check(opened).equals(1);
+  });
 }
 
 /// localStorage as a tab sees it: what is there, and events for what other

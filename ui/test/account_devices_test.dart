@@ -7,6 +7,7 @@ import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -22,6 +23,12 @@ import "package:loom_ui_shell/src/features/transcripts/application/transcripts.d
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+const _saved = SavedAs(
+  user: "@quill:example.org",
+  device: "AAAAAAAA",
+  store: "store-1700000000000-0",
+);
 
 /// A made-up account with three devices.
 class _Account implements AccountService {
@@ -41,6 +48,9 @@ class _Account implements AccountService {
 
   @override
   Future<void> signOut() async => log.add("server");
+
+  @override
+  Future<SavedAs> savedAs() async => _saved;
 
   @override
   Future<AccountRow> profile() async {
@@ -142,7 +152,13 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
   addTearDown(() => dir.deleteSync(recursive: true));
   final record = File("${dir.path}/loom/session.json")
     ..createSync(recursive: true)
-    ..writeAsStringSync(jsonEncode({"user_id": user}));
+    ..writeAsStringSync(
+      jsonEncode({
+        "user_id": _saved.user,
+        "device_id": _saved.device,
+        "store": _saved.store,
+      }),
+    );
   final TestDefaultBinaryMessenger messenger = t.binding.defaultBinaryMessenger;
   MediaDrafts.reset();
   const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
@@ -256,6 +272,11 @@ void main() {
         .endsWith("Media drafts: 3");
     check(signOutNote(apple: false, text: 1))
         .endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    // The server may never have heard of a sign-out from a session it ended.
+    const listed = "This device may still be listed there.";
+    check(plain).not((it) => it.contains(listed));
+    check(signOutNote(apple: false, text: 0, media: 0, ended: true))
+        .contains(listed);
   });
 
   test("cache cleanup selects only that login’s keys", () {

@@ -45,6 +45,9 @@ String signInError(Object e, SignInStep step) {
   if (s.contains("no homeserver")) {
     return _fullMatrixId;
   }
+  if (s.contains("an @ in the address")) {
+    return "Enter the server's address without an @";
+  }
   if (s.contains("not one you typed")) {
     return "That server points to an address you didn't type. "
         "Enter the homeserver itself.";
@@ -283,6 +286,9 @@ class LoginPage extends HookConsumerWidget {
             field = password;
             throw const FormatException("Enter your password");
           }
+          // Typed since this page was last drawn: what it shows, and
+          // `offered`, are about another account or server.
+          if (account != typed || server.text.trim() != serverText) return;
           if (typedServer.isNotEmpty) field = server;
           final String typedAt = server.text;
           // The server on screen, if one is: the lookup is not made again,
@@ -350,6 +356,8 @@ class LoginPage extends HookConsumerWidget {
       final String? homeserver = offered?.homeserver;
       final String? shown = offered?.page;
       if (busy.value || homeserver == null || shown == null) return;
+      // Typed since this page was last drawn, as in `proceed`.
+      if (user.text.trim() != typed || server.text.trim() != serverText) return;
       error.value = null;
       busy.value = true;
       waiting.value = true;

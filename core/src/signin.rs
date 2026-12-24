@@ -821,31 +821,40 @@ impl TokenKeeper {
         news
     }
 
-    /// Keeps `client`'s tokens as they are now, unless signed out.
+    /// Keeps `client`'s tokens as they are now, unless signed out, or the
+    /// saved record is not this sign-in's: not yet, or no longer.
     fn save(&self, client: &Client) {
-        use std::sync::atomic::Ordering;
         if let Some(tokens) = client.session_tokens() {
             self.has(&tokens.access_token);
         }
-        if self.retired.load(Ordering::SeqCst) {
-            return;
-        }
-        let Some(now) = record_of(client, &self.of.0) else {
-            return;
+        let now = || {
+            let retired = self.retired.load(std::sync::atomic::Ordering::SeqCst);
+            (!retired).then(|| record_of(client, &self.of.0)).flatten()
         };
+        // Whoever listens checks the same before it writes
+        // (`renewSessionRecord` in the web app).
+        if let Some(now) = now() {
+            self.record.send_replace(Some(now));
+        }
         #[cfg(not(target_family = "wasm"))]
-        if let Err(e) = disk::keep_record(&self.of.1, &now) {
+        match disk::renew_record(&self.of.1, &self.of.0, now) {
+            Ok(true) => {}
+            Ok(false) => tracing::info!("renewed a session that is not the saved one"),
             // Only the kind: the session still works, and its next start
             // is at risk.
-            tracing::warn!("the renewed session could not be saved: {}", e.kind());
+            Err(e) => {
+                tracing::warn!("the renewed session could not be saved: {}", e.kind());
+            }
         }
-        self.record.send_replace(Some(now));
     }
 
-    /// For a sign-out: nothing more is written to the saved record.
+    /// For a sign-out: once this returns, nothing more is written to the
+    /// saved record.
     pub(crate) fn retire(&self) {
         self.retired
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(not(target_family = "wasm"))]
+        disk::wait_for_writes();
     }
 
     /// For a sign-out that failed and left the session in use: its record
@@ -858,6 +867,14 @@ impl TokenKeeper {
 }
 
 impl LoomClient {
+    /// This sign-in's record is saved now, as the login returned it. If its
+    /// tokens were renewed before that, they are saved after all.
+    pub fn record_kept(&self) {
+        if self.client.oauth().full_session().is_some() {
+            self.tokens.save(&self.client);
+        }
+    }
+
     /// Calls `on_record` with the session record to keep in place of the
     /// one a login returned, each time this session's tokens are renewed,
     /// and at once if they were renewed before anyone listened. Never
@@ -1114,6 +1131,15 @@ mod tests {
         assert_eq!(renewed["refresh_token"], "second-refresh");
         assert_eq!(renewed["client_id"], saved["client_id"]);
         assert_eq!(renewed["store"], saved["store"]);
+
+        // Off the web the core saves it, once the sign-in's own is saved.
+        crate::keep_sign_in(&data, &record).unwrap();
+        loom.record_kept();
+        let kept = std::fs::read_to_string(data.join("session.json")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&kept).unwrap(),
+            renewed
+        );
 
         // That record restores as an OAuth session.
         let record = renewed.to_string();
@@ -1982,6 +2008,66 @@ mod tests {
         assert_eq!(stores(&data), [named.as_str(), "store-notes"]);
         back.stop().await;
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// A client whose session was restored late, or whose account has been
+    /// signed in to again, still renews its tokens. Its record must not take
+    /// the place of the new device's, whose store would then be swept, nor
+    /// come back once the account is signed out.
+    #[tokio::test]
+    async fn a_replaced_client_never_writes_the_saved_record() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        let data = dir("replaced");
+        let callback = as_far_as_the_callback(&server, &data, tokens()).await;
+        let (loom, own) = finish(&callback, "Loom").await.unwrap();
+        crate::keep_sign_in(&data, &own).unwrap();
+        let file = data.join("session.json");
+        let saved = || std::fs::read_to_string(&file);
+
+        // Its own is renewed.
+        std::fs::write(&file, older_of(&own)).unwrap();
+        loom.tokens.save(&loom.client);
+        assert_eq!(saved().unwrap(), own);
+
+        let mut new: serde_json::Value = serde_json::from_str(&own).unwrap();
+        new["device_id"] = "NEW".into();
+        new["store"] = "store-1700000000000-9".into();
+        crate::keep_sign_in(&data, &new.to_string()).unwrap();
+        loom.tokens.save(&loom.client);
+        assert_eq!(saved().unwrap(), new.to_string());
+
+        std::fs::remove_file(&file).unwrap();
+        loom.tokens.save(&loom.client);
+        assert!(saved().is_err(), "a record came back after the sign-out");
+
+        // Nor may one that was told to stop write even its own.
+        crate::keep_sign_in(&data, &older_of(&own)).unwrap();
+        loom.replaced().await;
+        loom.tokens.save(&loom.client);
+        assert_eq!(saved().unwrap(), older_of(&own));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// `record` before its tokens were renewed.
+    fn older_of(record: &str) -> String {
+        let mut older: serde_json::Value = serde_json::from_str(record).unwrap();
+        older["access_token"] = "spent".into();
+        older.to_string()
+    }
+
+    /// Before an @, an address names a user, not a server: this one is not
+    /// matrix.example.org.
+    #[tokio::test]
+    async fn a_server_with_a_user_name_before_it_is_refused() {
+        for (user, server) in [
+            ("", "https://matrix.example.org@collector.invalid"),
+            ("", "matrix.example.org@collector.invalid"),
+            ("@quill:matrix.example.org@collector.invalid", ""),
+        ] {
+            let e = crate::discover_login(user, server).await.unwrap_err();
+            assert!(e.to_string().contains("an @ in the address"), "{e}");
+        }
     }
 
     /// What a record names is deleted by nothing here, and while the record
