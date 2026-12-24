@@ -7215,6 +7215,100 @@ mod tests {
         assert!(!super::calls_on_me(false, None, Some(me)));
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// #239: `m.mentions.room` is anyone's to set, so a timeline marks it as
+    /// calling on this account only from a sender the room's power levels
+    /// let notify everyone. A room whose power levels aren't known lets no
+    /// one.
+    async fn a_room_mention_in_a_timeline_needs_the_senders_power() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let (ava, noor) = ("@ava:loom.test", "@noor:loom.test");
+        let member = |user: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+            "event_id": format!("$join{user}"), "origin_server_ts": 1,
+            "content": {"membership": "join"}})
+        };
+        let msg = |id: &str, sender: &str, ts: u64, mentions: serde_json::Value| {
+            json!({"type": "m.room.message", "event_id": id, "sender": sender,
+            "origin_server_ts": ts,
+            "content": {"msgtype": "m.text", "body": "@room lunch", "m.mentions": mentions}})
+        };
+        let levels = json!({"type": "m.room.power_levels", "state_key": "", "sender": noor,
+            "event_id": "$levels", "origin_server_ts": 1,
+            "content": {"users": {noor: 50}, "users_default": 0,
+                "notifications": {"room": 50}}});
+        // Power levels are read against the room's creation, as in any real
+        // room; the second room has neither, so its levels can't be known.
+        let create = json!({"type": "m.room.create", "state_key": "", "sender": "@host:loom.test",
+            "event_id": "$create", "origin_server_ts": 1,
+            "content": {"room_version": "11"}});
+        let members = || vec![member(&me), member(ava), member(noor)];
+        let mut known = vec![create];
+        known.extend(members());
+        known.push(levels);
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!levels:loom.test": {"state": {"events": known}, "timeline": {"events": [
+                        msg("$low", ava, 10, json!({"room": true})),
+                        msg("$allowed", noor, 20, json!({"room": true})),
+                        msg("$named", ava, 30, json!({"user_ids": [me]})),
+                        msg("$plain", noor, 40, json!({})),
+                    ]}},
+                    "!unknown:loom.test": {"state": {"events": members()}, "timeline": {"events": [
+                        msg("$nolevels", noor, 10, json!({"room": true})),
+                    ]}},
+                }}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let marked = async |room: &str, count: usize| {
+            let stop = super::SubscriptionStop::default();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            loom.subscribe_timeline_until(room, stop.clone(), move |items| tx.send(items).is_ok())
+                .await
+                .unwrap();
+            let mut got = Vec::new();
+            while let Ok(Some(items)) =
+                tokio::time::timeout(Duration::from_secs(5), rx.recv()).await
+            {
+                got = items
+                    .into_iter()
+                    .filter(|e| e.kind == "text")
+                    .map(|e| (e.event_id.unwrap_or_default(), e.mentions_me))
+                    .collect();
+                if got.len() == count {
+                    break;
+                }
+            }
+            stop.cancel();
+            got
+        };
+        let with_levels = marked("!levels:loom.test", 4).await;
+        let without = marked("!unknown:loom.test", 1).await;
+        loom.stop().await;
+        assert_eq!(
+            with_levels,
+            vec![
+                ("$low".to_owned(), false),
+                ("$allowed".to_owned(), true),
+                ("$named".to_owned(), true),
+                ("$plain".to_owned(), false),
+            ]
+        );
+        assert_eq!(without, vec![("$nolevels".to_owned(), false)]);
+    }
+
     #[test]
     fn mention_links_notify_and_read_as_names() {
         use matrix_sdk::ruma::events::room::message::MessageType;
