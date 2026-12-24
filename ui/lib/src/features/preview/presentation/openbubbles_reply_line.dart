@@ -10,6 +10,7 @@
 //     reply_bubble.dart 95-113, 166-177  the small copy's size
 //   lib/app/layouts/conversation_view/widgets/message/message_holder.dart
 //     64-79                              what a reply answers, sender, avatar
+//     208-213                            the gap where the sender changes
 //     272-297                            the small copy above a reply
 //     299-309                            the sender's name
 //     333-362                            the avatar, the bubble and its line
@@ -51,6 +52,11 @@ typedef OpenBubblesRow = ({
   bool connectLower,
   bool showSender,
   bool showTail,
+
+  /// Whether the row above, and the row below, is from someone else: each
+  /// such side gets 5 more of space, outside the box the line is drawn in.
+  bool gapAbove,
+  bool gapBelow,
 });
 
 String _guid(Event e) => e.eventId ?? e.id;
@@ -116,6 +122,8 @@ List<OpenBubblesRow> openBubblesRows(List<Event> events) {
           showTail:
               !_sameSender(e, newer) ||
               newer!.time.difference(e.time).inMinutes.abs() > 1,
+          gapAbove: older != null && !_sameSender(e, older),
+          gapBelow: newer != null && !_sameSender(e, newer),
         );
       }(),
   ];
@@ -289,7 +297,12 @@ class OpenBubblesReplies extends StatelessWidget {
           for (final r in openBubblesRows(events).reversed)
             Padding(
               key: ValueKey(r.event.id),
-              padding: const EdgeInsets.symmetric(vertical: 2),
+              // MessageHolder's 5 beside another sender's row, around the 2
+              // every message part has.
+              padding: EdgeInsets.only(
+                top: r.gapAbove ? 7 : 2,
+                bottom: r.gapBelow ? 7 : 2,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: r.fromMe

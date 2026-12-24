@@ -96,6 +96,51 @@ void main() {
     });
   });
 
+  testWidgets("rows from different senders sit 5 further apart on each side", (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(390, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    // Rows 1 and 2 are yours; 0 and 3 are someone else's, and 3 replies to 0.
+    final events = chat([null, null, null, 0, 0], own: {1, 2});
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: OpenBubblesReplies(events: events, group: true)),
+      ),
+    );
+    Rect row(int n) => t.getRect(find.byKey(ValueKey("$n")));
+    // A row's own bubble, not a small copy of it over a reply.
+    Rect bubble(int n) => t.getRect(
+      find
+          .ancestor(
+            of: find.descendant(
+              of: find.byKey(ValueKey("$n")),
+              matching: find.text("Message $n"),
+            ),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    // The same sender twice: 2 under one bubble and 2 over the next.
+    check(bubble(2).top - bubble(1).bottom).equals(4);
+    check(bubble(4).top - bubble(3).bottom).equals(4);
+    // Another sender: 5 more from each of the two rows.
+    check(bubble(1).top - bubble(0).bottom).equals(14);
+    // The gap is outside the box the line is drawn in, so a line between
+    // two senders' rows stops short of the next row by it.
+    // Row 3 has two: around the small copy, and around its own bubble.
+    final lined = find.descendant(
+      of: find.byKey(const ValueKey("3")),
+      matching: find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is OpenBubblesReplyLine,
+      ),
+    );
+    check(lined).findsExactly(2);
+    check(row(3).bottom - t.getRect(lined.last).bottom).equals(2);
+    check(t.getRect(lined.first).top - row(3).top).equals(7);
+  });
+
   group("OpenBubbles' line", () {
     const box = Size(355, 40);
     OpenBubblesReplyLine line({
@@ -151,7 +196,8 @@ void main() {
     t,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    t.view.physicalSize = const Size(1000, 900);
+    // Tall enough for each drawing's full 844, so every row is built.
+    t.view.physicalSize = const Size(1000, 1100);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final session = MockLoom(replyLines: true);
