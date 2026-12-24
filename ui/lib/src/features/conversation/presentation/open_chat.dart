@@ -72,33 +72,79 @@ void openChat(
   }
   unawaited(
     c.openPage<void>(
-      Conversation(session: session, person: p, initialRoom: room),
-      screen: Screen("chat", screenIds(p)),
+      Conversation(
+        session: session,
+        person: p,
+        initialRoom: room,
+      ),
+      // Naming the chat it takes the place of makes that one leave as this
+      // opens.
+      screen: Screen("chat", {...screenIds(p), if (replace) ?showing}),
     ),
   );
 }
 
-/// Closes the chat that is showing along with every page above it, such as
-/// its details page, and returns to the inbox: for a chat this account has
-/// just left. [c] is the page that asked.
-void closeChat(BuildContext c) {
+/// Leaves the screens that were about [room], which this account has just
+/// left, from [c], the details page of [p] it was left on. [p] is the
+/// contact as it was before.
+///
+/// The page can be reached from more than the chat itself: the people of
+/// another chat, or the directory beside one. So only what is about the room
+/// closes:
+///
+/// - With other routes left, [p] still has a chat and a page. Both stay, and
+///   a chat opened on [room] turns to one that is left.
+/// - With none left, the page closes, and the chat too when it is the one
+///   showing. Any other chat stays as it is.
+void closeLeft(BuildContext c, Contact p, String room) {
   final scope = ProviderScope.containerOf(c, listen: false);
-  final root = Navigator.of(c, rootNavigator: true);
-  final near = Navigator.of(c);
   final router = GoRouter.maybeOf(c);
-  final sidebar = c.getInheritedWidgetOfExactType<SelectedSidebarChat>();
-  scope.read(selectedChatProvider.notifier).open(null);
-  if (near != root) {
-    // Beside the chat, only the page that asked closes; in the chat's own
-    // pane, everything opened on the chat does.
-    sidebar == null ? near.popUntil((r) => r.isFirst) : near.pop();
+  final selected = scope.read(selectedChatProvider);
+  final open = [
+    if (router != null)
+      for (final m in router.routerDelegate.currentConfiguration.matches)
+        ?_roomAt(m.matchedLocation),
+  ];
+  final rest = p.routes.where((r) => r.roomId != room).firstOrNull;
+  if (rest != null) {
+    if (selected?.roomId == room) {
+      scope.read(selectedChatProvider.notifier).open((
+        personId: p.id,
+        roomId: rest.roomId,
+      ));
+    }
+    if (open.lastOrNull == room) {
+      router!.go(Uri(pathSegments: ["", "room", rest.roomId]).toString());
+    }
+    return;
   }
-  if (router != null) {
-    root.popUntil((r) => r.settings is Page || r.isFirst);
-    router.go("/");
-  } else if (near == root || sidebar == null) {
-    root.popUntil((r) => r.isFirst);
+  final theirs = screenIds(p);
+  final showing = router != null
+      ? open.isNotEmpty && theirs.contains(open.last)
+      : selected?.personId == p.id;
+  final sidebar =
+      c.getInheritedWidgetOfExactType<SelectedSidebarChat>() != null;
+  if (selected?.personId == p.id) {
+    scope.read(selectedChatProvider.notifier).open(null);
   }
+  final near = Navigator.of(c);
+  final root = Navigator.of(c, rootNavigator: true);
+  if (!showing || (near != root && sidebar)) {
+    // Another chat is behind this page, or the page is beside its chat.
+    if (ModalRoute.of(c) case final page?) {
+      page.isCurrent ? near.pop() : near.removeRoute(page);
+    }
+    if (!showing) return;
+  }
+  if (near != root && !sidebar) near.popUntil((r) => r.isFirst);
+  if (router == null) {
+    if (!c.isWide) root.popUntil((r) => r.isFirst);
+    return;
+  }
+  root.popUntil((r) => r.settings is Page || r.isFirst);
+  // On a phone the chat may have been opened over another one, such as a
+  // group whose member was tapped: that one is still there to go back to.
+  open.length > 1 ? router.pop() : router.go("/");
 }
 
 /// Closes what was opened on top of the chat that is showing, such as its

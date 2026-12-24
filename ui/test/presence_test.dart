@@ -47,10 +47,10 @@ RoomSummary _dm({
 );
 
 void main() {
-  const Contact theo = (
+  const theo = Contact(
     id: "theo",
     name: "Theo Ellis",
-    routes: [(roomId: _room, network: Network.matrix, handle: _theo)],
+    routes: [Endpoint(roomId: _room, network: Network.matrix, handle: _theo)],
     kind: Kind.chats,
   );
 
@@ -66,10 +66,12 @@ void main() {
     check(presenceOf(theo, {_room: _dm(isBridgeBot: true)})).isNull();
     check(presenceOf(theo, {_room: _dm(network: "whatsapp")})).isNull();
     check(presenceOf(theo, {_room: _dm(dmUser: null)})).isNull();
-    const Contact onSignal = (
+    const onSignal = Contact(
       id: "theo",
       name: "Theo Ellis",
-      routes: [(roomId: _room, network: Network.signal, handle: "theo")],
+      routes: [
+        Endpoint(roomId: _room, network: Network.signal, handle: "theo"),
+      ],
       kind: Kind.chats,
     );
     check(presenceOf(onSignal, {_room: _dm()})).isNull();
@@ -116,7 +118,6 @@ void main() {
               session: session,
               person: person,
               initialRoom: _room,
-              tick: () {},
             ),
           ),
         ),

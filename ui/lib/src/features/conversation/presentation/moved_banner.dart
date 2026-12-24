@@ -7,6 +7,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../../components/unfold.dart";
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
@@ -17,8 +18,11 @@ import "open_chat.dart";
 /// the chat carries on in a new room, which a tap opens, joining it first if
 /// this account has not. Nothing is joined until that tap.
 ///
-/// Once this account is in the new room the old one leaves the chat list, so
-/// this is mostly seen before following an upgrade someone else made.
+/// Where a chat went is the word of whoever upgraded it. The tap goes
+/// straight there only when the new room, which this account is already in,
+/// says it replaced this one; otherwise it first says that this is another
+/// room, and which. The old chat keeps its place in the list with its
+/// history, so this strip stays as the way on from it.
 class MovedBanner extends HookConsumerWidget {
   const new({required this.session, required this.rooms, super.key});
   final LoomSession session;
@@ -66,6 +70,23 @@ class MovedBanner extends HookConsumerWidget {
       final from = shown;
       final Object control = session;
       if (from == null || busy.value || control is! RoomControl) return;
+      if (!from.to.linked) {
+        final cs = Theme.of(c).colorScheme;
+        final sure = await c.confirm(
+          title: from.to.joined ? "Open the other chat?" : "Join the new chat?",
+          action: from.to.joined ? "Open" : "Join",
+          destructive: false,
+          subject: Text(
+            from.to.successor,
+            style: type(15, FontWeight.w600, cs.onSurface),
+          ),
+          network: Network.matrix,
+          note:
+              "This is a different room, and it may have other people in it. "
+              "This chat's settings and history stay here.",
+        );
+        if (!sure || !c.mounted || busy.value) return;
+      }
       busy.value = true;
       failed.value = false;
       try {
@@ -92,6 +113,7 @@ class MovedBanner extends HookConsumerWidget {
           ? const SizedBox(height: height)
           : _Strip(
               joined: shown.to.joined,
+              linked: shown.to.linked,
               busy: busy.value,
               failed: failed.value,
               onTap: follow,
@@ -111,11 +133,15 @@ class MovedBanner extends HookConsumerWidget {
 class _Strip extends StatelessWidget {
   const new({
     required this.joined,
+    required this.linked,
     required this.busy,
     required this.failed,
     required this.onTap,
   });
   final bool joined;
+
+  /// The new room says that it replaced this one.
+  final bool linked;
   final bool busy;
   final bool failed;
   final VoidCallback onTap;
@@ -127,8 +153,10 @@ class _Strip extends StatelessWidget {
         ? (joined
               ? "Could not open the new chat. Try again."
               : "Could not join the new chat. Try again.")
-        : joined
+        : linked
         ? "It carries on in a new chat."
+        : joined
+        ? "It points to another of your chats."
         : "Join the new chat to carry on.";
     final action = joined ? "Open" : "Join";
     return Material(
@@ -228,6 +256,7 @@ class _Strip extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(FlagProperty("joined", value: joined, ifTrue: "joined"))
+      ..add(FlagProperty("linked", value: linked, ifTrue: "linked"))
       ..add(FlagProperty("busy", value: busy, ifTrue: "busy"))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));

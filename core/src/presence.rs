@@ -105,8 +105,9 @@ impl LoomClient {
                             .map(|ago| u64::try_from(ago.as_millis()).unwrap_or(u64::MAX)),
                         now(),
                     ),
-                    Err(e) => {
-                        tracing::debug!("presence: {e}");
+                    Err(_) => {
+                        // Not the error: it can name whose presence was asked for.
+                        tracing::debug!("presence was not given");
                         None
                     }
                 }

@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/conversation/application/room_move.da
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/moved_banner.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/open_chat.dart";
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -29,7 +30,7 @@ void main() {
     session.moveRoom(_group, to: _new);
     check(
       await session.roomMove(roomId: _group).first,
-    ).equals(const RoomMove(successor: _new, joined: false));
+    ).equals(const RoomMove(successor: _new, joined: false, linked: false));
     // Saying where it went joined nothing.
     check(session.followed).isEmpty();
 
@@ -37,7 +38,7 @@ void main() {
     check(session.followed).deepEquals([_group]);
     check(
       await session.roomMove(roomId: _group).first,
-    ).equals(const RoomMove(successor: _new, joined: true));
+    ).equals(const RoomMove(successor: _new, joined: true, linked: true));
   });
 
   group("the banner", () {
@@ -81,7 +82,6 @@ void main() {
                 session: session,
                 person: group,
                 initialRoom: _group,
-                tick: () {},
               ),
             ),
           ),
@@ -93,13 +93,29 @@ void main() {
 
     double height(WidgetTester t) => t.getSize(find.byType(MovedBanner)).height;
 
+    /// Taps the strip's button, then the same word in the dialog that names
+    /// the room.
+    Future<void> agree(WidgetTester t, String action) async {
+      await t.tap(find.text(action));
+      await t.pumpAndSettle();
+      // It is a different room, and this is the one.
+      check(find.text(_new).evaluate()).length.equals(1);
+      check(
+        find.textContaining("This is a different room").evaluate(),
+      ).length.equals(1);
+      check(session.followed).isEmpty();
+      await t.tap(find.text(action).last);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+    }
+
     testWidgets("is folded away in a chat that has not moved, and unfolds "
         "when it is upgraded", (t) async {
       await show(t);
       check(height(t)).equals(0);
       check(find.text("This chat has moved").evaluate()).isEmpty();
 
-      moves.add(const RoomMove(successor: _new, joined: false));
+      moves.add(const RoomMove(successor: _new, joined: false, linked: false));
       await t.pump();
       await t.pump();
       // Opening: part of the way on the frames between.
@@ -129,7 +145,7 @@ void main() {
 
     testWidgets("with reduced motion it opens at once", (t) async {
       await show(t, still: true);
-      moves.add(const RoomMove(successor: _new, joined: false));
+      moves.add(const RoomMove(successor: _new, joined: false, linked: false));
       await t.pump();
       await t.pump();
       check(height(t)).equals(MovedBanner.height);
@@ -165,6 +181,78 @@ void main() {
       );
     });
 
+    testWidgets("Join says which room it is, and joins nothing on Cancel", (
+      t,
+    ) async {
+      await show(t, live: true);
+      session.moveRoom(_group, to: _new);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      check(find.text(_new).evaluate()).length.equals(1);
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(session.followed).isEmpty();
+      check(find.text("Join").evaluate()).length.equals(1);
+    });
+
+    testWidgets("a chat that does not say it replaced this one is named "
+        "before it opens", (t) async {
+      t.view
+        ..physicalSize = const Size(1400, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await show(t, live: true);
+      session
+        ..unconfirmed.add(_group)
+        ..moveRoom(_group, to: _theo);
+      await t.pumpAndSettle();
+      check(
+        find.text("It points to another of your chats.").evaluate(),
+      ).length.equals(1);
+      await t.tap(find.text("Open"));
+      await t.pumpAndSettle();
+      check(find.text(_theo).evaluate()).length.equals(1);
+      check(scope.read(selectedChatProvider)?.roomId).isNull();
+      await t.tap(find.text("Open").last);
+      await t.pumpAndSettle();
+      check(scope.read(selectedChatProvider)?.roomId).equals(_theo);
+    });
+
+    testWidgets("Join opens the new chat in place of the old one", (t) async {
+      await show(t, live: true);
+      // Opened from the inbox, as a phone does.
+      final under = t.element(find.byType(Conversation));
+      openChat(under, session, group, room: _group);
+      await t.pumpAndSettle();
+      session
+        ..arriving = const Contact(
+          id: "weekenders-two",
+          name: "Weekend walks two",
+          routes: [
+            Endpoint(
+              roomId: _new,
+              network: Network.matrix,
+              handle: "@weekenders:example.org",
+            ),
+          ],
+          kind: Kind.channels,
+        )
+        ..moveRoom(_group, to: _new);
+      await t.pumpAndSettle();
+      await agree(t, "Join");
+      await t.pumpAndSettle();
+      check(session.followed).deepEquals([_group]);
+      check(
+        t.widget<Conversation>(find.byType(Conversation)).initialRoom,
+      ).equals(_new);
+      check(scope.read(selectedChatProvider)?.roomId).equals(_new);
+      // Back leaves both: the page the old chat was opened over shows.
+      Navigator.of(t.element(find.byType(Conversation))).pop();
+      await t.pumpAndSettle();
+      check(t.element(find.byType(Conversation))).identicalTo(under);
+    });
+
     testWidgets("Join joins on the tap, and says so when the new chat does "
         "not turn up", (t) async {
       await show(t, live: true);
@@ -172,9 +260,7 @@ void main() {
       await t.pumpAndSettle();
       check(session.followed).isEmpty();
 
-      await t.tap(find.text("Join"));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 300));
+      await agree(t, "Join");
       check(session.followed).deepEquals([_group]);
       // Working: a second tap asks for nothing more.
       await t.tap(find.byType(FilledButton));
@@ -197,9 +283,9 @@ void main() {
     ) async {
       await show(t);
       // The preview session knows of no upgrade, so joining throws.
-      moves.add(const RoomMove(successor: _new, joined: false));
+      moves.add(const RoomMove(successor: _new, joined: false, linked: false));
       await t.pumpAndSettle();
-      await t.tap(find.text("Join"));
+      await agree(t, "Join");
       await t.pumpAndSettle();
       check(
         find.text("Could not join the new chat. Try again.").evaluate(),

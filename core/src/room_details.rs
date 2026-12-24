@@ -36,11 +36,17 @@ pub struct RoomDetails {
     pub can_invite: bool,
 }
 
-/// A topic as plain text that is safe to draw: no control characters other
-/// than line breaks, none of the characters that reorder or hide the text
-/// around them, runs of blank lines closed up, and at most [`TOPIC_LIMIT`]
-/// characters. None when nothing is left.
+/// A topic as plain text that is safe to draw: [`clean_text`], at most
+/// [`TOPIC_LIMIT`] characters long.
 pub fn clean_topic(raw: &str) -> Option<String> {
+    clean_text(raw, TOPIC_LIMIT)
+}
+
+/// Text from someone else as plain text that is safe to draw: no control
+/// characters other than line breaks, none of the characters that reorder
+/// or hide the text around them, runs of blank lines closed up, and at most
+/// `limit` characters. None when nothing is left.
+pub(crate) fn clean_text(raw: &str, limit: usize) -> Option<String> {
     let mut out = String::new();
     let mut blank = 0;
     for line in raw.lines() {
@@ -59,12 +65,23 @@ pub fn clean_topic(raw: &str) -> Option<String> {
         blank = 0;
         out.push_str(line);
     }
-    if out.chars().count() > TOPIC_LIMIT {
-        out = out.chars().take(TOPIC_LIMIT).collect::<String>();
+    if out.chars().count() > limit {
+        out = out.chars().take(limit).collect::<String>();
         out.truncate(out.trim_end().len());
         out.push('\u{2026}');
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// A room's name as it is shown: no control characters and none of the
+/// characters that reorder or hide the text around them. None when nothing
+/// is left.
+pub(crate) fn clean_name(raw: &str) -> Option<String> {
+    let name: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !reorders(*c))
+        .collect();
+    (!name.trim().is_empty()).then_some(name)
 }
 
 /// Bidirectional overrides, embeddings and isolates, and invisible marks: a
@@ -128,10 +145,7 @@ impl LoomClient {
 
     /// Renames the room for everyone in it (`m.room.name`).
     pub async fn set_room_name(&self, room_id: &str, name: &str) -> Result<()> {
-        let name: String = name
-            .chars()
-            .filter(|c| !c.is_control() && !reorders(*c))
-            .collect();
+        let name = clean_name(name).unwrap_or_default();
         let name = name.trim();
         ensure!(!name.is_empty(), "Empty chat name");
         ensure!(name.chars().count() <= NAME_LIMIT, "That name is too long");
@@ -362,6 +376,25 @@ pub(crate) mod tests {
             RoomDetails::default()
         );
         assert!(loom.room_details("!nowhere:loom.test").await.is_err());
+    }
+
+    /// Whoever may name the room could make the name turn the words after
+    /// it around, in the list, the header or "Leave ...?".
+    #[tokio::test]
+    async fn a_rooms_name_cannot_reorder_or_hide_text() {
+        let (_server, _client, loom) = joined(vec![json!({"type": "m.room.name",
+            "state_key": "", "content": {"name": "Walks\u{202e}gpj.exe\u{0}\u{200b}"}})])
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms_until(Default::default(), move |rooms| tx.send(rooms).is_ok())
+            .await
+            .unwrap();
+        let rooms = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rooms[0].name, "Walksgpj.exe");
+        assert_eq!(super::clean_name("\u{202e}\u{200b} "), None);
     }
 
     #[tokio::test]

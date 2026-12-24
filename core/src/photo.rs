@@ -20,26 +20,29 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// anything through.
 ///
 /// A JPEG keeps its tables, frames and scans, and of the application
-/// blocks only three, each checked to be what it says: the JFIF header
+/// blocks only two, each checked to be what it says: the JFIF header
 /// (rewritten to its fixed fields with no thumbnail, since a thumbnail can
-/// be an older, uncropped picture), an ICC colour profile, and Adobe's
-/// 12-byte colour transform. EXIF, XMP, IPTC, JFXX, every other
-/// application block, comments and anything after the end of the image go.
+/// be an older, uncropped picture) and Adobe's 12-byte colour transform,
+/// without which some pictures decode in the wrong colours. EXIF, XMP,
+/// IPTC, JFXX, every other application block, comments and anything after
+/// the end of the image go.
 /// Which way up the picture is, is the one thing taken from EXIF, and it
 /// is written as a new block holding that tag alone: nothing of the
 /// original block (its thumbnail, maker notes, place) is copied.
 ///
-/// The ICC profile stays because a phone's photo in a wide colour space
-/// looks wrong without it; it is the camera's standard profile, and its
-/// description text is kept with it.
+/// Neither format keeps an ICC colour profile (`ICC_PROFILE` in a JPEG,
+/// `iCCP` in a PNG): it can name the camera or monitor, down to its serial
+/// number, and hold private tags. A photo in a wide colour space is then
+/// drawn as sRGB, so its colours can look slightly different.
 ///
-/// A PNG keeps `IHDR`, `PLTE`, `IDAT`, `IEND`, the chunks that say how to
-/// draw them (`tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `sBIT`, `cICP`,
-/// `bKGD`, `pHYs`) and an animation's frames (`acTL`, `fcTL`, `fdAT`),
-/// each at the size the format gives it. Every other ancillary chunk goes,
-/// and so does anything after `IEND`. A critical chunk that isn't one of
-/// the four is refused: the picture can't be drawn without it, and it
-/// can't be vouched for.
+/// A PNG keeps `IHDR`, `PLTE`, `IDAT`, `IEND` and the chunks that say how
+/// to draw them, at the size the format gives them: `tRNS`, `gAMA`,
+/// `cHRM`, `sRGB`, `sBIT`, `cICP`, `bKGD`, `pHYs`. Every other ancillary
+/// chunk goes, and so does anything after `IEND`. That includes animation
+/// (`acTL`, `fcTL`, `fdAT`): a room's photo is drawn still, and frames
+/// nobody sees are a place to hide a picture. A critical chunk that isn't
+/// one of the four is refused: the picture can't be drawn without it, and
+/// it can't be vouched for.
 pub(crate) fn without_metadata(bytes: &[u8]) -> Result<(mime::Mime, Vec<u8>)> {
     let kind = image_type(bytes)?;
     let clean = if kind == mime::IMAGE_PNG {
@@ -81,9 +84,7 @@ fn png(bytes: &[u8]) -> Result<Vec<u8>> {
                 ensure!(length == 0, "That is not a PNG picture");
                 true
             }
-            b"PLTE" | b"IDAT" | b"iCCP" | b"fdAT" => true,
-            b"acTL" => length == 8,
-            b"fcTL" => length == 26,
+            b"PLTE" | b"IDAT" => true,
             b"tRNS" => length <= 256,
             b"gAMA" | b"cICP" => length == 4,
             b"cHRM" => length == 32,
@@ -222,8 +223,6 @@ fn jpeg(bytes: &[u8]) -> Result<Vec<u8>> {
                 }
                 false
             }
-            // A chunk of a profile: the name, then which chunk of how many.
-            0xe2 => data.starts_with(b"ICC_PROFILE\0") && data.len() > 14,
             // Version, two flag words and the transform: 12 bytes, always.
             0xee => data.starts_with(b"Adobe") && data.len() == 12,
             // Frames, Huffman and arithmetic tables, scans, quantisation
@@ -346,7 +345,7 @@ pub(crate) mod tests {
         file.extend(chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0made-up-xmp"));
         file.extend(chunk(b"zTXt", b"Comment\0\0made-up-zip"));
         file.extend(chunk(b"tIME", &[7, 0xea, 12, 23, 10, 0, 0]));
-        file.extend(chunk(b"iCCP", b"ICC\0\0profile"));
+        file.extend(chunk(b"iCCP", b"made-up-display\0\0profile"));
         file.extend(chunk(b"prVt", b"made-up-private"));
         file.extend(chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]));
         file.extend(chunk(b"gAMA", &[0, 0, 0xb1, 0x8f]));
@@ -355,7 +354,7 @@ pub(crate) mod tests {
         file.extend(chunk(b"PLTE", &[1, 2, 3]));
         file.extend(chunk(b"tRNS", &[0]));
         file.extend(chunk(b"IDAT", b"pixels"));
-        file.extend(chunk(b"fdAT", b"\0\0\0\x01frame"));
+        file.extend(chunk(b"fdAT", b"\0\0\0\x01made-up-frame"));
         file.extend(chunk(b"IEND", b""));
         file.extend_from_slice(b"trailer made-up-video");
         file
@@ -386,10 +385,9 @@ pub(crate) mod tests {
             assert!(!holds(&clean, gone), "{gone}");
         }
         // The picture: its tables, both scans with their data, the colour
-        // profile and transform, and the end.
+        // transform, and the end.
         let mut picture = vec![0xff, 0xd8];
         picture.extend(block(0xe0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0"));
-        picture.extend(block(0xe2, b"ICC_PROFILE\0\x01\x01colour"));
         picture.extend(block(0xee, b"Adobe\0d\0\0\0\0\x01"));
         picture.extend(block(0xdb, &[0; 65]));
         picture.extend(block(0xc0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]));
@@ -399,6 +397,30 @@ pub(crate) mod tests {
         picture.extend_from_slice(&[0x78, 0x9a, 0xff, 0xd9]);
         assert_eq!(clean, picture);
         // Cleaning a clean file changes nothing.
+        assert_eq!(without_metadata(&clean).unwrap().1, clean);
+    }
+
+    #[test]
+    fn a_colour_profile_does_not_tell_whose_camera_or_screen_it_was() {
+        // The end of a profile: its description, naming the device.
+        let mut profile = b"ICC_PROFILE\0\x01\x01".to_vec();
+        profile.extend_from_slice(b"acspdesc\0\0\0\0Example Monitor SN-MADEUP-0042");
+        let picture = |profile: &[u8]| {
+            let mut file = vec![0xff, 0xd8];
+            file.extend(block(0xe0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0"));
+            file.extend_from_slice(profile);
+            file.extend(block(0xdb, &[0; 65]));
+            file.extend(block(0xc0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]));
+            file.extend(block(0xda, &[1, 1, 0, 0, 0x3f, 0]));
+            file.extend_from_slice(&[0x12, 0x34, 0xff, 0xd9]);
+            file
+        };
+        let (kind, clean) = without_metadata(&picture(&block(0xe2, &profile))).unwrap();
+        assert_eq!(kind, mime::IMAGE_JPEG);
+        assert!(!holds(&clean, "SN-MADEUP-0042"));
+        assert!(!holds(&clean, "ICC_PROFILE"));
+        // Every other part of the picture is there, in order, and it walks.
+        assert_eq!(clean, picture(b""));
         assert_eq!(without_metadata(&clean).unwrap().1, clean);
     }
 
@@ -427,21 +449,19 @@ pub(crate) mod tests {
         let (kind, clean) = without_metadata(&png_with_metadata()).unwrap();
         assert_eq!(kind, mime::IMAGE_PNG);
         for gone in [
-            "eXIf", "tEXt", "iTXt", "zTXt", "tIME", "prVt", "made-up", "trailer",
+            "eXIf", "tEXt", "iTXt", "zTXt", "tIME", "iCCP", "prVt", "acTL", "fdAT", "made-up",
+            "trailer",
         ] {
             assert!(!holds(&clean, gone), "{gone}");
         }
         let mut picture = PNG.to_vec();
         picture.extend(chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
-        picture.extend(chunk(b"iCCP", b"ICC\0\0profile"));
-        picture.extend(chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]));
         picture.extend(chunk(b"gAMA", &[0, 0, 0xb1, 0x8f]));
         picture.extend(chunk(b"sRGB", &[0]));
         picture.extend(chunk(b"pHYs", &[0, 0, 0x0b, 0x13, 0, 0, 0x0b, 0x13, 1]));
         picture.extend(chunk(b"PLTE", &[1, 2, 3]));
         picture.extend(chunk(b"tRNS", &[0]));
         picture.extend(chunk(b"IDAT", b"pixels"));
-        picture.extend(chunk(b"fdAT", b"\0\0\0\x01frame"));
         picture.extend(chunk(b"IEND", b""));
         assert_eq!(clean, picture);
     }
@@ -473,8 +493,7 @@ pub(crate) mod tests {
         };
         let head = [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0];
         for kind in [
-            b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"sBIT", b"cICP", b"bKGD", b"pHYs", b"acTL",
-            b"fcTL",
+            b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"sBIT", b"cICP", b"bKGD", b"pHYs",
         ] {
             let file = png(&head, &chunk(kind, &b"made-up".repeat(40)), b"");
             let (_, clean) = without_metadata(&file).unwrap();

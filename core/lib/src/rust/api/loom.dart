@@ -559,12 +559,14 @@ class PersonPresence {
 
 /// One of a room's pinned messages (#247), as the conversation's banner
 /// shows it: `body` and `sender_name` are single lines, already cleaned.
+/// `text` is all of what a text message says, cleaned, or None.
 class PinnedMessage {
   final String eventId;
   final String sender;
   final String? senderName;
   final bool isOwn;
   final String body;
+  final String? text;
   final BigInt ts;
 
   const PinnedMessage({
@@ -573,6 +575,7 @@ class PinnedMessage {
     this.senderName,
     required this.isOwn,
     required this.body,
+    this.text,
     required this.ts,
   });
 
@@ -583,6 +586,7 @@ class PinnedMessage {
       senderName.hashCode ^
       isOwn.hashCode ^
       body.hashCode ^
+      text.hashCode ^
       ts.hashCode;
 
   @override
@@ -595,6 +599,7 @@ class PinnedMessage {
           senderName == other.senderName &&
           isOwn == other.isOwn &&
           body == other.body &&
+          text == other.text &&
           ts == other.ts;
 }
 
@@ -761,18 +766,22 @@ class RoomDetails {
 }
 
 /// Where a chat went when its room was upgraded (#246): the room that
-/// replaced it, and whether this account is in that room yet.
+/// replaced it, whether this account is in that room yet, and whether that
+/// room names this one back (`linked`). Without `linked` the new room is
+/// only the old room's claim.
 class RoomMove {
   final String successor;
   final bool joined;
+  final bool linked;
 
   const RoomMove({
     required this.successor,
     required this.joined,
+    required this.linked,
   });
 
   @override
-  int get hashCode => successor.hashCode ^ joined.hashCode;
+  int get hashCode => successor.hashCode ^ joined.hashCode ^ linked.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -780,7 +789,8 @@ class RoomMove {
       other is RoomMove &&
           runtimeType == other.runtimeType &&
           successor == other.successor &&
-          joined == other.joined;
+          joined == other.joined &&
+          linked == other.linked;
 }
 
 /// A room's pinned messages, oldest message first, and whether this

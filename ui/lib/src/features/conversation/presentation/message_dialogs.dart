@@ -169,6 +169,7 @@ class MessageDialogs extends _$MessageDialogs {
           _actions.carries(e.roomId, (r) => r.deletes),
       hide: !adapter.readOnly,
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
+      pinned: _actions.pinned(e),
       save: isAudio(e),
       moreReactions: choices == null,
       shortcuts: choices == null
@@ -186,6 +187,8 @@ class MessageDialogs extends _$MessageDialogs {
       case MessageAction.ignore:
         if (!await context.confirmIgnore(eventSenderLabel(e))) return;
         if (ref.mounted) await _actions.ignore(e);
+      case MessageAction.pin || MessageAction.unpin:
+        await _actions.pin(e, on: picked == MessageAction.pin);
       case MessageAction.save:
         await _actions.download(e.media!);
       case MessageAction.selectLong:

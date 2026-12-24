@@ -6,10 +6,8 @@ import "package:flutter/foundation.dart"
         DiagnosticsProperty,
         defaultTargetPlatform,
         kIsWeb;
-import "package:flutter/services.dart" show Uint8List;
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -18,6 +16,7 @@ import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
+import "../../../components/pick_photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
@@ -261,43 +260,11 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Future<void> avatar() => run(() async {
-    final XFile? file = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1024,
-      maxHeight: 1024,
+    final (:bytes, :wrong) = await context.pickPhoto(
+      note: "People you chat with on Matrix can see it.",
     );
-    if (file == null || !mounted) return;
-    if (await file.length() > 5 * 1024 * 1024) {
-      _info = "Choose a JPEG or PNG up to 5 MiB.";
-      return;
-    }
-    final Uint8List bytes = await file.readAsBytes();
-    if (!mounted) return;
-    if (bytes.length < 8 ||
-        !(bytes[0] == 0xff && bytes[1] == 0xd8 ||
-            bytes[0] == 0x89 && bytes[1] == 0x50)) {
-      _info = "Choose a JPEG or PNG image.";
-      return;
-    }
-    final preview = MemoryImage(bytes);
-    var valid = true;
-    await precacheImage(preview, context, onError: (_, _) => valid = false);
-    if (!valid) {
-      _info = "Couldn’t preview that image.";
-      return;
-    }
-    if (!mounted ||
-        !await context.confirm(
-          title: "Use this photo?",
-          action: "Use photo",
-          destructive: false,
-          subject: Center(
-            child: CircleAvatar(radius: 52, backgroundImage: preview),
-          ),
-          note: "People you chat with on Matrix can see it.",
-        )) {
-      return;
-    }
+    if (wrong != null) _info = wrong;
+    if (bytes == null) return;
     await _work(() => _service!.setPhoto(bytes));
     AccountPhoto.refresh(_session);
     await reload();

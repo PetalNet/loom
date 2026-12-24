@@ -15,6 +15,11 @@ import "../application/pins.dart";
 /// A pinned message and the room it is pinned in.
 typedef RoomPin = ({String room, PinnedMessage message});
 
+/// Who a pinned message is from, as the banner names them.
+String pinSender(PinnedMessage m) => m.isOwn
+    ? "You"
+    : m.senderName ?? m.sender.split(":").first.replaceFirst("@", "");
+
 /// The pinned messages of the rooms a chat shows, oldest message first.
 List<RoomPin> pinsOf(WidgetRef ref, LoomSession session, List<String> rooms) =>
     [
@@ -46,7 +51,7 @@ class PinnedBanner extends HookConsumerWidget {
   final Future<void> Function(RoomPin pin) onOpen;
 
   /// The message tapped is being loaded from further back in the chat.
-  final ValueListenable<bool> seeking;
+  final bool seeking;
 
   static const double height = 56;
 
@@ -96,7 +101,7 @@ class PinnedBanner extends HookConsumerWidget {
           onOpen,
         ),
       )
-      ..add(DiagnosticsProperty<ValueListenable<bool>>("seeking", seeking));
+      ..add(FlagProperty("seeking", value: seeking, ifTrue: "seeking"));
   }
 }
 
@@ -113,20 +118,17 @@ class _Strip extends StatelessWidget {
   final int at;
   final int count;
   final bool older;
-  final ValueListenable<bool> seeking;
+  final bool seeking;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext c) {
     final s = Theme.of(c).colorScheme;
     final m = pin.message;
-    final who = m.isOwn
-        ? "You"
-        : m.senderName ?? m.sender.split(":").first.replaceFirst("@", "");
     final title = count > 1
         ? "Pinned message ${at + 1} of $count"
         : "Pinned message";
-    final line = "$who: ${m.body}";
+    final line = "${pinSender(m)}: ${m.body}";
     return Semantics(
       container: true,
       button: true,
@@ -200,26 +202,23 @@ class _Strip extends StatelessWidget {
                   const SizedBox(width: 12),
                   SizedBox.square(
                     dimension: 24,
-                    child: ValueListenableBuilder(
-                      valueListenable: seeking,
-                      builder: (c, busy, _) => AnimatedSwitcher(
-                        duration: c.motion,
-                        child: busy
-                            ? Padding(
-                                key: const ValueKey("seeking"),
-                                padding: const EdgeInsets.all(3),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: s.onSurfaceVariant,
-                                ),
-                              )
-                            : Icon(
-                                Symbols.keep_rounded,
-                                key: const ValueKey("pin"),
-                                size: 20,
+                    child: AnimatedSwitcher(
+                      duration: c.motion,
+                      child: seeking
+                          ? Padding(
+                              key: const ValueKey("seeking"),
+                              padding: const EdgeInsets.all(3),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
                                 color: s.onSurfaceVariant,
                               ),
-                      ),
+                            )
+                          : Icon(
+                              Symbols.keep_rounded,
+                              key: const ValueKey("pin"),
+                              size: 20,
+                              color: s.onSurfaceVariant,
+                            ),
                     ),
                   ),
                 ],
@@ -239,7 +238,7 @@ class _Strip extends StatelessWidget {
       ..add(IntProperty("at", at))
       ..add(IntProperty("count", count))
       ..add(FlagProperty("older", value: older, ifTrue: "older"))
-      ..add(DiagnosticsProperty<ValueListenable<bool>>("seeking", seeking))
+      ..add(FlagProperty("seeking", value: seeking, ifTrue: "seeking"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }

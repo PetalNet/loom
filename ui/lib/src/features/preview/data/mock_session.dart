@@ -1225,7 +1225,7 @@ echo "$sheets sheets written to $out"''';
       (p) => p.routes.any((r) => r.roomId == roomId),
     );
     final p = _people[i];
-    _people[i] = (id: p.id, name: name.trim(), routes: p.routes, kind: p.kind);
+    _people[i] = p.copyWith(name: name.trim());
     _updates.add(null);
   }
 
@@ -1259,6 +1259,7 @@ echo "$sheets sheets written to $out"''';
             senderName: e.senderName,
             isOwn: e.delivery != Delivery.received,
             body: e.media != null ? "Photo" : e.body,
+            text: e.media != null ? null : e.body,
             ts: BigInt.from(e.time.millisecondsSinceEpoch),
           ),
     ]..sort((a, b) => a.ts.compareTo(b.ts));
@@ -1301,6 +1302,12 @@ echo "$sheets sheets written to $out"''';
   /// The upgraded rooms whose new room was joined, for tests.
   final followed = <String>[];
 
+  /// The chat that joining an upgraded room's new one brings, for tests.
+  Contact? arriving;
+
+  /// Upgraded rooms whose new room does not say it replaced them, for tests.
+  final unconfirmed = <String>{};
+
   /// Upgrades [roomId] to the room [to], as its admin would.
   void moveRoom(String roomId, {required String to}) {
     _movedTo[roomId] = to;
@@ -1311,11 +1318,13 @@ echo "$sheets sheets written to $out"''';
   Stream<RoomMove?> roomMove({required String roomId}) => _watch(() {
     final to = _movedTo[roomId];
     if (to == null) return null;
+    final joined =
+        followed.contains(roomId) ||
+        _people.any((p) => p.routes.any((r) => r.roomId == to));
     return RoomMove(
       successor: to,
-      joined:
-          followed.contains(roomId) ||
-          _people.any((p) => p.routes.any((r) => r.roomId == to)),
+      joined: joined,
+      linked: joined && !unconfirmed.contains(roomId),
     );
   });
 
@@ -1324,6 +1333,7 @@ echo "$sheets sheets written to $out"''';
     final to = _movedTo[roomId];
     if (to == null) throw StateError("This chat has not moved");
     followed.add(roomId);
+    if (arriving case final chat?) _people.add(chat);
     _updates.add(null);
     return to;
   }
@@ -1341,7 +1351,7 @@ echo "$sheets sheets written to $out"''';
     if (rest.isEmpty) {
       _people.removeAt(i);
     } else {
-      _people[i] = (id: p.id, name: p.name, routes: rest, kind: p.kind);
+      _people[i] = p.copyWith(routes: rest);
     }
     _updates.add(null);
   }

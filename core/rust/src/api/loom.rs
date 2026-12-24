@@ -136,12 +136,14 @@ pub struct RoomDetails {
 
 /// One of a room's pinned messages (#247), as the conversation's banner
 /// shows it: `body` and `sender_name` are single lines, already cleaned.
+/// `text` is all of what a text message says, cleaned, or None.
 pub struct PinnedMessage {
     pub event_id: String,
     pub sender: String,
     pub sender_name: Option<String>,
     pub is_own: bool,
     pub body: String,
+    pub text: Option<String>,
     pub ts: u64,
 }
 
@@ -1134,6 +1136,7 @@ impl LoomSession {
                             sender_name: m.sender_name,
                             is_own: m.is_own,
                             body: m.body,
+                            text: m.text,
                             ts: m.ts,
                         })
                         .collect(),

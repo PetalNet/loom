@@ -39,7 +39,10 @@ import "chat_history.dart";
 import "chat_messages.dart";
 import "composer_bar.dart";
 import "message_dialogs.dart";
+import "moved_banner.dart";
 import "network_chips.dart";
+import "pinned_banner.dart";
+import "select_text.dart";
 import "typing.dart";
 
 class Conversation extends StatelessWidget {
@@ -188,6 +191,7 @@ class ChatPage extends HookConsumerWidget {
           key: history.body,
           children: [
             const _MatchBar(),
+            const _RoomBanners(),
             for (final r in person.routes)
               if (shown == null || shown == r.roomId)
                 ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
@@ -210,6 +214,60 @@ class ChatPage extends HookConsumerWidget {
 
 /// Steps through the search hits the chat was opened at, or was handed by a
 /// search since.
+/// Whether the rooms on screen were upgraded (#246), and what is pinned in
+/// them (#247).
+@Dependencies([currentChat, shownRoom, ChatHistory, Composer])
+class _RoomBanners extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:session, :person, room: _) = ref.watch(currentChatProvider);
+    final shown = ref.watch(shownRoomProvider);
+    final rooms = [
+      for (final r in person.routes)
+        if (shown == null || shown == r.roomId) r.roomId,
+    ];
+
+    @Dependencies([ChatHistory, Composer])
+    Future<void> open(RoomPin pin) async {
+      final message = pin.message;
+      final reached = await ref
+          .read(chatHistoryProvider.notifier)
+          .openPinned(room: pin.room, eventId: message.eventId);
+      if (reached || !c.mounted) return;
+      if (message.text case final text?) {
+        // Too far back to scroll to: what it says can still be read.
+        await c.openPage<void>(
+          SelectTextPage(
+            body: text,
+            sender: pinSender(message),
+            time: DateTime.fromMillisecondsSinceEpoch(message.ts.toInt()),
+          ),
+        );
+      } else {
+        ref
+            .read(composerProvider.notifier)
+            .report("That message is too far back to show here.");
+      }
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MovedBanner(session: session, rooms: rooms),
+        PinnedBanner(
+          session: session,
+          rooms: rooms,
+          onOpen: open,
+          seeking: ref.watch(chatHistoryProvider.select((s) => s.seekingPin)),
+        ),
+      ],
+    );
+  }
+}
+
+/// Steps through the search hits the chat was opened at.
 @Dependencies([searchMatches, ChatHistory])
 class _MatchBar extends HookConsumerWidget {
   const new();

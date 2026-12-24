@@ -16,6 +16,7 @@ import "../../settings/presentation/chat_preferences.dart";
 import "chat.dart";
 import "composer.dart";
 import "derived.dart";
+import "pins.dart";
 import "timeline_view.dart";
 
 part "message_actions.g.dart";
@@ -35,6 +36,9 @@ final hideMessage = Mutation<void>();
 
 /// People put on the ignore list, keyed by (session, sender).
 final ignoreSender = Mutation<void>();
+
+/// Messages pinned or unpinned for everyone, keyed by (session, room, item).
+final pinMessage = Mutation<void>();
 
 /// Attachments saved to disk, keyed by (session, source).
 final saveMedia = Mutation<void>();
@@ -144,6 +148,22 @@ class MessageActions extends _$MessageActions {
     ignoreSender((_session, e.sender)),
     "Could not ignore this person.",
     () => chat(e.roomId).ignore(e),
+  );
+
+  /// Whether [e] is pinned in its room, or null where this account cannot
+  /// change that: the room has no pins to give, its power level does not
+  /// allow it, or the message has not reached the server yet.
+  bool? pinned(Event e) {
+    final pins = ref.read(roomPinsProvider((_session, e.roomId))).value;
+    final id = e.eventId;
+    if (pins == null || !pins.canPin || id == null) return null;
+    return pins.messages.any((m) => m.eventId == id);
+  }
+
+  Future<void> pin(Event e, {required bool on}) => _run(
+    pinMessage((_session, e.roomId, e.id)),
+    on ? "Could not pin this message." : "Could not unpin this message.",
+    () => chat(e.roomId).pin(e, on: on),
   );
 
   /// Saves a file attachment's original bytes where the user picks (#92).

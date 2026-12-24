@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/pinned_banner.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/select_text.dart";
 import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -23,37 +24,33 @@ Event _event(
   String room = _group,
   bool own = false,
   String? eventId,
-}) => (
+}) => Event(
   id: id,
   roomId: room,
   eventId: eventId ?? "\$$id",
   body: "$id body",
   time: DateTime(2026),
   delivery: own ? Delivery.sent : Delivery.received,
-  uploadPercent: null,
-  readAt: null,
-  media: null,
-  geo: null,
-  html: null,
-  reply: null,
   sender: "@noor:example.org",
   senderName: "Noor",
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
-  readers: const [],
-  reactions: const {},
-  myReactions: const {},
-  tapbacks: const {},
-  rejected: null,
+  readers: [],
+  reactions: {},
+  myReactions: {},
+  tapbacks: {},
 );
 
-PinnedMessage _pin(String id, int ts, {bool own = false}) => PinnedMessage(
+PinnedMessage _pin(
+  String id,
+  int ts, {
+  bool own = false,
+  String? text,
+}) => PinnedMessage(
   eventId: "\$$id",
   sender: "@noor:example.org",
   senderName: "Noor",
   isOwn: own,
   body: "$id body",
+  text: text,
   ts: BigInt.from(ts),
 );
 
@@ -128,7 +125,11 @@ void main() {
     );
     late StreamController<RoomPins?> pins;
 
-    Future<void> show(WidgetTester t, {bool still = false}) async {
+    Future<void> show(
+      WidgetTester t, {
+      bool still = false,
+      List<Event>? events,
+    }) async {
       pins = StreamController<RoomPins?>();
       addTearDown(pins.close);
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -141,7 +142,8 @@ void main() {
             ...previewOverrides(session),
             mergedConversationProvider(session, group.id).overrideWithValue(
               AsyncData(
-                [_event("map"), _event("gate"), _event("bus")].toIList(),
+                (events ?? [_event("map"), _event("gate"), _event("bus")])
+                    .toIList(),
               ),
             ),
             roomPinsProvider((session, _group)).overrideWith(
@@ -155,7 +157,6 @@ void main() {
                 session: session,
                 person: group,
                 initialRoom: _group,
-                tick: () {},
               ),
             ),
           ),
@@ -223,7 +224,7 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Pinned message 2 of 2").evaluate()).length.equals(1);
 
-      // A pin for a message the chat cannot reach says so; nothing jumps.
+      // A pin for a photo the chat cannot reach says so; nothing jumps.
       pins.add(RoomPins(messages: [_pin("lost", 0)], canPin: false));
       await t.pumpAndSettle();
       await t.tap(find.byType(PinnedBanner));
@@ -231,6 +232,45 @@ void main() {
       check(
         find.text("That message is too far back to show here.").evaluate(),
       ).length.equals(1);
+    });
+
+    testWidgets("a tap scrolls the chat to a message that is far up", (
+      t,
+    ) async {
+      await show(
+        t,
+        events: [
+          _event("rules"),
+          for (var i = 0; i < 60; i++) _event("walk$i"),
+        ],
+      );
+      final rules = find.text("rules body", findRichText: true);
+      check(rules.hitTestable().evaluate()).isEmpty();
+      pins.add(RoomPins(messages: [_pin("rules", 1)], canPin: false));
+      await t.pumpAndSettle();
+      await t.tap(find.byType(PinnedBanner));
+      await t.pumpAndSettle();
+      check(rules.hitTestable().evaluate()).length.equals(1);
+      check(find.byType(SelectTextPage).evaluate()).isEmpty();
+      check(find.textContaining("too far back").evaluate()).isEmpty();
+      await t.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets("a text pinned too far back opens to be read in full", (
+      t,
+    ) async {
+      await show(t);
+      const rules = "Be kind.\nBring water.\nNo dogs past the gate.";
+      pins.add(
+        RoomPins(messages: [_pin("old", 0, text: rules)], canPin: false),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byType(PinnedBanner));
+      await t.pumpAndSettle();
+      final page = t.widget<SelectTextPage>(find.byType(SelectTextPage));
+      check(page.body).equals(rules);
+      check(page.sender).equals("Noor");
+      check(find.textContaining("too far back").evaluate()).isEmpty();
     });
 
     testWidgets("with reduced motion it opens at once", (t) async {

@@ -3,6 +3,7 @@ import "dart:async";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/conversation/application/room_details.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -26,7 +27,10 @@ class _Account extends MockLoom {
   final Set<String> plain;
 
   /// A topic for every room, in place of the preview's own.
-  final String? topic;
+  String? topic;
+
+  /// Takes the topic away, as an admin clearing it would.
+  bool noTopic = false;
 
   /// Set to make the next change fail, as a server refusing it would.
   bool refuse = false;
@@ -36,7 +40,7 @@ class _Account extends MockLoom {
   Future<RoomDetails> roomDetails({required String roomId}) async {
     final own = await super.roomDetails(roomId: roomId);
     return RoomDetails(
-      topic: topic ?? own.topic,
+      topic: noTopic ? null : topic ?? own.topic,
       canRename: allowed && own.canRename,
       canSetAvatar: false,
       canInvite: allowed && own.canInvite,
@@ -236,6 +240,25 @@ void main() {
     check(_count("Show less")).equals(1);
   });
 
+  testWidgets("a topic that is cleared stays drawn as it folds away", (
+    tester,
+  ) async {
+    final session = _Account();
+    await _open(tester, session, _walks);
+    session.noTopic = true;
+    ProviderScope.containerOf(
+      tester.element(find.text(_topic)),
+    ).invalidate(roomDetailsProvider);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    check(_count(_topic)).equals(1);
+    await tester.pumpAndSettle();
+    check(
+      find.text(_topic).hitTestable().evaluate(),
+    ).isEmpty();
+  });
+
   testWidgets("renaming sends the name and reports a refusal in the dialog", (
     tester,
   ) async {
@@ -268,7 +291,8 @@ void main() {
     check(find.byType(TextField).evaluate()).isEmpty();
   });
 
-  testWidgets("inviting takes a Matrix ID and nothing else", (tester) async {
+  testWidgets("inviting takes a Matrix ID and nothing else, and shows it "
+      "whole before it is sent", (tester) async {
     final session = _Account();
     await _open(tester, session, _walks);
     await _menu(tester);
@@ -276,17 +300,58 @@ void main() {
     await tester.pumpAndSettle();
     final field = find.byType(TextField);
 
-    await tester.enterText(field, "nora");
-    await tester.tap(find.text("Invite"));
-    await tester.pumpAndSettle();
-    check(_count("Enter an ID like @name:example.org")).equals(1);
+    for (final wrong in [
+      "nora",
+      "@nora:example.org @mallory:example.org",
+      "@nora\u202e:example.org",
+      "@n\u043era:example.org",
+      "@nora:example.org/x",
+    ]) {
+      await tester.enterText(field, wrong);
+      await tester.tap(find.text("Invite"));
+      await tester.pumpAndSettle();
+      check(
+        because: wrong,
+        _count("Enter an ID like @name:example.org"),
+      ).equals(1);
+    }
     check(session.invited).isEmpty();
 
     await tester.enterText(field, " @nora:example.org ");
     await tester.tap(find.text("Invite"));
     await tester.pumpAndSettle();
+    check(_count("Invite this account?")).equals(1);
+    check(_count("@nora:example.org")).equals(1);
+    // The room is encrypted: what the invite hands over is said.
+    check(find.textContaining("the keys to read").evaluate()).length.equals(1);
+    check(session.invited).isEmpty();
+
+    // Cancel goes back to the ID, unsent.
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+    check(session.invited).isEmpty();
+    check(field.evaluate()).length.equals(1);
+
+    await tester.tap(find.text("Invite"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Invite").last);
+    await tester.pumpAndSettle();
     check(session.invited).deepEquals([(_walks, "@nora:example.org")]);
     check(find.byType(TextField).evaluate()).isEmpty();
+  });
+
+  testWidgets("an invite to a chat that is not encrypted claims no keys", (
+    tester,
+  ) async {
+    await _open(tester, _Account(plain: {_walks}), _walks);
+    await _menu(tester);
+    await tester.tap(find.text("Invite people"));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), "@nora:example.org");
+    await tester.tap(find.text("Invite"));
+    await tester.pumpAndSettle();
+    check(_count("Invite this account?")).equals(1);
+    check(find.textContaining("keys").evaluate()).isEmpty();
   });
 
   testWidgets("leaving asks first, then closes the page and drops the chat", (

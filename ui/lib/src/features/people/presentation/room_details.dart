@@ -10,14 +10,15 @@ import "package:flutter/foundation.dart"
         FlagProperty,
         ObjectFlagProperty,
         StringProperty;
+import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/loom_dialog.dart";
+import "../../../components/pick_photo.dart";
 import "../../../components/unfold.dart";
 import "../../conversation/application/room_details.dart";
 import "../../networks/registry.dart";
@@ -31,7 +32,7 @@ import "../../session/domain/session.dart";
 /// bridge. The topic is whatever someone in the room wrote, so it is drawn
 /// as plain text: no links, no formatting. With nothing to show the card
 /// takes no room, and a topic that arrives opens it rather than popping in.
-class RoomAboutCard extends ConsumerWidget {
+class RoomAboutCard extends HookConsumerWidget {
   const new({
     required this.session,
     required this.roomId,
@@ -61,6 +62,12 @@ class RoomAboutCard extends ConsumerWidget {
         .watch(roomDetailsProvider((session, roomId)))
         .value
         ?.topic;
+    // What each part showed stays drawn while it folds away.
+    final keptTopic = useRef<String?>(null);
+    if (topic != null) keptTopic.value = topic;
+    final keptEncrypted = useRef<bool?>(null);
+    if (encrypted != null) keptEncrypted.value = encrypted;
+    final lock = keptEncrypted.value;
     return Unfold(
       open: encrypted != null || topic != null,
       child: Padding(
@@ -72,10 +79,10 @@ class RoomAboutCard extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (encrypted != null) _Encryption(encrypted: encrypted),
+              if (lock != null) _Encryption(encrypted: lock),
               Unfold(
                 open: topic != null,
-                child: _Topic(topic ?? "", divided: encrypted != null),
+                child: _Topic(keptTopic.value ?? "", divided: lock != null),
               ),
             ],
           ),
@@ -255,7 +262,9 @@ class _TopicState extends State<_Topic> {
   }
 }
 
-final _matrixId = RegExp(r"^@[^\s:]+:[^\s]+$");
+/// One whole Matrix ID in visible ASCII, so what is confirmed is what is
+/// invited; the core checks it again.
+final _matrixId = RegExp(r"^@[!-9;-~]+:[A-Za-z0-9.:\[\]-]+$");
 
 /// Asks for the room's new name and renames it. The dialog stays open until
 /// the server has taken the name, and says so when it has not.
@@ -278,18 +287,23 @@ Future<void> showRenameRoom(
         : name.characters.length > 255
         ? "That name is too long"
         : null,
-    submit: (name) async {
-      if (name == current.trim()) return;
-      await control.setRoomName(roomId: roomId, name: name);
+    submit: (_, name) async {
+      if (name != current.trim()) {
+        await control.setRoomName(roomId: roomId, name: name);
+      }
+      return true;
     },
   ),
 );
 
-/// Asks for a Matrix ID and invites that account to the room.
+/// Asks for a Matrix ID, shows the whole of it for a yes, and invites that
+/// account to the room. An invite to an [encrypted] room also hands over
+/// what it takes to read it.
 Future<void> showInviteToRoom(
   BuildContext context, {
   required RoomControl control,
   required String roomId,
+  required bool encrypted,
 }) => showLoomDialog<void>(
   context: context,
   builder: (_) => _EntryDialog(
@@ -302,7 +316,30 @@ Future<void> showInviteToRoom(
     failed: "Could not invite them. Check the ID and try again.",
     check: (id) =>
         _matrixId.hasMatch(id) ? null : "Enter an ID like @name:example.org",
-    submit: (id) => control.inviteToRoom(roomId: roomId, userId: id),
+    submit: (context, id) async {
+      final sure = await context.confirm(
+        title: "Invite this account?",
+        action: "Invite",
+        icon: Symbols.person_add_rounded,
+        destructive: false,
+        subject: Text(
+          id,
+          style: type(
+            16,
+            FontWeight.w600,
+            Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+        network: Network.matrix,
+        note: encrypted
+            ? "They are given the keys to read what is sent from now on, "
+                  "and earlier messages too if this chat shares its history."
+            : "They can read what is sent from now on, and earlier messages "
+                  "too if this chat shares its history.",
+      );
+      if (sure) await control.inviteToRoom(roomId: roomId, userId: id);
+      return sure;
+    },
   ),
 );
 
@@ -314,42 +351,16 @@ Future<String?> changeRoomPhoto(
   required RoomControl control,
   required String roomId,
 }) async {
-  final file = await ImagePicker().pickImage(
-    source: ImageSource.gallery,
-    maxWidth: 1024,
-    maxHeight: 1024,
+  final (:bytes, :wrong) = await context.pickPhoto(
+    note: "Everyone in the chat sees it.",
+    network: Network.matrix,
   );
-  if (file == null || !context.mounted) return null;
-  if (await file.length() > 5 * 1024 * 1024) {
-    return "Choose a JPEG or PNG up to 5 MiB";
-  }
-  final bytes = await file.readAsBytes();
-  if (!context.mounted) return null;
-  final jpeg = bytes.length > 2 && bytes[0] == 0xff && bytes[1] == 0xd8;
-  final png = bytes.length > 2 && bytes[0] == 0x89 && bytes[1] == 0x50;
-  if (!jpeg && !png) return "Choose a JPEG or PNG image";
-  final preview = MemoryImage(bytes);
-  var valid = true;
-  await precacheImage(preview, context, onError: (_, _) => valid = false);
-  if (!valid) return "Couldn’t preview that image";
-  if (!context.mounted ||
-      !await context.confirm(
-        title: "Use this photo?",
-        action: "Use photo",
-        destructive: false,
-        subject: Center(
-          child: CircleAvatar(radius: 52, backgroundImage: preview),
-        ),
-        network: Network.matrix,
-        note: "Everyone in the chat sees it.",
-      )) {
-    return null;
-  }
+  if (bytes == null) return wrong;
   try {
     await control.setRoomAvatar(roomId: roomId, bytes: bytes);
     return null;
   } on Object {
-    return "Could not change the photo";
+    return "Could not change the photo.";
   }
 }
 
@@ -380,7 +391,10 @@ class _EntryDialog extends StatefulWidget {
 
   /// What is wrong with the trimmed text, or null.
   final String? Function(String text) check;
-  final Future<void> Function(String text) submit;
+
+  /// Does it, and says whether it was done: false when they backed out, which
+  /// leaves the dialog as it was.
+  final Future<bool> Function(BuildContext context, String text) submit;
 
   @override
   State<_EntryDialog> createState() => _EntryDialogState();
@@ -429,8 +443,13 @@ class _EntryDialogState extends State<_EntryDialog> {
       _error = null;
     });
     try {
-      await widget.submit(text);
-      if (mounted) Navigator.pop(context);
+      final done = await widget.submit(context, text);
+      if (!mounted) return;
+      if (done) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _busy = false);
+      }
     } on Object {
       if (mounted) {
         setState(() {

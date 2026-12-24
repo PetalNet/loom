@@ -38,6 +38,10 @@ abstract class ChatHistoryState with _$ChatHistoryState {
     /// The first unread is built and below the view, so the pill points down.
     @Default(false) bool unreadBelow,
 
+    /// A pinned message is being fetched from further back than the chat has
+    /// loaded.
+    @Default(false) bool seekingPin,
+
     /// Which search hit is shown.
     @Default(0) int match,
 
@@ -493,6 +497,58 @@ class ChatHistory extends _$ChatHistory {
     } finally {
       _seeking = false;
     }
+  }
+
+  int _pinSeq = 0;
+
+  /// How many pages back the chat reads to reach a pinned message. One
+  /// pinned long ago is read from the banner's own copy instead.
+  static const _pinPages = 20;
+
+  IList<Event> get _events => ref.read(shownTimelineProvider).events;
+
+  /// Brings a pinned message into view, loading older history up to it.
+  /// False when it is too far back for that, or nowhere in the chat.
+  Future<bool> openPinned({
+    required String room,
+    required String eventId,
+  }) async {
+    Event? find() => _events
+        .where((e) => e.roomId == room && e.eventId == eventId)
+        .firstOrNull;
+    final seq = ++_pinSeq;
+    final version = _generation;
+    // Another pin was tapped, or another room shows: this one is dropped.
+    bool dropped() => !ref.mounted || seq != _pinSeq || version != _generation;
+    var event = find();
+    try {
+      for (var page = 0; event == null && page < _pinPages; page++) {
+        if (state.atStart && !state.paging) break;
+        state = state.copyWith(seekingPin: true);
+        final had = _events.length;
+        if (!state.paging) await _older();
+        // The page reaches the list a moment after the request returns.
+        for (var i = 0; i < 10; i++) {
+          if (dropped()) return true;
+          event = find();
+          if (event != null || _events.length != had) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    } finally {
+      if (ref.mounted && seq == _pinSeq) {
+        state = state.copyWith(seekingPin: false);
+      }
+    }
+    if (dropped()) return true;
+    final key = event == null ? null : (event.roomId, event.id);
+    if (event == null || !anchors.rows.containsKey(key)) return false;
+    // It may be on either side of what is on screen.
+    await jumpTo(event, older: true);
+    if (!dropped() && anchors.rows[key]?.currentContext == null) {
+      await jumpTo(event, older: false);
+    }
+    return true;
   }
 
   int _jumpSeq = 0;

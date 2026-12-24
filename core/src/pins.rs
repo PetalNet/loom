@@ -25,6 +25,9 @@ use std::sync::Arc;
 /// The longest line the banner is given for a message, in characters.
 const LINE_LIMIT: usize = 160;
 
+/// The longest text given for a message to be read in full, in characters.
+const TEXT_LIMIT: usize = 4000;
+
 /// The longest sender name the banner is given, in characters.
 const NAME_LIMIT: usize = 60;
 
@@ -42,6 +45,10 @@ pub struct PinnedMessage {
     pub is_own: bool,
     /// What the message says, or "Photo" and the like, as one cleaned line.
     pub body: String,
+    /// All of what a text message says, cleaned, with its line breaks: for
+    /// reading one that is too far back to scroll to. None for anything
+    /// that is not text or could not be decrypted.
+    pub text: Option<String>,
     pub ts: u64,
 }
 
@@ -106,6 +113,12 @@ fn pinned(
             }
             _ => clean_line(&preview_text(content), LINE_LIMIT),
         },
+        text: matches!(
+            crate::content_text(content).0.as_str(),
+            "text" | "notice" | "emote"
+        )
+        .then(|| crate::room_details::clean_text(&preview_text(content), TEXT_LIMIT))
+        .flatten(),
         ts: ev.timestamp().0.into(),
     })
 }
@@ -426,6 +439,7 @@ mod tests {
                     sender_name: None,
                     is_own: false,
                     body: "Photo".into(),
+                    text: None,
                     ts: 1000,
                 },
                 PinnedMessage {
@@ -434,6 +448,7 @@ mod tests {
                     sender_name: None,
                     is_own: false,
                     body: "Trail map is in the shed".into(),
+                    text: Some("Trail map\n\nis in the shed".into()),
                     ts: 2000,
                 },
             ]
@@ -676,13 +691,17 @@ mod tests {
         let shown: Vec<_> = got
             .messages
             .iter()
-            .map(|m| (m.event_id.as_str(), m.body.as_str()))
+            .map(|m| (m.event_id.as_str(), m.body.as_str(), m.text.as_deref()))
             .collect();
         assert_eq!(
             shown,
             [
-                ("$sealed", "Encrypted message"),
-                ("$fine", "Gate code is on the board"),
+                ("$sealed", "Encrypted message", None),
+                (
+                    "$fine",
+                    "Gate code is on the board",
+                    Some("Gate code is on the board")
+                ),
             ]
         );
     }

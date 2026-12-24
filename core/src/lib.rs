@@ -3777,12 +3777,14 @@ async fn identity(
         && room.state() == matrix_sdk::RoomState::Joined
         && room.joined_members_count() == 1
         && room.invited_members_count() == 0;
+    let name = match bridge.name.take() {
+        Some(name) => name,
+        None if solo => NOTES_TO_SELF.to_owned(),
+        None => present.or(former).unwrap_or(name),
+    };
     Identity {
-        name: match bridge.name.take() {
-            Some(name) => name,
-            None if solo => NOTES_TO_SELF.to_owned(),
-            None => present.or(former).unwrap_or(name),
-        },
+        // Other people write it, and it is drawn beside this app's own words.
+        name: room_details::clean_name(&name).unwrap_or_else(|| room.room_id().to_string()),
         is_direct,
         avatar,
         alone,

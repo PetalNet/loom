@@ -203,10 +203,11 @@ class _ProfileState extends ConsumerState<_Profile> {
     }
   }
 
-  /// Leaves a group after asking, then closes its chat and this page: the
-  /// chat is gone from every device.
+  /// Leaves a room after asking, then the screens that were only about it:
+  /// the chat is gone from every device.
   Future<void> _leaveRoom(
     RoomControl control,
+    Contact person,
     String roomId,
     String name,
   ) async {
@@ -226,7 +227,7 @@ class _ProfileState extends ConsumerState<_Profile> {
       if (mounted) _flashPill("Could not leave $name");
       return;
     }
-    if (mounted) closeChat(context);
+    if (mounted) closeLeft(context, person, roomId);
   }
 
   void _flashPill(String message) {
@@ -1398,6 +1399,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 context,
                                 control: control,
                                 roomId: groupRoute.roomId,
+                                encrypted: groupRow?.encrypted ?? true,
                               ),
                             );
                           }
@@ -1406,6 +1408,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             unawaited(
                               _leaveRoom(
                                 control,
+                                p,
                                 directRoute!.roomId,
                                 "the Matrix chat with ${p.name}",
                               ),
@@ -1414,6 +1417,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             unawaited(
                               _leaveRoom(
                                 control,
+                                p,
                                 groupRoute.roomId,
                                 groupRow?.name ?? p.name,
                               ),
