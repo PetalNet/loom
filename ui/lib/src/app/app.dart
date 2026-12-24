@@ -23,6 +23,7 @@ import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
 import "../features/preview/data/mock_session.dart";
+import "../features/preview/presentation/reply_line_lab.dart";
 import "../features/push/application/matrix_delivery.dart";
 import "../features/push/application/push.dart";
 import "../features/push/application/web_notifications.dart";
@@ -218,7 +219,13 @@ class _AccountHome extends HookConsumerWidget {
             onPreview: kDebugMode
                 ? () => preview.value = MockLoom(typingDemo: true)
                 : null,
+            onReplyLines: kDebugMode
+                ? () => preview.value = MockLoom(replyLines: true)
+                : null,
           )
+        // The reply-line comparison (#350) is a preview session of its own.
+        : kDebugMode && session is MockLoom && session.replyLines
+        ? ReplyLineLab(session: session, onClose: () => preview.value = null)
         : settings
         ? settingsPage(session: session)
         : _Started(key: ObjectKey(session), session: session, room: room);

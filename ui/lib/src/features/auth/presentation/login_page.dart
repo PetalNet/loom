@@ -84,12 +84,21 @@ final _beeperServer = RegExp(
 /// the user picks it, offered for a Beeper server or an email address in
 /// place of the Matrix ID. A [SignIn] without passwords gets the code alone.
 class LoginPage extends HookConsumerWidget {
-  const new({super.key, this.initialError, this.onSession, this.onPreview});
+  const new({
+    super.key,
+    this.initialError,
+    this.onSession,
+    this.onPreview,
+    this.onReplyLines,
+  });
   final String? initialError;
   final ValueChanged<LoomSession>? onSession;
 
   /// Starts the offline preview. Debug builds only.
   final VoidCallback? onPreview;
+
+  /// Opens the reply-line comparison (#350). Debug builds only.
+  final VoidCallback? onReplyLines;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -425,6 +434,11 @@ class LoginPage extends HookConsumerWidget {
                       onPressed: busy.value ? null : onPreview,
                       child: const Text("Explore offline preview"),
                     ),
+                  if (kDebugMode && onReplyLines != null)
+                    TextButton(
+                      onPressed: busy.value ? null : onReplyLines,
+                      child: const Text("Compare reply lines"),
+                    ),
                   if (signIn.note(codeSent: verify) case final note?)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,7 +473,10 @@ class LoginPage extends HookConsumerWidget {
           onSession,
         ),
       )
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onPreview", onPreview));
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onPreview", onPreview))
+      ..add(
+        ObjectFlagProperty<VoidCallback?>.has("onReplyLines", onReplyLines),
+      );
   }
 }
 

@@ -52,7 +52,12 @@ final class MockSignIn implements SignIn {
 }
 
 class MockLoom implements LoomSession, EventAnnotations {
-  new({DateTime? now, this.typingDemo = false, this.spaces = const {}}) {
+  new({
+    DateTime? now,
+    this.typingDemo = false,
+    this.replyLines = false,
+    this.spaces = const {},
+  }) {
     final base = now ?? DateTime.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
@@ -557,6 +562,7 @@ class MockLoom implements LoomSession, EventAnnotations {
       kind: "text",
       edited: false,
     ));
+    if (replyLines) _addReplyLines(add);
     // A received location, so the preview shows the incoming card too.
     _events["ines"]!.insert(7, (
       id: "ines-geo",
@@ -586,6 +592,89 @@ class MockLoom implements LoomSession, EventAnnotations {
 
   /// The preview shows Inés typing; tests leave it off so frames settle.
   final bool typingDemo;
+
+  /// Adds [replyLinesChat], the group the reply-line comparison draws (#350).
+  final bool replyLines;
+
+  /// The group chat with every kind of reply: to the message right above,
+  /// to one further up, to yours, from you, and one reply answering another.
+  static const replyLinesChat = "printswap";
+
+  void _addReplyLines(
+    void Function(String, String, List<Network>, String, int, int, [Kind]) add,
+  ) {
+    add(
+      replyLinesChat,
+      "Print swap",
+      [Network.matrix],
+      "Ash: Thanks, all.",
+      612,
+      0,
+      Kind.channels,
+    );
+    final events = _events[replyLinesChat]!;
+    final room = events.single.roomId;
+    const people = {
+      "nora": "Nora Vale",
+      "lev": "Lev Ortiz",
+      "ash": "Ash Chen",
+    };
+    const lines = [
+      ("nora", "Who still has the 50mm from the loan shelf?", null),
+      ("lev", "I do. It goes back on Friday.", 0),
+      ("ash", "Is the darkroom free on Thursday night?", null),
+      (null, "I booked it until nine.", 2),
+      ("nora", "Friday works. Leave it in the blue case.", 1),
+      ("lev", "Bring the spare reels too.", null),
+      ("ash", "Nine is fine. I only need an hour.", 3),
+      (null, "The enlarger bulb is new, so go easy on it.", null),
+      ("nora", "Which shelf are the reels on?", 5),
+      ("lev", "Top one, next to the trays.", 8),
+      (null, "I can carry the case over.", 4),
+      ("ash", "Thanks, all.", null),
+    ];
+    Event at(int n) {
+      final (who, body, target) = lines[n];
+      return (
+        id: "swap-$n",
+        roomId: room,
+        time: day.add(Duration(minutes: 600 + n)),
+        body: body,
+        delivery: who == null ? Delivery.read : Delivery.received,
+        uploadPercent: null,
+        readAt: null,
+        reactions: const <String, List<String>>{},
+        media: null,
+        reply: target == null
+            ? null
+            : ReplyQuote(
+                eventId: "swap-$target",
+                sender: switch (lines[target].$1) {
+                  final id? => "@$id:example.org",
+                  null => userId(),
+                },
+                senderName: people[lines[target].$1],
+                body: lines[target].$2,
+              ),
+        readers: const <ReadReceipt>[],
+        rejected: null,
+        myReactions: const <String, String>{},
+        tapbacks: const <String, Tapback>{},
+        eventId: null,
+        geo: null,
+        html: null,
+        sender: who == null ? null : "@$who:example.org",
+        senderName: people[who],
+        senderAvatar: null,
+        kind: "text",
+        edited: false,
+      );
+    }
+
+    events
+      ..clear()
+      ..addAll([for (var n = 0; n < lines.length; n++) at(n)]);
+  }
 
   /// The Matrix space each of these rooms sits in, by room. Such a room is
   /// a chat until it is sent to Channels by hand (#436).

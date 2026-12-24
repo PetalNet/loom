@@ -267,12 +267,14 @@ void checkDeferred(Iterable<String> names) {
   }
 }
 
-/// The offline preview is for debug builds. Its button and a message from its
-/// fixture account show whether the compiler dropped both.
+/// The offline preview and its reply-line comparison are for debug builds.
+/// Their buttons and a message from the fixture account show whether the
+/// compiler dropped them.
 void checkPreviewDropped(Iterable<File> compiled) {
   for (final file in compiled) {
     final text = latin1.decode(file.readAsBytesSync());
     if (text.contains("Explore offline preview") ||
+        text.contains("Compare reply lines") ||
         text.contains("See you by the west doors.")) {
       throw BuildFailure(
         "The offline preview was compiled into a release build (${file.path})",
