@@ -583,6 +583,7 @@ class _InboxTile extends ConsumerWidget {
           compact: compact,
           hashTile: hash,
           ticked: ticked,
+          archived: r.folder == Folder.archive,
           onPick: () {
             // Chats waiting under a space are there to browse, not to tick.
             if (ref.read(inboxViewProvider).visible.contains(id)) {

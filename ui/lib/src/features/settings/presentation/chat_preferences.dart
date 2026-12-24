@@ -30,6 +30,12 @@ enum SwipeChoice {
   new(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  /// What the action does to a chat, which Archive takes back out of the
+  /// archive when it is [archived].
+  (String, IconData) on({required bool archived}) => archived && this == archive
+      ? ("Unarchive", Symbols.unarchive_rounded)
+      : (label, icon);
 }
 
 SwipeChoice swipeChoice(String value) =>

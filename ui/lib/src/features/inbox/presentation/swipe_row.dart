@@ -10,7 +10,6 @@ import "package:flutter/gestures.dart"
 import "package:flutter/semantics.dart" show CustomSemanticsAction;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
-import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
@@ -49,8 +48,7 @@ class SwipeRow extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    String label(SwipeChoice a) =>
-        archived && a == SwipeChoice.archive ? "Unarchive" : a.label;
+    String label(SwipeChoice a) => a.on(archived: archived).$1;
 
     final ValueNotifier<double> offset = useState<double>(0);
     final ValueNotifier<bool> dragging = useState(false);
@@ -164,11 +162,7 @@ class SwipeRow extends HookWidget {
                                         : label(shown),
                                     color: cs.onSecondaryContainer,
                                     onPressed: () => trigger(shown),
-                                    icon: Icon(
-                                      archived && shown == SwipeChoice.archive
-                                          ? Symbols.unarchive_rounded
-                                          : shown.icon,
-                                    ),
+                                    icon: Icon(shown.on(archived: archived).$2),
                                   ),
                                 ),
                               ),

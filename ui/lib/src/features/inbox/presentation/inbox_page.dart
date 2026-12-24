@@ -436,6 +436,7 @@ class _InboxRow extends HookWidget {
     this.hashTile = false,
     this.ticked = false,
     this.invite = false,
+    this.archived = false,
     this.onPick,
   });
   final Contact contact;
@@ -467,6 +468,9 @@ class _InboxRow extends HookWidget {
   /// An invite nobody has answered (#242): the name is the sender's full
   /// Matrix ID, wrapped and never cut short, and there is no photo.
   final bool invite;
+
+  /// The chat is archived, so its Archive action takes it back out.
+  final bool archived;
   final VoidCallback onTap;
 
   /// Opens the row menu from [BuildContext]: at a right-click's global
@@ -679,12 +683,14 @@ class _InboxRow extends HookWidget {
                                     children: [
                                       for (final a in actions)
                                         IconButton(
-                                          tooltip: a.label,
+                                          tooltip: a.on(archived: archived).$1,
                                           onPressed: () => onAction(a),
                                           iconSize: 20,
                                           visualDensity: VisualDensity.compact,
                                           color: cs.onSurfaceVariant,
-                                          icon: Icon(a.icon),
+                                          icon: Icon(
+                                            a.on(archived: archived).$2,
+                                          ),
                                         ),
                                     ],
                                   ),
@@ -719,6 +725,7 @@ class _InboxRow extends HookWidget {
       ..add(FlagProperty("hashTile", value: hashTile, ifTrue: "hashTile"))
       ..add(FlagProperty("ticked", value: ticked, ifTrue: "ticked"))
       ..add(FlagProperty("invite", value: invite, ifTrue: "invite"))
+      ..add(FlagProperty("archived", value: archived, ifTrue: "archived"))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onPick", onPick))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(

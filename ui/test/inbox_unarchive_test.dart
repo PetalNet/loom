@@ -1,3 +1,5 @@
+import "dart:ui";
+
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -41,6 +43,19 @@ void main() {
           )
           .archived,
     ).isTrue();
+
+    // A mouse gets the same action as a button.
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(row));
+    await t.pumpAndSettle();
+    check(find.byTooltip("Unarchive")).findsOne();
+    check(find.byIcon(Symbols.unarchive_rounded)).findsOne();
+    check(find.byTooltip("Archive")).findsNothing();
+    await mouse.removePointer();
+    await t.pumpAndSettle();
 
     // Part way, the action shows as Unarchive.
     final TestGesture drag = await t.startGesture(t.getCenter(row));
