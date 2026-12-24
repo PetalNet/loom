@@ -546,6 +546,7 @@ class LiveSession
     int? width,
     int? height,
     int? durationMs,
+    List<double>? waveform,
     MediaThumbnail? thumbnail,
   }) async {
     try {
@@ -558,6 +559,7 @@ class LiveSession
         width: width,
         height: height,
         durationMs: durationMs == null ? null : BigInt.from(durationMs),
+        waveform: waveform == null ? null : Float32List.fromList(waveform),
         thumbnail: thumbnail,
       );
     } on Object catch (e, stack) {

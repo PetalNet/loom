@@ -24,5 +24,6 @@ Future<void> saveAppleDraft(String room, String text, String? reply) =>
           bytes: Uint8List(0),
           caption: text,
           voiceMs: null,
+          voiceBars: null,
         ),
     ]);

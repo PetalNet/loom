@@ -38,6 +38,7 @@ class _Sends extends MockLoom {
     int? width,
     int? height,
     int? durationMs,
+    List<double>? waveform,
     MediaThumbnail? thumbnail,
   }) async {
     attempts.add((filename, caption));

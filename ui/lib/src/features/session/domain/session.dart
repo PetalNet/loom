@@ -267,6 +267,9 @@ abstract interface class LoomSession {
     /// A video's length, sent as `info.duration`.
     int? durationMs,
 
+    /// A recorded voice note's loudness over time, each level from 0 to 1.
+    List<double>? waveform,
+
     /// A video's poster frame or a downscaled photo, sent beside the file
     /// so other clients show it without downloading everything.
     MediaThumbnail? thumbnail,

@@ -952,7 +952,8 @@ impl LoomSession {
 
     /// Sends a photo, video or file through the SDK send queue; `width`/`height`
     /// for images and videos. `thumbnail` is the small preview other clients
-    /// show first (a video's poster frame); see `MediaThumbnail`.
+    /// show first (a video's poster frame); see `MediaThumbnail`. `waveform`
+    /// is a recorded voice note's loudness over time, each level from 0 to 1.
     pub async fn send_media(
         &self,
         room_id: String,
@@ -963,6 +964,7 @@ impl LoomSession {
         width: Option<u32>,
         height: Option<u32>,
         duration_ms: Option<u64>,
+        waveform: Option<Vec<f32>>,
         thumbnail: Option<MediaThumbnail>,
     ) -> Result<()> {
         let c = self.inner.clone();
@@ -982,6 +984,7 @@ impl LoomSession {
                 width,
                 height,
                 duration_ms,
+                waveform,
                 thumbnail,
             )
             .await

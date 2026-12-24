@@ -19,6 +19,9 @@ typedef ChatAttachment = ({
   int? height,
   int? durationMs,
   bool voice,
+
+  /// What the recorder drew for a voice note, from 0 to 1; null otherwise.
+  List<double>? waveform,
 });
 
 /// Replies can switch pages before an encrypted draft has been restored.

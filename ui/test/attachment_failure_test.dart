@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:typed_data";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
@@ -50,6 +51,7 @@ class _Refusing implements rust.LoomSession {
     int? width,
     int? height,
     BigInt? durationMs,
+    Float32List? waveform,
     rust.MediaThumbnail? thumbnail,
   }) => Future.error(
     StateError("M_TOO_LARGE: upload refused"),

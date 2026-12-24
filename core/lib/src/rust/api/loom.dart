@@ -223,7 +223,8 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Sends a photo, video or file through the SDK send queue; `width`/`height`
   /// for images and videos. `thumbnail` is the small preview other clients
-  /// show first (a video's poster frame); see `MediaThumbnail`.
+  /// show first (a video's poster frame); see `MediaThumbnail`. `waveform`
+  /// is a recorded voice note's loudness over time, each level from 0 to 1.
   Future<void> sendMedia({
     required String roomId,
     required List<int> bytes,
@@ -233,6 +234,7 @@ abstract class LoomSession implements RustOpaqueInterface {
     int? width,
     int? height,
     BigInt? durationMs,
+    Float32List? waveform,
     MediaThumbnail? thumbnail,
   });
 

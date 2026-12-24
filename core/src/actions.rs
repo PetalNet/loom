@@ -399,6 +399,7 @@ impl LoomClient {
     /// Sends a photo, video, audio clip or file through the SDK queue (local echo,
     /// upload, encryption, retry). `width`/`height` describe an image or
     /// video; `thumbnail` is its small preview (a video's poster frame).
+    /// `waveform` is a recording's loudness over time, each level from 0 to 1.
     pub async fn send_media(
         &self,
         room_id: &str,
@@ -409,6 +410,7 @@ impl LoomClient {
         width: Option<u32>,
         height: Option<u32>,
         duration_ms: Option<u64>,
+        waveform: Option<Vec<f32>>,
         thumbnail: Option<MediaThumbnail>,
     ) -> Result<()> {
         use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
@@ -432,7 +434,7 @@ impl LoomClient {
                 ..Default::default()
             })
         } else if mime.type_() == mime::AUDIO {
-            audio_metadata(size, duration_ms)
+            audio_metadata(size, duration_ms, waveform)
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
         };
@@ -1318,6 +1320,7 @@ fn attachment_thumbnail(
 fn audio_metadata(
     size: Option<matrix_sdk::ruma::UInt>,
     duration_ms: Option<u64>,
+    waveform: Option<Vec<f32>>,
 ) -> matrix_sdk::attachment::AttachmentInfo {
     use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
 
@@ -1327,13 +1330,34 @@ fn audio_metadata(
     let info = BaseAudioInfo {
         size,
         duration,
-        waveform: None,
+        // Only a recording has a waveform: the one its recorder drew.
+        waveform: duration.and(waveform).and_then(|w| sent_waveform(&w)),
     };
     if duration.is_some() {
         AttachmentInfo::Voice(info)
     } else {
         AttachmentInfo::Audio(info)
     }
+}
+
+/// The loudest level in each of at most 100 equal stretches, which is what
+/// other clients expect of a voice message. None if there is nothing to draw.
+fn sent_waveform(levels: &[f32]) -> Option<Vec<f32>> {
+    let level = |v: &f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    if !levels.iter().any(|v| level(v) > 0.0) {
+        return None;
+    }
+    let bars = levels.len().min(100);
+    Some(
+        (0..bars)
+            .map(|i| {
+                levels[i * levels.len() / bars..(i + 1) * levels.len() / bars]
+                    .iter()
+                    .map(level)
+                    .fold(0.0, f32::max)
+            })
+            .collect(),
+    )
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -1357,6 +1381,7 @@ mod audio_metadata_tests {
         queue.set_enabled(false);
         let loom = crate::LoomClient::new(client, std::env::temp_dir());
         for duration in [Some(1234), None] {
+            let waveform = Some(vec![0.0, 0.5, 1.0]);
             loom.send_media(
                 room.room_id().as_str(),
                 vec![1, 2, 3],
@@ -1366,6 +1391,7 @@ mod audio_metadata_tests {
                 None,
                 None,
                 duration,
+                waveform,
                 None,
             )
             .await
@@ -1386,17 +1412,21 @@ mod audio_metadata_tests {
             assert_eq!(content["info"]["size"], 3);
             assert_eq!(content["info"]["mimetype"], "audio/mp4");
             assert_eq!(content["org.matrix.msc3245.voice"].is_object(), voice);
+            let audio = &content["org.matrix.msc1767.audio"];
             if voice {
                 assert_eq!(content["info"]["duration"], 1234);
+                assert_eq!(audio["duration"], 1234);
+                assert_eq!(audio["waveform"], serde_json::json!([0, 512, 1024]));
             } else {
                 assert!(content["info"]["duration"].is_null());
+                assert!(audio.is_null());
             }
         }
     }
 
     #[test]
     fn recording_keeps_voice_type_and_serializes_duration_and_size() {
-        let info = audio_metadata(Some(4000u32.into()), Some(1234));
+        let info = audio_metadata(Some(4000u32.into()), Some(1234), None);
         assert!(matches!(info, AttachmentInfo::Voice(_)));
         let serialized = serde_json::to_value(AudioInfo::from(info)).unwrap();
         assert_eq!(serialized["duration"], 1234);
@@ -1406,12 +1436,30 @@ mod audio_metadata_tests {
     #[test]
     fn ordinary_audio_does_not_claim_voice_or_zero_duration() {
         for duration in [None, Some(0)] {
-            let info = audio_metadata(Some(512u32.into()), duration);
-            assert!(matches!(info, AttachmentInfo::Audio(_)));
+            let info = audio_metadata(Some(512u32.into()), duration, Some(vec![0.5]));
+            let AttachmentInfo::Audio(base) = &info else {
+                panic!("not plain audio");
+            };
+            assert!(base.waveform.is_none());
             let audio = AudioInfo::from(info);
             assert_eq!(audio.size, Some(512u32.into()));
             assert!(audio.duration.is_none());
         }
+    }
+
+    #[test]
+    fn sent_waveform_is_bounded_and_skips_silence() {
+        use super::sent_waveform;
+        assert_eq!(sent_waveform(&[]), None);
+        assert_eq!(sent_waveform(&[0.0, f32::NAN, -1.0]), None);
+        assert_eq!(
+            sent_waveform(&[0.25, 2.0, f32::INFINITY]),
+            Some(vec![0.25, 1.0, 0.0])
+        );
+        let long: Vec<f32> = (0..3000).map(|i| (i % 30) as f32 / 29.0).collect();
+        let bars = sent_waveform(&long).unwrap();
+        assert_eq!(bars.len(), 100);
+        assert!(bars.iter().all(|b| *b == 1.0));
     }
 }
 
@@ -2661,6 +2709,7 @@ mod thumbnail_tests {
                 Some(1920),
                 Some(1080),
                 Some(4000),
+                None,
                 thumbnail,
             )
             .await
@@ -2735,4 +2784,5 @@ mod thumbnail_tests {
             assert!(attachment_thumbnail(&video, Some(broken)).is_none());
         }
     }
+
 }

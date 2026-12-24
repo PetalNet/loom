@@ -34,6 +34,7 @@ void main() {
     bytes: Uint8List.fromList([0, 255]),
     caption: "garden",
     voiceMs: null,
+    voiceBars: null,
   );
   final ({
     Uint8List bytes,
@@ -48,6 +49,7 @@ void main() {
     bytes: Uint8List.fromList([1, 2, 3]),
     caption: "",
     voiceMs: 1200,
+    voiceBars: Uint8List.fromList([64, 255, 128]),
   );
   var fail = false;
   setUp(() {
@@ -92,6 +94,8 @@ void main() {
       check(items.first.name).equals("🌿.png");
       check(items.first.mime).equals("image/png");
       check(items.last.voiceMs).equals(1200);
+      check(items.last.voiceBars).isNotNull().deepEquals([64, 255, 128]);
+      check(items.first.voiceBars).isNull();
       check(items.last.bytes).deepEquals([1, 2, 3]);
       check(await MediaDrafts.load("other", room)).isEmpty();
       check(await MediaDrafts.load(user, "other")).isEmpty();
@@ -124,6 +128,23 @@ void main() {
     await MediaDrafts.save(user, room, [voice]);
     storage[storage.keys.single] = Uint8List.fromList([0]);
     await check(MediaDrafts.load(user, room)).throws<FormatException>();
+  });
+
+  test("a voice draft saved before waveforms were kept still opens", () async {
+    await MediaDrafts.save(user, room, [voice]);
+    final data = const StandardMessageCodec().encodeMessage([
+      1,
+      [
+        ["audio.ogg", "audio/ogg", voice.bytes, "", 1200],
+      ],
+    ])!;
+    storage[storage.keys.single] = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    final old = (await MediaDrafts.load(user, room)).single;
+    check(old.voiceMs).equals(1200);
+    check(old.voiceBars).isNull();
   });
 
   test(
@@ -159,16 +180,19 @@ void main() {
       ),
       caption: "",
     );
-    await StagedDrafts.save(user, room, [pick], 1200);
-    final StagedMedia saved = await StagedDrafts.load(user, room);
+    await StagedDrafts.save(user, room, [pick], 1200, [0.6, 1, 0.2]);
+    final saved = await StagedDrafts.load(user, room);
     check(saved.voiceMs).equals(1200);
+    // The waveform the recorder drew comes back with the note.
+    check(saved.voiceBars).isNotNull().deepEquals([0.6, 1, 0.2]);
     check(saved.items.single.file.mimeType).equals("audio/ogg");
     final ({String caption, XFile file}) photo = (
       file: XFile.fromData(image.bytes, mimeType: image.mime),
       caption: "",
     );
-    await StagedDrafts.save(user, room, [photo], 1200);
+    await StagedDrafts.save(user, room, [photo], 1200, [0.5]);
     check((await StagedDrafts.load(user, room)).voiceMs).isNull();
+    check((await StagedDrafts.load(user, room)).voiceBars).isNull();
     await StagedDrafts.save(user, room, [pick, pick], 1200);
     check((await StagedDrafts.load(user, room)).voiceMs).isNull();
     await StagedDrafts.save(user, room, [], null);

@@ -19,7 +19,8 @@ abstract class VoiceDraft with _$VoiceDraft {
     required int durationMs,
 
     /// How loud it was over time, from 0 to 1: the waveform the recorder drew.
-    /// Null for a draft restored from disk, or one recorded in silence.
+    /// Null for one recorded in silence, or restored from a draft saved before
+    /// waveforms were kept.
     List<double>? bars,
   }) = _VoiceDraft;
 }

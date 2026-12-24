@@ -13,6 +13,9 @@ typedef DraftItem = ({
   Uint8List bytes,
   String caption,
   int? voiceMs,
+
+  /// The waveform a voice note's recorder drew, each level from 0 to 255.
+  Uint8List? voiceBars,
 });
 
 const _codec = StandardMessageCodec();
@@ -35,7 +38,14 @@ Uint8List _encode(List<DraftItem> items) {
     1,
     [
       for (final item in items)
-        [item.name, item.mime, item.bytes, item.caption, item.voiceMs],
+        [
+          item.name,
+          item.mime,
+          item.bytes,
+          item.caption,
+          item.voiceMs,
+          item.voiceBars,
+        ],
     ],
   ])!;
   if (data.lengthInBytes > draftByteLimit) {
@@ -51,14 +61,19 @@ DraftItem _item(Object? item) {
     final Uint8List bytes,
     final String caption,
     final int? voiceMs,
+    // Drafts saved before waveforms were kept have no sixth entry.
+    ...final List<Object?> rest,
   ]) {
-    return (
-      name: name,
-      mime: mime,
-      bytes: bytes,
-      caption: caption,
-      voiceMs: voiceMs,
-    );
+    if (rest case [] || [Uint8List? _]) {
+      return (
+        name: name,
+        mime: mime,
+        bytes: bytes,
+        caption: caption,
+        voiceMs: voiceMs,
+        voiceBars: rest.firstOrNull as Uint8List?,
+      );
+    }
   }
   throw const FormatException();
 }

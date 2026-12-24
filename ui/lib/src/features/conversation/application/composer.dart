@@ -468,7 +468,11 @@ class Composer extends _$Composer {
       if (saved.voiceMs case final ms?) {
         _set(
           _now.copyWith(
-            voice: VoiceDraft(file: saved.items.single.file, durationMs: ms),
+            voice: VoiceDraft(
+              file: saved.items.single.file,
+              durationMs: ms,
+              bars: saved.voiceBars,
+            ),
           ),
         );
         _draft.text = saved.items.single.caption;
@@ -492,6 +496,7 @@ class Composer extends _$Composer {
         _route.roomId,
         staged(),
         _now.voice?.durationMs,
+        _now.voice?.bars,
       );
     } on Object {
       if (ref.mounted && version == _generation) {
@@ -940,8 +945,12 @@ class Composer extends _$Composer {
     final List<Future<ChatAttachment>> loads = [
       for (final item in batch)
         // A failed read is reported at its turn below.
-        loadAttachment(item, voiceMs: native ? audio?.durationMs : null)
-          ..ignore(),
+        loadAttachment(
+          item,
+          voiceMs: native ? audio?.durationMs : null,
+          // The same levels the recording bar drew, so both agree.
+          waveform: native ? audio?.bars : null,
+        )..ignore(),
     ];
     for (final (i, item) in batch.indexed) {
       final XFile x = item.file;

@@ -23,6 +23,7 @@ import "chat_scope.dart";
 /// Holds each media send until the test lets it through.
 class _Sends extends MockLoom {
   final sent = <String>[];
+  final waveforms = <List<double>?>[];
   final gate = Completer<void>();
 
   @override
@@ -35,10 +36,12 @@ class _Sends extends MockLoom {
     int? width,
     int? height,
     int? durationMs,
+    List<double>? waveform,
     MediaThumbnail? thumbnail,
   }) async {
     await gate.future;
     sent.add(filename);
+    waveforms.add(waveform);
   }
 }
 
@@ -107,7 +110,8 @@ void main() {
     await t.tap(find.byTooltip("Send voice note"));
     await t.pump();
     // A bridge without native voice notes asks first.
-    if (find.text("Send audio").evaluate().isNotEmpty) {
+    final asAudio = find.text("Send audio").evaluate().isNotEmpty;
+    if (asAudio) {
       await t.tap(find.text("Send audio"));
       await t.pumpAndSettle();
     }
@@ -121,6 +125,9 @@ void main() {
     session.gate.complete();
     await t.pumpAndSettle();
     check(session.sent).deepEquals(["voice.m4a"]);
+    // A voice note goes out with the waveform its recorder drew; a plain
+    // audio file sent in its place has none.
+    check(session.waveforms.single).equals(asAudio ? null : const [.3, 1, .6]);
     // The field is back.
     check(find.byTooltip("Send voice note").evaluate()).isEmpty();
     check(find.byTooltip("Record voice").hitTestable().evaluate()).isNotEmpty();

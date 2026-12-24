@@ -59,7 +59,7 @@ the row's status is the same and only its references were refreshed.
 | `m.emote` | Partial | No | partial | core `lib.rs:1887` gives `"emote"`; carried in `Event.kind` as above, never drawn differently | The body shows without "* Name ..."; no `/me` command (no match for `/me` in `ui/lib`). | #233 | Same as notices. |
 | `m.image` | Yes | Yes | full | core `lib.rs:1986` `media_info`; `message_parts.dart:91` `MediaView.isTile`, lightbox in `ui/lib/src/features/media/presentation/lightbox.dart`; send core `actions.rs:391` `send_media` (width, height, size), UI `matrix_chat.dart:140` `media` | Captions shown. | #119, #159 (closed) | |
 | `m.video` | Yes | Yes | full | core `lib.rs:1986` `media_info` (duration, poster); send with duration, width and height in `send_media` | No thumbnail is generated on send (see the thumbnails row). | | |
-| `m.audio` (incl. voice / `org.matrix.msc3245.voice`) | Yes | Yes | full | Inline player `message_parts.dart:153` `AudioPlayerTile` (`ui/lib/src/features/media/presentation/audio_player.dart:76`), duration and received waveform from core `lib.rs:2079` `waveform_bars`; recordings go out as `AttachmentInfo::Voice` with a duration, core `actions.rs:963` `audio_metadata`, tested by `audio_metadata_survives_the_send_queue` | A sent voice note carries no waveform (`waveform: None` in `audio_metadata`), so the receiver's bars are flat. | #235 | Was partial: file chip, no player, no voice flag. |
+| `m.audio` (incl. voice / `org.matrix.msc3245.voice`) | Yes | Yes | full | Inline player `message_parts.dart:153` `AudioPlayerTile` (`ui/lib/src/features/media/presentation/audio_player.dart:76`), duration and received waveform from core `lib.rs:2079` `waveform_bars`; recordings go out as `AttachmentInfo::Voice` with a duration and the waveform the recording bar drew (at most 100 levels, core `actions.rs` `audio_metadata` and `sent_waveform`), tested by `audio_metadata_survives_the_send_queue` | None in code. Not yet opened in Element. | #235 | Was partial: file chip, no player, no voice flag. |
 | `m.file` | Yes | Yes | full | core `media_info`; chip and download in `message_parts.dart` `MediaView` | | #92 (closed) | |
 | `m.location` | Yes | Yes | full | `geo_uri` in core `lib.rs` `entry` (`lib.rs:2324`); `conversation_page.dart:3573` `LocationCard`; send core `lib.rs:1606` `send_location`, UI `matrix_chat.dart:132` | | | |
 | Formatted body (`org.matrix.custom.html`) | Yes | Yes | partial | core `lib.rs:1785` `html_body`; renderer `html_body.dart:321-452` (b/i/u/s/code/pre/a/h1-6/blockquote/lists/hr/tables/spoilers); send `text_markdown` in `markdown_message` | Inline `<img>` shows only its alt text (`html_body.dart:438`). `data-mx-color` and `font` colours are not applied. Formatting is not limited per network: italic can still be sent into an SMS-only chat. | #29 (closed); #240, #402 | |
@@ -138,8 +138,8 @@ Finished, and closed on GitHub:
 Open on GitHub, but the code shows the original request is met:
 
 - #235 audio player and voice flag. The player, the duration and the
-  `org.matrix.msc3245.voice` flag are in. What is left comes from the
-  23 December addition: a sent voice note should carry the recorder's waveform.
+  `org.matrix.msc3245.voice` flag are in, and a sent voice note carries the
+  recorder's waveform. What is left is opening a Loom voice note in Element.
 - #250 private read receipts and fully-read marker. The private receipt setting
   works and the marker is sent. What is left is the "new messages" divider.
 

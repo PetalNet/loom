@@ -10,13 +10,18 @@ import "../../media/presentation/review.dart" show ReviewPick;
 import "../../networks/chat_adapter.dart" show ChatAttachment;
 
 /// Reads a picked file and, for a photo or video, its size. [voiceMs] is
-/// the length of a voice note that is sent as one.
-Future<ChatAttachment> loadAttachment(ReviewPick item, {int? voiceMs}) async {
-  final XFile x = item.file;
-  final Uint8List bytes = await x.readAsBytes();
-  final String name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
-  final String ext = name.split(".").last.toLowerCase();
-  final String mime =
+/// the length of a voice note that is sent as one, and [waveform] its
+/// loudness over time.
+Future<ChatAttachment> loadAttachment(
+  ReviewPick item, {
+  int? voiceMs,
+  List<double>? waveform,
+}) async {
+  final x = item.file;
+  final bytes = await x.readAsBytes();
+  final name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
+  final ext = name.split(".").last.toLowerCase();
+  final mime =
       x.mimeType ??
       switch (ext) {
         "jpg" || "jpeg" => "image/jpeg",
@@ -56,5 +61,6 @@ Future<ChatAttachment> loadAttachment(ReviewPick item, {int? voiceMs}) async {
     height: h,
     durationMs: voiceMs ?? ms,
     voice: voiceMs != null,
+    waveform: voiceMs != null ? waveform : null,
   );
 }

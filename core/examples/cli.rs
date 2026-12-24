@@ -149,6 +149,7 @@ async fn run() -> Result<()> {
                         Some(64),
                         None,
                         None,
+                        None,
                     )
                     .await?;
                     println!("[media] queued {path}");

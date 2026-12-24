@@ -6,17 +6,27 @@ import "package:image_picker/image_picker.dart" show XFile;
 import "media_drafts.dart";
 
 typedef DraftPick = ({XFile file, String caption});
-typedef StagedMedia = ({List<DraftPick> items, int? voiceMs});
+typedef StagedMedia = ({
+  List<DraftPick> items,
+  int? voiceMs,
+  List<double>? voiceBars,
+});
 
 /// Snapshot list membership and captions immediately. Opening the files is
 /// ordered with saves, clears and restores, even when the route is gone.
 final class StagedDrafts {
-  new _(List<DraftPick> items, int? voiceMs)
+  new _(List<DraftPick> items, int? voiceMs, List<double>? voiceBars)
     : _items = List.of(items),
-      _voiceMs = items.length == 1 ? voiceMs : null;
+      _voiceMs = items.length == 1 ? voiceMs : null,
+      _voiceBars = voiceBars == null
+          ? null
+          : Uint8List.fromList([
+              for (final bar in voiceBars) (bar.clamp(0, 1) * 255).round(),
+            ]);
 
   final List<DraftPick> _items;
   final int? _voiceMs;
+  final Uint8List? _voiceBars;
 
   // An absent MIME is valid for a recording from a native picker.
   static int? _voice(String? mime, int? duration) =>
@@ -30,11 +40,12 @@ final class StagedDrafts {
     String user,
     String room,
     List<DraftPick> items,
-    int? voiceMs,
-  ) => MediaDrafts.savePrepared(
+    int? voiceMs, [
+    List<double>? voiceBars,
+  ]) => MediaDrafts.savePrepared(
     user,
     room,
-    StagedDrafts._(items, voiceMs)._read,
+    StagedDrafts._(items, voiceMs, voiceBars)._read,
   );
 
   Future<List<DraftItem>> _read() async {
@@ -64,19 +75,24 @@ final class StagedDrafts {
       if (bytes.length != sizes[i]) {
         throw StateError("Attachment changed while saving");
       }
+      final voiceMs = _voice(file.mimeType, _voiceMs);
       result.add((
         name: file.name,
         mime: file.mimeType,
         bytes: bytes,
         caption: item.caption,
-        voiceMs: _voice(file.mimeType, _voiceMs),
+        voiceMs: voiceMs,
+        voiceBars: voiceMs == null ? null : _voiceBars,
       ));
     }
     return result;
   }
 
   static Future<StagedMedia> load(String user, String room) async {
-    final List<DraftItem> saved = await MediaDrafts.load(user, room);
+    final saved = await MediaDrafts.load(user, room);
+    final voiceMs = saved.length == 1
+        ? _voice(saved.single.mime, saved.single.voiceMs)
+        : null;
     return (
       items: [
         for (final item in saved)
@@ -92,9 +108,13 @@ final class StagedDrafts {
             caption: item.caption,
           ),
       ],
-      voiceMs: saved.length == 1
-          ? _voice(saved.single.mime, saved.single.voiceMs)
-          : null,
+      voiceMs: voiceMs,
+      voiceBars: switch (saved.singleOrNull?.voiceBars) {
+        final levels? when voiceMs != null => [
+          for (final level in levels) level / 255,
+        ],
+        _ => null,
+      },
     );
   }
 }

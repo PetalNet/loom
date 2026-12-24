@@ -192,6 +192,7 @@ final class MatrixChatAdapter extends ChatAdapter {
       width: item.width,
       height: item.height,
       durationMs: item.durationMs,
+      waveform: item.voice ? item.waveform : null,
       // A poster or small copy other clients show before downloading the
       // file, which they cannot ask the server for in an encrypted room.
       thumbnail: await mediaThumbnail(
