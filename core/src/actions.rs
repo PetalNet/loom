@@ -1037,15 +1037,9 @@ impl LoomClient {
         // answers GET with {"unifiedpush":{"gateway":"matrix"}}; otherwise
         // use the public one.
         let ok = async {
-            let v: serde_json::Value = crate::http()
-                .ok()?
-                .get(gateway)
-                .send()
-                .await
-                .ok()?
-                .json()
-                .await
-                .ok()?;
+            let answer = crate::http().ok()?.get(gateway).send().await.ok()?;
+            let answer = read_within(answer, 64 * 1024).await.ok()?;
+            let v: serde_json::Value = serde_json::from_slice(&answer).ok()?;
             (v["unifiedpush"]["gateway"] == "matrix").then_some(())
         };
         let gateway = if ok.await.is_some() {
@@ -1209,7 +1203,11 @@ impl LoomClient {
                 continue;
             }
             anyhow::ensure!(status.is_success(), "media: the server answered {status}");
-            bytes = Some(read_within(response, WHOLE_FILE_BYTES).await?);
+            bytes = Some(
+                read_within(response, WHOLE_FILE_BYTES)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("media: {e}"))?,
+            );
             break;
         }
         let bytes = bytes.context("media: not found")?;
@@ -2504,37 +2502,23 @@ const WHOLE_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// the app decodes it smaller (`SmallImage` in `small_image.dart`).
 const WHOLE_FILE_SIDE: u32 = 4096;
 
-/// A response's body, read only as far as `most` bytes.
-async fn read_within(response: reqwest::Response, most: usize) -> Result<Vec<u8>> {
-    const TOO_LARGE: &str = "media: too large to load in place of a thumbnail";
+/// A response's body, read only as far as `most` bytes, counted as they
+/// arrive: a length the server gives is that of the compressed body, which
+/// can unpack to any size.
+pub(crate) async fn read_within(response: reqwest::Response, most: usize) -> Result<Vec<u8>> {
+    use futures_util::StreamExt;
+    const TOO_LARGE: &str = "the server's answer is too large";
     let said = response.content_length();
     anyhow::ensure!(said.is_none_or(|n| n <= most as u64), TOO_LARGE);
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let mut response = response;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| anyhow::anyhow!("media: {}", e.without_url()))?
-        {
-            anyhow::ensure!(bytes.len() + chunk.len() <= most, TOO_LARGE);
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+    let mut chunks = std::pin::pin!(response.bytes_stream());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = chunks.next().await {
+        // Without the URL, which can name a file.
+        let chunk = chunk.map_err(|e| anyhow::anyhow!("answer: {}", e.without_url()))?;
+        anyhow::ensure!(bytes.len() + chunk.len() <= most, TOO_LARGE);
+        bytes.extend_from_slice(&chunk);
     }
-    // The browser hands a body over whole, so one whose length the server
-    // did not give is not read at all.
-    #[cfg(target_family = "wasm")]
-    {
-        anyhow::ensure!(said.is_some(), TOO_LARGE);
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| anyhow::anyhow!("media: {}", e.without_url()))?;
-        anyhow::ensure!(bytes.len() <= most, TOO_LARGE);
-        Ok(bytes.to_vec())
-    }
+    Ok(bytes)
 }
 
 /// Refuses what is not a picture of a size worth decoding in place of a
@@ -2810,6 +2794,48 @@ mod read_tests {
             .await;
         let e = loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
         assert!(e.to_string().contains("too large"), "{e}");
+    }
+
+    /// A compressed answer gives the length it has on the wire. What it
+    /// unpacks to is counted as it comes, and reading stops at the limit.
+    #[tokio::test]
+    async fn an_answer_that_unpacks_past_the_limit_is_not_read_to_the_end() {
+        use std::io::{Read, Write};
+        // A mebibyte of zeros, gzipped: a kilobyte, itself mostly zeros.
+        let packed = [
+            &[
+                0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xed, 0xc1, 0x31, 0x01,
+                0x00, 0x00, 0x00, 0xc2, 0xa0, 0xf5, 0x4f, 0x6d, 0x08, 0x5f, 0xa0,
+            ][..],
+            &[0; 1016],
+            &[0x3e, 0x03, 0x1c, 0xea, 0x38, 0xa7, 0x00, 0x00, 0x10, 0x00],
+        ]
+        .concat();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    packed.len()
+                );
+                let _ = stream.write_all(&packed);
+            }
+        });
+        let ask = || async {
+            let http = crate::http().unwrap();
+            http.get(format!("http://{at}/")).send().await.unwrap()
+        };
+        let e = super::read_within(ask().await, 64 * 1024)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("too large"), "{e}");
+        let whole = super::read_within(ask().await, 1024 * 1024).await.unwrap();
+        assert_eq!(whole.len(), 1024 * 1024);
     }
 
     /// A few bytes can claim a picture that takes gigabytes to decode. The
