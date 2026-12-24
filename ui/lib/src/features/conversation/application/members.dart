@@ -36,8 +36,10 @@ shownMembersProvider = Provider.autoDispose
           .toIList();
     });
 
-/// Whether the composer offers "@room" in a room (#239). Until the answer
-/// is in, and if it can't be had, it doesn't.
+/// Whether the composer offers "@room" in a room (#239). If the answer
+/// can't be had, or is not in within a few seconds, it doesn't. An open
+/// chat keeps this alive, so its @ picker is not asked again at each "@"
+/// and never opens before the answer.
 final FutureProviderFamily<bool, (LoomSession, String)> roomMentionProvider =
     FutureProvider.autoDispose.family<bool, (LoomSession, String)>((ref, key) {
       final (session, roomId) = key;
@@ -45,5 +47,6 @@ final FutureProviderFamily<bool, (LoomSession, String)> roomMentionProvider =
           .watch(networkRegistryProvider(session))
           .forRoom(roomId)
           .canMentionRoom(roomId)
+          .timeout(const Duration(seconds: 4), onTimeout: () => false)
           .then((can) => can, onError: (Object _) => false);
     });

@@ -109,15 +109,23 @@ class _Session extends MockLoom {
     this.rosters = const {},
     this.entries = const [],
     this.callRoom = false,
+    this.roomAnswer,
   });
   final List<RoomSummary> _rooms;
 
   /// Whether the group lets this account call on everyone with "@room".
   final bool callRoom;
 
+  /// While set and open, the answer about "@room" waits for it.
+  final Completer<void>? roomAnswer;
+  int roomAsked = 0;
+
   @override
-  Future<bool> canMentionRoom({required String roomId}) async =>
-      callRoom && roomId == "!group:x";
+  Future<bool> canMentionRoom({required String roomId}) async {
+    roomAsked++;
+    await roomAnswer?.future;
+    return callRoom && roomId == "!group:x";
+  }
 
   final Map<String, List<Typer>> rosters;
   final List<TimelineEntry> entries;
@@ -569,6 +577,78 @@ void main() {
       await t.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets(
+    "the @ picker opens whole: @room never arrives after the people",
+    (t) async {
+      _view(t);
+      final answer = Completer<void>();
+      final s = _Session(
+        [_dm, _group],
+        rosters: const {
+          "!group:x": [_roomSam, Typer(userId: "@bo:x", name: "Bo")],
+        },
+        entries: [_entry("mine")],
+        callRoom: true,
+        roomAnswer: answer,
+      );
+      addTearDown(s.typers.close);
+      final c = ProviderContainer.test(overrides: previewOverrides(s))
+        ..listen(addressBookProvider(s), (_, _) {});
+      await t.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const SizedBox()),
+      );
+      await t.pumpAndSettle();
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                final person = ref
+                    .watch(contactsProvider(s))
+                    .where((p) => p.name == "Climbing")
+                    .firstOrNull;
+                return person == null
+                    ? const SizedBox()
+                    : Conversation(session: s, person: person);
+              },
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      // The chat asked as it opened, before any "@".
+      check(s.roomAsked).equals(1);
+
+      // Typed before the answer: the picker holds back rather than show the
+      // people and then grow a row under them.
+      await t.enterText(find.byType(TextField), "@");
+      await t.pumpAndSettle();
+      check(find.text("Bo")).findsNothing();
+      check(find.text("Notify everyone")).findsNothing();
+      answer.complete();
+      await t.pump();
+      await t.pump();
+      check(find.text("Bo")).findsOne();
+      check(find.text("Notify everyone")).findsOne();
+      final bo = t.getTopLeft(find.text("Bo"));
+
+      // Closed and opened again, it is whole on its first frame, where it was,
+      // and nothing is asked again.
+      await t.enterText(find.byType(TextField), "");
+      await t.pumpAndSettle();
+      check(find.text("Bo")).findsNothing();
+      await t.enterText(find.byType(TextField), "@");
+      await t.pump();
+      check(find.text("Notify everyone")).findsOne();
+      check(t.getTopLeft(find.text("Bo"))).equals(bo);
+      await t.pumpAndSettle();
+      check(t.getTopLeft(find.text("Bo"))).equals(bo);
+      check(s.roomAsked).equals(1);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets("the link page finds, links and unlinks people from groups", (
     t,

@@ -81,16 +81,20 @@ class ComposerBar extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
-      currentChatProvider,
-    );
-    final Endpoint route = ref.watch(chatRouteProvider);
-    final ChatAdapter adapter = ref.watch(chatAdapterProvider);
-    final ChatControls controls = ref.watch(chatControlsProvider);
-    final ComposerText text = controls.text;
-    final ComposerState state = ref.watch(composerProvider);
-    final Composer composer = ref.watch(composerProvider.notifier);
-    final bool widePicker = c.isWide;
+    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
+    final route = ref.watch(chatRouteProvider);
+    final adapter = ref.watch(chatAdapterProvider);
+    final controls = ref.watch(chatControlsProvider);
+    final text = controls.text;
+    final state = ref.watch(composerProvider);
+    final composer = ref.watch(composerProvider.notifier);
+    final widePicker = c.isWide;
+    // Whether "@room" can be sent is asked as the chat opens and kept while
+    // it is open, so the @ picker never opens without the row and then
+    // grows it (#239). Listening does not rebuild the bar.
+    if (adapter.members) {
+      ref.listen(roomMentionProvider((session, route.roomId)), (_, _) {});
+    }
     // The attach popover follows the state on wide layouts, and closes for
     // the inline panel when the window narrows. A menu can't open or close
     // during build.
@@ -145,9 +149,9 @@ class ComposerBar extends HookConsumerWidget {
                 const IListConst([]),
             text.mention.value!,
             ref.read(profilesProvider(session)),
-            room:
-                ref.read(roomMentionProvider((session, route.roomId))).value ??
-                false,
+            room: _roomMention(
+              ref.read(roomMentionProvider((session, route.roomId))),
+            ),
           );
     void emoji() => composer.toggleEmoji(popover: widePicker);
     void pickEmoji(String e) {
@@ -708,6 +712,13 @@ class _Shortcodes extends ConsumerWidget {
   }
 }
 
+/// Whether the picker has "@room" in this chat, or null while that is still
+/// being asked. The picker waits for it, so it opens with every row in place
+/// and none arrives under a finger (#239). The chat asks as it opens, so the
+/// wait is over before an "@" is typed.
+bool? _roomMention(AsyncValue<bool> answer) =>
+    answer.hasValue ? answer.value : (answer.isLoading ? null : false);
+
 /// The @ picker (M3 menu, no mock): above the composer at the field's start,
 /// a row per person with their face, name and handle; arrows move the
 /// highlight, Enter or Tab picks, Esc closes it.
@@ -741,11 +752,9 @@ class _MentionPicker extends ConsumerWidget {
                   const [],
               query,
               ref.watch(profilesProvider(session)),
-              room:
-                  ref
-                      .watch(roomMentionProvider((session, route.roomId)))
-                      .value ??
-                  false,
+              room: _roomMention(
+                ref.watch(roomMentionProvider((session, route.roomId))),
+              ),
             );
             if (matches.isEmpty) return const SizedBox.shrink();
             return Align(
