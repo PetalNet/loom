@@ -14,6 +14,7 @@ pub mod bridged;
 pub mod calls;
 mod contacts;
 mod drafts;
+mod outbox;
 pub mod state;
 
 pub use actions::MediaThumbnail;
@@ -530,6 +531,7 @@ pub struct LoomClient {
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
     notice_handler: tokio::sync::OnceCell<()>,
     /// The newest verification request another of this account's devices
@@ -763,7 +765,8 @@ impl LoomClient {
                 }
             });
         }
-        Self {
+        let queue_updates = client.send_queue().subscribe();
+        let loom = Self {
             client,
             data_dir,
             changes: tokio::sync::broadcast::channel(128).0,
@@ -788,9 +791,12 @@ impl LoomClient {
             fill: Default::default(),
             resent: Default::default(),
             tasks: Mutex::new(Vec::new()),
+            outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
-        }
+        };
+        loom.spawn(loom.outbox.clone().run(loom.client.clone(), queue_updates));
+        loom
     }
 
     pub(crate) fn notify_contacts_changed(&self) {
@@ -992,6 +998,7 @@ impl LoomClient {
         let contacts_updates = self.contacts_updates.clone();
         let mut queue_errors = client.send_queue().subscribe_errors();
         let mut check_queues = true;
+        let outbox = self.outbox.clone();
         let lock = self.sync_lock.clone();
         let sync_from = self.sync_from.clone();
         self.spawn(async move {
@@ -1047,12 +1054,6 @@ impl LoomClient {
                         if contacts_touched {
                             contacts_updates.send_modify(|v| *v = v.wrapping_add(1));
                         }
-                        // A network error disables only that room's queue;
-                        // the server is reachable again, so resume it (same
-                        // transaction IDs, so nothing is sent twice).
-                        if !client.send_queue().is_enabled() {
-                            client.send_queue().set_enabled(true).await;
-                        }
                         // Recover pre-existing failures on start, then scan only
                         // after a recoverable failure or missed notifications.
                         loop {
@@ -1063,14 +1064,11 @@ impl LoomClient {
                                 Err(_) => break,
                             }
                         }
-                        if std::mem::take(&mut check_queues) {
-                            for room in client.joined_rooms() {
-                                let q = room.send_queue();
-                                if !q.is_enabled() {
-                                    q.set_enabled(true);
-                                }
-                            }
-                        }
+                        // A network error disables only that room's queue;
+                        // the server is reachable again, so resume it (same
+                        // transaction IDs, so nothing is sent twice).
+                        let rooms = std::mem::take(&mut check_queues);
+                        outbox.resume(&client, rooms).await;
                         backoff = 1;
                         status.send_replace("synced".to_owned());
                     }
@@ -1646,7 +1644,7 @@ impl LoomClient {
         let snapshot = shown(
             items
                 .iter()
-                .filter_map(|i| entry(i, me.as_deref(), &bridged, &calls)),
+                .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls)),
             &hidden.borrow(),
             &ignored.borrow(),
             &me_str,
@@ -1718,7 +1716,7 @@ impl LoomClient {
                 let snapshot = shown(
                     items
                         .iter()
-                        .filter_map(|i| entry(i, me.as_deref(), &bridged, &calls)),
+                        .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls)),
                     &hidden.borrow(),
                     &ignored.borrow(),
                     &me_str,
@@ -2693,7 +2691,9 @@ fn fetch_replies(
         let Some(reply) = ev.content().in_reply_to() else {
             continue;
         };
-        if !matches!(reply.event, TimelineDetails::Unavailable) {
+        if !matches!(reply.event, TimelineDetails::Unavailable)
+            || outbox::unsent_original(reply.event_id.as_str()).is_some()
+        {
             continue;
         }
         let Some(own) = ev.event_id() else { continue };
@@ -2758,6 +2758,8 @@ fn send_label(s: &matrix_sdk_ui::timeline::EventSendState) -> String {
             is_recoverable: true,
             ..
         } => "sending",
+        // So does a reply once its original is sent.
+        SendingFailed { error, .. } if outbox::is_parked(error) => "sending",
         SendingFailed { .. } => "failed",
         Sent { .. } => "sent",
     }
@@ -2783,6 +2785,7 @@ fn upload_progress(state: &matrix_sdk_ui::timeline::EventSendState) -> Option<St
 
 fn entry(
     item: &Arc<TimelineItem>,
+    items: &Vector<Arc<TimelineItem>>,
     me: Option<&matrix_sdk::ruma::UserId>,
     bridged: &Bridged,
     calls: &Calls,
@@ -2841,7 +2844,24 @@ fn entry(
         }
     }
     let bridge_status = bridged.event(&event_id).cloned();
-    let reply = ev.content().in_reply_to().map(|r| {
+    let reply = ev.content().in_reply_to().and_then(|r| {
+        // An original that was still queued when this was written (#459).
+        if let Some(txn) = outbox::unsent_original(r.event_id.as_str()) {
+            let original = items
+                .iter()
+                .rev()
+                .filter_map(|i| i.as_event())
+                .find(|e| e.transaction_id().is_some_and(|id| id.as_str() == txn))?;
+            return Some(ReplyQuote {
+                event_id: original
+                    .event_id()
+                    .map_or_else(|| r.event_id.to_string(), ToString::to_string),
+                sender: Some(original.sender().to_string()),
+                sender_name: profile_name(original.sender_profile()),
+                body: Some(strip_reply_fallback(&preview_text(original.content())).to_owned()),
+                media: media_info(original.content()),
+            });
+        }
         let (sender, sender_name, body, media) = match &r.event {
             TimelineDetails::Ready(e) => (
                 Some(e.sender.to_string()),
@@ -2853,13 +2873,13 @@ fn entry(
             ),
             _ => (None, None, None, None),
         };
-        ReplyQuote {
+        Some(ReplyQuote {
             event_id: r.event_id.to_string(),
             sender,
             sender_name,
             body,
             media,
-        }
+        })
     });
     let my_reactions = ev
         .reactions()
@@ -4719,8 +4739,8 @@ mod tests {
             room_updates.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)
         ));
-        // One worker and two observers, all owned by this account.
-        assert_eq!(loom.tasks.lock().unwrap().len(), 3);
+        // The outbox, one worker and two observers, all owned by this account.
+        assert_eq!(loom.tasks.lock().unwrap().len(), 4);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
     }

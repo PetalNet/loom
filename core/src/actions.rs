@@ -94,18 +94,36 @@ impl LoomClient {
         };
         match action {
             ItemAction::Edit(body) => {
-                tl.edit(
-                    &id,
-                    EditedContent::RoomMessage(text(&body, self.formatting(room_id).await)),
-                )
-                .await
-                .sdk()?;
+                let content =
+                    EditedContent::RoomMessage(text(&body, self.formatting(room_id).await));
+                let edit = async { tl.edit(&id, content).await.sdk() };
+                // Editing a queued reply to an unsent message would send it
+                // without its original.
+                if matches!(id, TimelineEventItemId::TransactionId(_)) {
+                    self.outbox.park_replies(tl.room(), edit).await?;
+                } else {
+                    edit.await?;
+                }
                 Ok(true)
             }
             ItemAction::Reply(body) => {
-                tl.send_reply(text(&body, self.formatting(room_id).await), remote()?)
-                    .await
-                    .sdk()?;
+                let content = text(&body, self.formatting(room_id).await);
+                // A sent local echo keeps its transaction ID until it syncs.
+                match (&id, event.event_id()) {
+                    (_, Some(original)) => {
+                        tl.send_reply(content, original.to_owned()).await.sdk()?;
+                    }
+                    (TimelineEventItemId::TransactionId(original), None) => {
+                        let reply = crate::outbox::reply_to_unsent(
+                            content,
+                            original,
+                            event.content().thread_root(),
+                        )?;
+                        let send = async { tl.send(reply.into()).await.sdk() };
+                        self.outbox.park_replies(tl.room(), send).await?;
+                    }
+                    (_, None) => anyhow::bail!("no message to reply to"),
+                }
                 Ok(true)
             }
             ItemAction::React(key) => Ok(tl.toggle_reaction(&id, &key).await.sdk()?),
