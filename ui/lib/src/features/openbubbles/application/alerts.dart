@@ -20,10 +20,11 @@ typedef IMessageAlerts = ({
 });
 
 Future<IMessageAlerts> _settings([Map<String, Object>? change]) async {
-  final state = await _alerts.invokeMapMethod<String, Object?>(
-    change == null ? "alertsSettings" : "alertsConfigure",
-    change,
-  );
+  final Map<String, Object?>? state = await _alerts
+      .invokeMapMethod<String, Object?>(
+        change == null ? "alertsSettings" : "alertsConfigure",
+        change,
+      );
   if (state == null) throw StateError("No iMessage settings");
   return (
     background: state["background"] == true,
@@ -39,7 +40,7 @@ Future<IMessageAlerts> iMessageAlertSettings() => _settings();
 Future<bool> iMessageBackgroundEnabled() async {
   if (!pushSupported) return false;
   try {
-    final settings = await _settings();
+    final IMessageAlerts settings = await _settings();
     return settings.globalEnabled && settings.background;
   } on Object {
     return false;
@@ -73,7 +74,7 @@ Future<void> pauseIMessageBackground() async {
 /// A verified explicit reconnect clears Stop connection, never a switch-off.
 /// The native owner validates the scope and rechecks policy on service start.
 Future<void> connectIMessageBackground(String scope) async {
-  final settings = await _settings({"connectedScope": scope});
+  final IMessageAlerts settings = await _settings({"connectedScope": scope});
   if (settings.globalEnabled &&
       settings.background &&
       !await iMessageBackgroundRunning() &&
@@ -85,11 +86,11 @@ Future<void> connectIMessageBackground(String scope) async {
 
 Future<void> changeIMessageBackground(bool enabled) async {
   // Save first so worker restarts and the Android service see the same policy.
-  final settings = await _settings({"background": enabled});
+  final IMessageAlerts settings = await _settings({"background": enabled});
   if (settings.background != enabled) {
     throw StateError("Not saved");
   }
-  final effective = enabled && settings.globalEnabled;
+  final bool effective = enabled && settings.globalEnabled;
   if (await setIMessageBackground(effective) != effective) {
     throw StateError("Service did not change state");
   }
@@ -97,9 +98,9 @@ Future<void> changeIMessageBackground(bool enabled) async {
 
 Future<void> syncIMessageAlerts(Control control) async {
   if (!pushSupported) return;
-  final enabled =
+  final bool enabled =
       control.valid && control.value("notifications", true, scope: localApple);
-  final preview = control.valid
+  final NoticePreview preview = control.valid
       ? NoticePreview.parse(
           control.value("notificationPreview", "full", scope: localApple),
         )
@@ -179,14 +180,14 @@ void useIMessageAlerts(Control control, {required bool local}) {
     _visibility.attach();
     void sync() => unawaited(_sync(control));
     final resume = AppLifecycleListener(onResume: sync);
-    var last = (
+    (bool, String, bool, String) last = (
       control.valid,
       control.mutedAppleRooms.join(),
       control.value("notifications", true, scope: localApple),
       control.value("notificationPreview", "full", scope: localApple),
     );
     void changed() {
-      final current = (
+      final (bool, String, bool, String) current = (
         control.valid,
         control.mutedAppleRooms.join(),
         control.value("notifications", true, scope: localApple),

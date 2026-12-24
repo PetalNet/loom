@@ -51,7 +51,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
   }
 
   void _test() {
-    final failure = showNotice(
+    final String? failure = showNotice(
       title: "Loom",
       body: "Local test notification",
       room: "local-test",
@@ -67,24 +67,20 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final prefs = ref.watch(controlProvider(widget.session));
-    final scope = widget.scope;
+    final Control prefs = ref.watch(controlProvider(widget.session));
+    final String? scope = widget.scope;
     final apple = scope == localApple;
-    final preview = NoticePreview.parse(
-      prefs.value(
-        "notificationPreview",
-        "full",
-        scope: scope,
-      ),
+    final NoticePreview preview = NoticePreview.parse(
+      prefs.value("notificationPreview", "full", scope: scope),
     );
-    final browser = notifyPermission();
+    final String? browser = notifyPermission();
 
     Future<void> alerts(bool? enabled) =>
         prefs.set("notifications", enabled, scope: scope);
-    final alertsFrom = scope == null
+    final Inherited? alertsFrom = scope == null
         ? null
         : inherited(prefs, "notifications", scope);
-    final previewFrom = scope == null
+    final Inherited? previewFrom = scope == null
         ? null
         : inherited(prefs, "notificationPreview", scope);
 
@@ -109,11 +105,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                       : null,
                   source: alertsFrom?.label,
                   own: alertsFrom?.own ?? false,
-                  value: prefs.value<bool>(
-                    "notifications",
-                    true,
-                    scope: scope,
-                  ),
+                  value: prefs.value<bool>("notifications", true, scope: scope),
                   onChanged: alerts,
                 ),
                 if (alertsFrom != null)
@@ -169,10 +161,10 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                     detail: "Keep a Loom tab open. Closing every tab stops delivery.",
                     value: ref.watch(webNotificationsProvider),
                     onChanged: (enabled) async {
-                      final action = ref.read(
+                      final WebNotifications action = ref.read(
                         webNotificationsProvider.notifier,
                       );
-                      final granted =
+                      final bool granted =
                           enabled &&
                           await requestNotifyPermission() == "granted";
                       if (mounted) await action.change(enabled: granted);
@@ -270,8 +262,8 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
   }
 
   Future<void> _refresh() async {
-    final revision = ++_revision;
-    final enabled = await _readGate();
+    final int revision = ++_revision;
+    final bool? enabled = await _readGate();
     var status = <String, bool?>{};
     try {
       status = await _system.invokeMapMethod<String, bool?>("status") ?? {};
@@ -376,10 +368,7 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
             ),
           ]),
           SettingsGroup("Diagnostics", [
-            SettingsRow(
-              "Refresh status",
-              onTap: _saving ? null : _refresh,
-            ),
+            SettingsRow("Refresh status", onTap: _saving ? null : _refresh),
             SettingsRow(
               "Send local test",
               detail: "Checks this device’s display only. Remote delivery is separate.",
@@ -445,7 +434,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
   Timer? _matrixCheck;
 
   Future<void> _setMatrix(bool enabled) async {
-    final session = widget.session;
+    final LiveSession session = widget.session;
     if (_savingMatrix) return;
     setState(() {
       _savingMatrix = true;
@@ -489,8 +478,8 @@ class _MatrixControls extends State<MatrixDeliveryControls>
   }
 
   Future<void> _refresh() async {
-    final revision = ++_revision;
-    final enabled = await _readGate();
+    final int revision = ++_revision;
+    final bool? enabled = await _readGate();
     MatrixDeliveryStatus? matrix;
     var registration = "Unknown";
     var received = "Unknown";
@@ -500,7 +489,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
       // Do not infer connection health from preferences.
     }
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.reload();
       registration = prefs.getString("push.registration") ?? "Unknown";
       if (prefs.getInt("push.received") case final stamp?) {
@@ -570,10 +559,7 @@ class _MatrixControls extends State<MatrixDeliveryControls>
           "Reconnect Matrix",
           onTap: _savingMatrix ? null : () => _setMatrix(true),
         ),
-      SettingsRow(
-        "UnifiedPush registration",
-        detail: _registration,
-      ),
+      SettingsRow("UnifiedPush registration", detail: _registration),
       SettingsRow(
         "Retry registration",
         detail: "Requires a distributor such as ntfy",
@@ -624,7 +610,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
   late final OpenBubblesNetwork _network;
   bool? _connected;
   void _connectionChanged() {
-    final active = _network.connected;
+    final bool active = _network.connected;
     if (active == _connected) return;
     _connected = active;
     unawaited(_refresh());
@@ -643,11 +629,11 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
   }
 
   Future<void> _refresh() async {
-    final current = ++_revision;
+    final int current = ++_revision;
     try {
-      final enabled = await _readGate();
-      final next = await iMessageAlertSettings();
-      final active = await iMessageBackgroundRunning();
+      final bool? enabled = await _readGate();
+      final IMessageAlerts next = await iMessageAlertSettings();
+      final bool active = await iMessageBackgroundRunning();
       if (!mounted || _revision != current) return;
       setState(() {
         _enabled = enabled;
@@ -687,14 +673,14 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.session;
-    final controls = session == null
+    final LoomSession? session = widget.session;
+    final Control? controls = session == null
         ? null
         : ref.watch(controlProvider(session));
-    final active = _network.connected;
-    final current = _state;
-    final background = current?.background == true || _running;
-    final ready = !_saving && current != null;
+    final bool active = _network.connected;
+    final IMessageAlerts? current = _state;
+    final bool background = current?.background == true || _running;
+    final bool ready = !_saving && current != null;
     Future<void> alerts(bool? enabled) async {
       if (controls == null) return;
       if (enabled == true && !await requestIMessagePermission()) {
@@ -705,7 +691,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
       await syncIMessageAlerts(controls);
     }
 
-    final alertsFrom = controls == null
+    final Inherited? alertsFrom = controls == null
         ? null
         : inherited(controls, "notifications", localApple);
     return SettingsGroup("Delivery and alerts", [
@@ -738,20 +724,13 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
           value: controls.value<bool>("notifications", true, scope: localApple),
           onChanged: !ready ? null : (on) => _save(() => alerts(on)),
         ),
-        followRow(
-          alertsFrom,
-          _saving ? null : () => _save(() => alerts(null)),
-        ),
+        followRow(alertsFrom, _saving ? null : () => _save(() => alerts(null))),
       ],
       if (session != null)
         SettingsRow(
           "iMessage previews",
           detail: NoticePreview.parse(
-            controls!.value(
-              "notificationPreview",
-              "full",
-              scope: localApple,
-            ),
+            controls!.value("notificationPreview", "full", scope: localApple),
           ).label,
           onTap: () => context.openPage<void>(
             NotificationSettings(session: session, scope: localApple),

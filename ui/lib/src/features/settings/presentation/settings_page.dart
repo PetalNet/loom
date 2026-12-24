@@ -44,19 +44,29 @@ class SettingsPage extends HookConsumerWidget {
   final String? initialPage;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final wide = c.isWide;
+    final bool wide = c.isWide;
     // The pages open above the Settings list, oldest first. A link from one
     // page into another adds to it, so Back returns to the page the link was
     // on (#449).
-    final trail = useState<List<String>>([?initialPage]);
+    final ValueNotifier<List<String>> trail = useState<List<String>>([
+      ?initialPage,
+    ]);
     // What the last link followed came for, to be pointed out on the page
     // it opened (#421).
-    final lit = useState<({String page, String row})?>(null);
-    final search = useTextEditingController();
-    final query = useState("");
-    final prefs = ref.watch(preferencesProvider);
-    final controls = ref.watch(controlProvider(session));
-    final (:ghostAny, :ghostGlobal, :ghostUntil, :ghostChats) = ref.watch(
+    final ValueNotifier<({String page, String row})?> lit =
+        useState<({String page, String row})?>(null);
+    final TextEditingController search = useTextEditingController();
+    final ValueNotifier<String> query = useState("");
+    final ({bool haptics, bool night, bool system}) prefs = ref.watch(
+      preferencesProvider,
+    );
+    final Control controls = ref.watch(controlProvider(session));
+    final (
+      :bool ghostAny,
+      :bool ghostGlobal,
+      :int? ghostUntil,
+      :int ghostChats,
+    ) = ref.watch(
       ghostProvider(session).select(
         (g) => (
           ghostAny: g.anyActive,
@@ -66,11 +76,11 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    final sync = ref.watch(syncStatusProvider(session)).value;
-    final typing = ref.watch(typingPreferenceProvider);
-    final ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
+    final String? sync = ref.watch(syncStatusProvider(session)).value;
+    final bool typing = ref.watch(typingPreferenceProvider);
+    final int? ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
     final transcripts = ref.watch(transcriptsProvider) != null;
-    final services = {
+    final Set<String> services = {
       for (final r
           in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network).label,
@@ -201,7 +211,7 @@ class SettingsPage extends HookConsumerWidget {
     // [row] names the row, or the group heading, the link is about.
     void open(String id, {String? row}) {
       lit.value = row == null ? null : (page: id, row: row);
-      final at = trail.value.indexOf(id);
+      final int at = trail.value.indexOf(id);
       trail.value = at < 0
           ? [...trail.value, id]
           : trail.value.sublist(0, at + 1);
@@ -209,31 +219,33 @@ class SettingsPage extends HookConsumerWidget {
 
     // Leaving by the bar's arrow or a swipe has already removed the page.
     void removed(Page<Object?> gone) {
-      final at = switch (gone.key) {
-        ValueKey<String>(:final value) => trail.value.indexOf(value),
+      final int at = switch (gone.key) {
+        ValueKey<String>(:final String value) => trail.value.indexOf(value),
         _ => -1,
       };
       if (at >= 0 && c.mounted) trail.value = trail.value.sublist(0, at);
     }
 
-    final shown = wide && trail.value.isEmpty ? const ["account"] : trail.value;
-    final leaves = ModalRoute.of(c)?.canPop ?? false;
-    final needle = query.value.trim().toLowerCase();
+    final List<String> shown = wide && trail.value.isEmpty
+        ? const ["account"]
+        : trail.value;
+    final bool leaves = ModalRoute.of(c)?.canPop ?? false;
+    final String needle = query.value.trim().toLowerCase();
     const startsSection = {"chats", "privacy"};
-    final matches = items
+    final List<_Category> matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
     // The list marks the page on show, or the one a deeper page hangs off.
-    final marked = shown.reversed.firstWhere(
+    final String marked = shown.reversed.firstWhere(
       (id) => matches.any((i) => i.id == id),
       orElse: () => "",
     );
-    final theme = Theme.of(c);
-    final colors = theme.colorScheme;
-    final text = theme.textTheme;
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme colors = theme.colorScheme;
+    final TextTheme text = theme.textTheme;
     Widget category(_Category item, {required bool start, required bool end}) {
-      final selected = wide && marked == item.id;
-      final (fill, ink) = switch (item.id) {
+      final bool selected = wide && marked == item.id;
+      final (Color fill, Color ink) = switch (item.id) {
         "account" ||
         "networks" ||
         "bridges" => (colors.primaryContainer, colors.onPrimaryContainer),
@@ -433,7 +445,7 @@ class SettingsPage extends HookConsumerWidget {
             leading: const Icon(Symbols.visibility_off_rounded),
             detail: ghostGlobal
                 ? switch (ghostRemaining(ghostUntil, DateTime.now())) {
-                    final left? => "On · $left left",
+                    final String left? => "On · $left left",
                     null => "On until turned off",
                   }
                 : ghostChats > 0
@@ -552,15 +564,15 @@ class SettingsPage extends HookConsumerWidget {
         ]),
       ]),
     };
-    final direct = !wide && initialPage != null;
+    final bool direct = !wide && initialPage != null;
     // Opened straight onto one page: that page is all of Settings.
     if (direct && shown.length == 1) return detail(shown.single);
     // Picking from the list beside the pages swaps them at once; only a
     // link moves.
     // The key is named for the page it starts on, so a new first page beside
     // the list is a new navigator.
-    final first = wide ? shown.first : null;
-    final stack = useMemoized(
+    final String? first = wide ? shown.first : null;
+    final GlobalKey<NavigatorState> stack = useMemoized(
       () => GlobalKey<NavigatorState>(debugLabel: first),
       [first],
     );

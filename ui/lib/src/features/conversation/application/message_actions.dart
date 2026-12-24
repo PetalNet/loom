@@ -49,13 +49,13 @@ class MessageActions extends _$MessageActions {
 
   @override
   void build() {
-    final (session, id) = ref.watch(
+    final (LoomSession session, String id) = ref.watch(
       currentChatProvider.select((c) => (c.session, c.person.id)),
     );
     ref.listen(timelineListProvider(session, id), (_, list) {
       if (_favorites.isEmpty) return;
       for (final e in list) {
-        for (final key in e.myReactions.keys) {
+        for (final String key in e.myReactions.keys) {
           _favorites.remove((e.roomId, e.id, key));
         }
       }
@@ -99,7 +99,7 @@ class MessageActions extends _$MessageActions {
   /// Puts [emoji] on [e], or takes it off.
   Future<void> react(Event e, String emoji) async {
     _tick();
-    final sent = await _run(
+    final bool sent = await _run(
       reactMessage((_session, e.roomId, e.id, emoji)),
       "Reaction not confirmed.",
       () => chat(e.roomId).react(e, emoji),
@@ -125,11 +125,14 @@ class MessageActions extends _$MessageActions {
   );
 
   Future<void> hide(Event e) async {
-    final key = (e.roomId, e.id);
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
-    final view = ref.read(timelineViewProvider(session, person.id).notifier)
-      ..hide(key);
-    final hidden = await _run(
+    final (String, String) key = (e.roomId, e.id);
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
+    final TimelineView view = ref.read(
+      timelineViewProvider(session, person.id).notifier,
+    )..hide(key);
+    final bool hidden = await _run(
       hideMessage((session, e.roomId, e.id)),
       "Could not delete this message for you.",
       () => chat(e.roomId).hide(ref.read(controlProvider(session)), e),
@@ -147,12 +150,12 @@ class MessageActions extends _$MessageActions {
   Future<void> download(MediaInfo media) async {
     ref.read(composerProvider.notifier).report(null);
     // Only the name: a bridged file name may carry a path.
-    final name = media.filename
+    final String name = media.filename
         .split(RegExp(r"[/\\]"))
         .last
         .replaceAll(RegExp(r"[\x00-\x1f\x7f]"), "")
         .trim();
-    final session = _session;
+    final LoomSession session = _session;
     await _run(
       saveMedia((session, media.source)),
       "File not downloaded.",
@@ -177,24 +180,24 @@ class MessageActions extends _$MessageActions {
         e.delivery == Delivery.system) {
       return true;
     }
-    final emoji = reactionsFor(
+    final String emoji = reactionsFor(
       ref.read(controlProvider(_session)),
       roomScope(e.roomId),
     ).favorite;
     if (emoji.isEmpty) return true;
-    final mine = {
+    final Set<String> mine = {
       ...e.myReactions.keys,
       ...e.tapbacks.keys,
       for (final entry in e.reactions.entries)
         if (entry.value.contains(_session.userId())) entry.key,
     };
-    final token = (e.roomId, e.id, emoji);
+    final (String, String, String) token = (e.roomId, e.id, emoji);
     if (mine.any((key) => (tapbacks[key] ?? key) == emoji) ||
         _favorites.contains(token)) {
       return true;
     }
-    final service = network(e.roomId);
-    final adapter = chat(e.roomId);
+    final Network service = network(e.roomId);
+    final ChatAdapter adapter = chat(e.roomId);
     if (!(adapter.reactions(service)?.contains(emoji) ?? true) ||
         (!adapter.multipleReactions(service) && mine.isNotEmpty)) {
       return false;

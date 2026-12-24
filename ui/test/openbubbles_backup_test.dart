@@ -45,7 +45,7 @@ Future<Backup> _read(List<int> bytes) => readBackup(Stream.value(bytes));
 
 void main() {
   test("opaque conversation IDs require iMessage participants", () async {
-    final rows = [
+    final List<Map<String, Object>> rows = [
       for (final service in ["iMessage", "SMS", null])
         {
           "guid": "opaque-$service",
@@ -55,7 +55,7 @@ void main() {
           ],
         },
     ];
-    final result = await _read(
+    final Backup result = await _read(
       _frame(
         utf8.encode(
           jsonEncode({
@@ -73,7 +73,7 @@ void main() {
   });
 
   test("streams split headers, JSON and attachments, then orders chats and messages", () async {
-    final bytes = [
+    final List<int> bytes = [
       ..._archive(
         messages: [
           {
@@ -107,7 +107,7 @@ void main() {
       ..._frame([0, 255]),
       ..._frame([1]),
     ];
-    final backup = await readBackup(
+    final Backup backup = await readBackup(
       Stream.fromIterable([
         <int>[],
         for (final byte in bytes) [byte],
@@ -115,11 +115,11 @@ void main() {
       ]),
     );
     check(backup.skipped).equals(0);
-    final group = backup.chats.first;
+    final BackupChat group = backup.chats.first;
     check(group.title).equals("Book club");
     check(group.messages.single.hasAttachments).isTrue();
     check(group.messages.single.text).isEmpty();
-    final dm = backup.chats.last;
+    final BackupChat dm = backup.chats.last;
     check(dm.title).equals("sam@example.test");
     check(dm.messages.first.sender).equals(dm.title);
     check(dm.messages.first.text).equals("Hi 👋");
@@ -129,7 +129,7 @@ void main() {
   });
 
   test("counts duplicate, orphan, non-iMessage and unsupported rows", () async {
-    final result = await _read(
+    final Backup result = await _read(
       _archive(
         messages: [
           _message,
@@ -156,12 +156,12 @@ void main() {
   test(
     "rejects broken frame boundaries, invalid indices and oversized frames",
     () async {
-      final media = _archive(
+      final List<int> media = _archive(
         atts: [
           {"bytes_id": 0},
         ],
       );
-      for (final bad in [
+      for (final List<int> bad in [
         <int>[],
         [0, 1, 2],
         _header(0xffffffff),

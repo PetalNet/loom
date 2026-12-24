@@ -8,7 +8,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel("dev.petalnet.loom/openbubbles_history");
   const store = HistoryStore();
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final time = DateTime.utc(2026, 12, 9, 21, 44);
   final backup = Backup(
@@ -52,12 +52,12 @@ void main() {
       });
       check(await store.load()).isNull();
       await store.save(backup);
-      final saved = (await const HistoryStore().load())!;
+      final Backup saved = (await const HistoryStore().load())!;
       check(saved.skipped).equals(3);
-      final chat = saved.chats.single;
+      final BackupChat chat = saved.chats.single;
       check(chat.id).equals("iMessage;-;a");
       check(chat.title).equals("A");
-      final message = chat.messages.single;
+      final BackupMessage message = chat.messages.single;
       check(message.id).equals("id");
       check(message.sender).equals("a");
       check(message.text).equals("hello 👋");

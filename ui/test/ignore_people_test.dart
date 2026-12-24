@@ -34,9 +34,8 @@ void main() {
     // A bridged person is not a Matrix account.
     check(adapter.canIgnore(_event(), Network.signal)).isFalse();
     check(adapter.canIgnore(_event(own: true), Network.matrix)).isFalse();
-    check(
-      adapter.canIgnore(_event(sender: session.userId()), Network.matrix),
-    ).isFalse();
+    check(adapter.canIgnore(_event(sender: session.userId()), Network.matrix))
+        .isFalse();
     check(adapter.canIgnore(_event(sender: null), Network.matrix)).isFalse();
   });
 
@@ -64,7 +63,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: SizedBox.expand())),
     );
-    final row = find.text("Ignore this person");
+    final Finder row = find.text("Ignore this person");
     MessageChoice? picked;
     Future<void> open({required bool own, required bool ignore}) async {
       picked = null;
@@ -154,7 +153,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final menu = find.byTooltip("More for Theo Ellis");
+    final Finder menu = find.byTooltip("More for Theo Ellis");
     // A bridged room lists its people but offers no Ignore.
     await open(matrix: false);
     check(find.text("Theo Ellis").evaluate()).length.equals(1);
@@ -189,7 +188,9 @@ void main() {
 
   test("a contact's Matrix account comes from their direct Matrix chat", () {
     final session = MockLoom();
-    final theo = session.book.contacts.firstWhere((c) => c.id == "theo");
+    final Contact theo = session.book.contacts.firstWhere(
+      (c) => c.id == "theo",
+    );
     RoomSummary room({required bool direct, String? user}) => RoomSummary(
       id: _room,
       name: "Theo Ellis",
@@ -213,9 +214,8 @@ void main() {
       faces: const [],
       reactions: true,
     );
-    check(
-      matrixUserOf(theo, {_room: room(direct: true, user: _theo)}),
-    ).equals(_theo);
+    check(matrixUserOf(theo, {_room: room(direct: true, user: _theo)}))
+        .equals(_theo);
     check(matrixUserOf(theo, {_room: room(direct: false, user: _theo)}))
         .isNull();
     check(matrixUserOf(theo, {_room: room(direct: true)})).isNull();

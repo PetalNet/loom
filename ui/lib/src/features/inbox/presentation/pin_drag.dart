@@ -41,13 +41,14 @@ class PinDrag extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final holding = useState(false);
-    final dragging = useState(false);
+    final ValueNotifier<bool> holding = useState(false);
+    final ValueNotifier<bool> dragging = useState(false);
     useAutomaticKeepAlive(wantKeepAlive: holding.value);
-    final displacement = useRef(Offset.zero);
-    final moved = useRef(false);
-    final scroller = useRef<EdgeDraggingAutoScroller?>(null);
-    final mouse = useState(false);
+    final ObjectRef<Offset> displacement = useRef(Offset.zero);
+    final ObjectRef<bool> moved = useRef(false);
+    final ObjectRef<EdgeDraggingAutoScroller?> scroller =
+        useRef<EdgeDraggingAutoScroller?>(null);
+    final ValueNotifier<bool> mouse = useState(false);
     final tile = Semantics(
       selected: selected,
       child: Material(
@@ -69,10 +70,10 @@ class PinDrag extends HookWidget {
     if (!enabled) return tile;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final feedbackWidth = constraints.hasBoundedWidth
+        final double feedbackWidth = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : 108.0;
-        final feedbackHeight = constraints.hasBoundedHeight
+        final double feedbackHeight = constraints.hasBoundedHeight
             ? constraints.maxHeight
             : 120.0;
         // A mouse always hovers before it presses, so its press drags at
@@ -111,7 +112,8 @@ class PinDrag extends HookWidget {
                               moved.value = true;
                               dragging.value = true;
                               onDrag(true);
-                              final scrollable = Scrollable.maybeOf(context);
+                              final ScrollableState? scrollable =
+                                  Scrollable.maybeOf(context);
                               if (scrollable != null) {
                                 scroller.value = EdgeDraggingAutoScroller(
                                   scrollable,
@@ -132,7 +134,7 @@ class PinDrag extends HookWidget {
                           onDragEnd: (details) {
                             scroller.value?.stopAutoScroll();
                             scroller.value = null;
-                            final wasMoved = moved.value;
+                            final bool wasMoved = moved.value;
                             holding.value = false;
                             dragging.value = false;
                             moved.value = false;
@@ -180,7 +182,8 @@ class PinDrag extends HookWidget {
                               moved.value = true;
                               dragging.value = true;
                               onDrag(true);
-                              final scrollable = Scrollable.maybeOf(context);
+                              final ScrollableState? scrollable =
+                                  Scrollable.maybeOf(context);
                               if (scrollable != null) {
                                 scroller.value = EdgeDraggingAutoScroller(
                                   scrollable,
@@ -201,7 +204,7 @@ class PinDrag extends HookWidget {
                           onDragEnd: (details) {
                             scroller.value?.stopAutoScroll();
                             scroller.value = null;
-                            final wasMoved = moved.value;
+                            final bool wasMoved = moved.value;
                             holding.value = false;
                             dragging.value = false;
                             moved.value = false;

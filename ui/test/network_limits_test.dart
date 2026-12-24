@@ -103,7 +103,7 @@ Future<void> _open(
   await t.binding.setSurfaceSize(size);
   addTearDown(() => t.binding.setSurfaceSize(null));
   final session = _Bridged(carries: carries);
-  final person = session.book.contacts.firstWhere((p) => p.id == who);
+  final Contact person = session.book.contacts.firstWhere((p) => p.id == who);
   await t.pumpWidget(
     ProviderScope(
       overrides: [...previewOverrides(session)],
@@ -146,7 +146,7 @@ void main() {
       await t.tap(find.byTooltip("Attachments"));
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
-      final panel = find.byType(AttachPanel);
+      final Finder panel = find.byType(AttachPanel);
       Finder pill(String name) =>
           find.descendant(of: panel, matching: find.text(name));
       check(pill("Contact")).findsOne();
@@ -165,7 +165,7 @@ void main() {
           kind: PointerDeviceKind.mouse,
         );
         await t.pumpAndSettle();
-        final menu = find.bySemanticsLabel("Message menu");
+        final Finder menu = find.bySemanticsLabel("Message menu");
         check(menu).findsOne();
         check(find.text("Copy")).findsOne();
         for (final row in ["Reply", "Edit", "Delete"]) {
@@ -196,7 +196,7 @@ void main() {
         "$what", (t) async {
       await _open(t, "june", carries: carries);
       // The first photo in view, opened as a tap on it does.
-      final photo = t
+      final MediaView photo = t
           .widgetList<MediaView>(find.byType(MediaView))
           .firstWhere(
             (m) =>
@@ -221,7 +221,7 @@ void main() {
   });
 
   test("the notice names what the network cannot carry", () {
-    final sms = room(
+    final RoomSummary sms = room(
       "!sms:x",
       formatting: false,
       replies: false,
@@ -235,9 +235,8 @@ void main() {
       "reactions or locations, so Loom leaves them out here. "
       "Text goes out exactly as typed.",
     );
-    check(
-      limitsNotice("Signal", [room("!s:x", locations: false)]),
-    ).equals("Signal cannot carry locations, so Loom leaves them out here.");
+    check(limitsNotice("Signal", [room("!s:x", locations: false)]))
+        .equals("Signal cannot carry locations, so Loom leaves them out here.");
   });
 
   test("an account only lacks what none of its chats carry", () {
@@ -250,7 +249,7 @@ void main() {
   });
 
   testWidgets("no reply pull where the network carries no replies", (t) async {
-    const body = ValueKey("body");
+    const ValueKey<String> body = ValueKey("body");
     await t.pumpWidget(
       const MaterialApp(
         home: Center(
@@ -267,8 +266,8 @@ void main() {
         ),
       ),
     );
-    final rest = t.getRect(find.byKey(body));
-    final drag = await t.startGesture(rest.center);
+    final Rect rest = t.getRect(find.byKey(body));
+    final TestGesture drag = await t.startGesture(rest.center);
     await drag.moveBy(const Offset(30, 0));
     await drag.moveBy(const Offset(40, 0));
     await t.pump();

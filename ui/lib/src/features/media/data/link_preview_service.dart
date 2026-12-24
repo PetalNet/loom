@@ -27,7 +27,7 @@ Future<LinkPreview?> fetchLinkPreview(
   String url, {
   String? shown,
 }) async {
-  final response = await client.get(
+  final http.Response response = await client.get(
     base
         .resolve("preview")
         .replace(queryParameters: {"url": url, "shown": ?shown}),
@@ -41,11 +41,11 @@ Future<LinkPreview?> fetchLinkPreview(
   final lookalike = json["lookalike"] as String?;
   Future<Uint8List?> load(String? path) async {
     if (path == null) return null;
-    final got = await client.get(base.resolve(path));
+    final http.Response got = await client.get(base.resolve(path));
     return got.statusCode == 200 ? got.bodyBytes : null;
   }
 
-  final (bytes, icon) = await (
+  final (Uint8List? bytes, Uint8List? icon) = await (
     load(json["image"] as String?),
     load(json["icon"] as String?),
   ).wait;

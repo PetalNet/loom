@@ -9,8 +9,8 @@ const bool canCopyImage = true;
 
 /// Browsers only accept PNG on the clipboard, so the photo is re-encoded.
 Future<void> copyImage(Uint8List bytes) async {
-  final image = await decodeImageFromList(bytes);
-  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  final ui.Image image = await decodeImageFromList(bytes);
+  final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   final blob = web.Blob(
     [png!.buffer.asUint8List().toJS].toJS,

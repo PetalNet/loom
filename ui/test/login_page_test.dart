@@ -87,7 +87,7 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
-    final link = find.text("Use a Beeper email instead");
+    final Finder link = find.text("Use a Beeper email instead");
     bool offered() => link.evaluate().isNotEmpty;
     Future<void> enter(int field, String text) async {
       await t.enterText(find.byType(TextField).at(field), text);
@@ -187,9 +187,8 @@ void main() {
         child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
       ),
     );
-    check(
-      find.text("UI preview. No email will be sent.").evaluate(),
-    ).isNotEmpty();
+    check(find.text("UI preview. No email will be sent.").evaluate())
+        .isNotEmpty();
     await t.enterText(find.byType(TextField).first, "avery@example.org");
     await t.tap(find.text("Continue"));
     await t.pumpAndSettle();

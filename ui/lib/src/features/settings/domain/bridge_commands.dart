@@ -90,7 +90,7 @@ final _login = RegExp(
 /// lists them when asked to, and when a command that needs one came without.
 List<BridgeLogin>? loginsIn(String body) {
   if (body.trim() == "You're not logged in") return const [];
-  final found = [
+  final List<({String id, String name})> found = [
     for (final line in body.split("\n"))
       if (_login.firstMatch(line) case final m?)
         (id: m[1]!, name: m[2]!.trim().isEmpty ? m[1]! : m[2]!.trim()),
@@ -112,19 +112,19 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
   final usage = <String>[];
   var help = false;
   var listed = 0;
-  for (final line in body.split("\n")) {
-    final m = _line.firstMatch(line);
+  for (final String line in body.split("\n")) {
+    final RegExpMatch? m = _line.firstMatch(line);
     if (m == null) continue;
-    final command = m[1]!;
+    final String command = m[1]!;
     help |= command == "help";
     if (command.startsWith("debug-")) continue;
     listed++;
-    final parameters = m[2]!.replaceAll("_", "");
-    final required = [
+    final String parameters = m[2]!.replaceAll("_", "");
+    final List<String> required = [
       for (final p in _required.allMatches(parameters))
         p[1]!.trim().toLowerCase(),
     ];
-    final title = _onLogin[command];
+    final String Function(String name)? title = _onLogin[command];
     if (required.isEmpty) {
       found[command] ??= _action(command, m[3]);
     } else if (title != null &&
@@ -134,7 +134,7 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
         waiting.add(_titles[command] ?? m[3]!);
         usage.add("$command $parameters");
       }
-      for (final login in logins ?? const <BridgeLogin>[]) {
+      for (final BridgeLogin login in logins ?? const <BridgeLogin>[]) {
         final message = "$command ${login.id}";
         found[message] ??= (
           command: message,
@@ -176,7 +176,7 @@ BridgeMenu bridgeMenu(Iterable<BridgeMessage> messages) {
   for (final (:own, :body) in messages) {
     if (own) {
       switch (body.trim().split(_space)) {
-        case ["logout", final id]:
+        case ["logout", final String id]:
           logins = logins?.where((l) => l.id != id).toList();
         case ["login" || "relogin", ...]:
           logins = null;

@@ -60,7 +60,7 @@ abstract class GhostState with _$GhostState {
 
   /// This state without anything that ended at or before [now].
   GhostState pruned(int now) {
-    final live = {
+    final Map<String, int> live = {
       for (final e in chats.entries)
         if (e.value > now) e.key: e.value,
     };
@@ -85,15 +85,17 @@ const _legacyFields = {"ghost", "boundary", "suppressed", "cleared"};
 /// address book is known. The `ghost`, `boundary`, `suppressed` and
 /// `cleared` fields and every `swipe:` scope are removed afterwards.
 void migrateLegacyGhost(SharedPreferences store, String user) {
-  final key = ghostKey(user);
+  final String key = ghostKey(user);
   if (store.containsKey(key)) return;
   final prefix = "loom.controls.${base64Url.encode(utf8.encode(user))}.";
-  final now = clock.now().millisecondsSinceEpoch;
+  final int now = clock.now().millisecondsSinceEpoch;
   int? global;
   final chats = <String, int>{};
-  for (final name in store.getKeys().where((k) => k.startsWith(prefix))) {
-    final scope = name.substring(prefix.length);
-    final swipe = scope.startsWith("swipe:");
+  for (final String name in store.getKeys().where(
+    (k) => k.startsWith(prefix),
+  )) {
+    final String scope = name.substring(prefix.length);
+    final bool swipe = scope.startsWith("swipe:");
     final Map<String, dynamic> data;
     try {
       data = jsonDecode(store.getString(name)!) as Map<String, dynamic>;
@@ -103,7 +105,7 @@ void migrateLegacyGhost(SharedPreferences store, String user) {
     if (!swipe && !data.keys.any(_legacyFields.contains)) continue;
     if (data["ghost"] case final int until when until > now) {
       if (swipe || scope.startsWith("room:")) {
-        final id = scope.substring(scope.indexOf(":") + 1);
+        final String id = scope.substring(scope.indexOf(":") + 1);
         chats[id] = math.max(chats[id] ?? 0, until);
       } else {
         global = math.max(global ?? 0, until);
@@ -186,13 +188,13 @@ class GhostController extends ChangeNotifier {
   /// The signed-in controller, or the saved state when none is running
   /// (background isolates, push handlers).
   static Future<GhostController> forSession(LoomSession session) async {
-    final current = _live[session];
+    final GhostController? current = _live[session];
     if (current != null && !current._disposed) return current;
     return await load(session.userId());
   }
 
   static Future<GhostController> load(String user) async {
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     return GhostController(user, prefs);
   }
@@ -236,11 +238,7 @@ class GhostController extends ChangeNotifier {
       isGlobalActive || isRoomChatActive(roomId);
 
   Future<void> setGlobal(int? until) => _write(
-    GhostState(
-      globalUntil: until,
-      chats: _state.chats,
-      rooms: _state.rooms,
-    ),
+    GhostState(globalUntil: until, chats: _state.chats, rooms: _state.rooms),
   );
 
   Future<void> toggleGlobal() =>
@@ -252,11 +250,12 @@ class GhostController extends ChangeNotifier {
     int? until, {
     Iterable<String> rooms = const [],
   }) {
-    final chats = {..._state.chats}..remove(target);
-    final routes = {..._state.rooms}..removeWhere((_, t) => t == target);
+    final Map<String, int> chats = {..._state.chats}..remove(target);
+    final Map<String, String> routes = {..._state.rooms}
+      ..removeWhere((_, t) => t == target);
     if (until != null) {
       chats[target] = until;
-      for (final room in {...rooms, ...roomsOf(target)}) {
+      for (final String room in {...rooms, ...roomsOf(target)}) {
         if (room != target) routes[room] = target;
       }
     }
@@ -272,9 +271,8 @@ class GhostController extends ChangeNotifier {
   Future<void> toggleChat(String target, {Iterable<String> rooms = const []}) =>
       setChat(target, isChatActive(target) ? null : ghostForever, rooms: rooms);
 
-  Future<void> clearChats() => _write(
-    GhostState(globalUntil: _invalid ? null : _state.globalUntil),
-  );
+  Future<void> clearChats() =>
+      _write(GhostState(globalUntil: _invalid ? null : _state.globalUntil));
 
   /// The address book's room-to-contact map. A chat ghosted by room before
   /// its contact was known moves to that contact, so a message on another
@@ -282,11 +280,11 @@ class GhostController extends ChangeNotifier {
   void updateTargets(Map<String, String> targets) {
     _targets = targets;
     final chats = <String, int>{};
-    for (final e in _state.chats.entries) {
-      final target = targets[e.key] ?? e.key;
+    for (final MapEntry<String, int> e in _state.chats.entries) {
+      final String target = targets[e.key] ?? e.key;
       chats[target] = math.max(chats[target] ?? 0, e.value);
     }
-    final rooms = {
+    final Map<String, String> rooms = {
       for (final e in _state.rooms.entries)
         if (!targets.containsKey(e.key) && chats.containsKey(e.value))
           e.key: e.value,
@@ -299,7 +297,7 @@ class GhostController extends ChangeNotifier {
       rooms: rooms,
     );
     if (next == _state) return;
-    final protects = !mapEquals(next.chats, _state.chats);
+    final bool protects = !mapEquals(next.chats, _state.chats);
     _state = next;
     unawaited(_save().catchError((Object _) => false));
     if (protects && !_disposed) notifyListeners();
@@ -307,11 +305,11 @@ class GhostController extends ChangeNotifier {
 
   void _read() {
     _invalid = false;
-    final prefs = store;
+    final SharedPreferences? prefs = store;
     if (prefs == null) return;
     try {
       migrateLegacyGhost(prefs, user);
-      final raw = prefs.getString(ghostKey(user));
+      final String? raw = prefs.getString(ghostKey(user));
       _state = raw == null ? const GhostState() : GhostState.decode(raw);
     } on Object {
       _invalid = true;
@@ -323,7 +321,7 @@ class GhostController extends ChangeNotifier {
     _invalid = false;
     _schedule();
     if (!_disposed) notifyListeners();
-    final saved = _save();
+    final Future<bool> saved = _save();
     await _presence();
     if (!await saved) {
       throw StateError("Could not save Ghost Mode on this device");
@@ -335,7 +333,7 @@ class GhostController extends ChangeNotifier {
 
   Future<void> _presence() async {
     final Object? live = session;
-    final offline = anyActive;
+    final bool offline = anyActive;
     if (live is! PresenceControl || _sent == offline) return;
     _sent = offline;
     try {
@@ -348,8 +346,8 @@ class GhostController extends ChangeNotifier {
 
   void _schedule() {
     _timer?.cancel();
-    final now = _now;
-    final ends = [
+    final int now = _now;
+    final Iterable<int> ends = [
       ?_state.globalUntil,
       ..._state.chats.values,
     ].where((t) => t > now && t < ghostForever);
@@ -379,10 +377,10 @@ class GhostController extends ChangeNotifier {
 /// "42m", "3h" or "Tomorrow"; null for "until turned off".
 String? ghostRemaining(int? until, DateTime now) {
   if (until == null || until >= ghostForever) return null;
-  final left = until - now.millisecondsSinceEpoch;
-  final minutes = math.max(1, (left / 60000).ceil());
+  final int left = until - now.millisecondsSinceEpoch;
+  final int minutes = math.max(1, (left / 60000).ceil());
   if (minutes < 60) return "${minutes}m";
-  final hours = (minutes / 60).round();
+  final int hours = (minutes / 60).round();
   if (hours < 24) return "${hours}h";
   return "${(hours / 24).round()}d";
 }

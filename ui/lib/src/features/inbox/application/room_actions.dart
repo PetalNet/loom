@@ -7,14 +7,14 @@ Future<bool> applyRoomAction(
   Future<void> Function(String roomId) apply, {
   required bool markUnread,
 }) async {
-  final rooms = markUnread
+  final Set<String> rooms = markUnread
       ? {row.latest.roomId}
       : {for (final route in row.contact.routes) route.roomId};
-  final pending = rooms.iterator;
+  final Iterator<String> pending = rooms.iterator;
   var succeeded = true;
   Future<void> worker() async {
     while (pending.moveNext()) {
-      final id = pending.current;
+      final String id = pending.current;
       try {
         await apply(id);
       } on Object {
@@ -23,8 +23,6 @@ Future<bool> applyRoomAction(
     }
   }
 
-  await Future.wait([
-    for (var i = 0; i < rooms.length && i < 4; i++) worker(),
-  ]);
+  await Future.wait([for (var i = 0; i < rooms.length && i < 4; i++) worker()]);
   return succeeded;
 }

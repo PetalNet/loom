@@ -15,11 +15,14 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   @override
   Iterable<NewChatTarget> destinations(List<String> handles) sync* {
     if (readOnly || !network.connected) return;
-    final scope = network.historyScope;
-    for (final recipient in handles.map(address).nonNulls.toSet()) {
+    final String? scope = network.historyScope;
+    for (final String recipient in handles.map(address).nonNulls.toSet()) {
       if (network.handles.contains(recipient)) continue;
-      for (final sender in network.handles) {
-        final route = (sender: sender, peer: recipient);
+      for (final String sender in network.handles) {
+        final ({String peer, String sender}) route = (
+          sender: sender,
+          peer: recipient,
+        );
         if (network.chats.containsKey(route)) continue;
         yield (
           service: Network.imessage,
@@ -52,7 +55,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   );
   @override
   String? senderLabel(String id) {
-    final d = localDirect(id, network);
+    final Direct? d = localDirect(id, network);
     return d == null ? null : appleHandleLabel(d.sender);
   }
 
@@ -63,7 +66,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
     fallback: false,
   );
   void _listen(Ref ref) {
-    final snapshot = _networkSnapshot(network);
+    final Provider<Object> snapshot = _networkSnapshot(network);
     if (readOnly) {
       ref.watch(snapshot.select((_) => network.backup));
     } else {
@@ -77,8 +80,8 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   AsyncValue<IList<RoomSummary>> rooms(Ref ref) {
     _listen(ref);
     ref.watch(controlProvider(session).select((p) => p.localRoomsRevision));
-    final me = session.userId();
-    final rows = readOnly
+    final String me = session.userId();
+    final List<RoomSummary> rows = readOnly
         ? archiveSummaries(network, me, prefs)
         : localSummaries(network, me, prefs);
     return AsyncData(
@@ -89,12 +92,12 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   @override
   Stream<IList<Event>> timeline(Ref ref, String id) {
     _listen(ref);
-    final me = session.userId();
+    final String me = session.userId();
     if (readOnly) {
       return Stream.value(archiveEvents(network, me, id).lockUnsafe);
     }
     ref.watch(controlProvider(session).select((p) => p.localTimelineRevision));
-    final d = localDirect(id, network);
+    final Direct? d = localDirect(id, network);
     return Stream.value(
       d == null
           ? const IListConst<Event>([])
@@ -113,7 +116,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   Stream<List<Typer>> typing(Ref ref, String id) {
     if (readOnly) return Stream.value(const []);
     _listen(ref);
-    final d = localDirect(id, network);
+    final Direct? d = localDirect(id, network);
     return Stream.value([
       if (d != null && network.isTyping(d))
         Typer(userId: d.peer, name: appleHandleLabel(d.peer)),
@@ -124,7 +127,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
   Future<List<Typer>> members(String id) => Future.syncValue(const []);
   @override
   Future<void> sendTyping(String id, bool active) async {
-    final d = localDirect(id, network);
+    final Direct? d = localDirect(id, network);
     if (d != null &&
         !(await GhostController.forSession(session)).isRoomProtected(id)) {
       await network.signal(d, typing: active);
@@ -137,22 +140,25 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
         (await GhostController.forSession(session)).isRoomProtected(id)) {
       return;
     }
-    final scope = roomScope(id);
+    final String scope = roomScope(id);
     if (!readOnly &&
         prefs.value("shareAppleReads", false, scope: scope) &&
         room.unread > BigInt.zero) {
-      final route = localDirect(id, network);
+      final Direct? route = localDirect(id, network);
       if (route != null) {
-        final rows = network.chats[route]!.entries.where(
-          (e) =>
-              e.value["mine"] == false &&
-              e.value["unsent"] != true &&
-              e.value["status"] != "historical" &&
-              prefs.local("hidden.${e.key}", scope) != true &&
-              (e.value["time"]! as int) <= (room.lastTs?.toInt() ?? 0),
-        );
+        final Iterable<MapEntry<String, Wire>> rows = network
+            .chats[route]!
+            .entries
+            .where(
+              (e) =>
+                  e.value["mine"] == false &&
+                  e.value["unsent"] != true &&
+                  e.value["status"] != "historical" &&
+                  prefs.local("hidden.${e.key}", scope) != true &&
+                  (e.value["time"]! as int) <= (room.lastTs?.toInt() ?? 0),
+            );
         if (rows.isNotEmpty) {
-          final newest = rows.reduce(
+          final MapEntry<String, Wire> newest = rows.reduce(
             (a, b) =>
                 (a.value["time"]! as int) > (b.value["time"]! as int) ? a : b,
           );
@@ -177,10 +183,10 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
       prefs.set("lowPriority", on, scope: roomScope(id));
   @override
   Future<void> setArchived(String id, bool on) async {
-    final d = localDirect(id, network);
-    final scope = roomScope(id);
+    final Direct? d = localDirect(id, network);
+    final String scope = roomScope(id);
     if (d != null && on) {
-      final newest = network.chats[d]!.values
+      final int newest = network.chats[d]!.values
           .map((r) => r["time"]! as int)
           .fold<int>(0, (a, b) => a > b ? a : b);
       await prefs.set("archiveThrough", newest, scope: scope);

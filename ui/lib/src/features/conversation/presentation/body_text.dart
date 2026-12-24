@@ -58,7 +58,7 @@ const _blocks = [
   // The italic h has its own code point outside the block.
   if (rune == 0x210E) return ("h", false, true);
   for (final (start, chars, bold, italic) in _blocks) {
-    final i = rune - start;
+    final int i = rune - start;
     if (i >= 0 && i < chars.length) return (chars[i], bold, italic);
   }
   return null;
@@ -69,7 +69,7 @@ const _blocks = [
 String unstyled(String text) {
   if (!text.runes.any((r) => r > 0xFFFF || r == 0x210E)) return text;
   final b = StringBuffer();
-  for (final r in text.runes) {
+  for (final int r in text.runes) {
     b.write(_plainOf(r)?.$1 ?? String.fromCharCode(r));
   }
   return b.toString();
@@ -78,7 +78,7 @@ String unstyled(String text) {
 /// A bridge's stand-in for content it can't carry, such as Google Voice's
 /// "Unknown message type, please view it on the Google Voice app".
 bool isBridgeFallback(String text) {
-  final t = text.trim();
+  final String t = text.trim();
   return t.startsWith("Unknown message type") ||
       RegExp("^Please view (it|this message) (on|in) ").hasMatch(t);
 }
@@ -94,10 +94,10 @@ final _link = RegExp(
 /// How much of a bare address [m] is the link: sentence punctuation after it
 /// is not, nor a closing bracket it never opened ("(see https://x.org/a)").
 int _bareEnd(Match m) {
-  final url = m[0]!;
-  var end = url.length;
+  final String url = m[0]!;
+  int end = url.length;
   while (end > 0) {
-    final c = url[end - 1];
+    final String c = url[end - 1];
     if (".,;:!?'\"".contains(c)) {
       end--;
     } else if (c == ")" &&
@@ -115,12 +115,14 @@ int _bareEnd(Match m) {
 /// (ignoring surrounding space) and the domain a Markdown label shows
 /// instead of the link ("[paypal.com](https://…)"), for preview cards.
 Iterable<({Uri uri, bool whole, String? shown})> webLinks(String text) sync* {
-  for (final m in _link.allMatches(text)) {
+  for (final RegExpMatch m in _link.allMatches(text)) {
     final markdown = m[2] != null;
-    final end = markdown ? m.end : _bareEnd(m);
-    final uri = Uri.tryParse(markdown ? m[2]! : text.substring(m.start, end));
+    final int end = markdown ? m.end : _bareEnd(m);
+    final Uri? uri = Uri.tryParse(
+      markdown ? m[2]! : text.substring(m.start, end),
+    );
     if (uri == null || uri.host.isEmpty) continue;
-    final whole =
+    final bool whole =
         !markdown &&
         text.substring(0, m.start).trim().isEmpty &&
         text.substring(end).trim().isEmpty;
@@ -135,7 +137,7 @@ Iterable<({Uri uri, bool whole, String? shown})> webLinks(String text) sync* {
 /// Whether a query parameter only tracks who shared or clicked a link
 /// (#172's list; the preview service uses the same one).
 bool isTracker(String name) {
-  final n = name.toLowerCase();
+  final String n = name.toLowerCase();
   return n.startsWith("utm_") ||
       const {"fbclid", "gclid", "igsh", "si", "ref_src", "mc_eid"}.contains(n);
 }
@@ -160,26 +162,26 @@ List<({int start, int end, String clean, List<String> removed})> trackedLinks(
   Set<String> keep = const {},
 }) {
   final out = <({int start, int end, String clean, List<String> removed})>[];
-  for (final m in _link.allMatches(text)) {
+  for (final RegExpMatch m in _link.allMatches(text)) {
     final markdown = m[2] != null;
     // A Markdown link ends "(target)"; its target sits before the ")".
-    final end = markdown ? m.end - 1 : _bareEnd(m);
-    final start = markdown ? end - m[2]!.length : m.start;
-    final url = text.substring(start, end);
+    final int end = markdown ? m.end - 1 : _bareEnd(m);
+    final int start = markdown ? end - m[2]!.length : m.start;
+    final String url = text.substring(start, end);
     if (keep.contains(url)) continue;
-    final q = url.indexOf("?");
-    final hash = url.indexOf("#");
+    final int q = url.indexOf("?");
+    final int hash = url.indexOf("#");
     if (q < 0 || (hash >= 0 && hash < q)) continue;
-    final query = url.substring(q + 1, hash < 0 ? url.length : hash);
+    final String query = url.substring(q + 1, hash < 0 ? url.length : hash);
     final removed = <String>[];
     final kept = <String>[];
-    for (final part in query.split("&")) {
+    for (final String part in query.split("&")) {
       if (part.isEmpty) continue;
-      final name = _queryName(part.split("=").first);
+      final String name = _queryName(part.split("=").first);
       isTracker(name) ? removed.add(name) : kept.add(part);
     }
     if (removed.isEmpty) continue;
-    final clean =
+    final String clean =
         url.substring(0, q) +
         (kept.isEmpty ? "" : "?${kept.join("&")}") +
         (hash < 0 ? "" : url.substring(hash));
@@ -191,11 +193,11 @@ List<({int start, int end, String clean, List<String> removed})> trackedLinks(
 /// The domain a link label displays: "paypal.com", "www.paypal.com/login"
 /// or "https://paypal.com"; null for ordinary words.
 String? _shownDomain(String label) {
-  final t = label.trim();
+  final String t = label.trim();
   if (!RegExp(r"^(https?://)?[^\s/]+\.[^\s/.]{2,}(/\S*)?$").hasMatch(t)) {
     return null;
   }
-  final host = Uri.tryParse(t.contains("://") ? t : "https://$t")?.host;
+  final String? host = Uri.tryParse(t.contains("://") ? t : "https://$t")?.host;
   return host == null || host.isEmpty ? null : host;
 }
 
@@ -204,10 +206,10 @@ final _styled = RegExp(r"[\u{1D400}-\u{1D7FF}\u210E]", unicode: true);
 /// A link's short form: its domain and path, without "www.", the query or
 /// a trailing slash.
 String shortLink(String url) {
-  final u = Uri.tryParse(url);
+  final Uri? u = Uri.tryParse(url);
   if (u == null || u.host.isEmpty) return url;
-  final host = u.host.startsWith("www.") ? u.host.substring(4) : u.host;
-  final path = u.path.endsWith("/")
+  final String host = u.host.startsWith("www.") ? u.host.substring(4) : u.host;
+  final String path = u.path.endsWith("/")
       ? u.path.substring(0, u.path.length - 1)
       : u.path;
   return "$host$path";
@@ -218,7 +220,7 @@ String previewOf(String text) =>
     unstyled(text.replaceAllMapped(_mdLink, _label));
 
 String _label(Match m) {
-  final label = m[1]!;
+  final String label = m[1]!;
   return label.startsWith("https://") || label.startsWith("http://")
       ? shortLink(m[2]!)
       : label;
@@ -234,11 +236,14 @@ List<BodyBlock> useLinkedBody(
   LoomSession? session,
 }) {
   // New text drops the old links' recognizers (disposed by the effect below).
-  // ignore_keys: text, html
-  final taps = useMemoized(() => <Uri, TapGestureRecognizer>{}, [text, html]);
+  final Map<Uri, TapGestureRecognizer> taps = useMemoized(
+    () => <Uri, TapGestureRecognizer>{},
+    // ignore_keys: text, html
+    [text, html],
+  );
   useEffect(
     () => () {
-      for (final tap in taps.values) {
+      for (final TapGestureRecognizer tap in taps.values) {
         tap.dispose();
       }
     },
@@ -246,8 +251,8 @@ List<BodyBlock> useLinkedBody(
   );
   // Tapping a blocked spoiler reveals the message's spoilers until it
   // leaves the screen; nothing is saved.
-  final revealed = useState(false);
-  final spoilerTap = useMemoized(TapGestureRecognizer.new);
+  final ValueNotifier<bool> revealed = useState(false);
+  final TapGestureRecognizer spoilerTap = useMemoized(TapGestureRecognizer.new);
   useEffect(() => spoilerTap.dispose, const []);
   spoilerTap.onTap = () => revealed.value = true;
   TapGestureRecognizer recognizerFor(Uri uri) => taps.putIfAbsent(
@@ -300,7 +305,7 @@ TextSpan bodySpan(
   final spans = <InlineSpan>[];
   void plainRun(String s) {
     final b = StringBuffer();
-    (bool, bool) cur = (false, false);
+    var cur = (false, false);
     void flush() {
       if (b.isEmpty) return;
       spans.add(
@@ -317,9 +322,9 @@ TextSpan bodySpan(
       b.clear();
     }
 
-    for (final r in s.runes) {
-      final p = _plainOf(r);
-      final st = p == null ? (false, false) : (p.$2, p.$3);
+    for (final int r in s.runes) {
+      final (String, bool, bool)? p = _plainOf(r);
+      final (bool, bool) st = p == null ? (false, false) : (p.$2, p.$3);
       if (st != cur) {
         flush();
         cur = st;
@@ -330,14 +335,14 @@ TextSpan bodySpan(
   }
 
   var at = 0;
-  for (final m in _link.allMatches(text)) {
+  for (final RegExpMatch m in _link.allMatches(text)) {
     if (m.start < at) continue;
     final markdown = m[2] != null;
-    final end = markdown ? m.end : _bareEnd(m);
-    final target = markdown ? m[2]! : text.substring(m.start, end);
+    final int end = markdown ? m.end : _bareEnd(m);
+    final String target = markdown ? m[2]! : text.substring(m.start, end);
     plainRun(text.substring(at, m.start));
-    final uri = Uri.tryParse(target);
-    final tap = uri != null && uri.host.isNotEmpty
+    final Uri? uri = Uri.tryParse(target);
+    final TapGestureRecognizer? tap = uri != null && uri.host.isNotEmpty
         ? recognizerFor?.call(uri)
         : null;
     spans.add(

@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 
 final typingPreferenceProvider = NotifierProvider<TypingPreference, bool>(
@@ -13,7 +14,7 @@ final typingPreferenceProvider = NotifierProvider<TypingPreference, bool>(
 class TypingPreference extends Notifier<bool> {
   @override
   bool build() {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return true;
     return ref.watch(
       controlProvider(session).select((prefs) => prefs.value("typing", true)),
@@ -21,7 +22,7 @@ class TypingPreference extends Notifier<bool> {
   }
 
   Future<void> change({required bool enabled}) async {
-    final session = ref.read(accountProvider).value;
+    final LoomSession? session = ref.read(accountProvider).value;
     if (session != null) {
       await ref.read(controlProvider(session)).set("typing", enabled);
     }
@@ -37,7 +38,10 @@ class OutgoingTyping {
   Timer? _cooldown;
 
   void input(NetworkAdapter adapter, String room) {
-    final target = (adapter: adapter, room: room);
+    final ({NetworkAdapter adapter, String room}) target = (
+      adapter: adapter,
+      room: room,
+    );
     if (_active != target) {
       stop();
       _active = target;
@@ -52,7 +56,7 @@ class OutgoingTyping {
   void stop() {
     _idle?.cancel();
     _cooldown?.cancel();
-    final target = _active;
+    final ({NetworkAdapter adapter, String room})? target = _active;
     _active = null;
     if (target != null) {
       unawaited(_notify(target.adapter, target.room, typing: false));

@@ -26,7 +26,7 @@ void main() {
       (_) async => null,
     );
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == id);
+    final Contact person = session.book.contacts.firstWhere((p) => p.id == id);
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -45,10 +45,12 @@ void main() {
 
   /// Hovers [body]'s bubble and picks Reply, as a mouse does on desktop.
   Future<void> replyTo(WidgetTester t, String body) async {
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: Offset.zero);
-    final bubbleText = find.descendant(
+    final Finder bubbleText = find.descendant(
       of: find.byType(MessageText),
       matching: find.text(body),
     );
@@ -92,12 +94,10 @@ void main() {
 
   testWidgets(
     "Esc closes the emoji popover, then the reply, keeping the draft",
-    (
-      t,
-    ) async {
+    (t) async {
       await open(t, "weekenders");
       await replyTo(t, "It should be dry by Saturday.");
-      final field = find.byType(TextField);
+      final Finder field = find.byType(TextField);
       await t.enterText(field, "count me in");
       await t.pump();
 
@@ -133,8 +133,10 @@ void main() {
       (_) async => null,
     );
     final session = _PhotoMock();
-    final person = session.book.contacts.firstWhere((p) => p.id == "theo");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "theo",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -148,10 +150,12 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: Offset.zero);
-    final photoTile = find.byType(MediaView).first;
+    final Finder photoTile = find.byType(MediaView).first;
     await mouse.moveTo(t.getCenter(photoTile));
     await t.pumpAndSettle();
     await t.tap(find.byTooltip("Reply").hitTestable().first);
@@ -178,9 +182,7 @@ class _PhotoMock extends MockLoom {
           eventId: r"$photo-1",
           sender: "@june:example.org",
           body: "Photo",
-          ts: BigInt.from(
-            DateTime(2026, 12, 20, 10).millisecondsSinceEpoch,
-          ),
+          ts: BigInt.from(DateTime(2026, 12, 20, 10).millisecondsSinceEpoch),
           isOwn: false,
           kind: "image",
           edited: false,

@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:hooks_riverpod/misc.dart" show KeepAliveLink;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/debug.dart";
@@ -40,7 +41,7 @@ class Account extends _$Account {
 
   void signedOut(LoomSession session) {
     if (!identical(state.value, session)) return;
-    for (final close in _leases.toList()) {
+    for (final void Function() close in _leases.toList()) {
       close();
     }
     _leases.clear();
@@ -52,7 +53,7 @@ class Account extends _$Account {
       unawaited(startPush().catchError((Object _) => false));
     }
     if (identical(next, state.value)) return;
-    for (final close in _leases.toList()) {
+    for (final void Function() close in _leases.toList()) {
       close();
     }
     _leases.clear();
@@ -72,8 +73,8 @@ extension RetainSession on Ref {
   // replaced.
   void retainSession(LoomSession session) {
     if (!identical(read(accountProvider).value, session)) return;
-    final leases = read(accountProvider.notifier)._leases;
-    final close = keepAlive().close;
+    final Set<void Function()> leases = read(accountProvider.notifier)._leases;
+    final void Function() close = keepAlive().close;
     leases.add(close);
     onDispose(() => leases.remove(close));
   }
@@ -83,8 +84,8 @@ extension RetainSession on Ref {
   /// subscribed for every chat opened until the account is replaced.
   void retainSessionFor(LoomSession session, Duration grace) {
     if (!identical(read(accountProvider).value, session)) return;
-    final leases = read(accountProvider.notifier)._leases;
-    final link = keepAlive();
+    final Set<void Function()> leases = read(accountProvider.notifier)._leases;
+    final KeepAliveLink link = keepAlive();
     Timer? timer;
     leases.add(link.close);
     onCancel(() => timer = Timer(grace, link.close));

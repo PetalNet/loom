@@ -15,7 +15,12 @@ import "../../ghost/ghost_ui.dart";
 import "../../inbox/application/room_reads.dart";
 import "../../networks/network_limits.dart";
 import "../../networks/registry.dart"
-    show networkRegistryProvider, roomMapProvider;
+    show
+        NetworkAdapter,
+        NetworkRegistry,
+        ReceiptPreference,
+        networkRegistryProvider,
+        roomMapProvider;
 import "../../push/application/push.dart";
 import "../../push/presentation/notification_settings.dart";
 import "../../session/domain/session.dart";
@@ -37,15 +42,17 @@ Map<String, String> senderLabels(
   List<Endpoint> routes, {
   required String? Function(String room) senderLabel,
 }) {
-  final result = {
+  final Map<String, String> result = {
     for (final r in routes) r.roomId: prefs.label(r.roomId, r.network.label),
   };
   // Adds what [detail] knows to every label another chat shares.
   void tell(String? Function(Endpoint route) detail) {
-    final before = Map.of(result);
+    final Map<String, String> before = Map.of(result);
     for (final r in routes) {
-      final name = before[r.roomId]!;
-      final same = routes.where((a) => before[a.roomId] == name);
+      final String name = before[r.roomId]!;
+      final Iterable<Endpoint> same = routes.where(
+        (a) => before[a.roomId] == name,
+      );
       if (same.length < 2) continue;
       // A detail every one of them shares tells nothing.
       if (same.map(detail).toSet().length < 2) continue;
@@ -54,22 +61,23 @@ Map<String, String> senderLabels(
   }
 
   String? clean(String? text) => switch (text?.trim()) {
-    final t? when t.isNotEmpty => t,
+    final String t? when t.isNotEmpty => t,
     _ => null,
   };
   tell((r) => clean(senderLabel(r.roomId)));
   tell((r) {
-    final h = r.handle;
+    final String h = r.handle;
     if (!h.startsWith("tel:") && !h.startsWith("mailto:")) return null;
-    final to = clean(h.substring(h.indexOf(":") + 1));
+    final String? to = clean(h.substring(h.indexOf(":") + 1));
     return to == null ? null : "to $to";
   });
-  final settled = Map.of(result);
+  final Map<String, String> settled = Map.of(result);
   for (final r in routes) {
-    final name = settled[r.roomId]!;
-    final same = routes.where((a) => settled[a.roomId] == name).toList()
-      ..sort((a, b) => a.roomId.compareTo(b.roomId));
-    final place = same.indexWhere((a) => a.roomId == r.roomId);
+    final String name = settled[r.roomId]!;
+    final List<Endpoint> same =
+        routes.where((a) => settled[a.roomId] == name).toList()
+          ..sort((a, b) => a.roomId.compareTo(b.roomId));
+    final int place = same.indexWhere((a) => a.roomId == r.roomId);
     if (place > 0) result[r.roomId] = "$name (${place + 1})";
   }
   return result;
@@ -91,9 +99,9 @@ Future<Set<String>> applyRouteSettings(
   Map<String, Object?> changes,
 ) async {
   final failed = <String>{};
-  final targets = rooms.toSet();
+  final Set<String> targets = rooms.toSet();
   for (final id in targets) {
-    for (final key in _keys.where(changes.containsKey)) {
+    for (final String key in _keys.where(changes.containsKey)) {
       try {
         await prefs.set(key, changes[key], scope: roomScope(id));
       } on Object {
@@ -155,22 +163,29 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.session;
-    final prefs = ref.watch(controlProvider(session));
-    final routes = {for (final r in widget.person.routes) r.roomId: r};
-    final id = _selected;
-    final scope = roomScope(id);
-    final registry = ref.watch(networkRegistryProvider(session));
-    final adapter = registry.forRoom(id);
-    final local = adapter.deviceOnly;
-    final receipt = adapter.receiptPreference;
-    final room = ref.watch(roomMapProvider(session))[id];
-    final protected = ref.watch(
+    final LoomSession session = widget.session;
+    final Control prefs = ref.watch(controlProvider(session));
+    final Map<String, Endpoint> routes = {
+      for (final r in widget.person.routes) r.roomId: r,
+    };
+    final String id = _selected;
+    final String scope = roomScope(id);
+    final NetworkRegistry registry = ref.watch(
+      networkRegistryProvider(session),
+    );
+    final NetworkAdapter adapter = registry.forRoom(id);
+    final bool local = adapter.deviceOnly;
+    final ReceiptPreference receipt = adapter.receiptPreference;
+    final RoomSummary? room = ref.watch(roomMapProvider(session))[id];
+    final bool protected = ref.watch(
       ghostProvider(session).select((g) => g.isRoomProtected(id)),
     );
-    final attempt = prefs.attempts[id];
-    final typingDefault = ref.watch(typingPreferenceProvider);
-    final reactions = reactionsFor(prefs, scope);
+    final ({DateTime at, String result})? attempt = prefs.attempts[id];
+    final bool typingDefault = ref.watch(typingPreferenceProvider);
+    final ({String favorite, List<String> quick}) reactions = reactionsFor(
+      prefs,
+      scope,
+    );
     final values = <String, Object>{
       "typing": prefs.value("typing", typingDefault, scope: scope),
       "reaction.favorite": reactions.favorite,
@@ -183,7 +198,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       ),
     };
     String source(String key) => inherited(prefs, key, scope).label!;
-    final names = senderLabels(
+    final Map<String, String> names = senderLabels(
       prefs,
       widget.person.routes,
       senderLabel: (room) => registry.forRoom(room).senderLabel(room),
@@ -205,8 +220,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
             }),
     );
     Future<void> applyAll() async {
-      final targets = Map.of(routes);
-      final ok = await showDialog<bool>(
+      final Map<String, Endpoint> targets = Map.of(routes);
+      final bool? ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
           title: const Text("All current routes"),
@@ -240,7 +255,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       );
       if (ok != true || !mounted) return;
       await _run(() async {
-        final failed = await applyRouteSettings(
+        final Set<String> failed = await applyRouteSettings(
           prefs,
           targets.keys,
           values,
@@ -251,19 +266,19 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       });
     }
 
-    final accepted = attempt?.result.startsWith("Accepted") ?? false;
-    final confirmed =
+    final bool accepted = attempt?.result.startsWith("Accepted") ?? false;
+    final bool confirmed =
         accepted &&
         room != null &&
         room.unread == BigInt.zero &&
         !room.markedUnread;
-    final result = confirmed
+    final String result = confirmed
         ? "Confirmed"
         : attempt?.result ?? "No attempt this session";
-    final muted = local
+    final bool? muted = local
         ? prefs.value("muted", false, scope: scope)
         : room?.muted;
-    final preview = NoticePreview.parse(
+    final NoticePreview preview = NoticePreview.parse(
       values["notificationPreview"]! as String,
     );
     return Scaffold(
@@ -277,7 +292,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ListTile(
                   selected: r.roomId == id,
                   leading: switch (prefs.account(r.roomId)) {
-                    final account? => AccountMark(
+                    final String account? => AccountMark(
                       session: session,
                       network: r.network,
                       scope: account,
@@ -367,7 +382,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                       ? null
                       : () => _run(() async {
                           await prefs.set(receipt.key, null, scope: scope);
-                          final failed = await applyRouteSettings(
+                          final Set<String> failed = await applyRouteSettings(
                             prefs,
                             [id],
                             {for (final key in _keys) key: null},
@@ -387,27 +402,24 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
               if (_result case final result?) SettingsRow(result),
             ]),
             if (!adapter.readOnly) followNote(scope),
-            SettingsGroup(
-              local ? "On this device" : "Across devices",
-              [
-                SettingsRow(
-                  "Mute chat",
-                  detail: local
-                      ? "Silence this conversation on this device"
-                      : muted == null
-                      ? "Status unknown"
-                      : "Changes alerts across your connected clients",
-                  value: muted,
-                  onChanged: _busy || muted == null
-                      ? null
-                      : (on) => _run(() async {
-                          await adapter.setMuted(id, on);
-                          if (on) await dismissRoom(id);
-                          return null;
-                        }),
-                ),
-              ],
-            ),
+            SettingsGroup(local ? "On this device" : "Across devices", [
+              SettingsRow(
+                "Mute chat",
+                detail: local
+                    ? "Silence this conversation on this device"
+                    : muted == null
+                    ? "Status unknown"
+                    : "Changes alerts across your connected clients",
+                value: muted,
+                onChanged: _busy || muted == null
+                    ? null
+                    : (on) => _run(() async {
+                        await adapter.setMuted(id, on);
+                        if (on) await dismissRoom(id);
+                        return null;
+                      }),
+              ),
+            ]),
             SettingsGroup("Read status on this device", [
               SettingsRow(
                 "Unread messages",

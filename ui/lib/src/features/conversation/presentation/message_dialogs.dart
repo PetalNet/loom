@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/gestures.dart" show kDoubleTapTimeout;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -10,6 +11,7 @@ import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/photo.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
 import "../../people/application/ignored.dart";
@@ -74,7 +76,7 @@ class MessageDialogs extends _$MessageDialogs {
       unawaited(_actions.retry(e));
       return;
     }
-    final key = (e.roomId, e.id);
+    final (String, String) key = (e.roomId, e.id);
     // Only clicks which already won the tap gesture compete for a favorite.
     // Keep the original single-tap behavior, link handling and desktop selection.
     _tapTimeout?.cancel();
@@ -90,10 +92,10 @@ class MessageDialogs extends _$MessageDialogs {
   /// Opens the emoji picker to react to [e]: its network's own choices where
   /// it has them, else every emoji, beside [at] on wide layouts.
   void openEmoji(Event e, {Rect? at}) {
-    final context = _page;
+    final BuildContext? context = _page;
     if (context == null) return;
 
-    final choices = _actions
+    final List<String>? choices = _actions
         .chat(e.roomId)
         .reactions(_actions.network(e.roomId));
     if (choices != null) {
@@ -104,10 +106,10 @@ class MessageDialogs extends _$MessageDialogs {
   }
 
   Future<void> _reactionPicker(Event e, List<String> choices) async {
-    final context = _page;
+    final BuildContext? context = _page;
     if (context == null) return;
 
-    final choice = await showDialog<String>(
+    final String? choice = await showDialog<String>(
       context: context,
       builder: (c) => Dialog(
         child: Padding(
@@ -137,18 +139,18 @@ class MessageDialogs extends _$MessageDialogs {
   /// context menu beside [at]. Delete asks first with the locked confirm
   /// dialog (confirm2, L1). [from] is where the bubble is on screen.
   Future<void> openMenu(Event e, {required Rect from, Rect? at}) async {
-    final context = _page;
+    final BuildContext? context = _page;
     if (context == null) return;
 
     ref.read(preferencesProvider.notifier).tick();
     final own = e.delivery != Delivery.received;
-    final adapter = _actions.chat(e.roomId);
-    final choices = adapter.reactions(_actions.network(e.roomId));
-    final quick = reactionsFor(
+    final ChatAdapter adapter = _actions.chat(e.roomId);
+    final List<String>? choices = adapter.reactions(_actions.network(e.roomId));
+    final List<String> quick = reactionsFor(
       ref.read(controlProvider(_session)),
       roomScope(e.roomId),
     ).quick;
-    final picked = await showMessageMenu(
+    final MessageChoice? picked = await showMessageMenu(
       context,
       event: e,
       session: _session,
@@ -201,8 +203,8 @@ class MessageDialogs extends _$MessageDialogs {
       case MessageAction.edit:
         _composer.edit(e);
       case MessageAction.delete:
-        final net = _actions.network(e.roomId);
-        final ok = await context.confirm(
+        final Network net = _actions.network(e.roomId);
+        final bool ok = await context.confirm(
           title: "Delete this message?",
           action: "Delete",
           icon: Symbols.delete_rounded,
@@ -227,18 +229,21 @@ class MessageDialogs extends _$MessageDialogs {
 
   /// Lightbox A over the chat's photos, oldest first (stock2, 8).
   Future<void> openLightbox(Event at) async {
-    final context = _page;
+    final BuildContext? context = _page;
     if (context == null) return;
-    final session = _session;
-    final p = _person;
-    final route = ref.read(chatRouteProvider);
-    final photos = [
+    final LoomSession session = _session;
+    final Contact p = _person;
+    final Endpoint route = ref.read(chatRouteProvider);
+    final List<Event> photos = [
       for (final e in ref.read(shownTimelineProvider).events)
         if (e.kind != "sticker" && viewable(e.media)) e,
     ];
     // Groups name and show the actual sender, as their bubbles do.
-    final rooms = ref.read(unifiedRoomsProvider(session)).value?.unlock;
-    final group = p.routes.any(
+    final List<RoomSummary>? rooms = ref
+        .read(unifiedRoomsProvider(session))
+        .value
+        ?.unlock;
+    final bool group = p.routes.any(
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
     await screens.openLightbox(
@@ -282,11 +287,11 @@ class MessageDialogs extends _$MessageDialogs {
 
   /// Who put the reaction [key] on [e], and the others on it.
   Future<void> whoReacted(Event e, String key) async {
-    final context = _page;
+    final BuildContext? context = _page;
     if (context == null) return;
 
-    final ids = {for (final v in e.reactions.values) ...v};
-    final list = ref.read(
+    final Set<String> ids = {for (final v in e.reactions.values) ...v};
+    final IList<Event> list = ref.read(
       timelineListProvider(_session, _person.id),
     );
     await showReactionPeople(

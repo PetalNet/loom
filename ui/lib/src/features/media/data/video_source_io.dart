@@ -10,7 +10,7 @@ import "package:video_player/video_player.dart";
   String mimetype,
   String name,
 ) {
-  final dir = Directory.systemTemp.createTempSync("loom-video");
+  final Directory dir = Directory.systemTemp.createTempSync("loom-video");
   final file = File("${dir.path}/${name.replaceAll(RegExp(r"[/\\]"), "_")}")
     ..writeAsBytesSync(bytes);
   return (

@@ -58,7 +58,7 @@ Future<void> _open(WidgetTester t, _Harbour session) async {
 }
 
 Control _control(WidgetTester t) {
-  final page = find.byType(AssignChats);
+  final Finder page = find.byType(AssignChats);
   return ProviderScope.containerOf(t.element(page))
       .read(controlProvider(t.widget<AssignChats>(page).session));
 }
@@ -68,7 +68,7 @@ void main() {
     t,
   ) async {
     await _open(t, _Harbour());
-    final control = _control(t);
+    final Control control = _control(t);
     await t.enterText(find.byType(SearchBar), "chat 1");
     await t.pumpAndSettle();
     // The group's own checkbox takes chats 1, 10, 11 and 12, not the hidden.
@@ -82,9 +82,9 @@ void main() {
     // #56: a missing name is said on its field, which takes the cursor.
     await t.tap(find.text("Assign"));
     await t.pumpAndSettle();
-    final error = find.text("Enter an account name first.");
+    final Finder error = find.text("Enter an account name first.");
     check(error.hitTestable().evaluate()).isNotEmpty();
-    final field = find.widgetWithText(TextField, "Account name");
+    final Finder field = find.widgetWithText(TextField, "Account name");
     check(t.widget<TextField>(field).focusNode!.hasFocus).isTrue();
     await t.enterText(field, "Second line");
     await t.pump();
@@ -92,7 +92,7 @@ void main() {
     await t.tap(find.text("Assign"));
     await t.pumpAndSettle();
     check(find.text("No chats selected").evaluate()).isNotEmpty();
-    final account = control.account("!harbour1:example.test");
+    final String? account = control.account("!harbour1:example.test");
     check(control.value("name", "", scope: account)).equals("Second line");
     check([
       for (var i = 1; i <= 12; i++)
@@ -104,7 +104,7 @@ void main() {
     t,
   ) async {
     await _open(t, _Harbour(claimed: 1));
-    final control = _control(t);
+    final Control control = _control(t);
     const chat = "!harbour1:example.test";
     // Placed by its bridge, so there is nothing to choose.
     check(find.text("Harbour chat 1").evaluate()).isEmpty();

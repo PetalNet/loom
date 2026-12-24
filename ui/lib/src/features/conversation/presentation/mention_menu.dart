@@ -12,6 +12,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../composer/presentation/mentions.dart";
 import "../../people/application/address_book.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "sender_face.dart";
 
@@ -24,7 +25,7 @@ class MentionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Container(
       height: 24,
       margin: const EdgeInsets.symmetric(horizontal: 1),
@@ -80,8 +81,8 @@ class MentionMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final s = Theme.of(c).colorScheme;
-    final profiles = ref.watch(profilesProvider(session));
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final Profiles profiles = ref.watch(profilesProvider(session));
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 360),
       child: Material(

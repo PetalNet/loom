@@ -74,8 +74,8 @@ class LiveSession
       });
 
   static Future<rust.LoomSession?> _restoreHandle() async {
-    final dir = await _dir;
-    final record = await readSessionRecord(dir);
+    final String dir = await _dir;
+    final String? record = await readSessionRecord(dir);
     if (record == null) return null;
     await _init;
     return await rust.restoreSession(dataDir: dir, record: record);
@@ -84,9 +84,11 @@ class LiveSession
   /// Only the interactive app has a first frame. UnifiedPush must be able to
   /// restore and finish even if Flutter never builds a widget.
   static Future<LiveSession?> restoreForUi() async {
-    final dir = await _dir;
+    final String dir = await _dir;
     if (kIsWeb || defaultTargetPlatform == TargetPlatform.android) {
-      final saved = await readSavedIdentity(dir);
+      final ({String device, String user})? saved = await readSavedIdentity(
+        dir,
+      );
       if (saved != null) {
         _init.ignore();
         return LiveSession.restoring(saved.user, saved.device, _restoreHandle);
@@ -100,7 +102,7 @@ class LiveSession
   }
 
   static Future<LiveSession?> restore() async {
-    final session = await _restoreHandle();
+    final rust.LoomSession? session = await _restoreHandle();
     return session == null ? null : await _open(session);
   }
 
@@ -108,9 +110,7 @@ class LiveSession
       LiveSession(session, await session.userId());
 
   /// Keeps the record a login returned, then opens the session.
-  static Future<LiveSession> _signedIn(
-    (rust.LoomSession, String) login,
-  ) async {
+  static Future<LiveSession> _signedIn((rust.LoomSession, String) login) async {
     await writeSessionRecord(await _dir, login.$2);
     return await _open(login.$1);
   }
@@ -167,7 +167,7 @@ class LiveSession
   String userId() => _user;
   @override
   Stream<String> startSync() async* {
-    final handle = await ready;
+    final rust.LoomSession handle = await ready;
     yield* monitorSync(
       subscribe: () => _subscribe(handle),
       refresh: handle.fillPreviews,
@@ -191,8 +191,9 @@ class LiveSession
 
   @override
   Stream<List<RoomSummary>> rooms() async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       var rooms = const <RoomSummary>[];
       yield* session
@@ -204,8 +205,9 @@ class LiveSession
   }
 
   Stream<BigInt> contactsUpdates() async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       yield* session.contactsUpdates(cancellation: stop);
     } finally {
@@ -215,8 +217,9 @@ class LiveSession
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       var entries = const <TimelineEntry>[];
       yield* session
@@ -339,12 +342,12 @@ class LiveSession
     bool private = false,
     String? upTo,
   }) async {
-    final session = await ready;
+    final rust.LoomSession session = await ready;
     if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
       throw StateError("Ghost Mode is active");
     }
-    final policy = await Control.forSession(this);
-    final mark = await session.markRead(
+    final Control policy = await Control.forSession(this);
+    final rust.ReadMark mark = await session.markRead(
       roomId: roomId,
       private:
           private ||
@@ -420,8 +423,9 @@ class LiveSession
       ready.then((h) => h.setPeopleLinks(json: json));
   @override
   Stream<List<String>> ignoredUsers() async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       yield* session.ignoredUsers(cancellation: stop);
     } finally {
@@ -488,7 +492,7 @@ class LiveSession
     required String url,
     String? shown,
   }) async {
-    final base = previewService;
+    final Uri? base = previewService;
     if (base == null) return null;
     return await fetchLinkPreview(client, base, url, shown: shown);
   }
@@ -500,11 +504,11 @@ class LiveSession
     int? height,
     Completer<void>? cancellation,
   }) async {
-    final session = await ready;
+    final rust.LoomSession session = await ready;
     if (cancellation?.isCompleted ?? false) {
       throw StateError("media load cancelled");
     }
-    final signal = await rust.MediaCancellation.create();
+    final rust.MediaCancellation signal = await rust.MediaCancellation.create();
     unawaited(cancellation?.future.then((_) => signal.cancel()));
     return await session.mediaBytes(
       source: source,
@@ -535,7 +539,7 @@ class LiveSession
     required String roomId,
     required String eventId,
   }) async {
-    final h = await ready;
+    final rust.LoomSession h = await ready;
     await _applyPresence(h);
     return await h.resolveNotification(roomId: roomId, eventId: eventId);
   }

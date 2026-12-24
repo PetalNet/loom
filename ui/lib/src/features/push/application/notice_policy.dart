@@ -2,6 +2,7 @@ import "dart:convert";
 import "dart:ui" as ui;
 
 import "package:flutter/foundation.dart";
+import "package:flutter/widgets.dart" show IconData;
 import "package:material_symbols_icons/symbols.dart";
 
 import "../../../shared/debug.dart";
@@ -55,7 +56,7 @@ class NoticePolicy {
     ValueChanged<RoomSummary>? onObserved,
   }) async {
     try {
-      final prefs = snapshot ?? await Control.load(session.userId());
+      final Control prefs = snapshot ?? await Control.load(session.userId());
       if (room != null) {
         prefs.observe(room);
       } else if (!prefs.knows(id)) {
@@ -63,11 +64,11 @@ class NoticePolicy {
         // takes the strictest preference it could have; see [_resolve].
         try {
           // Timing out the stream cancels the subscription too.
-          final rooms = await session
+          final List<RoomSummary> rooms = await session
               .rooms()
               .timeout(const Duration(seconds: 3))
               .first;
-          final match = rooms.where((r) => r.id == id).firstOrNull;
+          final RoomSummary? match = rooms.where((r) => r.id == id).firstOrNull;
           if (match != null) {
             prefs.observe(match);
             onObserved?.call(match);
@@ -76,7 +77,7 @@ class NoticePolicy {
           trace("Notification room lookup unavailable");
         }
       }
-      final guard =
+      final GhostController guard =
           ghost ??
           (prefs.store != null
               ? GhostController(session.userId(), prefs.store)
@@ -93,15 +94,15 @@ Future<NoticePolicy> _resolve(
   GhostController ghost,
   String id,
 ) async {
-  final scope = roomScope(id);
+  final String scope = roomScope(id);
   if (!prefs.valid) return NoticePolicy.unknown;
-  final service = prefs.service(id);
-  final uncertain =
+  final String? service = prefs.service(id);
+  final bool uncertain =
       prefs.account(id) == null &&
       prefs.savedAccounts.any(
         (account) => service == null || account.startsWith("account:$service:"),
       );
-  final enabled =
+  final bool enabled =
       prefs.value("notifications", true, scope: scope) &&
       !(uncertain &&
           prefs.savedAccounts.any(
@@ -109,31 +110,27 @@ Future<NoticePolicy> _resolve(
                 (service == null || account.startsWith("account:$service:")) &&
                 prefs.local("notifications", account) == false,
           ));
-  final known = prefs.knows(id);
-  var preview = enabled
+  final bool known = prefs.knows(id);
+  NoticePreview preview = enabled
       ? NoticePreview.parse(
-          prefs.value(
-            "notificationPreview",
-            "full",
-            scope: scope,
-          ),
+          prefs.value("notificationPreview", "full", scope: scope),
         )
       : NoticePreview.private;
   // The room's account isn't known, so any that could own it may hide the
   // preview, unless the chat has its own setting.
   if (uncertain && prefs.local("notificationPreview", scope) == null) {
-    for (final account in prefs.savedAccounts) {
+    for (final String account in prefs.savedAccounts) {
       if (service != null && !account.startsWith("account:$service:")) continue;
       if (prefs.local("notificationPreview", account) case final String name) {
-        final theirs = NoticePreview.parse(name);
+        final NoticePreview theirs = NoticePreview.parse(name);
         if (theirs.index > preview.index) preview = theirs;
       }
     }
   }
   final canIdentify = preview != NoticePreview.private;
-  final icon = canIdentify ? prefs.icon(id) : null;
-  final label = canIdentify ? prefs.label(id, "") : "";
-  final subtext = [
+  final String? icon = canIdentify ? prefs.icon(id) : null;
+  final String label = canIdentify ? prefs.label(id, "") : "";
+  final String subtext = [
     if (icon != null && icon.startsWith("emoji:")) icon.substring(6),
     if (label.isNotEmpty) label,
   ].join(" ");
@@ -166,16 +163,16 @@ final _symbolCache = <String, Uint8List?>{};
 
 Future<Uint8List?> _symbol(String data) async {
   if (_symbolCache.containsKey(data)) return _symbolCache[data];
-  final parts = data.split(":");
+  final List<String> parts = data.split(":");
   if (parts.length != 3) return null;
-  final code = int.tryParse(parts[1]);
-  final color = int.tryParse(parts[2]);
+  final int? code = int.tryParse(parts[1]);
+  final int? color = int.tryParse(parts[2]);
   if (code == null || code < 0 || code > 0x10ffff || color == null) return null;
-  const sample = Symbols.work_rounded;
-  final font = sample.fontPackage == null
+  const IconData sample = Symbols.work_rounded;
+  final String? font = sample.fontPackage == null
       ? sample.fontFamily
       : "packages/${sample.fontPackage}/${sample.fontFamily}";
-  final glyph =
+  final ui.Paragraph glyph =
       (ui.ParagraphBuilder(
               ui.ParagraphStyle(
                 fontFamily: font,
@@ -195,13 +192,15 @@ Future<Uint8List?> _symbol(String data) async {
       ui.Paint()..color = ui.Color(color),
     )
     ..drawParagraph(glyph, ui.Offset(0, (96 - glyph.height) / 2));
-  final picture = recorder.endRecording();
+  final ui.Picture picture = recorder.endRecording();
   glyph.dispose();
   try {
-    final image = await picture.toImage(96, 96);
+    final ui.Image image = await picture.toImage(96, 96);
     try {
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final encoded = bytes?.buffer.asUint8List();
+      final ByteData? bytes = await image.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      final Uint8List? encoded = bytes?.buffer.asUint8List();
       if (_symbolCache.length >= 32) _symbolCache.clear();
       _symbolCache[data] = encoded;
       return encoded;

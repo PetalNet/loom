@@ -13,7 +13,8 @@ void main() {
     (t) async {
       const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
       const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
-      final messenger = t.binding.defaultBinaryMessenger;
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final network = OpenBubblesNetwork();
       var globalEnabled = false;
@@ -65,7 +66,7 @@ void main() {
       check((await iMessageAlertSettings()).background).isTrue();
       check(await iMessageBackgroundEnabled()).isFalse();
       globalEnabled = true;
-      final poll = network.request("poll");
+      final Future<bool> poll = network.request("poll");
       await network.resumeBackground();
       await poll;
       await t.pump();
@@ -90,7 +91,8 @@ void main() {
     (t) async {
       const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
       const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
-      final messenger = t.binding.defaultBinaryMessenger;
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final network = OpenBubblesNetwork();
       final requests = <String>[];
@@ -107,10 +109,7 @@ void main() {
       messenger
         ..setMockMethodCallHandler(
           alerts,
-          (call) async => {
-            "background": optIn,
-            "globalEnabled": globalEnabled,
-          },
+          (call) async => {"background": optIn, "globalEnabled": globalEnabled},
         )
         ..setMockMethodCallHandler(bridge, (call) async {
           if (call.method == "backgroundRunning") return running;

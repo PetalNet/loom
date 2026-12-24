@@ -32,17 +32,11 @@ enum ContactMediaKind { avatar, banner }
 /// picture left and right moves between them, every change is saved as it is
 /// made, and the X at the top closes.
 class ContactMediaViewer extends ConsumerStatefulWidget {
-  const new avatar({
-    required this.session,
-    required this.contact,
-    super.key,
-  }) : kind = ContactMediaKind.avatar;
+  const new avatar({required this.session, required this.contact, super.key})
+    : kind = ContactMediaKind.avatar;
 
-  const new banner({
-    required this.session,
-    required this.contact,
-    super.key,
-  }) : kind = ContactMediaKind.banner;
+  const new banner({required this.session, required this.contact, super.key})
+    : kind = ContactMediaKind.banner;
 
   /// The pager that swipes between a contact's photo choices.
   static const Key pagerKey = ValueKey("contact-photo-pager");
@@ -107,7 +101,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   String _contactId(AddressBook book) => book.store.root(widget.contact.id);
 
   Contact _liveContact(AddressBook book) {
-    final id = _contactId(book);
+    final String id = _contactId(book);
     return book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
   }
 
@@ -116,11 +110,11 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     Contact p,
     Map<String, RoomSummary> rooms,
   ) {
-    final id = _contactId(book);
+    final String id = _contactId(book);
     final options = <_LinkedAvatarOption>[];
     // Still offered while another photo is in use: swiping away from an
     // upload only stops using it.
-    final custom = book.uploadedAvatar(id);
+    final Uint8List? custom = book.uploadedAvatar(id);
     if (custom != null) {
       options.add((
         key: _customKey,
@@ -129,8 +123,8 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         source: null,
       ));
     }
-    for (final member in book.members[id] ?? [id]) {
-      final bytes = book.memberPhoto(member);
+    for (final String member in book.members[id] ?? [id]) {
+      final Uint8List? bytes = book.memberPhoto(member);
       if (bytes != null) {
         options.add((
           key: "phone:$member",
@@ -142,8 +136,8 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       }
     }
     final seenSources = <String>{};
-    for (final route in p.routes) {
-      final src = rooms[route.roomId]?.avatar;
+    for (final Endpoint route in p.routes) {
+      final String? src = rooms[route.roomId]?.avatar;
       if (src != null && src.isNotEmpty && seenSources.add(src)) {
         options.add((
           key: "src:$src",
@@ -155,7 +149,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     }
     // A chosen account photo whose chat is not loaded (yet) is still the
     // photo in use.
-    final chosen = book.avatarSource(id);
+    final String? chosen = book.avatarSource(id);
     if (chosen != null && seenSources.add(chosen)) {
       options.add((
         key: "src:$chosen",
@@ -173,7 +167,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       options.where((o) => o.key != _customKey).firstOrNull?.key;
 
   String? _savedKey(AddressBook book, List<_LinkedAvatarOption> options) {
-    final id = _contactId(book);
+    final String id = _contactId(book);
     if (book.customAvatar(id) != null) return _customKey;
     if (book.avatarSource(id) case final source?) return "src:$source";
     return _defaultKey(options);
@@ -181,15 +175,17 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
   /// Saves the choice the pager came to rest on.
   Future<void> _saveShown() async {
-    final book = ref.read(addressBookProvider(widget.session));
-    final options = _avatarOptions(
+    final AddressBook book = ref.read(addressBookProvider(widget.session));
+    final List<_LinkedAvatarOption> options = _avatarOptions(
       book,
       _liveContact(book),
       ref.read(roomMapProvider(widget.session)),
     );
-    final shown = options.where((o) => o.key == _shownKey).firstOrNull;
+    final _LinkedAvatarOption? shown = options
+        .where((o) => o.key == _shownKey)
+        .firstOrNull;
     if (shown == null || shown.key == _savedKey(book, options)) return;
-    final id = _contactId(book);
+    final String id = _contactId(book);
     if (shown.key == _customKey) {
       await book.setAvatarBytes(id, shown.bytes!);
     } else if (shown.key == _defaultKey(options)) {
@@ -200,7 +196,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   }
 
   void _showChoice(int index) {
-    final pages = _pages;
+    final PageController? pages = _pages;
     if (pages == null || !pages.hasClients) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       pages.jumpToPage(index);
@@ -220,17 +216,17 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       _statusMessage = null;
     });
     try {
-      final file = await ImagePicker().pickImage(
+      final XFile? file = await ImagePicker().pickImage(
         source: source,
         maxWidth: 640,
         imageQuality: 82,
       );
       if (file == null || !mounted) return;
-      final bytes = await file.readAsBytes();
+      final Uint8List bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      final book = ref.read(addressBookProvider(widget.session));
+      final AddressBook book = ref.read(addressBookProvider(widget.session));
       // Stored before the rebuild, so the new photo is a choice to rest on.
-      final saved = book.setAvatarBytes(_contactId(book), bytes);
+      final Future<void> saved = book.setAvatarBytes(_contactId(book), bytes);
       setState(() => _shownKey = _customKey);
       await saved;
     } on Object {
@@ -243,7 +239,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   }
 
   Future<void> _removeCustomAvatar() async {
-    final book = ref.read(addressBookProvider(widget.session));
+    final AddressBook book = ref.read(addressBookProvider(widget.session));
     setState(() => _shownKey = null);
     await book.removeAvatarUpload(_contactId(book));
   }
@@ -255,15 +251,15 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       _statusMessage = null;
     });
     try {
-      final file = await ImagePicker().pickImage(
+      final XFile? file = await ImagePicker().pickImage(
         source: ImageSource.gallery,
         maxWidth: 1200,
         imageQuality: 78,
       );
       if (file == null || !mounted) return;
-      final bytes = await file.readAsBytes();
+      final Uint8List bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      final book = ref.read(addressBookProvider(widget.session));
+      final AddressBook book = ref.read(addressBookProvider(widget.session));
       await book.setBanner(_contactId(book), bytes);
     } on Object {
       if (mounted) {
@@ -276,13 +272,15 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final book = ref.watch(addressBookProvider(widget.session));
-    final rooms = ref.watch(roomMapProvider(widget.session));
-    final id = _contactId(book);
-    final p = _liveContact(book);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final Map<String, RoomSummary> rooms = ref.watch(
+      roomMapProvider(widget.session),
+    );
+    final String id = _contactId(book);
+    final Contact p = _liveContact(book);
     final isBanner = widget.kind == ContactMediaKind.banner;
-    final dur = MediaQuery.disableAnimationsOf(context)
+    final Duration dur = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
 
@@ -334,15 +332,11 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         ),
       ),
     );
-    return ContactBackdrop(
-      session: widget.session,
-      contact: p,
-      child: page,
-    );
+    return ContactBackdrop(session: widget.session, contact: p, child: page);
   }
 
   Widget? _status(BuildContext context) {
-    final msg = _statusMessage;
+    final String? msg = _statusMessage;
     if (msg == null) return null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
@@ -375,25 +369,25 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     Duration dur,
     double width,
   ) {
-    final cs = Theme.of(context).colorScheme;
-    final options = _avatarOptions(book, p, rooms);
-    final keys = [for (final o in options) o.key];
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final List<_LinkedAvatarOption> options = _avatarOptions(book, p, rooms);
+    final List<String> keys = [for (final o in options) o.key];
     if (!keys.contains(_shownKey)) _shownKey = _savedKey(book, options);
     _openedOn ??= _shownKey;
-    final index = math.max(0, keys.indexOf(_shownKey ?? ""));
-    final pages = _pages ??= PageController(initialPage: index);
+    final int index = math.max(0, keys.indexOf(_shownKey ?? ""));
+    final PageController pages = _pages ??= PageController(initialPage: index);
     if (!listEquals(keys, _keys)) {
       // A choice arrived or left (a chat loaded, a photo was picked or
       // removed): stay on the same photo, wherever it now sits.
       _keys = keys;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !pages.hasClients) return;
-        final at = math.max(0, _keys.indexOf(_shownKey ?? ""));
+        final int at = math.max(0, _keys.indexOf(_shownKey ?? ""));
         if (pages.page?.round() != at) pages.jumpToPage(at);
       });
     }
-    final diameter = math.min<double>(288, math.max(120, width - 88));
-    final shown = options.elementAtOrNull(index);
+    final double diameter = math.min<double>(288, math.max(120, width - 88));
+    final _LinkedAvatarOption? shown = options.elementAtOrNull(index);
 
     return [
       SizedBox(
@@ -409,7 +403,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
             clipBehavior: Clip.none,
             itemCount: math.max(1, options.length),
             onPageChanged: (i) {
-              final key = _keys.elementAtOrNull(i);
+              final String? key = _keys.elementAtOrNull(i);
               if (key != null && key != _shownKey) {
                 setState(() => _shownKey = key);
               }
@@ -493,7 +487,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     _LinkedAvatarOption? option,
     double diameter,
   ) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     final Widget inner;
     if (option == null) {
       inner = Avatar(p, size: diameter, badges: false);
@@ -544,9 +538,9 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     Contact p,
     String id,
   ) {
-    final cs = Theme.of(context).colorScheme;
-    final shown = book.banner(id);
-    final hue = nameHue(p.id);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Uint8List? shown = book.banner(id);
+    final Color hue = nameHue(p.id);
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(22, 12, 22, 22),
@@ -651,7 +645,7 @@ class _LinkedAvatarChoice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
@@ -721,8 +715,8 @@ class _ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final divider = cs.outlineVariant.withValues(alpha: 0.35);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color divider = cs.outlineVariant.withValues(alpha: 0.35);
     return Material(
       color: cs.surfaceContainer,
       borderRadius: BorderRadius.circular(22),
@@ -764,7 +758,7 @@ class _ActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       child: Padding(

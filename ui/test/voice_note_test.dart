@@ -28,9 +28,7 @@ Widget _tile({
   String? waveform = "13579bdfdb97531",
   FakeSpeech? speech,
 }) => ProviderScope(
-  overrides: [
-    transcriptsProvider.overrideWithValue(speech?.transcripts),
-  ],
+  overrides: [transcriptsProvider.overrideWithValue(speech?.transcripts)],
   child: MaterialApp(
     theme: theme(night: true),
     home: MediaQuery(
@@ -134,7 +132,7 @@ void main() {
     check(barsFromHex("0f")).isNotNull().deepEquals([0, 1]);
     check(barsFromHex("")).isNull();
     check(barsFromLevels(Uint8List(5))).isNull();
-    final many = List.filled(100, .1)..[50] = 1;
+    final List<double> many = List.filled(100, .1)..[50] = 1;
     check(fitBars(many, 20)).length.equals(20);
     check(fitBars(many, 20)[10]).equals(1);
     check(fitBars([0, 1], 3)).deepEquals([0, .5, 1]);
@@ -144,7 +142,7 @@ void main() {
   testWidgets("plays, drags and pauses at the same size", (t) async {
     final player = FakePlayer();
     await t.pumpWidget(_tile());
-    final size = t.getSize(find.byType(AudioPlayerTile));
+    final Size size = t.getSize(find.byType(AudioPlayerTile));
     await _press(t, "Play audio");
     check(player.calls).contains("play");
     player.at = const Duration(seconds: 20);
@@ -154,14 +152,16 @@ void main() {
       check(t.getSize(find.byType(AudioPlayerTile))).equals(size);
     }
     check(find.text("0:20").evaluate()).isNotEmpty();
-    final wave = t.getRect(find.byType(WaveformSlider));
+    final Rect wave = t.getRect(find.byType(WaveformSlider));
     await t.dragFrom(
       wave.centerLeft + const Offset(4, 0),
       Offset(wave.width / 2, 0),
     );
     await t.pump();
     // One seek for the whole drag.
-    final seeks = player.calls.where((c) => c.startsWith("seek"));
+    final Iterable<String> seeks = player.calls.where(
+      (c) => c.startsWith("seek"),
+    );
     check(seeks.length).equals(1);
     check(int.parse(seeks.single.split(" ").last)).isCloseTo(31500, 4000);
     await _press(t, "Pause audio");
@@ -171,7 +171,7 @@ void main() {
   });
 
   testWidgets("a plain bar until the note has been heard", (t) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     await t.pumpWidget(_tile(speech: f, waveform: null));
     await t.pump();
     await t.pump();
@@ -199,18 +199,17 @@ void main() {
     check(player.calls).isEmpty();
     await _press(t, "Play audio");
     // The last test's player may still be closing.
-    check(
-      player.calls.where((c) => c != "dispose" && c != "pause"),
-    ).deepEquals(["seek 30000", "play"]);
+    check(player.calls.where((c) => c != "dispose" && c != "pause"))
+        .deepEquals(["seek 30000", "play"]);
     await t.pumpWidget(const SizedBox());
   });
 
   testWidgets("works by screen reader and by key", (t) async {
-    final handle = t.ensureSemantics();
+    final SemanticsHandle handle = t.ensureSemantics();
     FakePlayer();
     await t.pumpWidget(_tile());
-    final node = t.getSemantics(find.byType(Slider));
-    final data = node.getSemanticsData();
+    final SemanticsNode node = t.getSemantics(find.byType(Slider));
+    final SemanticsData data = node.getSemanticsData();
     check(data.label).equals("Audio position");
     check(data.value).equals("0:00");
     check(data.hasAction(SemanticsAction.increase)).isTrue();
@@ -227,7 +226,7 @@ void main() {
         .not((v) => v.equals("0:00"));
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
-    final before = t.widget<Slider>(find.byType(Slider)).value;
+    final double before = t.widget<Slider>(find.byType(Slider)).value;
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await t.pump();
     check(t.widget<Slider>(find.byType(Slider)).value).isGreaterThan(before);
@@ -250,7 +249,7 @@ void main() {
     t,
   ) async {
     for (final scale in [1.0, 2.0, 3.0]) {
-      final f = await FakeSpeech.create();
+      final FakeSpeech f = await FakeSpeech.create();
       await t.pumpWidget(_tile(scale: scale, width: 190, speech: f));
       await t.pump();
       await t.pump();
@@ -277,8 +276,10 @@ void main() {
       addTearDown(() => t.binding.setSurfaceSize(null));
       session = Quiet();
       speech = await FakeSpeech.create(prefs: {"transcripts.auto": false});
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-      final room = person.routes.first.roomId;
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
+      final String room = person.routes.first.roomId;
       await session.sendText(roomId: room, body: words);
       await session.sendText(roomId: room, body: _note);
       for (var i = 0; i < 25; i++) {
@@ -300,8 +301,10 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final list = find.byWidgetPredicate((w) => w is ScrollView && w.reverse);
-      final scroll = t.widget<ScrollView>(list).controller!;
+      final Finder list = find.byWidgetPredicate(
+        (w) => w is ScrollView && w.reverse,
+      );
+      final ScrollController scroll = t.widget<ScrollView>(list).controller!;
       while (find.text("Show text").evaluate().isEmpty) {
         scroll.jumpTo(scroll.position.pixels + 100);
         await t.pumpAndSettle();
@@ -312,12 +315,12 @@ void main() {
     }
 
     testWidgets("text filling in never moves what you are reading", (t) async {
-      final scroll = await open(t);
-      final anchor = find.text(words, findRichText: true).first;
-      final play = find.byTooltip("Play audio");
-      final top = t.getTopLeft(anchor).dy;
-      final button = t.getTopLeft(play).dy;
-      final note = t.getSize(find.byType(AudioPlayerTile)).height;
+      final ScrollController scroll = await open(t);
+      final Finder anchor = find.text(words, findRichText: true).first;
+      final Finder play = find.byTooltip("Play audio");
+      final double top = t.getTopLeft(anchor).dy;
+      final double button = t.getTopLeft(play).dy;
+      final double note = t.getSize(find.byType(AudioPlayerTile)).height;
       Future<void> still(int frames) async {
         for (var i = 0; i < frames; i++) {
           await t.pump(const Duration(milliseconds: 16));
@@ -345,16 +348,16 @@ void main() {
 
     testWidgets("a finger on the chat keeps hold of it", (t) async {
       await open(t);
-      final anchor = find.text(words, findRichText: true).first;
+      final Finder anchor = find.text(words, findRichText: true).first;
       await t.tap(find.text("Show text"));
       await t.pump();
       await t.pump();
-      final drag = await t.startGesture(t.getCenter(anchor));
+      final TestGesture drag = await t.startGesture(t.getCenter(anchor));
       // The first move only makes it a drag.
       await drag.moveBy(const Offset(0, -30));
       await drag.moveBy(const Offset(0, -10));
       await t.pump();
-      final held = t.getTopLeft(anchor).dy;
+      final double held = t.getTopLeft(anchor).dy;
       speech.runs.single.finish(_long);
       for (var i = 0; i < 30; i++) {
         await t.pump(const Duration(milliseconds: 16));

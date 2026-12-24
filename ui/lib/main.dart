@@ -72,7 +72,7 @@ Future<void> main(List<String> args) async {
   }
   // UnifiedPush starts the engine headless to deliver a push; no UI then.
   if (args.contains("--unifiedpush-bg")) return;
-  final (settings, seal, dialer) = await (
+  final (SharedPreferences settings, CacheSeal? seal, bool dialer) = await (
     SharedPreferences.getInstance(),
     openCacheSeal(),
     findDialer(),

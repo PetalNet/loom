@@ -31,7 +31,7 @@ Uint8List _encode(List<DraftItem> items) {
       items.fold<int>(0, (n, item) => n + item.bytes.length) > draftByteLimit) {
     throw StateError("Draft exceeds local storage limit");
   }
-  final data = _codec.encodeMessage([
+  final ByteData data = _codec.encodeMessage([
     1,
     [
       for (final item in items)
@@ -85,7 +85,7 @@ final class MediaDrafts {
   Future<void> _tail = Future.value();
 
   Future<T> _run<T>(Future<T> Function() action) {
-    final result = _tail.then((_) => action());
+    final Future<T> result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
@@ -101,7 +101,7 @@ final class MediaDrafts {
 
   static Future<List<DraftItem>> load(String user, String room) =>
       _queue._run(() async {
-        final data = await storage.readDraft(_scope(user, room));
+        final Uint8List? data = await storage.readDraft(_scope(user, room));
         if (data == null) return <DraftItem>[];
         return await compute(_decode, data);
       });
@@ -118,9 +118,11 @@ final class MediaDrafts {
     Future<List<DraftItem>> Function() read,
   ) {
     return _queue._run(() async {
-      final scope = _scope(user, room);
-      final snapshot = await read();
-      final bytes = snapshot.isEmpty ? null : await compute(_encode, snapshot);
+      final String scope = _scope(user, room);
+      final List<DraftItem> snapshot = await read();
+      final Uint8List? bytes = snapshot.isEmpty
+          ? null
+          : await compute(_encode, snapshot);
       await storage.writeDraft(scope, bytes);
     });
   }

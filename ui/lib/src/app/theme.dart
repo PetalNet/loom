@@ -93,7 +93,7 @@ extension LoomContext on BuildContext {
   /// of the same screen leaves the stack as this one opens, so going back
   /// never passes through a screen twice (#391).
   Future<T?> openPage<T>(Widget page, {Screen? screen}) {
-    final nav = Navigator.of(this);
+    final NavigatorState nav = Navigator.of(this);
     final route = PageRouteBuilder<T>(
       transitionDuration: MediaQuery.disableAnimationsOf(this)
           ? Duration.zero
@@ -111,9 +111,9 @@ extension LoomContext on BuildContext {
         ),
       ),
     );
-    final pushed = nav.push<T>(route);
+    final Future<T?> pushed = nav.push<T>(route);
     if (screen != null) {
-      final open = _screens[nav] ??= [];
+      final List<(Route<Object?>, Screen)> open = _screens[nav] ??= [];
       // The earlier page is under the one that opened this, so it leaves
       // unseen.
       for (final (old, shown) in open.toList()) {
@@ -148,7 +148,7 @@ Color nameHue(String id) {
   // FNV-1a 32-bit spreads bridge IDs with shared suffixes (e.g. :beeper.local)
   // evenly across the palette.
   var hash = 0x811c9dc5;
-  for (final u in id.codeUnits) {
+  for (final int u in id.codeUnits) {
     hash ^= u;
     hash = (hash * 0x01000193) & 0xffffffff;
   }
@@ -190,7 +190,9 @@ const _night = ColorScheme(
   inversePrimary: Color(0xff415f91),
 );
 ThemeData theme({required bool night}) {
-  final scheme = night ? _night : ColorScheme.fromSeed(seedColor: _seed);
+  final ColorScheme scheme = night
+      ? _night
+      : ColorScheme.fromSeed(seedColor: _seed);
   return ThemeData(
     colorScheme: scheme,
     fontFamily: textFamily,

@@ -14,7 +14,7 @@ void main() {
       ),
     );
     check(t.takeException()).isNull();
-    final last = find.byTooltip("Symbols");
+    final Finder last = find.byTooltip("Symbols");
     check(last).findsOne();
     await t.tap(last);
     await t.pump();

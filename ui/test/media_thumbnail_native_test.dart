@@ -8,7 +8,7 @@ import "package:loom_ui_shell/src/features/media/data/media_thumbnail_native.dar
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel("dev.petalnet.loom/media_thumbnail");
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
@@ -25,15 +25,14 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       arguments = call.arguments as List<Object?>;
       path = arguments!.first! as String;
-      final written = await File(path!).readAsBytes();
+      final Uint8List written = await File(path!).readAsBytes();
       intact =
           written.length == bytes.length &&
-          Iterable<int>.generate(
-            bytes.length,
-          ).every((i) => written[i] == bytes[i]);
+          Iterable<int>.generate(bytes.length)
+              .every((i) => written[i] == bytes[i]);
       return [Uint8List(3), 800, 450];
     });
-    final made = await renderThumbnail(
+    final (Uint8List, int, int)? made = await renderThumbnail(
       bytes,
       "video/mp4",
       "walk/clip.mp4",

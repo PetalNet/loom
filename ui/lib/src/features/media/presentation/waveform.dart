@@ -18,7 +18,7 @@ List<double>? barsFromHex(String? hex) {
 /// Loudness over time as heights from 0 to 1, or null for silence.
 List<double>? barsFromLevels(Uint8List? levels) {
   if (levels == null || levels.isEmpty) return null;
-  final loudest = levels.reduce(math.max);
+  final int loudest = levels.reduce(math.max);
   if (loudest == 0) return null;
   return [for (final l in levels) l / loudest];
 }
@@ -29,15 +29,14 @@ List<double> fitBars(List<double> bars, int count) => [
   for (var i = 0; i < count; i++)
     if (bars.length >= count)
       bars
-          .sublist(
-            i * bars.length ~/ count,
-            (i + 1) * bars.length ~/ count,
-          )
+          .sublist(i * bars.length ~/ count, (i + 1) * bars.length ~/ count)
           .reduce(math.max)
     else
       () {
-        final at = count == 1 ? 0.0 : i * (bars.length - 1) / (count - 1);
-        final low = at.floor();
+        final double at = count == 1
+            ? 0.0
+            : i * (bars.length - 1) / (count - 1);
+        final int low = at.floor();
         return lerpDouble(
           bars[low],
           bars[math.min(low + 1, bars.length - 1)],
@@ -108,15 +107,15 @@ class _WaveformSliderState extends State<WaveformSlider>
   bool get _moves => widget.playing && context.motion > Duration.zero;
 
   void _report() {
-    final at = widget.position.value.toDouble();
+    final double at = widget.position.value.toDouble();
     // Reports lag a little; don't step back for that.
-    final behind = _shown.value - at;
+    final double behind = _shown.value - at;
     if (_moves && behind > 0 && behind < 300) return;
     _shown.value = at;
   }
 
   void _tick(Duration elapsed) {
-    final step = (elapsed - _last).inMicroseconds / 1000;
+    final double step = (elapsed - _last).inMicroseconds / 1000;
     _last = elapsed;
     // A stalled player stops reporting, so never run far ahead of it.
     _shown.value = math.max(
@@ -132,7 +131,7 @@ class _WaveformSliderState extends State<WaveformSlider>
     _bounce.duration = context.motion * 2;
     if (_moves) {
       _bounce.forward();
-      final ticker = _ticker ??= createTicker(_tick);
+      final Ticker ticker = _ticker ??= createTicker(_tick);
       if (!ticker.isActive) {
         _last = Duration.zero;
         ticker.start();
@@ -181,8 +180,8 @@ class _WaveformSliderState extends State<WaveformSlider>
 
   @override
   Widget build(BuildContext context) {
-    final total = math.max(1, widget.duration).toDouble();
-    final changed = widget.onChanged;
+    final double total = math.max(1, widget.duration).toDouble();
+    final ValueChanged<int>? changed = widget.onChanged;
     return MergeSemantics(
       child: Semantics(
         label: "Audio position",
@@ -317,13 +316,13 @@ class _WavePainter extends CustomPainter {
         ..translate(size.width, 0)
         ..scale(-1, 1);
     }
-    final at = (shown.value / total).clamp(0.0, 1.0) * size.width;
-    final all = bars;
+    final double at = (shown.value / total).clamp(0.0, 1.0) * size.width;
+    final List<double>? all = bars;
     all == null ? _plain(canvas, size, at) : _wave(canvas, size, at, all);
   }
 
   void _plain(Canvas canvas, Size size, double at) {
-    final y = size.height / 2;
+    final double y = size.height / 2;
     void line(double from, double to, Color color) {
       if (to - from < _bar) return;
       canvas.drawRRect(
@@ -340,7 +339,7 @@ class _WavePainter extends CustomPainter {
 
     if (at <= 0) return line(0, size.width, rest);
     // Material's handle between two tracks.
-    final x = at.clamp(_bar / 2, size.width - _bar / 2);
+    final double x = at.clamp(_bar / 2, size.width - _bar / 2);
     line(0, x - 6, played);
     line(x + 6, size.width, rest);
     canvas.drawRRect(
@@ -353,29 +352,24 @@ class _WavePainter extends CustomPainter {
   }
 
   void _wave(Canvas canvas, Size size, double at, List<double> all) {
-    final count = math.max(1, (size.width + _gap) ~/ (_bar + _gap));
+    final int count = math.max(1, (size.width + _gap) ~/ (_bar + _gap));
     if (_fitted.length != count) _fitted = fitBars(all, count);
     // Spread out, so the last bar ends at the edge.
-    final step = count == 1 ? 0.0 : (size.width - _bar) / (count - 1);
-    final head = step == 0 ? 0.0 : (at - _bar / 2) / step;
+    final double step = count == 1 ? 0.0 : (size.width - _bar) / (count - 1);
+    final double head = step == 0 ? 0.0 : (at - _bar / 2) / step;
     final path = Path();
     for (var i = 0; i < count; i++) {
-      var height = _bar + (_tall - _bar) * _fitted[i];
-      final away = (i - head).abs();
+      double height = _bar + (_tall - _bar) * _fitted[i];
+      final double away = (i - head).abs();
       if (bounce.value > 0 && away < _reach) {
-        final near = 1 - away / _reach;
+        final double near = 1 - away / _reach;
         // Lifted near the playhead, and never quite still there.
-        final sway = math.sin(shown.value / 70 + i * 1.9) * .12;
+        final double sway = math.sin(shown.value / 70 + i * 1.9) * .12;
         height *= 1 + bounce.value * near * (.28 + sway);
       }
       path.addRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            i * step,
-            (size.height - height) / 2,
-            _bar,
-            height,
-          ),
+          Rect.fromLTWH(i * step, (size.height - height) / 2, _bar, height),
           const Radius.circular(_bar / 2),
         ),
       );

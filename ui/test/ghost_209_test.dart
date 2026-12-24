@@ -3,6 +3,7 @@ import "dart:convert";
 
 import "package:checks/checks.dart";
 import "package:clock/clock.dart" as fake;
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -87,7 +88,7 @@ class _Chat {
   late final String room = person.routes.first.roomId;
 
   Future<void> open(WidgetTester t, {Contact? contact}) async {
-    final target = contact ?? person;
+    final Contact target = contact ?? person;
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -159,9 +160,9 @@ void main() {
       // the next resume, and not for an own send.
       await chat.resume(t);
       check(chat.session.reads).isEmpty();
-      final next = DateTime.now().millisecondsSinceEpoch + 1000;
-      final old = _event("old-${chat.room}", 1700000000000);
-      final mine = _event("my-send", next, own: true);
+      final int next = DateTime.now().millisecondsSinceEpoch + 1000;
+      final TimelineEntry old = _event("old-${chat.room}", 1700000000000);
+      final TimelineEntry mine = _event("my-send", next, own: true);
       chat.session.updates.add([old, mine]);
       await t.pumpAndSettle();
       await chat.resume(t);
@@ -230,12 +231,12 @@ void main() {
     t,
   ) async {
     final chat = _Chat();
-    final person = chat.session.book.contacts.firstWhere(
+    final Contact person = chat.session.book.contacts.firstWhere(
       (p) => p.id == "ines",
     );
     check(person.routes.length).isGreaterThan(1);
     await chat.ghost.setChat(person.id, ghostForever);
-    for (final route in person.routes) {
+    for (final Endpoint route in person.routes) {
       check(chat.ghost.isRoomProtected(route.roomId)).isTrue();
     }
     await chat.open(t, contact: person);
@@ -289,18 +290,21 @@ void main() {
       t.view.physicalSize = const Size(800, 1000);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
-      final container = await _inbox(t);
-      final session = container.read(accountProvider).requireValue!;
-      final ghost = container.read(ghostProvider(session));
+      final ProviderContainer container = await _inbox(t);
+      final LoomSession session = container.read(accountProvider).requireValue!;
+      final GhostController ghost = container.read(ghostProvider(session));
       await container.read(controlProvider(session)).set("swipe.left", "ghost");
       await t.pumpAndSettle();
-      final text = find.text("Here’s the track I meant.", findRichText: true);
+      final Finder text = find.text(
+        "Here’s the track I meant.",
+        findRichText: true,
+      );
       // The wash sits outside the swipe so both read as one shape (#425).
-      final row = find.ancestor(
+      final Finder row = find.ancestor(
         of: text,
         matching: find.byType(GhostRowEffect),
       );
-      final id = t.widget<GhostRowEffect>(row).contact.id;
+      final String id = t.widget<GhostRowEffect>(row).contact.id;
       Finder effect() =>
           find.descendant(of: row, matching: find.byType(ColorFiltered));
       Finder mark() => find.descendant(
@@ -342,9 +346,9 @@ void main() {
   testWidgets(
     "the inbox has no Ghost button; the popover lists chats by name",
     (t) async {
-      final container = await _inbox(t);
-      final session = container.read(accountProvider).requireValue!;
-      final ghost = container.read(ghostProvider(session));
+      final ProviderContainer container = await _inbox(t);
+      final LoomSession session = container.read(accountProvider).requireValue!;
+      final GhostController ghost = container.read(ghostProvider(session));
       // Ghost Mode everywhere lives in Settings only (#387).
       check(find.byTooltip("Ghost Mode")).findsNothing();
       await ghost.setGlobal(ghostForever);
@@ -358,9 +362,9 @@ void main() {
       await t.pumpAndSettle();
       await ghost.setGlobal(null);
 
-      final people = container.read(contactsProvider(session));
-      final a = people.first;
-      final b = people[1];
+      final IList<Contact> people = container.read(contactsProvider(session));
+      final Contact a = people.first;
+      final Contact b = people[1];
       await ghost.setChat(a.id, ghostForever);
       await ghost.setChat(b.id, ghostForever);
       await t.pumpAndSettle();
@@ -393,7 +397,7 @@ void main() {
     final session = _Session();
     final ghost = GhostController("@me:test", null, session: session);
     addTearDown(ghost.dispose);
-    final end = fake.clock.now().add(const Duration(minutes: 15));
+    final DateTime end = fake.clock.now().add(const Duration(minutes: 15));
     await ghost.setChat("!room:test", end.millisecondsSinceEpoch);
     check(ghost.anyActive).isTrue();
     check(session.offline).deepEquals([true]);
@@ -407,7 +411,7 @@ void main() {
 
   test("a room flag moves to its contact and covers routes offline", () async {
     SharedPreferences.setMockInitialValues({});
-    final store = await SharedPreferences.getInstance();
+    final SharedPreferences store = await SharedPreferences.getInstance();
     final ghost = GhostController("@me:test", store);
     addTearDown(ghost.dispose);
     await ghost.setChat("!a:test", ghostForever);
@@ -416,7 +420,7 @@ void main() {
     check(ghost.isChatActive("sam")).isTrue();
     check(ghost.isRoomProtected("!b:test")).isTrue();
     // A background isolate has no address book, only the saved routes.
-    final background = await GhostController.load("@me:test");
+    final GhostController background = await GhostController.load("@me:test");
     check(background.isRoomProtected("!b:test")).isTrue();
     check(background.isRoomProtected("!c:test")).isFalse();
   });
@@ -426,7 +430,7 @@ void main() {
     () async {
       const user = "@me:test";
       final prefix = "loom.controls.${base64Url.encode(utf8.encode(user))}.";
-      final soon = DateTime.now().add(const Duration(hours: 1));
+      final DateTime soon = DateTime.now().add(const Duration(hours: 1));
       SharedPreferences.setMockInitialValues({
         "${prefix}global": jsonEncode({
           "ghost": soon.millisecondsSinceEpoch,
@@ -444,21 +448,19 @@ void main() {
           "name": "Work",
         }),
       });
-      final store = await SharedPreferences.getInstance();
+      final SharedPreferences store = await SharedPreferences.getInstance();
       final control = Control(user, store);
       addTearDown(control.dispose);
       check(store.containsKey("${prefix}swipe:!b:test")).isFalse();
       check(store.containsKey("${prefix}room:!a:test")).isFalse();
-      check(
-        jsonDecode(store.getString("${prefix}global")!) as Map,
-      ).deepEquals({"typing": false});
-      check(
-        jsonDecode(store.getString("${prefix}account:signal:work")!) as Map,
-      ).deepEquals({"name": "Work"});
+      check(jsonDecode(store.getString("${prefix}global")!) as Map)
+          .deepEquals({"typing": false});
+      check(jsonDecode(store.getString("${prefix}account:signal:work")!) as Map)
+          .deepEquals({"name": "Work"});
       check(control.local("ghost", null)).isNull();
       check(control.value("typing", true)).isFalse();
 
-      final ghost = await GhostController.load(user);
+      final GhostController ghost = await GhostController.load(user);
       check(ghost.globalUntil).equals(soon.millisecondsSinceEpoch);
       check(ghost.isChatActive("!a:test")).isTrue();
       check(ghost.isChatActive("!b:test")).isTrue();
@@ -469,19 +471,18 @@ void main() {
       );
       migrateLegacyGhost(store, user);
       check(store.containsKey("${prefix}room:!c:test")).isTrue();
-      check(
-        (await GhostController.load(user)).isChatActive("!c:test"),
-      ).isFalse();
+      check((await GhostController.load(user)).isChatActive("!c:test"))
+          .isFalse();
     },
   );
 
   test("logout purges Ghost Mode with the other settings", () async {
     SharedPreferences.setMockInitialValues({});
-    final ghost = await GhostController.load("@a:test");
+    final GhostController ghost = await GhostController.load("@a:test");
     await ghost.setGlobal(ghostForever);
-    final other = await GhostController.load("@b:test");
+    final GhostController other = await GhostController.load("@b:test");
     await other.setChat("!x:test", ghostForever);
-    final store = await SharedPreferences.getInstance();
+    final SharedPreferences store = await SharedPreferences.getInstance();
     check(store.containsKey(ghostKey("@a:test"))).isTrue();
     await purgeSettings("@a:test");
     check(store.containsKey(ghostKey("@a:test"))).isFalse();

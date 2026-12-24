@@ -24,7 +24,7 @@ class VoiceNoteSettings extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final t = ref.watch(transcriptsProvider);
+    final Transcripts? t = ref.watch(transcriptsProvider);
     return Scaffold(
       appBar: AppBar(title: const Text("Read voice notes")),
       body: SafeArea(
@@ -42,7 +42,7 @@ class VoiceNoteSettings extends ConsumerWidget {
   }
 
   List<Widget> _rows(BuildContext c, Transcripts t) {
-    final size = _mb(t.modelBytes);
+    final String size = _mb(t.modelBytes);
     return [
       SettingsGroup(null, [
         SettingsRow(

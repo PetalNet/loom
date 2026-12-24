@@ -71,7 +71,7 @@ final class MessageActionsProvider
   }
 }
 
-String _$messageActionsHash() => r'b5b13e874f785721708916b26fc33d687e0c4034';
+String _$messageActionsHash() => r'052c54d37afe8bb2dffdaa13c2a83c436fc25d95';
 
 /// What can be done to a message in the open chat. Each runs as a mutation
 /// of that message alone, and a failure shows above the message bar.

@@ -26,17 +26,17 @@ class ReplyLineLab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final person = ref
+    final Contact? person = ref
         .watch(contactsProvider(session))
         .where((p) => p.id == MockLoom.replyLinesChat)
         .firstOrNull;
-    final events = person == null
+    final List<Event> events = person == null
         ? const <Event>[]
         : ref
               .watch(timelineListProvider(session, person.id))
               .where((e) => e.delivery != Delivery.system)
               .toList();
-    final scheme = Theme.of(c).colorScheme;
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -48,7 +48,7 @@ class ReplyLineLab extends ConsumerWidget {
       ),
       body: LayoutBuilder(
         builder: (c, box) {
-          final height = math.min<double>(box.maxHeight - 56, 844);
+          final double height = math.min<double>(box.maxHeight - 56, 844);
           Widget panel(String label, Widget child) => Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Column(
@@ -76,9 +76,7 @@ class ReplyLineLab extends ConsumerWidget {
                   ),
                   // Each drawing lays itself out as on a phone this wide.
                   child: MediaQuery(
-                    data: MediaQuery.of(
-                      c,
-                    ).copyWith(size: Size(phone, height)),
+                    data: MediaQuery.of(c).copyWith(size: Size(phone, height)),
                     child: child,
                   ),
                 ),
@@ -97,10 +95,7 @@ class ReplyLineLab extends ConsumerWidget {
                     "Loom now",
                     person == null
                         ? const SizedBox.expand()
-                        : Conversation(
-                            session: session,
-                            person: person,
-                          ),
+                        : Conversation(session: session, person: person),
                   ),
                   panel(
                     "OpenBubbles, ported",

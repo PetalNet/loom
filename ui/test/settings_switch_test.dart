@@ -35,8 +35,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final row = find.widgetWithText(SettingsRow, title);
-      final toggle = find.descendant(of: row, matching: find.byType(Switch));
+      final Finder row = find.widgetWithText(SettingsRow, title);
+      final Finder toggle = find.descendant(
+        of: row,
+        matching: find.byType(Switch),
+      );
       check(toggle).findsOne();
       check(t.widget<Switch>(toggle).value).equals(initial);
       await t.tap(toggle);

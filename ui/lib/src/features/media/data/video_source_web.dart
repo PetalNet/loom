@@ -11,7 +11,7 @@ import "package:web/web.dart" as web;
   String mimetype,
   String name,
 ) {
-  final url = web.URL.createObjectURL(
+  final String url = web.URL.createObjectURL(
     web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: mimetype)),
   );
   return (

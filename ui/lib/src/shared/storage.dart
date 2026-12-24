@@ -42,9 +42,11 @@ final class PrefsStorage extends Storage<String, String> {
 
   @override
   void deleteOutOfDate() {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final key in prefs.getKeys().where((k) => k.startsWith(_prefix))) {
-      final expires = (jsonDecode(
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    for (final String key in prefs.getKeys().where(
+      (k) => k.startsWith(_prefix),
+    )) {
+      final Object? expires = (jsonDecode(
         prefs.getString(key) ?? "{}",
       ) as Map<String, Object?>)["x"];
       if (expires is int && expires < now) unawaited(prefs.remove(key));
@@ -53,14 +55,14 @@ final class PrefsStorage extends Storage<String, String> {
 
   @override
   PersistedData<String>? read(String key) {
-    final raw = prefs.getString("$_prefix$key");
+    final String? raw = prefs.getString("$_prefix$key");
     if (raw == null) return null;
     final m = jsonDecode(raw) as Map<String, Object?>;
     final expires = m["x"] as int?;
     var data = m["d"]! as String;
     if (seal case final seal?) {
       // Plaintext from an older build, or a key this browser lost.
-      final opened = seal.opened["$_prefix$key"];
+      final String? opened = seal.opened["$_prefix$key"];
       if (opened == null) {
         unawaited(prefs.remove("$_prefix$key"));
         return null;
@@ -92,7 +94,7 @@ final class PrefsStorage extends Storage<String, String> {
         "d": data,
         "k": options.destroyKey,
         "x": switch (options.cacheTime.duration) {
-          final d? => DateTime.now().add(d).millisecondsSinceEpoch,
+          final Duration d? => DateTime.now().add(d).millisecondsSinceEpoch,
           null => null,
         },
       }),
@@ -113,5 +115,8 @@ Storage<String, String>? cacheStorage(Ref ref) =>
     switch ((ref.watch(deviceSettingsProvider), ref.watch(cacheSealProvider))) {
       (null, _) => null,
       (_, null) when kIsWeb => null,
-      (final prefs?, final seal) => PrefsStorage(prefs, seal: seal),
+      (final SharedPreferences prefs?, final CacheSeal? seal) => PrefsStorage(
+        prefs,
+        seal: seal,
+      ),
     };

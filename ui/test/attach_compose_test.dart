@@ -16,7 +16,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
-    show MediaThumbnail;
+    show Contact, MediaThumbnail;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -61,10 +61,14 @@ void main() {
       (_) async => null,
     );
     final session = _Sends();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final dir = await t.runAsync(() => Directory.systemTemp.createTemp());
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final Directory? dir = await t.runAsync(
+      () => Directory.systemTemp.createTemp(),
+    );
     addTearDown(() => dir!.deleteSync(recursive: true));
-    final files = [
+    final List<XFile> files = [
       for (final name in ["a.png", "b.png", "c.png"])
         XFile(
           (File("${dir!.path}/$name")..writeAsBytesSync(_png)).path,
@@ -94,7 +98,7 @@ void main() {
     // The same entry point Browse, the camera, paste and drop use.
     chatContainer(t).read(composerProvider.notifier).addPhotos(files);
     await t.pump();
-    final staged = find.byType(StagedPicks);
+    final Finder staged = find.byType(StagedPicks);
     check(staged).findsOne();
     for (final name in ["a.png", "b.png", "c.png"]) {
       check(find.byTooltip("Remove $name")).findsOne();
@@ -129,7 +133,9 @@ void main() {
       );
       final session = _Sends();
       session.failOnce.add("a.pdf");
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
       await t.pumpWidget(
         ProviderScope(
           overrides: [
@@ -162,7 +168,7 @@ void main() {
       await t.enterText(find.byType(TextField), "First");
       await t.tap(find.byTooltip("Review attachments"));
       await t.pumpAndSettle();
-      final captions = find.descendant(
+      final Finder captions = find.descendant(
         of: find.byType(ReorderableListView),
         matching: find.byType(TextField),
       );
@@ -185,7 +191,7 @@ void main() {
       check(t.widget<StagedPicks>(find.byType(StagedPicks)).picks.single.name)
           .equals("a.pdf");
 
-      final retry = find.text("Retry failed attachments");
+      final Finder retry = find.text("Retry failed attachments");
       await t.tap(retry);
       await t.pumpAndSettle();
       check(session.attempts).deepEquals([second, first, third, first]);
@@ -203,7 +209,9 @@ void main() {
       (_) async => null,
     );
     final session = _Sends();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     final printed = <String>[];
     await runZoned(
       () async {
@@ -226,7 +234,9 @@ void main() {
           ),
         );
         await t.pump();
-        final dir = await t.runAsync(() => Directory.systemTemp.createTemp());
+        final Directory? dir = await t.runAsync(
+          () => Directory.systemTemp.createTemp(),
+        );
         final file = File("${dir!.path}/gone.png")..writeAsBytesSync(_png);
         chatContainer(t).read(composerProvider.notifier).addPhotos([
           XFile(file.path, name: "gone.png", mimeType: "image/png"),

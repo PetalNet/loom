@@ -104,7 +104,7 @@ class ChatPage extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     // Held for as long as the page is open, also while another covers it.
     useEffect(() {
-      final held = [
+      final List<ProviderSubscription<void>> held = [
         ref.listenManual(composerProvider, (_, _) {}),
         ref.listenManual(receiptsProvider, (_, _) {}),
         ref.listenManual(chatHistoryProvider, (_, _) {}),
@@ -117,15 +117,17 @@ class ChatPage extends HookConsumerWidget {
         }
       };
     }, const []);
-    final (:session, :person, room: _) = ref.watch(currentChatProvider);
-    final controls = ref.watch(chatControlsProvider);
-    final history = ref.watch(chatHistoryProvider.notifier);
-    final actions = ref.watch(messageActionsProvider.notifier);
+    final (:LoomSession session, :Contact person, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final ChatControls controls = ref.watch(chatControlsProvider);
+    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
+    final MessageActions actions = ref.watch(messageActionsProvider.notifier);
     // Files pasted into the message field or dropped on the chat.
     useEffect(
       () => listenForAttachments(
         accepts: (point) {
-          final state = ref.read(composerProvider);
+          final ComposerState state = ref.read(composerProvider);
           if (ref.read(chatAdapterProvider).readOnly ||
               state.busy ||
               state.voice != null ||
@@ -143,14 +145,16 @@ class ChatPage extends HookConsumerWidget {
       [controls],
     );
     // Coming back to this route sends the receipts held while covered.
-    final current = ModalRoute.isCurrentOf(c) ?? true;
+    final bool current = ModalRoute.isCurrentOf(c) ?? true;
     useEffect(() {
       ref.read(receiptsProvider.notifier).look(current: current);
       return null;
     }, [current]);
-    final registry = ref.watch(networkRegistryProvider(session));
-    final shown = ref.watch(shownRoomProvider);
-    final inlineTray =
+    final NetworkRegistry registry = ref.watch(
+      networkRegistryProvider(session),
+    );
+    final String? shown = ref.watch(shownRoomProvider);
+    final bool inlineTray =
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.android &&
         !c.isWide &&
@@ -194,10 +198,10 @@ class _MatchBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final matches = ref.watch(searchMatchesProvider);
+    final IList<(String, String)> matches = ref.watch(searchMatchesProvider);
     if (matches.isEmpty) return const SizedBox.shrink();
-    final match = ref.watch(chatHistoryProvider.select((s) => s.match));
-    final history = ref.watch(chatHistoryProvider.notifier);
+    final int match = ref.watch(chatHistoryProvider.select((s) => s.match));
+    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -233,10 +237,16 @@ class _Chips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, :person, room: _) = ref.watch(currentChatProvider);
-    final chips = ref.watch(chipOrderProvider(session, person.id)).unlockView;
-    final unread = ref.watch(chatRoomsProvider.select((r) => r.unread));
-    final reads = ref.watch(
+    final (:LoomSession session, :Contact person, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, person.id))
+        .unlockView;
+    final ISet<String> unread = ref.watch(
+      chatRoomsProvider.select((r) => r.unread),
+    );
+    final ISet<String> reads = ref.watch(
       roomReadsProvider(session).select(
         (read) => ISet({...chips.map((r) => r.roomId).where(read.containsKey)}),
       ),

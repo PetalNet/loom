@@ -28,11 +28,12 @@ class ContactStore {
     if (map["version"] != 1) {
       throw const FormatException("Unknown address book version");
     }
-    final incoming = (map["fields"] as Map).cast<String, List<dynamic>>();
-    for (final entry in incoming.entries) {
-      final next = entry.value;
+    final Map<String, List<dynamic>> incoming = (map["fields"] as Map)
+        .cast<String, List<dynamic>>();
+    for (final MapEntry<String, List<dynamic>> entry in incoming.entries) {
+      final List<dynamic> next = entry.value;
       final ts = next[0] as int;
-      final previous = _fields[entry.key];
+      final List<Object?>? previous = _fields[entry.key];
       _tick = max(_tick, ts);
       if (previous == null ||
           ts > (previous[0]! as int) ||
@@ -63,7 +64,7 @@ class ContactStore {
     var id = source;
     final seen = <String>{};
     while (true) {
-      final parent = get("parent/$id");
+      final Object? parent = get("parent/$id");
       if (parent is! String) break;
       if (!seen.add(id)) return (seen.toList()..sort()).first;
       id = parent;
@@ -72,11 +73,11 @@ class ContactStore {
   }
 
   void link(String a, String b) {
-    final main = root(a);
-    final child = root(b);
+    final String main = root(a);
+    final String child = root(b);
     if (main == child) return;
     if (pinned(child)) {
-      final rank = pinned(main)
+      final double rank = pinned(main)
           ? min(position(main), position(child))
           : position(child);
       pin(child, false);
@@ -85,7 +86,7 @@ class ContactStore {
     }
     // Keep the graph flat when joining existing clusters. Detaching a
     // single account must not take its former siblings with it.
-    for (final member in ids(
+    for (final String member in ids(
       "parent",
     ).where((id) => root(id) == child).toList()) {
       put("parent/$member", main);
@@ -106,36 +107,36 @@ class ContactStore {
 
   Map<String, double> _effectivePins() {
     final ranks = <String, double>{};
-    for (final id in ids("pin")) {
+    for (final String id in ids("pin")) {
       if (!pinned(id)) continue;
-      final owner = root(id);
+      final String owner = root(id);
       if (owner != id &&
           has("pin/$owner") &&
           !pinned(owner) &&
           _ts("pin/$owner") >= _ts("pin/$id")) {
         continue;
       }
-      final rank = position(id);
-      final current = ranks[owner];
+      final double rank = position(id);
+      final double? current = ranks[owner];
       if (current == null || rank < current) ranks[owner] = rank;
     }
     return ranks;
   }
 
   List<String> get pins {
-    final ranks = _effectivePins();
+    final Map<String, double> ranks = _effectivePins();
     return ranks.keys.toList()..sort((a, b) {
-      final byPosition = ranks[a]!.compareTo(ranks[b]!);
+      final int byPosition = ranks[a]!.compareTo(ranks[b]!);
       return byPosition == 0 ? a.compareTo(b) : byPosition;
     });
   }
 
   void pin(String id, bool on) {
-    final main = root(id);
+    final String main = root(id);
     if (on) {
-      final current = _effectivePins();
+      final Map<String, double> current = _effectivePins();
       if (!current.containsKey(main)) {
-        final last = pins.lastOrNull;
+        final String? last = pins.lastOrNull;
         put("order/$main", last == null ? 0.0 : current[last]! + 1);
         save(main);
       } else if (!pinned(main)) {
@@ -145,7 +146,7 @@ class ContactStore {
       put("pin/$main", true);
     } else {
       put("pin/$main", false);
-      for (final member in ids("pin").toList()) {
+      for (final String member in ids("pin").toList()) {
         if (member != main && root(member) == main && pinned(member)) {
           put("pin/$member", false);
         }
@@ -154,15 +155,17 @@ class ContactStore {
   }
 
   void move(String id, int index) {
-    final main = root(id);
-    final ranks = _effectivePins();
-    final others = pins;
+    final String main = root(id);
+    final Map<String, double> ranks = _effectivePins();
+    final List<String> others = pins;
     if (!others.remove(main) || others.isEmpty) return;
     if (!pinned(main)) put("pin/$main", true);
-    final i = index.clamp(0, others.length);
-    final left = i == 0 ? ranks[others.first]! - 2 : ranks[others[i - 1]]!;
-    final right = i == others.length ? left + 2 : ranks[others[i]]!;
-    final middle = (left + right) / 2;
+    final int i = index.clamp(0, others.length);
+    final double left = i == 0
+        ? ranks[others.first]! - 2
+        : ranks[others[i - 1]]!;
+    final double right = i == others.length ? left + 2 : ranks[others[i]]!;
+    final double middle = (left + right) / 2;
     if (middle <= left || middle >= right) {
       others.insert(i, main);
       for (final (j, key) in others.indexed) {
@@ -182,8 +185,8 @@ class ContactStore {
   void importPins(Iterable<String> ordered) {
     if (has("imported.v2")) return;
     if (!has("imported") || ids("pin").isEmpty) {
-      var next = pins.map(position).fold<double>(-1, max) + 1;
-      for (final id in ordered.map(root).toSet()) {
+      double next = pins.map(position).fold<double>(-1, max) + 1;
+      for (final String id in ordered.map(root).toSet()) {
         if (has("pin/$id")) continue;
         _initial("order/$id", next++);
         _initial("saved/$id", true);

@@ -57,7 +57,7 @@ class LinkPreviewCache {
 
   Future<Map<String, ({int id, int size})>> _list() async {
     if (_entries case final entries?) return entries;
-    final saved = await _read(linkPreviewsKey(_user));
+    final Object? saved = await _read(linkPreviewsKey(_user));
     return _entries ??= {
       for (final e in saved as List<Object?>? ?? const [])
         if (e case [final String link, final int id, final int size])
@@ -66,7 +66,7 @@ class LinkPreviewCache {
   }
 
   Future<Object?> _read(String key) async {
-    final saved = await _storage.read(key);
+    final PersistedData<String>? saved = await _storage.read(key);
     if (saved == null) return null;
     if (saved.expireAt case final end? when end.isBefore(clock.now())) {
       return null;
@@ -80,9 +80,9 @@ class LinkPreviewCache {
     String? shown,
   ) async {
     try {
-      final entry = (await _list())[_link(url, shown)];
+      final ({int id, int size})? entry = (await _list())[_link(url, shown)];
       if (entry == null) return null;
-      final m = await _read(_entryKey(_user, entry.id));
+      final Object? m = await _read(_entryKey(_user, entry.id));
       if (m is! Map<String, Object?>) return null;
       Uint8List? picture(String key) => switch (m[key]) {
         final String data => base64Decode(data),
@@ -109,8 +109,10 @@ class LinkPreviewCache {
   /// no reason to fail the preview, so this never throws.
   Future<void> write(String url, String? shown, LinkPreview? preview) async {
     try {
-      final kept = preview == null ? null : await _encode(preview);
-      final change = _tail.then((_) => _replace(_link(url, shown), kept));
+      final String? kept = preview == null ? null : await _encode(preview);
+      final Future<void> change = _tail.then(
+        (_) => _replace(_link(url, shown), kept),
+      );
       _tail = change.catchError((Object _) {});
       await change;
     } on Object {
@@ -119,20 +121,20 @@ class LinkPreviewCache {
   }
 
   Future<void> _replace(String link, String? kept) async {
-    final entries = await _list();
-    final dropped = [?entries.remove(link)];
+    final Map<String, ({int id, int size})> entries = await _list();
+    final List<({int id, int size})> dropped = [?entries.remove(link)];
     if (kept == null && dropped.isEmpty) return;
     if (kept != null && kept.length <= limit) {
-      var total = entries.values.fold(kept.length, (n, e) => n + e.size);
+      int total = entries.values.fold(kept.length, (n, e) => n + e.size);
       while (total > limit) {
-        final oldest = entries.remove(entries.keys.first)!;
+        final ({int id, int size}) oldest = entries.remove(entries.keys.first)!;
         total -= oldest.size;
         dropped.add(oldest);
       }
-      final ids = [
+      final List<int> ids = [
         for (final e in [...entries.values, ...dropped]) e.id,
       ];
-      final id = ids.fold(0, (a, b) => a > b ? a : b) + 1;
+      final int id = ids.fold(0, (a, b) => a > b ? a : b) + 1;
       entries[link] = (id: id, size: kept.length);
       await _storage.write(_entryKey(_user, id), kept, offlineCache);
     }
@@ -150,7 +152,7 @@ class LinkPreviewCache {
   }
 
   Future<String> _encode(LinkPreview p) async {
-    final (image, icon) = await (
+    final (Uint8List? image, Uint8List? icon) = await (
       _shrink(p.image, "image/jpeg", 688, 360),
       _shrink(p.icon, "image/png", 64, 64),
     ).wait;
@@ -175,7 +177,7 @@ class LinkPreviewCache {
     if (bytes == null || bytes.length <= _keptAsIs) return bytes;
     Uint8List? small;
     try {
-      final made = await _render(
+      final (Uint8List, int, int)? made = await _render(
         bytes,
         "",
         "preview",
@@ -188,7 +190,9 @@ class LinkPreviewCache {
     } on Object {
       // The original may still do.
     }
-    final best = small != null && small.length < bytes.length ? small : bytes;
+    final Uint8List best = small != null && small.length < bytes.length
+        ? small
+        : bytes;
     return best.length <= _pictureLimit ? best : null;
   }
 }

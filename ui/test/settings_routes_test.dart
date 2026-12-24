@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/inherited.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
@@ -24,7 +25,7 @@ void main() {
     addTearDown(prefs.dispose);
     await prefs.set("typing", true);
     final rooms = ["a", "fail", "b"];
-    final outcome = applyRouteSettings(prefs, rooms, {
+    final Future<Set<String>> outcome = applyRouteSettings(prefs, rooms, {
       "typing": false,
       "privateReceipts": true,
       "reaction.favorite": "👍",
@@ -35,9 +36,8 @@ void main() {
     rooms.add("future");
     check(await outcome).deepEquals({"fail"});
     for (final room in ["a", "b"]) {
-      check(
-        inherited(prefs, "typing", roomScope(room)).label,
-      ).equals("Only this chat");
+      check(inherited(prefs, "typing", roomScope(room)).label)
+          .equals("Only this chat");
       check(prefs.local("typing", roomScope(room))).equals(false);
       check(prefs.local("reaction.favorite", roomScope(room))).equals("👍");
       check(prefs.local("name", roomScope(room))).isNull();
@@ -45,9 +45,8 @@ void main() {
     }
     check(prefs.local("typing", roomScope("future"))).isNull();
     await applyRouteSettings(prefs, ["a"], {"typing": null});
-    check(
-      inherited(prefs, "typing", roomScope("a")).label,
-    ).equals("Follows Settings › Privacy & security");
+    check(inherited(prefs, "typing", roomScope("a")).label)
+        .equals("Follows Settings › Privacy & security");
     check(prefs.value("typing", false, scope: roomScope("a"))).isTrue();
   });
 
@@ -55,12 +54,14 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.routes.length > 1);
-    final id = person.routes.last.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.routes.length > 1,
+    );
+    final String id = person.routes.last.roomId;
     final container = ProviderContainer.test(
       overrides: previewOverrides(session),
     );
-    final prefs = container.read(controlProvider(session));
+    final Control prefs = container.read(controlProvider(session));
     await container
         .read(ghostProvider(session))
         .setChat(person.id, ghostForever);

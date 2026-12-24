@@ -1,3 +1,8 @@
+import "dart:typed_data";
+
+import "dart:ui";
+
+import "package:image_picker/image_picker.dart" show XFile;
 import "package:material_ui/material_ui.dart" show decodeImageFromList;
 
 import "../../media/data/video_source.dart";
@@ -7,11 +12,11 @@ import "../../networks/chat_adapter.dart" show ChatAttachment;
 /// Reads a picked file and, for a photo or video, its size. [voiceMs] is
 /// the length of a voice note that is sent as one.
 Future<ChatAttachment> loadAttachment(ReviewPick item, {int? voiceMs}) async {
-  final x = item.file;
-  final bytes = await x.readAsBytes();
-  final name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
-  final ext = name.split(".").last.toLowerCase();
-  final mime =
+  final XFile x = item.file;
+  final Uint8List bytes = await x.readAsBytes();
+  final String name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
+  final String ext = name.split(".").last.toLowerCase();
+  final String mime =
       x.mimeType ??
       switch (ext) {
         "jpg" || "jpeg" => "image/jpeg",
@@ -35,7 +40,7 @@ Future<ChatAttachment> loadAttachment(ReviewPick item, {int? voiceMs}) async {
     (w, h, ms) = await videoInfo(bytes, mime, name);
   } else if (mime.startsWith("image/")) {
     try {
-      final img = await decodeImageFromList(bytes);
+      final Image img = await decodeImageFromList(bytes);
       (w, h) = (img.width, img.height);
       img.dispose();
     } on Object {

@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
@@ -96,9 +97,12 @@ void main() {
     addTearDown(prefs.dispose);
     final live = OpenBubblesAdapter(session, prefs, network, readOnly: false);
     final archive = OpenBubblesAdapter(session, prefs, network, readOnly: true);
-    final provider = Provider((ref) => (live.rooms(ref), archive.rooms(ref)));
+    final Provider<
+      (AsyncValue<IList<RoomSummary>>, AsyncValue<IList<RoomSummary>>)
+    >
+    provider = Provider((ref) => (live.rooms(ref), archive.rooms(ref)));
     var snapshots = 0;
-    final archived = Provider((ref) {
+    final Provider<Stream<IList<Event>>> archived = Provider((ref) {
       snapshots++;
       return archive.timeline(ref, "local:imessage:archive:test");
     });
@@ -125,7 +129,7 @@ void main() {
   });
 
   test("same peer, distinct sending handles and replacement accounts have distinct opaque IDs", () {
-    final first = localRoomId(_direct, "one");
+    final String first = localRoomId(_direct, "one");
     check(first.contains(_direct.peer)).isFalse();
     check(first.contains(_direct.sender)).isFalse();
     check(first == localRoomId(_direct, "two")).isFalse();
@@ -192,22 +196,25 @@ void main() {
           deviceSettingsProvider.overrideWithValue(null),
         ],
       );
-      final rows = container.listen(inboxRowsProvider(s), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> rows = container
+          .listen(inboxRowsProvider(s), (_, _) {});
       await container.read(roomListProvider(s).future);
       await container.pump();
-      final merged = rows.read().requireValue.singleWhere(
+      final ThreadRow merged = rows.read().requireValue.singleWhere(
         (r) => r.contact.routes.length == 2,
       );
       check(merged.contact.name).equals("Sam");
       check(merged.unread).equals(2);
       check(merged.latest.body).equals("latest");
-      final id = merged.latest.roomId;
-      final registry = container.read(networkRegistryProvider(s));
-      final archive = rows.read().requireValue.singleWhere(
+      final String id = merged.latest.roomId;
+      final NetworkRegistry registry = container.read(
+        networkRegistryProvider(s),
+      );
+      final ThreadRow archive = rows.read().requireValue.singleWhere(
         (r) => r.contact.routes.length == 1,
       );
       check(registry.forRoom(archive.latest.roomId).chat.readOnly).isTrue();
-      final account = container.read(
+      final AsyncValue<IList<ThreadRow>> account = container.read(
         inboxRowsProvider(s, account: "account:signal:work"),
       );
       check(account.requireValue.single.latest.body).equals("older");
@@ -217,22 +224,23 @@ void main() {
             .singleWhere((p) => p.id == merged.contact.id)
             .routes,
       ).length.equals(2);
-      final subscription = container.listen(timelineProvider(s, id), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<Event>>> subscription =
+          container.listen(timelineProvider(s, id), (_, _) {});
       await container.pump();
-      final timeline = subscription.read().requireValue;
+      final IList<Event> timeline = subscription.read().requireValue;
       check(timeline.first.body).equals("history");
       check(timeline.last.reactions["❤️"]!.single).equals(s.userId());
-      final prefs = container.read(controlProvider(s));
-      final ghost = container.read(ghostProvider(s));
+      final Control prefs = container.read(controlProvider(s));
+      final GhostController ghost = container.read(ghostProvider(s));
       await ghost.setGlobal(ghostForever);
-      final reads = container.read(roomReadsProvider(s).notifier);
+      final RoomReads reads = container.read(roomReadsProvider(s).notifier);
       await reads.mark(id);
       check(prefs.local("readThrough", roomScope(id))).isNull();
       await ghost.setGlobal(null);
       await reads.mark(id);
       await registry.forRoom(id).setMuted(id, true);
       await container.pump();
-      final local = container
+      final RoomSummary local = container
           .read(unifiedRoomsProvider(s))
           .requireValue
           .singleWhere((r) => r.id == id);
@@ -248,7 +256,7 @@ void main() {
   );
 
   test("normalizes replies, edits, uncertain sends, native reactions and hidden targets", () {
-    final id = localRoomId(_direct, null);
+    final String id = localRoomId(_direct, null);
     final rows = <String, Wire>{
       "a": {"mine": false, "time": 1, "text": "first"},
       "b": {
@@ -265,7 +273,7 @@ void main() {
         "text": "Location: 38.60000, -90.20000\ngeo:38.600000,-90.200000",
       },
     };
-    final events = localEvents("me", id, _direct, rows);
+    final List<Event> events = localEvents("me", id, _direct, rows);
     check(events[1].reply!.body).equals("first");
     check(events[1].reply!.sender).equals(_direct.peer);
     check(events[1].reply!.senderName).equals("+14155550100");

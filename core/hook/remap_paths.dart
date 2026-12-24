@@ -4,8 +4,8 @@ import "dart:io";
 /// so it comes out the same wherever it is built. Panic messages name source
 /// files by path. [repository] is this checkout.
 List<String> remapPaths({required String repository}) {
-  final env = Platform.environment;
-  final cargo =
+  final Map<String, String> env = Platform.environment;
+  final String cargo =
       env["CARGO_HOME"] ?? "${env["HOME"] ?? env["USERPROFILE"]}/.cargo";
   return [
     "--remap-path-prefix=$repository=/loom",

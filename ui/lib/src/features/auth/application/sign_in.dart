@@ -1,4 +1,7 @@
 import "package:hooks_riverpod/hooks_riverpod.dart";
+// The FRB types live under the bridge package src, as in push.dart.
+// ignore: implementation_imports
+import "package:loom_spike/src/rust/api/loom.dart" show LoginServer;
 
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
@@ -48,7 +51,7 @@ final class LiveSignIn implements SignIn {
     required String user,
     String homeserver = "",
   }) async {
-    final found = await LiveSession.discover(
+    final LoginServer found = await LiveSession.discover(
       user: user,
       homeserver: homeserver,
     );

@@ -68,9 +68,9 @@ class WordBuilder {
   ];
 
   List<Word>? _next(String piece, int at) {
-    final starts = piece.startsWith(" ") || piece.startsWith("▁");
-    final text = piece.replaceAll("▁", " ").trim();
-    final done = starts && _text.isNotEmpty ? [_word(at)] : null;
+    final bool starts = piece.startsWith(" ") || piece.startsWith("▁");
+    final String text = piece.replaceAll("▁", " ").trim();
+    final List<Word>? done = starts && _text.isNotEmpty ? [_word(at)] : null;
     if (text.isEmpty) return done;
     if (_text.isEmpty) _start = at;
     _text.write(text);
@@ -79,7 +79,7 @@ class WordBuilder {
   }
 
   Word _word(int until) {
-    final word = (
+    final ({int end, int start, String text}) word = (
       text: _text.toString(),
       start: _start,
       end: until.clamp(_start, _last + 400),
@@ -102,7 +102,7 @@ class LevelMeter {
   final _values = BytesBuilder();
 
   void add(Int16List samples, int rate) {
-    final each = math.max(1, rate ~/ 10);
+    final int each = math.max(1, rate ~/ 10);
     for (final sample in samples) {
       _sum += sample * sample;
       if (++_count == each) _end();
@@ -111,7 +111,7 @@ class LevelMeter {
 
   void _end() {
     // The square root lifts quiet speech clear of silence.
-    final loud = math.sqrt(math.sqrt(_sum / _count) / 32768);
+    final double loud = math.sqrt(math.sqrt(_sum / _count) / 32768);
     _values.addByte((loud * 255).round().clamp(0, 255));
     _sum = 0;
     _count = 0;
@@ -121,8 +121,8 @@ class LevelMeter {
   ({int from, Uint8List values})? take({bool last = false}) {
     if (last && _count > 0) _end();
     if (_values.isEmpty) return null;
-    final from = _next;
-    final values = _values.takeBytes();
+    final int from = _next;
+    final Uint8List values = _values.takeBytes();
     _next += values.length;
     return (from: from, values: values);
   }
@@ -131,9 +131,9 @@ class LevelMeter {
 /// The word being said at [ms]: the last one that has started, or -1.
 int wordAt(List<Word> words, int ms) {
   var low = 0;
-  var high = words.length;
+  int high = words.length;
   while (low < high) {
-    final mid = (low + high) >> 1;
+    final int mid = (low + high) >> 1;
     words[mid].start <= ms ? low = mid + 1 : high = mid;
   }
   return low - 1;

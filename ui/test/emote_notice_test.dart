@@ -43,18 +43,15 @@ TimelineEntry _entry(
 
 void main() {
   test("an emote reads as one line with its sender", () {
-    final events = RoomEvents("@me:x", "!room:x")([
+    final List<Event> events = RoomEvents("@me:x", "!room:x")([
       _entry("a", "emote", "waves"),
       _entry("b", "emote", "shrugs", name: null, sender: "@tavi:x"),
       _entry("c", "text", "waves"),
       _entry("d", "notice", "Build 12 passed"),
     ]);
-    check(events.map((e) => e.body)).deepEquals([
-      "* Noor waves",
-      "* tavi shrugs",
-      "waves",
-      "Build 12 passed",
-    ]);
+    check(
+      events.map((e) => e.body),
+    ).deepEquals(["* Noor waves", "* tavi shrugs", "waves", "Build 12 passed"]);
     // Still messages: they can be replied to and reacted to.
     check(events.map((e) => e.delivery))
         .every((d) => d.equals(Delivery.received));
@@ -63,7 +60,7 @@ void main() {
   });
 
   test("an emote's formatted body gets the same lead", () {
-    final events = RoomEvents("@me:x", "!room:x")([
+    final List<Event> events = RoomEvents("@me:x", "!room:x")([
       _entry("a", "emote", "waves", html: "<em>waves</em>"),
       _entry("b", "emote", "waves", html: "<p>waves</p><p>twice</p>"),
       _entry("c", "emote", "waves", name: "A <b> & co", html: "waves"),
@@ -80,11 +77,9 @@ void main() {
 
   test("an emote names a saved contact as the rest of the chat does", () {
     final profiles = Profiles(
-      {
-        "@noor:x": (contactId: "c1", name: "Aunt <N>", avatar: null),
-      }.lock,
+      {"@noor:x": (contactId: "c1", name: "Aunt <N>", avatar: null)}.lock,
     );
-    final events = RoomEvents("@me:x", "!room:x")([
+    final List<Event> events = RoomEvents("@me:x", "!room:x")([
       _entry("a", "emote", "waves", name: "Noor A (Chat)"),
       _entry(
         "b",
@@ -98,13 +93,8 @@ void main() {
       _entry("d", "text", "* Noor waves"),
       _entry("e", "emote", "shrugs", name: null, sender: "@tavi:x"),
     ]).map(profiles.event).toList();
-    check(events.map((e) => e.senderName)).deepEquals([
-      "Aunt <N>",
-      "Aunt <N>",
-      "Aunt <N>",
-      "Aunt <N>",
-      null,
-    ]);
+    check(events.map((e) => e.senderName))
+        .deepEquals(["Aunt <N>", "Aunt <N>", "Aunt <N>", "Aunt <N>", null]);
     check(events.map((e) => e.body)).deepEquals([
       "* Aunt <N> waves",
       "* Aunt <N> waves",
@@ -125,9 +115,11 @@ void main() {
     await t.binding.setSurfaceSize(const Size(420, 1200));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
-    final events = RoomEvents("@me:x", room)([
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
+    final List<Event> events = RoomEvents("@me:x", room)([
       _entry("a", "text", "Plain words"),
       _entry("b", "emote", "waves"),
       _entry("c", "notice", "Build 12 passed"),
@@ -155,9 +147,9 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     TextStyle styleOf(String body) {
-      final found = find.textContaining(body, findRichText: true);
+      final Finder found = find.textContaining(body, findRichText: true);
       check(because: body, found.evaluate()).isNotEmpty();
-      final span = t.renderObject<RenderParagraph>(found.first).text;
+      final InlineSpan span = t.renderObject<RenderParagraph>(found.first).text;
       TextStyle? style;
       span.visitChildren((s) {
         if (s is TextSpan && (s.text ?? "").contains(body)) {
@@ -169,10 +161,11 @@ void main() {
       return (span.style ?? const TextStyle()).merge(style);
     }
 
-    final scheme = Theme.of(t.element(find.byType(Conversation))).colorScheme;
-    final plainStyle = styleOf("Plain words");
-    final emote = styleOf("* Noor waves");
-    final notice = styleOf("Build 12 passed");
+    final ColorScheme scheme = Theme.of(t.element(find.byType(Conversation)))
+        .colorScheme;
+    final TextStyle plainStyle = styleOf("Plain words");
+    final TextStyle emote = styleOf("* Noor waves");
+    final TextStyle notice = styleOf("Build 12 passed");
     check(plainStyle.fontStyle).not((s) => s.equals(FontStyle.italic));
     check(plainStyle.color).equals(scheme.onSurface);
     check(emote.fontStyle).equals(FontStyle.italic);

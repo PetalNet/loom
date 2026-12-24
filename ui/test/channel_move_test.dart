@@ -16,7 +16,7 @@ void main() {
     addTearDown(t.view.reset);
     final session = MockLoom();
     // A pinned channel leads the tab as a tile; these tests hold its row.
-    for (final p in session.book.contacts) {
+    for (final Contact p in session.book.contacts) {
       if (p.kind == Kind.channels) {
         await session.setFavourite(roomId: p.routes.first.roomId, on: false);
       }
@@ -38,7 +38,7 @@ void main() {
 
   /// Holds the first row called [name] and opens the menu's More section.
   Future<void> hold(WidgetTester t, String name) async {
-    final row = find.text(name).first;
+    final Finder row = find.text(name).first;
     await t.ensureVisible(row);
     await t.pumpAndSettle();
     await t.longPress(row);

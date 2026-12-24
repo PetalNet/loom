@@ -44,7 +44,7 @@ String readText(File file) => utf8
     .trim();
 
 String cargo(List<String> args) {
-  final result = Process.runSync(
+  final ProcessResult result = Process.runSync(
     "cargo",
     [...args, "--locked", "--manifest-path", manifest],
     stdoutEncoding: utf8,
@@ -65,15 +65,16 @@ String build() {
   final meta = jsonDecode(
     cargo(["metadata", "--format-version", "1"]),
   ) as Map<String, dynamic>;
-  final packages = (meta["packages"] as List).cast<Map<String, dynamic>>()
-    ..sort((a, b) => (a["id"] as String).compareTo(b["id"] as String));
+  final List<Map<String, dynamic>> packages =
+      (meta["packages"] as List).cast<Map<String, dynamic>>()
+        ..sort((a, b) => (a["id"] as String).compareTo(b["id"] as String));
   // The metadata covers the whole workspace, with the features its tests turn
   // on, so ask cargo which crates the app's own build resolves to.
-  final tree = cargo([
+  final String tree = cargo([
     ...["tree", "--edges", "normal,build"],
     ...["--target", "all", "--prefix", "none"],
   ]);
-  final shipped = {
+  final Set<String> shipped = {
     for (final line in const LineSplitter().convert(tree))
       line.split(" ").take(2).join(" "),
   };
@@ -91,22 +92,22 @@ String build() {
   final crates = <Crate>[];
   for (final p in packages) {
     if (!shipped.contains("${p["name"]} v${p["version"]}")) continue;
-    final folder = File(p["manifest_path"] as String).parent;
+    final Directory folder = File(p["manifest_path"] as String).parent;
     if (p["source"] == null && !folder.path.startsWith(vendor)) continue;
-    final files = [
+    final List<({File file, String name})> files = [
       for (final file in folder.listSync().whereType<File>())
         (name: file.uri.pathSegments.last.toLowerCase(), file: file),
     ]..sort((a, b) => a.name.compareTo(b.name));
     final found = <int>[];
     for (final (:name, :file) in files) {
       if (!name.startsWith(licenseFile)) continue;
-      final text = readText(file);
+      final String text = readText(file);
       if (text.isEmpty) continue;
       found.add(add(text));
       if (name.startsWith(RegExp("licen[sc]e-apache"))) {
         count("Apache-2.0", text);
       } else if (name.startsWith(RegExp("licen[sc]e-mit"))) {
-        final body = const LineSplitter()
+        final String body = const LineSplitter()
             .convert(text)
             .where((l) => !l.trim().toLowerCase().startsWith("copyright"))
             .join("\n");
@@ -120,23 +121,25 @@ String build() {
       texts: found,
     ));
   }
-  for (final crate in crates.where((c) => c.texts.isEmpty)) {
-    for (final spdx in RegExp("[A-Za-z0-9.+-]+").allMatches(crate.license)) {
-      final wordings = standard[spdx[0]];
+  for (final Crate crate in crates.where((c) => c.texts.isEmpty)) {
+    for (final RegExpMatch spdx in RegExp(
+      "[A-Za-z0-9.+-]+",
+    ).allMatches(crate.license)) {
+      final Map<String, int>? wordings = standard[spdx[0]];
       if (wordings == null || wordings.isEmpty) continue;
       // The first of equally common wordings, so the result is stable.
-      final common = wordings.entries.reduce(
+      final MapEntry<String, int> common = wordings.entries.reduce(
         (a, b) => b.value > a.value ? b : a,
       );
       crate.texts.add(add(common.key));
     }
   }
   crates.sort((a, b) {
-    final byName = a.name.compareTo(b.name);
+    final int byName = a.name.compareTo(b.name);
     return byName != 0 ? byName : a.version.compareTo(b.version);
   });
   // One crate per line keeps diffs readable.
-  final lines = crates.map(
+  final Iterable<String> lines = crates.map(
     (c) =>
         "[${ascii(c.name)}, ${ascii(c.version)}, ${ascii(c.license)}, ${c.texts}]",
   );
@@ -145,7 +148,7 @@ String build() {
 }
 
 void main(List<String> args) {
-  final fresh = build();
+  final String fresh = build();
   final out = File("$root$outName");
   if (args.contains("--check")) {
     if (!out.existsSync() || out.readAsStringSync() != fresh) {

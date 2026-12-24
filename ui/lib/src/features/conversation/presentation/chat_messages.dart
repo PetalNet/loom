@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -51,39 +52,43 @@ class ChatMessages extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
+    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
+      currentChatProvider,
+    );
     // Only whether the chat loaded: each new snapshot already rebuilds
     // through the timeline below when it changes what shows.
-    final s = ref.watch(
+    final ({bool hasError, bool hasValue}) s = ref.watch(
       mergedConversationProvider(
         session,
         p.id,
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
-    final (room: shown, :events) = ref.watch(shownTimelineProvider);
-    final list = events.unlockView;
-    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
-    final (local, group) = ref.watch(
+    final (room: String? shown, :IList<Event> events) = ref.watch(
+      shownTimelineProvider,
+    );
+    final List<Event> list = events.unlockView;
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, p.id))
+        .unlockView;
+    final (String? local, bool group) = ref.watch(
       chatRoomsProvider.select((r) => (r.local, r.group)),
     );
-    final history = ref.watch(chatHistoryProvider.notifier);
+    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     final ChatHistoryState(
-      :paging,
-      :atStart,
-      :unread,
-      :unreadBelow,
-      :under,
-      :barOnTop,
+      :bool paging,
+      :bool atStart,
+      :int unread,
+      :bool unreadBelow,
+      :double under,
+      :bool barOnTop,
     ) = ref.watch(
       chatHistoryProvider,
     );
-    final scroll = ref.watch(chatControlsProvider).scroll;
-    final center = useMemoized(UniqueKey.new);
+    final ScrollController scroll = ref.watch(chatControlsProvider).scroll;
+    final UniqueKey center = useMemoized(UniqueKey.new);
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => history.measure(),
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) => history.measure());
         return true;
       },
       child: SizeChangedLayoutNotifier(
@@ -138,15 +143,17 @@ class ChatMessages extends HookConsumerWidget {
                     // so older pages add above it, and newer rows and
                     // the typing bubble sit below it, where growing
                     // never moves what is on screen.
-                    final split = history.splitAt(list);
-                    final start = local != null
+                    final int split = history.splitAt(list);
+                    final ({String? short, String text})? start = local != null
                         ? (text: onAnotherDevice(local), short: null)
                         : atStart
                         ? conversationStart
                         : null;
                     // The oldest row's divider says where history
                     // starts; only an empty chat says it alone.
-                    final alone = list.isEmpty ? start : null;
+                    final ({String? short, String text})? alone = list.isEmpty
+                        ? start
+                        : null;
                     @Dependencies([
                       currentChat,
                       shownRoom,
@@ -157,7 +164,7 @@ class ChatMessages extends HookConsumerWidget {
                       MessageDialogs,
                     ])
                     Widget row(int i) {
-                      final key = (list[i].roomId, list[i].id);
+                      final (String, String) key = (list[i].roomId, list[i].id);
                       return ProviderScope(
                         key: ValueKey(key),
                         overrides: [
@@ -188,9 +195,7 @@ class ChatMessages extends HookConsumerWidget {
                                 onHeld: history.touch,
                                 child: CustomScrollView(
                                   controller: scroll,
-                                  scrollBehavior: UnfadedScrollbar.none(
-                                    c,
-                                  ),
+                                  scrollBehavior: UnfadedScrollbar.none(c),
                                   reverse: true,
                                   physics: const BouncingScrollPhysics(),
                                   center: center,
@@ -198,15 +203,13 @@ class ChatMessages extends HookConsumerWidget {
                                     // The newest message sits clear of the controls and
                                     // of the eased edge above them.
                                     SliverToBoxAdapter(
-                                      child: SizedBox(
-                                        height: under + _edge,
-                                      ),
+                                      child: SizedBox(height: under + _edge),
                                     ),
                                     // Typing is watched here, so it
                                     // rebuilds this sliver alone.
                                     Consumer(
                                       builder: (_, ref, _) {
-                                        final typers = watchTyping(
+                                        final List<Typer> typers = watchTyping(
                                           ref,
                                           session,
                                           p.routes,
@@ -262,13 +265,9 @@ class ChatMessages extends HookConsumerWidget {
                                         itemBuilder: (c, k) => k <= split
                                             ? row(split - k)
                                             : alone != null && !paging
-                                            ? TimelineDivider(
-                                                start: alone,
-                                              )
+                                            ? TimelineDivider(start: alone)
                                             : const Padding(
-                                                padding: EdgeInsets.all(
-                                                  12,
-                                                ),
+                                                padding: EdgeInsets.all(12),
                                                 child: SizedBox.square(
                                                   dimension: 32,
                                                   child: FittedBox(

@@ -81,8 +81,10 @@ void main() {
       (_) async => null,
     );
     final session = _Session();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     final container = ProviderContainer.test(
       overrides: [...previewOverrides(session)],
     );
@@ -100,7 +102,7 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("Edited")).findsAny();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     t.widget<TextField>(field).controller!.text = "Restored";
     await t.pump();
     check(session.noticesSent).isEmpty();
@@ -132,14 +134,14 @@ void main() {
 
   test("typing preference defaults on and persists an opt out", () async {
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     ProviderContainer open() => ProviderContainer.test(
       overrides: [
         deviceSettingsProvider.overrideWithValue(prefs),
         ...previewOverrides(_Session()),
       ],
     );
-    final first = open();
+    final ProviderContainer first = open();
     check(first.read(typingPreferenceProvider)).isTrue();
     await first.read(typingPreferenceProvider.notifier).change(enabled: false);
     check(open().read(typingPreferenceProvider)).isFalse();

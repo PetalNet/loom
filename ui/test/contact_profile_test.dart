@@ -125,7 +125,7 @@ void main() {
       await t.binding.setSurfaceSize(const Size(420, 860));
       addTearDown(() => t.binding.setSurfaceSize(null));
 
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final int now = DateTime.now().millisecondsSinceEpoch;
       final session = _FixtureSession([
         _room(
           "!imsg",
@@ -163,7 +163,7 @@ void main() {
             home: Consumer(
               builder: (context, ref, _) {
                 book = ref.watch(addressBookProvider(session));
-                final card = book.cards
+                final Contact? card = book.cards
                     .where((c) => c.name == "Maya Linden")
                     .firstOrNull;
                 if (card == null) return const SizedBox.shrink();
@@ -215,7 +215,7 @@ void main() {
       // #406: Chat settings is a gear in the top bar, level with Back and
       // the menu, and it is the page's only way in: the tile is gone.
       check(find.text("Alerts & mute")).findsNothing();
-      final gear = find.byTooltip("Chat settings");
+      final Finder gear = find.byTooltip("Chat settings");
       check(gear).findsOne();
       check(t.getCenter(gear).dy)
           .equals(t.getCenter(find.byTooltip("Back")).dy);
@@ -240,7 +240,7 @@ void main() {
       check(find.byType(SnackBar)).findsNothing();
 
       // A mouse right-clicks for Ghost Mode's timers; holding does nothing.
-      final hold = await t.startGesture(
+      final TestGesture hold = await t.startGesture(
         t.getCenter(find.text("Ghost")),
         kind: PointerDeviceKind.mouse,
       );
@@ -266,11 +266,13 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await t.pumpAndSettle();
-      final open = find.widgetWithText(MenuItemButton, "Open Google Messages");
+      final Finder open = find.widgetWithText(
+        MenuItemButton,
+        "Open Google Messages",
+      );
       check(open).findsOne();
-      check(
-        find.widgetWithText(MenuItemButton, "Unlink Google Messages"),
-      ).findsOne();
+      check(find.widgetWithText(MenuItemButton, "Unlink Google Messages"))
+          .findsOne();
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
       check(open).findsNothing();
@@ -323,7 +325,7 @@ void main() {
           home: Consumer(
             builder: (context, ref, _) {
               book = ref.watch(addressBookProvider(session));
-              final card = book.cards
+              final Contact? card = book.cards
                   .where((c) => c.name == "Maya Linden")
                   .firstOrNull;
               if (card == null) return const SizedBox.shrink();
@@ -336,7 +338,7 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    final pager = find.byKey(ContactMediaViewer.pagerKey);
+    final Finder pager = find.byKey(ContactMediaViewer.pagerKey);
     check(t.getCenter(pager).dx).equals(210);
     check(find.text("Edit photo")).findsNothing();
     check(find.text("Done")).findsNothing();
@@ -420,7 +422,7 @@ void main() {
         home: Consumer(
           builder: (context, ref, _) {
             book = ref.watch(addressBookProvider(session));
-            final card = book.cards
+            final Contact? card = book.cards
                 .where((c) => c.name == "Maya Linden")
                 .firstOrNull;
             if (card == null || !open) return const SizedBox.shrink();
@@ -492,8 +494,10 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (context, ref, _) {
-                final book = ref.watch(addressBookProvider(session));
-                final maya = book.cards
+                final AddressBook book = ref.watch(
+                  addressBookProvider(session),
+                );
+                final Contact? maya = book.cards
                     .where((c) => c.name == "Maya Linden")
                     .firstOrNull;
                 if (maya == null) return const SizedBox.shrink();
@@ -599,7 +603,7 @@ void main() {
         UncontrolledProviderScope(container: container, child: const LoomApp()),
       );
       await t.pumpAndSettle();
-      final book = container.read(addressBookProvider(session));
+      final AddressBook book = container.read(addressBookProvider(session));
       book.store.phone("dana", "Dana Reyes", const ["tel:+15550001111"]);
       await book.commit();
       await t.pumpAndSettle();
@@ -610,7 +614,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text("Combine with…"));
       await t.pumpAndSettle();
-      final page = find.byType(ContactLinkPage);
+      final Finder page = find.byType(ContactLinkPage);
       check(page).findsOne();
       Finder on(String text) =>
           find.descendant(of: page, matching: find.text(text));
@@ -627,7 +631,7 @@ void main() {
       await t.pumpAndSettle();
       check(page).findsNothing();
 
-      final maya = book.cards.singleWhere(
+      final Contact maya = book.cards.singleWhere(
         (p) => p.routes.any((r) => r.roomId == "!imsg"),
       );
       check(maya.routes.map((r) => r.roomId).toSet())
@@ -654,7 +658,7 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (context, ref, _) {
-                final card = ref
+                final Contact? card = ref
                     .watch(addressBookProvider(session))
                     .cards
                     .where((c) => c.name == "Wren Okafor")
@@ -698,7 +702,7 @@ void main() {
         child: MaterialApp(
           home: Consumer(
             builder: (context, ref, _) {
-              final card = ref
+              final Contact? card = ref
                   .watch(addressBookProvider(session))
                   .cards
                   .where((c) => c.name == "Wren Okafor")
@@ -750,8 +754,10 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (context, ref, _) {
-                final book = ref.watch(addressBookProvider(session));
-                final maya = book.cards
+                final AddressBook book = ref.watch(
+                  addressBookProvider(session),
+                );
+                final Contact? maya = book.cards
                     .where((c) => c.name == "Maya Linden")
                     .firstOrNull;
                 if (maya == null) return const SizedBox.shrink();
@@ -787,7 +793,7 @@ void main() {
           )
           .decoration;
       void transparentScaffold(Type page) {
-        final scaffold = t.widget<Scaffold>(
+        final Scaffold scaffold = t.widget<Scaffold>(
           find.descendant(
             of: find.byType(page),
             matching: find.byType(Scaffold),
@@ -797,27 +803,24 @@ void main() {
       }
 
       // On the contact page it moves with the page, one for one.
-      final picture = find.byKey(ContactBackdrop.pictureKey);
+      final Finder picture = find.byKey(ContactBackdrop.pictureKey);
       check(picture).findsOne();
-      final name = find.text("Maya Linden");
-      final pictureTop = t.getTopLeft(picture).dy;
-      final nameTop = t.getTopLeft(name).dy;
+      final Finder name = find.text("Maya Linden");
+      final double pictureTop = t.getTopLeft(picture).dy;
+      final double nameTop = t.getTopLeft(name).dy;
       check(pictureTop).equals(0);
       await t.drag(find.text("Networks"), const Offset(0, -90));
       await t.pump();
-      final moved = t.getTopLeft(name).dy - nameTop;
+      final double moved = t.getTopLeft(name).dy - nameTop;
       check(moved).isLessThan(-40);
       check(t.getTopLeft(picture).dy - pictureTop).equals(moved);
       await t.drag(find.text("Networks"), const Offset(0, 400));
       await t.pumpAndSettle();
       check(t.getTopLeft(picture).dy).equals(0);
 
-      final contactPaint = t
+      final Decoration contactPaint = t
           .widget<DecoratedBox>(
-            find.descendant(
-              of: picture,
-              matching: find.byType(DecoratedBox),
-            ),
+            find.descendant(of: picture, matching: find.byType(DecoratedBox)),
           )
           .decoration;
 
@@ -856,7 +859,9 @@ void main() {
       addTearDown(() => t.binding.setSurfaceSize(null));
 
       final session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
       // Inés has 2 routes (Google Chat + Discord) -> multi-route chip bar is shown.
       await t.pumpWidget(
         ProviderScope(
@@ -873,7 +878,7 @@ void main() {
       await t.pumpAndSettle();
 
       // Header avatar hides overlapping badges when multi-route chip bar is shown.
-      final headerAvatar = t.widget<Avatar>(
+      final Avatar headerAvatar = t.widget<Avatar>(
         find.descendant(of: find.byType(AppBar), matching: find.byType(Avatar)),
       );
       check(headerAvatar.badges).isFalse();

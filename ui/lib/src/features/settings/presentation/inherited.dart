@@ -23,17 +23,17 @@ typedef Inherited = ({String? label, bool own, String reset});
 
 /// Where [key] comes from for a chat account or chat [scope].
 Inherited inherited(Control prefs, String key, String scope) {
-  final chat = scope.startsWith("room:");
-  final owner = chat ? prefs.account(scope.substring(5)) : null;
-  final name = owner == null
+  final bool chat = scope.startsWith("room:");
+  final String? owner = chat ? prefs.account(scope.substring(5)) : null;
+  final String? name = owner == null
       ? null
       : prefs.value(
           "name",
           prefs.scopeNetwork(owner)?.label ?? "chat",
           scope: owner,
         );
-  final account = owner != null && prefs.local(key, owner) != null;
-  final home = _home[key];
+  final bool account = owner != null && prefs.local(key, owner) != null;
+  final String? home = _home[key];
   return (
     label: switch (prefs.source(key, scope)) {
       SettingSource.here => chat ? "Only this chat" : "Only this account",

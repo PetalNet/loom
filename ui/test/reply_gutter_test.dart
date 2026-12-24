@@ -29,15 +29,39 @@ void main() {
         ringed: (e) => e.delivery == Delivery.sent,
       );
 
-  const start = (into: false, onward: true, hook: true, joined: false);
-  const branch = (into: true, onward: true, hook: true, joined: true);
-  const pass = (into: true, onward: true, hook: false, joined: false);
-  const end = (into: true, onward: false, hook: true, joined: true);
-  const none = (into: false, onward: false, hook: false, joined: false);
+  const ({bool hook, bool into, bool joined, bool onward}) start = (
+    into: false,
+    onward: true,
+    hook: true,
+    joined: false,
+  );
+  const ({bool hook, bool into, bool joined, bool onward}) branch = (
+    into: true,
+    onward: true,
+    hook: true,
+    joined: true,
+  );
+  const ({bool hook, bool into, bool joined, bool onward}) pass = (
+    into: true,
+    onward: true,
+    hook: false,
+    joined: false,
+  );
+  const ({bool hook, bool into, bool joined, bool onward}) end = (
+    into: true,
+    onward: false,
+    hook: true,
+    joined: true,
+  );
+  const ({bool hook, bool into, bool joined, bool onward}) none = (
+    into: false,
+    onward: false,
+    hook: false,
+    joined: false,
+  );
   test("shared originals and chains keep each participating bubble hooked", () {
-    check(
-      lines([null, 0, null, 0, 3]),
-    ).deepEquals([start, branch, pass, branch, end]);
+    check(lines([null, 0, null, 0, 3]))
+        .deepEquals([start, branch, pass, branch, end]);
   });
   test("unrelated crossing or nested spans never merge into one thread", () {
     check(lines([null, null, 0, 1])).deepEquals([start, pass, end, none]);
@@ -50,14 +74,8 @@ void main() {
     // joins the line (Eli 12-09: the line is the only reply marker) and
     // theirs carries on from it; the later one would cross your middle
     // message's run, so it keeps its quote.
-    check(lines([null, null, 0, 2, null, 1], own: {0, 1, 2})).deepEquals([
-      start,
-      pass,
-      branch,
-      end,
-      none,
-      none,
-    ]);
+    check(lines([null, null, 0, 2, null, 1], own: {0, 1, 2}))
+        .deepEquals([start, pass, branch, end, none, none]);
     // Back and forth: your newest reply ends the line.
     check(lines([null, 0], own: {1})).deepEquals([start, end]);
     // Their replies to each other still join across your message.

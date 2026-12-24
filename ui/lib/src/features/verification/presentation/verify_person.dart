@@ -23,18 +23,19 @@ class VerifyPersonCard extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final v = session.verification;
-    final user = person?.userId;
-    final first = useMemoized(
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final DeviceVerification? v = session.verification;
+    final String? user = person?.userId;
+    final Future<UserTrust>? first = useMemoized(
       () => v == null || user == null ? null : v.trustOf(userId: user),
       [v, user],
     );
     // Asked again after a compare, which is what changes the answer.
-    final again = useState<Future<UserTrust>?>(null);
-    final trust = useFuture(again.value ?? first).data;
-    final p = person;
-    final show =
+    final ValueNotifier<Future<UserTrust>?> again =
+        useState<Future<UserTrust>?>(null);
+    final UserTrust? trust = useFuture(again.value ?? first).data;
+    final VerifyPerson? p = person;
+    final bool show =
         v != null &&
         p != null &&
         trust != null &&

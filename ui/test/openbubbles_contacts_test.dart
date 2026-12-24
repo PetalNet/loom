@@ -11,10 +11,16 @@ void main() {
     () {
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
-      const first = (sender: "tel:+14155550111", peer: "tel:+14155550123");
-      const second = (sender: "tel:+14155550222", peer: "tel:+14155550123");
+      const ({String peer, String sender}) first = (
+        sender: "tel:+14155550111",
+        peer: "tel:+14155550123",
+      );
+      const ({String peer, String sender}) second = (
+        sender: "tel:+14155550222",
+        peer: "tel:+14155550123",
+      );
       network.chats[first] = {};
-      final id = localRoomId(first, null);
+      final String id = localRoomId(first, null);
       check(localDirect(id, network)).equals(first);
       network.chats
         ..clear()
@@ -29,8 +35,14 @@ void main() {
     "exact direct matches keep distinct sending identities and exclude groups",
     () {
       const key = "tel:+14155550123";
-      const local = (sender: "mailto:me@example.test", peer: key);
-      const second = (sender: "mailto:second@example.test", peer: key);
+      const ({String peer, String sender}) local = (
+        sender: "mailto:me@example.test",
+        peer: key,
+      );
+      const ({String peer, String sender}) second = (
+        sender: "mailto:second@example.test",
+        peer: key,
+      );
       RoomSummary room(String id, {bool direct = true}) => RoomSummary(
         id: id,
         name: "Sam",
@@ -53,10 +65,10 @@ void main() {
         muted: false,
         archived: false,
       );
-      final first = localRoomId(local, "account");
-      final other = localRoomId(second, "account");
+      final String first = localRoomId(local, "account");
+      final String other = localRoomId(second, "account");
       final book = PeopleBook([], {}, {}, fromRooms: true);
-      final people = book.directory([
+      final List<Contact> people = book.directory([
         room("a"),
         room(first),
         room(other),

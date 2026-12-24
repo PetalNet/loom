@@ -47,7 +47,7 @@ void main() {
 
   testWidgets("a room link opens that room once the session is up", (t) async {
     final session = MockLoom();
-    final room = session.book.contacts
+    final String room = session.book.contacts
         .firstWhere((p) => p.id == "ines")
         .routes
         .first
@@ -70,7 +70,7 @@ void main() {
     // Eli got every notification twice: the room's route stacks a second
     // home page under it, and each listened for messages to notify about.
     final session = _Listeners();
-    final room = session.book.contacts.first.routes.first.roomId;
+    final String room = session.book.contacts.first.routes.first.roomId;
     t.platformDispatcher.defaultRouteNameTestValue = "/room/$room";
     addTearDown(t.platformDispatcher.clearDefaultRouteNameTestValue);
     await t.pumpWidget(

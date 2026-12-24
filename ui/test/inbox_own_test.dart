@@ -48,11 +48,14 @@ void main() {
           muted: false,
           archived: false,
         );
-    final rows = PeopleBook([], {}, {}, fromRooms: true).inbox("@me:x", [
-      room("!sent:x", "@me:x"),
-      room("!read:x", "@me:x", read: true),
-      room("!theirs:x", "@them:x", read: true),
-    ]);
+    final List<ThreadRow> rows = PeopleBook([], {}, {}, fromRooms: true).inbox(
+      "@me:x",
+      [
+        room("!sent:x", "@me:x"),
+        room("!read:x", "@me:x", read: true),
+        room("!theirs:x", "@them:x", read: true),
+      ],
+    );
     Delivery of(String id) =>
         rows.firstWhere((r) => r.latest.roomId == id).latest.delivery;
     check(of("!sent:x")).equals(Delivery.sent);
@@ -62,7 +65,7 @@ void main() {
 
   testWidgets("your latest message leads its row with You:", (t) async {
     final session = MockLoom();
-    final lev = session.book.contacts.firstWhere((p) => p.id == "lev");
+    final Contact lev = session.book.contacts.firstWhere((p) => p.id == "lev");
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -72,7 +75,7 @@ void main() {
     await t.pumpAndSettle();
     Finder row(String text) => find.text(text, findRichText: true);
     // The row merges its semantics, so look for the tick itself.
-    final sent = find.byWidgetPredicate(
+    final Finder sent = find.byWidgetPredicate(
       (w) => w is Icon && w.semanticLabel == "Sent",
     );
     check(row("Here’s the track I meant.")).findsOne();
@@ -129,7 +132,7 @@ void main() {
     await t.pumpAndSettle();
     // Holding the mouse's main button is no long press.
     for (final name in ["Theo", "Remy Diaz"]) {
-      final hold = await t.startGesture(
+      final TestGesture hold = await t.startGesture(
         t.getCenter(find.text(name)),
         kind: PointerDeviceKind.mouse,
       );
@@ -139,21 +142,21 @@ void main() {
       await hold.removePointer();
       await t.pumpAndSettle();
     }
-    final mouse = await t.createGesture(
+    final TestGesture mouse = await t.createGesture(
       kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
     await mouse.addPointer(location: Offset.zero);
     // A pin in the grid, then a row in the list.
     for (final (name, pin) in [("Theo", "Unpin"), ("Remy Diaz", "Pin")]) {
-      final at = t.getCenter(find.text(name));
+      final Offset at = t.getCenter(find.text(name));
       await mouse.moveTo(at);
       await t.pumpAndSettle();
       check(find.byTooltip("More")).findsNothing();
       await mouse.down(at);
       await mouse.up();
       await t.pumpAndSettle();
-      final item = find.widgetWithText(MenuItemButton, pin);
+      final Finder item = find.widgetWithText(MenuItemButton, pin);
       check(item).findsOne();
       check((t.getTopLeft(item) - at).distance).isLessThan(16);
       check(find.byType(BackdropFilter)).findsNothing();
@@ -178,10 +181,10 @@ void main() {
 
     await press(t.getCenter(find.text("Remy Diaz")));
     check(find.widgetWithText(MenuItemButton, "Pin")).findsOne();
-    final other = t.getCenter(find.text("Theo"));
+    final Offset other = t.getCenter(find.text("Theo"));
     await press(other);
     check(find.widgetWithText(MenuItemButton, "Pin")).findsNothing();
-    final unpin = find.widgetWithText(MenuItemButton, "Unpin");
+    final Finder unpin = find.widgetWithText(MenuItemButton, "Unpin");
     check(unpin).findsOne();
     check((t.getTopLeft(unpin) - other).distance).isLessThan(16);
     await t.tapAt(
@@ -192,7 +195,7 @@ void main() {
     check(find.byType(MenuItemButton)).findsNothing();
     check(find.byType(Conversation)).findsNothing();
     // Choosing an action runs it: Remy joins the pins.
-    final at = t.getCenter(find.text("Remy Diaz"));
+    final Offset at = t.getCenter(find.text("Remy Diaz"));
     await mouse.moveTo(at);
     await mouse.down(at);
     await mouse.up();
@@ -231,15 +234,15 @@ void main() {
       required bool above,
       required bool paged,
     }) async {
-      final at = t.getRect(text);
-      final screen = t.view.physicalSize.height;
-      final menu = find.byType(MenuSurface);
+      final Rect at = t.getRect(text);
+      final double screen = t.view.physicalSize.height;
+      final Finder menu = find.byType(MenuSurface);
       void still() {
-        for (final r in [t.getRect(text.first), t.getRect(text.last)]) {
+        for (final Rect r in [t.getRect(text.first), t.getRect(text.last)]) {
           check((r.topLeft - at.topLeft).distance).isLessThan(.01);
           check((r.bottomRight - at.bottomRight).distance).isLessThan(.01);
         }
-        final m = t.getRect(menu);
+        final Rect m = t.getRect(menu);
         check(m.top).isGreaterOrEqual(16);
         check(m.bottom).isLessOrEqual(screen - 16);
         above
@@ -247,7 +250,7 @@ void main() {
             : check(m.top).isGreaterThan(at.bottom);
       }
 
-      final finger = await t.startGesture(at.center);
+      final TestGesture finger = await t.startGesture(at.center);
       for (var i = 0; i < 60 && menu.evaluate().isEmpty; i++) {
         check(t.getRect(text)).equals(at);
         await t.pump(const Duration(milliseconds: 16));
@@ -305,22 +308,20 @@ void main() {
       check(find.text("Ghost Mode")).findsNothing();
     });
 
-    testWidgets("a last message, with its menu above its reactions", (
-      t,
-    ) async {
+    testWidgets("a last message, with its menu above its reactions", (t) async {
       await app(t, const Size(412, 840));
       await t.tap(find.text("Remy Diaz"));
       await t.pumpAndSettle();
-      final texts = find.descendant(
+      final Finder texts = find.descendant(
         of: find.byType(MessageText),
         matching: find.byType(RichText),
       );
-      final last = texts
+      final String last = texts
           .evaluate()
           .map((e) => (e.widget as RichText).text.toPlainText())
           .last;
       await holds(t, find.text(last), above: true, paged: false);
-      final bar = t.getRect(find.byTooltip("React 👍"));
+      final Rect bar = t.getRect(find.byTooltip("React 👍"));
       check(bar.top).isGreaterThan(t.getRect(find.byType(MenuSurface)).bottom);
       check(bar.bottom).isLessThan(t.getRect(find.text(last).last).top);
     });
@@ -332,7 +333,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-    final row = find.ancestor(
+    final Finder row = find.ancestor(
       of: find.text("Here’s the track I meant.", findRichText: true),
       matching: find.byType(SwipeRow),
     );
@@ -347,16 +348,14 @@ void main() {
       await t.pumpAndSettle();
       check(t.getSize(row).height).isCloseTo(height, 4);
       // A pinned chat's message shows whole, inside its tile.
-      final pin = find.ancestor(
+      final Finder pin = find.ancestor(
         of: find.text("Found it!"),
         matching: find.byType(PinDrag),
       );
-      check(
-        t.getRect(pin).bottom - t.getRect(find.text("Found it!")).bottom,
-      ).isGreaterOrEqual(4);
-      check(
-        t.getSize(find.text("Found it!")).height,
-      ).isCloseTo(12 * 1.24 * scale, 1);
+      check(t.getRect(pin).bottom - t.getRect(find.text("Found it!")).bottom)
+          .isGreaterOrEqual(4);
+      check(t.getSize(find.text("Found it!")).height)
+          .isCloseTo(12 * 1.24 * scale, 1);
       // Channels lists the shorter rows; any overflow fails the test.
       await t.tap(find.byTooltip("Channels"));
       await t.pumpAndSettle();
@@ -379,16 +378,17 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip("Channels"));
       await t.pumpAndSettle();
-      final label = find.descendant(
+      final Finder label = find.descendant(
         of: find.byTooltip("Channels"),
         matching: find.text("Channels"),
       );
       if (label.evaluate().isEmpty) continue;
-      final text = t.renderObject<RenderParagraph>(label);
+      final RenderParagraph text = t.renderObject<RenderParagraph>(label);
       check(text.didExceedMaxLines, because: "at $width").isFalse();
-      check(text.size.width, because: "at $width").isGreaterOrEqual(
-        text.getMaxIntrinsicWidth(double.infinity),
-      );
+      check(
+        text.size.width,
+        because: "at $width",
+      ).isGreaterOrEqual(text.getMaxIntrinsicWidth(double.infinity));
       shown.add(width);
       await t.pumpWidget(const SizedBox());
     }
@@ -446,7 +446,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final skeleton = find.byWidgetPredicate(
+    final Finder skeleton = find.byWidgetPredicate(
       (w) =>
           w is Container &&
           w.constraints ==
@@ -486,7 +486,7 @@ final class _Empty extends MockLoom {
                   .any((route) => route.roomId == r.id),
             )
             .firstOrNull) {
-          final e? => RoomSummary(
+          final MapEntry<String, bool> e? => RoomSummary(
             id: r.id,
             name: r.name,
             lastTs: r.lastTs,

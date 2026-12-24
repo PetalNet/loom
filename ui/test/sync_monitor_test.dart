@@ -18,7 +18,7 @@ void main() {
       }
 
       final statuses = <String>[];
-      final sub = monitorSync(
+      final StreamSubscription<String> sub = monitorSync(
         subscribe: subscribe,
         refresh: () async {},
       ).listen(statuses.add);
@@ -27,7 +27,7 @@ void main() {
       await t.pump(const Duration(seconds: 45));
       check(sources).length.equals(1);
       for (final wait in [1, 2, 4, 8, 16, 30, 30]) {
-        final count = sources.length;
+        final int count = sources.length;
         unawaited(sources.last.close());
         await t.pump();
         await t.pump(Duration(seconds: wait - 1));
@@ -57,7 +57,7 @@ void main() {
       final sources = <StreamController<String>>[];
       final gate = Completer<void>();
       var refreshes = 0;
-      final sub = monitorSync(
+      final StreamSubscription<String> sub = monitorSync(
         subscribe: () {
           final source = StreamController<String>();
           sources.add(source);

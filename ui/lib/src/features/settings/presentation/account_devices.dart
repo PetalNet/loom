@@ -12,6 +12,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
@@ -249,8 +250,8 @@ class _Devices extends ConsumerState<AccountDevices> {
   });
 
   Future<void> saveName() async {
-    final value = _name.text.trim();
-    final current = _profile?["name"] as String? ?? "";
+    final String value = _name.text.trim();
+    final String current = _profile?["name"] as String? ?? "";
     setState(() => _editing = false);
     if (value.isEmpty || value == current) return;
     await run(() async {
@@ -260,7 +261,7 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Future<void> avatar() => run(() async {
-    final file = await ImagePicker().pickImage(
+    final XFile? file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 1024,
       maxHeight: 1024,
@@ -303,15 +304,15 @@ class _Devices extends ConsumerState<AccountDevices> {
   });
 
   Future<void> logout() => run(() async {
-    final user = _session.userId();
-    final prefs = ref.read(deviceSettingsProvider);
-    final opened = ref.read(cacheSealProvider)?.opened;
-    final owner = ref.read(accountProvider.notifier);
-    final login = _session;
-    final apple = ref.read(localIMessageProvider);
-    final local = ref.read(openBubblesProvider);
-    final router = GoRouter.maybeOf(context);
-    final nav = Navigator.of(context);
+    final String user = _session.userId();
+    final SharedPreferences? prefs = ref.read(deviceSettingsProvider);
+    final Map<String, String>? opened = ref.read(cacheSealProvider)?.opened;
+    final Account owner = ref.read(accountProvider.notifier);
+    final LoomSession login = _session;
+    final bool apple = ref.read(localIMessageProvider);
+    final OpenBubblesNetwork local = ref.read(openBubblesProvider);
+    final GoRouter? router = GoRouter.maybeOf(context);
+    final NavigatorState nav = Navigator.of(context);
     // An account with nothing stored for it on this device (the offline
     // preview's) has nothing to review or clear: it only ends.
     if (!login.storesOnDevice) {
@@ -321,7 +322,7 @@ class _Devices extends ConsumerState<AccountDevices> {
       return;
     }
     if (!_remoteDone) {
-      final book = ref.read(addressBookProvider(login));
+      final AddressBook book = ref.read(addressBookProvider(login));
       if (book.pending) {
         if (!await context.confirm(
           title: "Wait for contacts to sync?",
@@ -334,7 +335,7 @@ class _Devices extends ConsumerState<AccountDevices> {
       // Drafts travel with the account. Send any that haven't gone yet, so
       // the confirmation only counts what would really be lost.
       final drafts = RoomDrafts(prefs, user);
-      final text = await drafts
+      final int text = await drafts
           .flush(login)
           .timeout(
             const Duration(seconds: 5),
@@ -377,7 +378,9 @@ class _Devices extends ConsumerState<AccountDevices> {
     await purgeSettings(user);
     opened?.removeWhere((key, _) => isAccountCache(key, user));
     if (prefs != null) {
-      for (final key in prefs.getKeys().where((k) => isAccountCache(k, user))) {
+      for (final String key in prefs.getKeys().where(
+        (k) => isAccountCache(k, user),
+      )) {
         if (!await prefs.remove(key)) {
           throw StateError("Could not clear local cache");
         }
@@ -406,8 +409,8 @@ class _Devices extends ConsumerState<AccountDevices> {
   );
 
   Widget syncIndicator(_Sync state) {
-    final colors = Theme.of(context).colorScheme;
-    final (label, ink) = switch (state) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final (String label, Color ink) = switch (state) {
       _Sync.synced => ("Synced", colors.onSecondaryContainer),
       _Sync.syncing => ("Syncing…", colors.onSecondaryContainer),
       _Sync.attention => ("Needs attention", colors.onErrorContainer),
@@ -460,9 +463,8 @@ class _Devices extends ConsumerState<AccountDevices> {
                       ),
                       Text(
                         label,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.labelLarge?.copyWith(color: ink),
+                        style: Theme.of(context).textTheme.labelLarge
+                            ?.copyWith(color: ink),
                       ),
                     ],
                   ),
@@ -476,10 +478,10 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Widget header(_Sync state) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final editable = _service != null && !_remoteDone;
-    final title = theme.textTheme.headlineSmall?.copyWith(
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final bool editable = _service != null && !_remoteDone;
+    final TextStyle? title = theme.textTheme.headlineSmall?.copyWith(
       color: colors.onSurface,
       fontWeight: FontWeight.w600,
     );
@@ -650,13 +652,17 @@ class _Devices extends ConsumerState<AccountDevices> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final sync = ref.watch(syncStatusProvider(_session));
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final AsyncValue<String> sync = ref.watch(syncStatusProvider(_session));
     final real = _service != null;
-    final contacts = real ? ref.watch(addressBookProvider(_session)) : null;
-    final apple = ref.watch(localIMessageProvider);
-    final local = apple ? ref.watch(openBubblesProvider) : null;
-    final verified = _trust?.deviceVerified;
+    final AddressBook? contacts = real
+        ? ref.watch(addressBookProvider(_session))
+        : null;
+    final bool apple = ref.watch(localIMessageProvider);
+    final OpenBubblesNetwork? local = apple
+        ? ref.watch(openBubblesProvider)
+        : null;
+    final bool? verified = _trust?.deviceVerified;
     final server = _profile?["server"] as String?;
     return PopScope(
       canPop: !_signingOut && !_remoteDone,
@@ -748,7 +754,7 @@ class _Devices extends ConsumerState<AccountDevices> {
                         null when _devicesFailed => "Couldn’t load",
                         null => "Checking…",
                         1 => "Only this device is signed in",
-                        final n => "$n signed in",
+                        final int n => "$n signed in",
                       },
                       onTap: () async {
                         await context.openPage<void>(
@@ -814,7 +820,7 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
   Future<void> _contacts(AddressBook contacts) => _run(() async {
     await contacts.sync();
     if (!contacts.locked || !mounted) return;
-    final key = await askText(
+    final String? key = await askText(
       context,
       title: "Unlock encrypted contacts",
       label: "Recovery key",
@@ -839,12 +845,14 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final sync = ref.watch(syncStatusProvider(widget.session));
-    final contacts = widget.live
+    final ThemeData theme = Theme.of(context);
+    final AsyncValue<String> sync = ref.watch(
+      syncStatusProvider(widget.session),
+    );
+    final AddressBook? contacts = widget.live
         ? ref.watch(addressBookProvider(widget.session))
         : null;
-    final apple = ref.watch(localIMessageProvider);
+    final bool apple = ref.watch(localIMessageProvider);
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 24),

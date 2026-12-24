@@ -1,4 +1,5 @@
 import "dart:convert";
+import "dart:typed_data";
 
 import "package:image_picker/image_picker.dart" show XFile;
 
@@ -39,13 +40,13 @@ final class StagedDrafts {
   Future<List<DraftItem>> _read() async {
     // Check the whole batch before reading any bytes. Oversized attachments
     // remain sendable; only persistence is refused.
-    var remaining = draftByteLimit;
+    int remaining = draftByteLimit;
     if (_items.length > draftItemLimit) {
       throw StateError("Too many attachments");
     }
     final sizes = <int>[];
-    for (final item in _items) {
-      final size = await item.file.length();
+    for (final DraftPick item in _items) {
+      final int size = await item.file.length();
       remaining -=
           size +
           utf8.encode(item.caption).length +
@@ -58,8 +59,8 @@ final class StagedDrafts {
     }
     final result = <DraftItem>[];
     for (final (i, item) in _items.indexed) {
-      final file = item.file;
-      final bytes = await file.readAsBytes();
+      final XFile file = item.file;
+      final Uint8List bytes = await file.readAsBytes();
       if (bytes.length != sizes[i]) {
         throw StateError("Attachment changed while saving");
       }
@@ -75,7 +76,7 @@ final class StagedDrafts {
   }
 
   static Future<StagedMedia> load(String user, String room) async {
-    final saved = await MediaDrafts.load(user, room);
+    final List<DraftItem> saved = await MediaDrafts.load(user, room);
     return (
       items: [
         for (final item in saved)

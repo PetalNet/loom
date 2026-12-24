@@ -49,7 +49,9 @@ void main() {
       await t.pumpWidget(
         const MaterialApp(home: Scaffold(body: Text("Account"))),
       );
-      final result = t.element(find.text("Account")).showVerification(device);
+      final Future<bool> result = t
+          .element(find.text("Account"))
+          .showVerification(device);
       await t.pumpAndSettle();
       await t.pump(const Duration(seconds: 3));
       check(device.requests).equals(1);

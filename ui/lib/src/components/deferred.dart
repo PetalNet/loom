@@ -147,8 +147,8 @@ class _DeferredState extends State<Deferred> {
           : null,
     );
     if (!widget.dark) return page;
-    final theme = Theme.of(c);
-    final scheme = ColorScheme.fromSeed(
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme scheme = ColorScheme.fromSeed(
       seedColor: theme.colorScheme.primary,
       brightness: Brightness.dark,
     ).copyWith(surface: Colors.black);
@@ -167,7 +167,7 @@ class _DeferredState extends State<Deferred> {
 
   @override
   Widget build(BuildContext c) {
-    final ready = widget.library.ready;
+    final bool ready = widget.library.ready;
     // The screen fades in over the wait; nothing swaps in a single frame.
     // A screen that was ready from the start is simply there.
     return AnimatedSwitcher(

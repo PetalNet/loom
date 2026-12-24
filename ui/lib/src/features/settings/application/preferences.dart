@@ -2,6 +2,7 @@ import "dart:async";
 
 import "package:flutter/services.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../shared/storage.dart";
 
@@ -19,7 +20,7 @@ class Preferences extends _$Preferences {
   /// which is kept so turning it off returns to the earlier choice.
   @override
   ({bool night, bool system, bool haptics}) build() {
-    final store = ref.watch(deviceSettingsProvider);
+    final SharedPreferences? store = ref.watch(deviceSettingsProvider);
     return (
       night: store?.getBool(_night) ?? true,
       system: store?.getBool(_system) ?? false,

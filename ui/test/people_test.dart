@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
@@ -13,12 +14,9 @@ void main() {
   // Each container is one launch of the app; the session's account data
   // outlives it, as the server's does.
   Future<(ProviderContainer, List<Set<String>>)> launch(_Rooms s) async {
-    final c =
-        ProviderContainer.test(
-            overrides: [...previewOverrides(s)],
-          )
-          ..listen(roomListProvider(s), (_, _) {})
-          ..listen(manualPeopleProvider(s), (_, _) {});
+    final c = ProviderContainer.test(overrides: [...previewOverrides(s)])
+      ..listen(roomListProvider(s), (_, _) {})
+      ..listen(manualPeopleProvider(s), (_, _) {});
     await c.read(roomListProvider(s).future);
     await c.read(manualPeopleProvider(s).future);
     return (c, _people(c, s));
@@ -26,14 +24,14 @@ void main() {
 
   test("combined people stay one person after a reload", () async {
     final s = _Rooms();
-    final (c, before) = await launch(s);
+    final (ProviderContainer c, List<Set<String>> before) = await launch(s);
     check(before).deepEquals([
       {"!eli-sms", "!eli-gv"},
       {"!parker-signal"},
       {"!parker-discord"},
       {"!group"},
     ]);
-    final all = c.read(contactsProvider(s));
+    final IList<Contact> all = c.read(contactsProvider(s));
     await c
         .read(manualPeopleProvider(s).notifier)
         .combine(
@@ -48,14 +46,14 @@ void main() {
     check(_people(c, s)).deepEquals(combined);
     c.dispose();
 
-    final (_, reloaded) = await launch(s);
+    final (_, List<Set<String>> reloaded) = await launch(s);
     check(reloaded).deepEquals(combined);
   });
 
   test("combining onto a combined person keeps everyone in it", () async {
     final s = _Rooms();
-    final (c, _) = await launch(s);
-    final notifier = c.read(manualPeopleProvider(s).notifier);
+    final (ProviderContainer c, _) = await launch(s);
+    final ManualPeople notifier = c.read(manualPeopleProvider(s).notifier);
     Contact who(String room) => c
         .read(contactsProvider(s))
         .firstWhere((p) => p.routes.any((r) => r.roomId == room));
@@ -71,8 +69,8 @@ void main() {
   // undone after a reload.
   test("a split person stays apart after a reload", () async {
     final s = _Rooms();
-    final (c, _) = await launch(s);
-    final eli = c
+    final (ProviderContainer c, _) = await launch(s);
+    final Contact eli = c
         .read(contactsProvider(s))
         .firstWhere((p) => p.routes.length == 2);
     await c.read(manualPeopleProvider(s).notifier).split(eli);
@@ -86,7 +84,7 @@ void main() {
     check(_people(c, s)).deepEquals(apart);
     c.dispose();
 
-    final (c2, reloaded) = await launch(s);
+    final (ProviderContainer c2, List<Set<String>> reloaded) = await launch(s);
     check(reloaded).deepEquals(apart);
 
     // Combining them again brings them back together.

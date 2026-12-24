@@ -100,47 +100,50 @@ final class CallSession {
   Future<List<CallInfo>> sessions() => _run(_sessions);
 
   Future<Uri> createLink() => _run(() async {
-    // 1.15 chooses the first handle internally.
-    final sender = (await _owned()).first;
-    final raw = await _backend.createLink();
-    if ((await _owned()).first != sender) throw CallError.invalidSender;
-    final link = faceTimeLink(raw);
-    if (link == null || link.toString() != raw) throw CallError.invalidLink;
-    return link;
-  });
+        // 1.15 chooses the first handle internally.
+        final sender = (await _owned()).first;
+        final raw = await _backend.createLink();
+        if ((await _owned()).first != sender) throw CallError.invalidSender;
+        final link = faceTimeLink(raw);
+        if (link == null || link.toString() != raw) throw CallError.invalidLink;
+        return link;
+      });
 
   Future<void> place(
     String id, {
     required String sender,
     required List<String> targets,
-  }) => _run(() async {
-    if (!_uuid.hasMatch(id)) throw CallError.invalidId;
-    final peers = List<String>.unmodifiable(targets);
-    final names = peers.map((p) => p.toLowerCase()).toSet();
-    if (peers.isEmpty || names.length != peers.length || !peers.every(_valid)) {
-      throw CallError.invalidTargets;
-    }
-    Future<void> checkOwner() async {
-      final owned = await _owned();
-      if (!owned.contains(sender)) throw CallError.invalidSender;
-      if (owned.any((h) => names.contains(h.toLowerCase()))) {
-        throw CallError.invalidTargets;
-      }
-    }
+  }) =>
+      _run(() async {
+        if (!_uuid.hasMatch(id)) throw CallError.invalidId;
+        final peers = List<String>.unmodifiable(targets);
+        final names = peers.map((p) => p.toLowerCase()).toSet();
+        if (peers.isEmpty ||
+            names.length != peers.length ||
+            !peers.every(_valid)) {
+          throw CallError.invalidTargets;
+        }
+        Future<void> checkOwner() async {
+          final owned = await _owned();
+          if (!owned.contains(sender)) throw CallError.invalidSender;
+          if (owned.any((h) => names.contains(h.toLowerCase()))) {
+            throw CallError.invalidTargets;
+          }
+        }
 
-    await checkOwner();
-    final valid = await _backend.validate(sender, peers);
-    if (valid.length != peers.length || !peers.every(valid.contains)) {
-      throw CallError.unreachableTargets;
-    }
-    await checkOwner();
-    if ((await _backend.sessions()).any(
-      (s) => s.id.toUpperCase() == id.toUpperCase(),
-    )) {
-      throw CallError.duplicateId;
-    }
-    await _submit(() => _backend.place(id.toUpperCase(), sender, peers));
-  });
+        await checkOwner();
+        final valid = await _backend.validate(sender, peers);
+        if (valid.length != peers.length || !peers.every(valid.contains)) {
+          throw CallError.unreachableTargets;
+        }
+        await checkOwner();
+        if ((await _backend.sessions()).any(
+          (s) => s.id.toUpperCase() == id.toUpperCase(),
+        )) {
+          throw CallError.duplicateId;
+        }
+        await _submit(() => _backend.place(id.toUpperCase(), sender, peers));
+      });
 
   Future<void> decline(String id) => _end(id, _backend.decline);
   Future<void> cancel(String id) => _end(id, _backend.cancel);
@@ -166,14 +169,14 @@ final class _NativeCalls implements CallBackend {
 
   @override
   Future<List<CallInfo>> sessions() async => [
-    for (final s in await native.ftSessions(facetime: state.ftClient))
-      CallInfo(
-        s.groupId,
-        s.myHandles,
-        propped: s.isPropped,
-        maybeRinging: s.isRingingInaccurate,
-      ),
-  ];
+        for (final s in await native.ftSessions(facetime: state.ftClient))
+          CallInfo(
+            s.groupId,
+            s.myHandles,
+            propped: s.isPropped,
+            maybeRinging: s.isRingingInaccurate,
+          ),
+      ];
 
   @override
   Future<String> createLink() async {

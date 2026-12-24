@@ -47,7 +47,7 @@ void main() {
     // Never a page with nothing to tap: the way back is there at once.
     check(find.byType(BackButton).evaluate()).isNotEmpty();
     // A short wait shows no spinner; a long one fades it in.
-    final spinner = find.byType(CircularProgressIndicator);
+    final Finder spinner = find.byType(CircularProgressIndicator);
     check(spinner.evaluate()).isEmpty();
     await t.pump(const Duration(milliseconds: 250));
     double shown() => t
@@ -64,7 +64,7 @@ void main() {
     // The screen fades in over the wait instead of replacing it in a frame.
     check(find.text("Tide").evaluate()).isNotEmpty();
     check(find.byType(BackButton).evaluate()).isNotEmpty();
-    final fade = t.widget<FadeTransition>(
+    final FadeTransition fade = t.widget<FadeTransition>(
       find
           .ancestor(
             of: find.text("Tide"),

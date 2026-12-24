@@ -96,9 +96,11 @@ void main() {
       (_) async => null,
     );
     final session = _Stickers();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
-    final Event sticker = Event(
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
+    final sticker = Event(
       id: "sticker",
       roomId: room,
       eventId: "sticker",
@@ -133,7 +135,7 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("A cat waving")).findsNothing();
-    final view = t.widget<MediaView>(find.byType(MediaView));
+    final MediaView view = t.widget<MediaView>(find.byType(MediaView));
     check(view.sticker).isTrue();
     check(session.fetches).isGreaterThan(0);
     check(t.getSize(find.byType(MediaView))).equals(const Size(160, 160));

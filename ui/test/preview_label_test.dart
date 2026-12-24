@@ -16,7 +16,10 @@ void main() {
   test("a sticker is called a sticker in the reply bar and in a quote", () {
     const bare = MediaInfo(source: "s", filename: "");
     const typed = MediaInfo(source: "s", filename: "", mimetype: "image/png");
-    const sticker = (icon: Symbols.sticker_rounded, text: "Sticker");
+    const ({IconData icon, String text}) sticker = (
+      icon: Symbols.sticker_rounded,
+      text: "Sticker",
+    );
     for (final media in [bare, typed]) {
       check(mediaPreview(media, sticker: true)).equals(sticker);
       check(
@@ -43,7 +46,7 @@ void main() {
   });
 
   test("mediaPreview returns Material Symbols icons and plain labels", () {
-    final photo = mediaPreview(
+    final PreviewPresentation photo = mediaPreview(
       const MediaInfo(
         source: "s",
         filename: "IMG_1.jpg",
@@ -53,7 +56,7 @@ void main() {
     check(photo.icon).equals(Symbols.photo_rounded);
     check(photo.text).equals("Photo");
 
-    final captioned = mediaPreview(
+    final PreviewPresentation captioned = mediaPreview(
       const MediaInfo(
         source: "s",
         filename: "IMG_1.jpg",
@@ -64,17 +67,13 @@ void main() {
     check(captioned.icon).equals(Symbols.photo_rounded);
     check(captioned.text).equals("Sunset");
 
-    final video = mediaPreview(
-      const MediaInfo(
-        source: "s",
-        filename: "clip.mp4",
-        mimetype: "video/mp4",
-      ),
+    final PreviewPresentation video = mediaPreview(
+      const MediaInfo(source: "s", filename: "clip.mp4", mimetype: "video/mp4"),
     );
     check(video.icon).equals(Symbols.videocam_rounded);
     check(video.text).equals("Video");
 
-    final audio = mediaPreview(
+    final PreviewPresentation audio = mediaPreview(
       MediaInfo(
         source: "s",
         filename: "voice.m4a",
@@ -85,7 +84,7 @@ void main() {
     check(audio.icon).equals(Symbols.mic_rounded);
     check(audio.text).equals("Voice message");
 
-    final file = mediaPreview(
+    final PreviewPresentation file = mediaPreview(
       const MediaInfo(
         source: "s",
         filename: "notes.pdf",
@@ -95,7 +94,7 @@ void main() {
     check(file.icon).equals(Symbols.attach_file_rounded);
     check(file.text).equals("notes.pdf");
 
-    final unnamedFile = mediaPreview(
+    final PreviewPresentation unnamedFile = mediaPreview(
       const MediaInfo(source: "s", filename: ""),
     );
     check(unnamedFile.icon).equals(Symbols.attach_file_rounded);
@@ -113,7 +112,7 @@ void main() {
       ("Unable to decrypt", Symbols.lock_rounded, "Unable to decrypt"),
       ("Hello world", null, "Hello world"),
     ]) {
-      final result = previewPresentation(raw);
+      final PreviewPresentation result = previewPresentation(raw);
       check(result.icon).equals(expectedIcon);
       check(result.text).equals(expectedText);
     }
@@ -166,9 +165,7 @@ void main() {
       check(find.byIcon(Symbols.attach_file_rounded)).findsOne();
       check(find.text("budget.pdf")).findsOne();
 
-      await pumpQuote(
-        const ReplyQuote(eventId: r"$loc", body: "Location"),
-      );
+      await pumpQuote(const ReplyQuote(eventId: r"$loc", body: "Location"));
       check(find.byIcon(Symbols.location_on_rounded)).findsOne();
       check(find.text("Location")).findsOne();
     },

@@ -42,13 +42,13 @@ void main() {
   test("a personal assignment does not inherit the work account icon, nickname or overrides", () async {
     SharedPreferences.setMockInitialValues({});
     final session = _Logins();
-    final p = await Control.load(session.userId());
-    final rooms = await session.rooms().first;
-    final a = rooms.last;
+    final Control p = await Control.load(session.userId());
+    final List<RoomSummary> rooms = await session.rooms().first;
+    final RoomSummary a = rooms.last;
     p.updateRooms(rooms);
     check(p.service(a.id)).equals("discord");
-    final work = p.account(rooms.first.id)!;
-    final personal = p.account(rooms[1].id)!;
+    final String work = p.account(rooms.first.id)!;
+    final String personal = p.account(rooms[1].id)!;
     await p.set("name", "Studio", scope: work);
     await p.set("iconData", "emoji:🌿", scope: work);
     await p.set("typing", false, scope: work);
@@ -67,7 +67,7 @@ void main() {
     check(p.value("typing", true, scope: personal)).isTrue();
     await p.set("iconData", null, scope: work);
     check(p.value("name", "", scope: work)).equals("Studio");
-    final other = await Control.load("@other:test");
+    final Control other = await Control.load("@other:test");
     check(other.savedAccounts).isEmpty();
   });
 }

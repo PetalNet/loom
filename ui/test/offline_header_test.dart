@@ -48,15 +48,15 @@ class _Flaky extends MockLoom {
 
 void main() {
   testWidgets("the header and queued messages say offline only once sync "
-      "keeps failing", (
-    t,
-  ) async {
+      "keeps failing", (t) async {
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
     );
     final session = _Flaky();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -73,11 +73,13 @@ void main() {
       statuses.forEach(session.status.add);
       await t.pump();
       await t.pump(wait);
-      final offline = find.text("Offline · reconnecting").evaluate().isNotEmpty;
+      final bool offline = find
+          .text("Offline · reconnecting")
+          .evaluate()
+          .isNotEmpty;
       // A queued message is only "Sending…" while there is a connection.
-      check(
-        find.text("Waiting for connection").evaluate().isNotEmpty,
-      ).equals(offline);
+      check(find.text("Waiting for connection").evaluate().isNotEmpty)
+          .equals(offline);
       check(find.text("Sending…").evaluate().isNotEmpty).equals(!offline);
       return offline;
     }

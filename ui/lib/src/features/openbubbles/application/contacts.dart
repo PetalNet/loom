@@ -3,7 +3,7 @@ import "dart:convert";
 import "package:crypto/crypto.dart";
 
 import "../../../components/preview_label.dart";
-import "../../composer/data/location.dart" show coords, parseGeo;
+import "../../composer/data/location.dart" show GeoPoint, coords, parseGeo;
 import "../../conversation/domain/room_events.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart" show localApple;
@@ -27,7 +27,7 @@ class _DirectIndex {
   final byId = <String, Direct>{};
 
   String id(Direct route) => byDirect.putIfAbsent(route, () {
-    final id = localRoomId(route, scope);
+    final String id = localRoomId(route, scope);
     byId[id] = route;
     return id;
   });
@@ -42,13 +42,13 @@ class _DirectIndex {
 }
 
 _DirectIndex _index(OpenBubblesNetwork network) {
-  final current = _indexes[network];
+  final _DirectIndex? current = _indexes[network];
   if (current != null && current.scope == network.historyScope) return current;
   return _indexes[network] = _DirectIndex(network.historyScope);
 }
 
 Map<Direct, String> indexedRoomIds(OpenBubblesNetwork network) {
-  final index = _index(network)..prune(network);
+  final _DirectIndex index = _index(network)..prune(network);
   network.chats.keys.forEach(index.id);
   return index.byDirect;
 }
@@ -57,8 +57,8 @@ Direct? localDirect(String roomId, OpenBubblesNetwork network) {
   if (!isLocalRoom(roomId) || roomId.startsWith("$localApple:archive:")) {
     return null;
   }
-  final index = _index(network);
-  final route = index.byId[roomId];
+  final _DirectIndex index = _index(network);
+  final Direct? route = index.byId[roomId];
   if (route != null && network.chats.containsKey(route)) return route;
   indexedRoomIds(network);
   return index.byId[roomId];
@@ -66,7 +66,7 @@ Direct? localDirect(String roomId, OpenBubblesNetwork network) {
 
 MediaInfo? _media(Wire? row) {
   if (row == null || row["unsent"] == true) return null;
-  final info = row["media"];
+  final Object? info = row["media"];
   if (info is! Wire ||
       info["source"] is! String ||
       !(info["source"]! as String).startsWith("loom-imessage:")) {
@@ -87,8 +87,8 @@ MediaInfo? _media(Wire? row) {
 
 String localBody(Wire row) {
   if (row["unsent"] == true) return "Message unsent";
-  final text = row["text"] as String? ?? "";
-  final media = _media(row);
+  final String text = row["text"] as String? ?? "";
+  final MediaInfo? media = _media(row);
   // The worker writes this where a message held an attachment. Older saved
   // rows kept only the placeholder, so there is nothing left to open.
   if (text == "[Attachment]" && media == null) return "Attachment unavailable";
@@ -108,23 +108,23 @@ List<Event> localEvents(
   Event project(String guid, Wire row) {
     final mine = row["mine"] == true;
     final removed = row["unsent"] == true;
-    final media = _media(row);
+    final MediaInfo? media = _media(row);
     final reactions = <String, List<String>>{};
     final own = <String, String>{};
     if (row["reactions"] case final Wire actors when !removed) {
-      for (final entry in actors.entries) {
-        final emoji = tapbacks[entry.value];
+      for (final MapEntry<String, Object?> entry in actors.entries) {
+        final String? emoji = tapbacks[entry.value];
         if (emoji == null) continue;
         final self = entry.key == d.sender;
         if (self) own[emoji] = "sent";
         (reactions[emoji] ??= []).add(self ? me : entry.key);
       }
     }
-    final reply = removed ? null : row["replyTo"] as String?;
-    final parent = reply != null && hidden?.call(reply) == true
+    final String? reply = removed ? null : row["replyTo"] as String?;
+    final Wire? parent = reply != null && hidden?.call(reply) == true
         ? null
         : messages[reply];
-    final read = mine && row["receipt"] == "read";
+    final bool read = mine && row["receipt"] == "read";
     final uncertain = row["status"] == "uncertain";
     return Event(
       id: guid,
@@ -196,9 +196,9 @@ List<Event> localEvents(
 // pin for the exact two-line format we send, never arbitrary prose.
 String? _sharedPoint(String? text) {
   if (text == null || !text.startsWith("Location: ")) return null;
-  final parts = text.split("\n");
+  final List<String> parts = text.split("\n");
   if (parts.length != 2) return null;
-  final point = parseGeo(parts.last);
+  final GeoPoint? point = parseGeo(parts.last);
   return point != null && parts.first == "Location: ${coords(point)}"
       ? parts.last
       : null;

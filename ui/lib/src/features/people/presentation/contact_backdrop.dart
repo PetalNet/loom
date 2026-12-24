@@ -1,4 +1,5 @@
 import "dart:math" as math;
+import "dart:typed_data";
 
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty;
@@ -61,10 +62,10 @@ class _ContactBackdropState extends ConsumerState<ContactBackdrop> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final book = ref.watch(addressBookProvider(widget.session));
-    final banner = book.banner(book.store.root(widget.contact.id));
-    final topInset = MediaQuery.paddingOf(context).top;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final Uint8List? banner = book.banner(book.store.root(widget.contact.id));
+    final double topInset = MediaQuery.paddingOf(context).top;
 
     final Widget picture;
     if (banner != null) {

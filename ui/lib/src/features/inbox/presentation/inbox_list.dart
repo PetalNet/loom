@@ -9,7 +9,7 @@ class _SearchBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
+    final LoomSession session = ref.watch(inboxSessionProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: Container(
@@ -23,10 +23,7 @@ class _SearchBar extends ConsumerWidget {
             IconButton(
               tooltip: "Back",
               onPressed: onBack,
-              icon: const Icon(
-                Symbols.arrow_back_rounded,
-                size: 22,
-              ),
+              icon: const Icon(Symbols.arrow_back_rounded, size: 22),
             ),
             Expanded(
               child: TextField(
@@ -42,9 +39,7 @@ class _SearchBar extends ConsumerWidget {
                   hintText: "Search conversations",
                   filled: false,
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
-                    vertical: 12,
-                  ),
+                  contentPadding: EdgeInsets.symmetric(vertical: 12),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -57,9 +52,7 @@ class _SearchBar extends ConsumerWidget {
             // a button (#408).
             AccountButton(
               session: session,
-              onPressed: () => c.openSettings(
-                settingsPage(session: session),
-              ),
+              onPressed: () => c.openSettings(settingsPage(session: session)),
             ),
           ],
         ),
@@ -81,40 +74,35 @@ class _AccountChips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final rooms = ref.watch(roomMapProvider(session));
-    final account = ref.watch(inboxFiltersProvider.select((f) => f.account));
-    final accounts = ref.watch(
-      controlProvider(session).select((p) {
-        final owners = <String, Network>{
-          for (final r in rooms.values)
-            if (p.account(r.id) case final String owner)
-              owner: networkOf(r.network),
-        };
-        return [
-          for (final MapEntry(:key, :value) in owners.entries)
-            (
-              scope: key,
-              network: value,
-              name: p.scopeName(key, value),
-            ),
-        ].lock;
-      }),
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final String? account = ref.watch(
+      inboxFiltersProvider.select((f) => f.account),
     );
+    final IList<({String name, Network network, String scope})> accounts = ref
+        .watch(
+          controlProvider(session).select((p) {
+            final owners = <String, Network>{
+              for (final r in rooms.values)
+                if (p.account(r.id) case final String owner)
+                  owner: networkOf(r.network),
+            };
+            return [
+              for (final MapEntry(:key, :value) in owners.entries)
+                (scope: key, network: value, name: p.scopeName(key, value)),
+            ].lock;
+          }),
+        );
     if (accounts.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: 52,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(
-          horizontal: 16,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           for (final x in accounts)
             Padding(
-              padding: const EdgeInsets.only(
-                right: 8,
-              ),
+              padding: const EdgeInsets.only(right: 8),
               child: FilterChip(
                 label: Text(x.name),
                 avatar: AccountMark(
@@ -142,16 +130,13 @@ class _FolderChips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final folder = ref.watch(inboxFiltersProvider.select((f) => f.folder));
+    final String folder = ref.watch(
+      inboxFiltersProvider.select((f) => f.folder),
+    );
     return Wrap(
       spacing: 8,
       children: [
-        for (final f in [
-          "All",
-          "Archive",
-          "Low",
-          "Bridges",
-        ])
+        for (final f in ["All", "Archive", "Low", "Bridges"])
           // Segmented like stock3's choices: tonal
           // stadiums, no outlines.
           ChoiceChip(
@@ -178,13 +163,13 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final (:searching, :channels) = ref.watch(
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final (:bool searching, :bool channels) = ref.watch(
       inboxFiltersProvider.select(
         (f) => (searching: f.searching, channels: f.channels),
       ),
     );
-    final (:visible, :pins, :waiting) = ref.watch(
+    final (:IList<String> visible, :bool pins, :bool waiting) = ref.watch(
       inboxViewProvider.select(
         (v) => (
           visible: v.visible,
@@ -285,10 +270,10 @@ class _EmptyInbox extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:loaded, :failed) = ref.watch(
+    final (:bool loaded, :bool failed) = ref.watch(
       inboxViewProvider.select((v) => (loaded: v.loaded, failed: v.failed)),
     );
-    final filter = ref.watch(inboxFiltersProvider);
+    final InboxFilter filter = ref.watch(inboxFiltersProvider);
     return failed
         ? const EmptyState(
             Symbols.error_rounded,
@@ -347,17 +332,19 @@ Future<void> _openMenu(
   Offset? pointer,
   bool row = true,
 }) async {
-  final session = ref.read(inboxSessionProvider);
-  final actions = ref.read(inboxActionsProvider.notifier);
-  final ghost = ref.read(ghostProvider(session));
-  final rooms = ref.read(roomMapProvider(session));
-  final moves = ref.read(addressBookProvider(session)).channelMoves;
+  final LoomSession session = ref.read(inboxSessionProvider);
+  final InboxActions actions = ref.read(inboxActionsProvider.notifier);
+  final GhostController ghost = ref.read(ghostProvider(session));
+  final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+  final IMap<String, bool> moves = ref
+      .read(addressBookProvider(session))
+      .channelMoves;
   final InboxEntry(row: r, :person) = entry;
   // The page, which outlives a row that moves or leaves while its menu is up.
-  final page = Scaffold.of(at).context;
+  final BuildContext page = Scaffold.of(at).context;
   final box = at.findRenderObject()! as RenderBox;
-  final origin = box.localToGlobal(Offset.zero);
-  final action = await page.showChatMenu(
+  final Offset origin = box.localToGlobal(Offset.zero);
+  final ChatAction? action = await page.showChatMenu(
     row: r,
     lifted: lifted,
     pointer: pointer,
@@ -419,15 +406,16 @@ class _InboxTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:id, prefix: _, :tagged, :compact, :hash) = ref.watch(
-      inboxRowProvider,
+    final (:String id, prefix: _, :bool tagged, :bool compact, :bool hash) = ref
+        .watch(inboxRowProvider);
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final InboxEntry? entry = ref.watch(
+      inboxViewProvider.select((v) => v.entries[id]),
     );
-    final session = ref.watch(inboxSessionProvider);
-    final entry = ref.watch(inboxViewProvider.select((v) => v.entries[id]));
     if (entry == null) return const SizedBox.shrink();
-    final InboxEntry(row: r, :person) = entry;
-    final room = r.latest.roomId;
-    final (:left, :right, :server) = ref.watch(
+    final InboxEntry(row: ThreadRow r, :Contact person) = entry;
+    final String room = r.latest.roomId;
+    final (:SwipeChoice left, :SwipeChoice right, :bool server) = ref.watch(
       controlProvider(session).select(
         (p) => (
           left: swipeChoice(p.value<String>("swipe.left", "")),
@@ -437,17 +425,17 @@ class _InboxTile extends ConsumerWidget {
         ),
       ),
     );
-    final (:query, :searching) = ref.watch(
+    final (:String query, :bool searching) = ref.watch(
       inboxFiltersProvider.select(
         (f) => (query: f.query, searching: f.searching),
       ),
     );
     // Search says which server a channel is in; elsewhere that is the room's
     // own preference.
-    final tag =
+    final bool tag =
         !compact &&
         (tagged || server || searching && r.contact.kind == Kind.channels);
-    final (:preview, :name) = ref.watch(
+    final (:AsyncValue<String> preview, :String? name) = ref.watch(
       roomMapProvider(session).select(
         (rooms) => (
           preview: _preview(r, rooms[room]),
@@ -455,11 +443,15 @@ class _InboxTile extends ConsumerWidget {
         ),
       ),
     );
-    final ticked = ref.watch(inboxPicksProvider.select((p) => p.contains(id)));
-    final failed = ref.watch(inboxActionsProvider.select((bad) => bad == id));
-    final open = _openChatId(c, ref);
-    final selected = open != null && (id == open || person.id == open);
-    final actions = ref.watch(inboxActionsProvider.notifier);
+    final bool ticked = ref.watch(
+      inboxPicksProvider.select((p) => p.contains(id)),
+    );
+    final bool failed = ref.watch(
+      inboxActionsProvider.select((bad) => bad == id),
+    );
+    final String? open = _openChatId(c, ref);
+    final bool selected = open != null && (id == open || person.id == open);
+    final InboxActions actions = ref.watch(inboxActionsProvider.notifier);
 
     void swipe(SwipeChoice action) {
       if (action == SwipeChoice.setup) {
@@ -527,7 +519,7 @@ class _InboxTile extends ConsumerWidget {
 
 /// The contact whose chat is open beside the inbox on wide windows.
 String? _openChatId(BuildContext c, WidgetRef ref) {
-  final sidebar = SelectedSidebarChat.maybeOf(c);
+  final ({String? personId})? sidebar = SelectedSidebarChat.maybeOf(c);
   if (!c.isWide) return null;
   return sidebar != null
       ? sidebar.personId
@@ -571,13 +563,15 @@ class _PinGrid extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final ids = ref.watch(inboxViewProvider.select((v) => v.pinIds));
-    final dragging = useState(false);
-    final expanded = ref.watch(
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final IList<String> ids = ref.watch(
+      inboxViewProvider.select((v) => v.pinIds),
+    );
+    final ValueNotifier<bool> dragging = useState(false);
+    final bool expanded = ref.watch(
       controlProvider(session).select((p) => p.value("pins.expanded", false)),
     );
-    final shown = expanded || dragging.value
+    final int shown = expanded || dragging.value
         ? ids.length
         : math.min(6, ids.length);
     return SliverMainAxisGroup(
@@ -629,18 +623,22 @@ class _PinTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final pin = ref.watch(inboxViewProvider.select((v) => v.pins[id]));
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final InboxPin? pin = ref.watch(
+      inboxViewProvider.select((v) => v.pins[id]),
+    );
     if (pin == null) return const SizedBox.shrink();
-    final (:person, :entry) = pin;
-    final r = entry?.full;
-    final unread = r?.unread ?? 0;
-    final filtered = ref.watch(
+    final (:Contact person, :InboxEntry? entry) = pin;
+    final ThreadRow? r = entry?.full;
+    final int unread = r?.unread ?? 0;
+    final bool filtered = ref.watch(
       inboxFiltersProvider.select((f) => f.account != null),
     );
-    final badge = filtered ? entry?.row.latest.roomId : null;
-    final failed = ref.watch(inboxActionsProvider.select((bad) => bad == id));
-    final direct = ref.watch(
+    final String? badge = filtered ? entry?.row.latest.roomId : null;
+    final bool failed = ref.watch(
+      inboxActionsProvider.select((bad) => bad == id),
+    );
+    final bool direct = ref.watch(
       roomMapProvider(session).select(
         (rooms) =>
             person.routes.every((e) => rooms[e.roomId]?.isDirect ?? false),
@@ -661,7 +659,7 @@ class _PinTile extends ConsumerWidget {
         );
         return;
       }
-      final book = ref.read(addressBookProvider(session));
+      final AddressBook book = ref.read(addressBookProvider(session));
       showDialog<void>(
         context: c,
         builder: (d) => AlertDialog(
@@ -687,18 +685,15 @@ class _PinTile extends ConsumerWidget {
       id: id,
       enabled: !filtered,
       selected: _openChatId(c, ref) == id,
-      onMove: (id, target) => unawaited(
-        ref.read(inboxActionsProvider.notifier).move(id, target),
-      ),
+      onMove: (id, target) =>
+          unawaited(ref.read(inboxActionsProvider.notifier).move(id, target)),
       onDrag: onDrag,
       onMenu: menu,
       onOpen: () => entry != null
           ? _open(c, ref, entry)
           : unawaited(openContactProfile(c, session, person)),
       child: Padding(
-        padding: const EdgeInsets.all(
-          4,
-        ),
+        padding: const EdgeInsets.all(4),
         child: Column(
           children: [
             Stack(
@@ -722,20 +717,10 @@ class _PinTile extends ConsumerWidget {
                 Positioned(
                   top: 0,
                   left: 0,
-                  child: GhostMark(
-                    session: session,
-                    contact: person,
-                    size: 18,
-                  ),
+                  child: GhostMark(session: session, contact: person, size: 18),
                 ),
                 if (unread > 0)
-                  Positioned(
-                    top: -2,
-                    right: -2,
-                    child: _Count(
-                      unread,
-                    ),
-                  )
+                  Positioned(top: -2, right: -2, child: _Count(unread))
                 else
                   Positioned(
                     top: -2,
@@ -750,10 +735,7 @@ class _PinTile extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              pinLabel(
-                person.name,
-                direct: direct,
-              ),
+              pinLabel(person.name, direct: direct),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type(
@@ -772,14 +754,10 @@ class _PinTile extends ConsumerWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: type(
-                          12,
-                          FontWeight.w400,
-                          c.muted,
-                        ),
+                        style: type(12, FontWeight.w400, c.muted),
                       );
                     }
-                    final parsed = previewPresentation(
+                    final PreviewPresentation parsed = previewPresentation(
                       r!.latest.body,
                     );
                     return Row(
@@ -787,22 +765,14 @@ class _PinTile extends ConsumerWidget {
                       spacing: 3,
                       children: [
                         if (parsed.icon case final icon?)
-                          Icon(
-                            icon,
-                            size: 13,
-                            color: c.muted,
-                          ),
+                          Icon(icon, size: 13, color: c.muted),
                         Flexible(
                           child: Text(
                             parsed.text,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
-                            style: type(
-                              12,
-                              FontWeight.w400,
-                              c.muted,
-                            ),
+                            style: type(12, FontWeight.w400, c.muted),
                           ),
                         ),
                       ],
@@ -834,9 +804,9 @@ class _SelectionBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final picks = ref.watch(inboxPicksProvider);
-    final chosen = ref.watch(
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final ISet<String> picks = ref.watch(inboxPicksProvider);
+    final IList<InboxEntry> chosen = ref.watch(
       inboxViewProvider.select(
         (v) => [
           if (picks.isNotEmpty)
@@ -848,7 +818,7 @@ class _SelectionBar extends ConsumerWidget {
     // Ghost Mode keeps a chat unread, so read state is not the bar's to
     // change there; the chat menu hides it the same way. Watched, so the bar
     // follows a chat ghosted while it is ticked.
-    final readable = ref.watch(
+    final IList<InboxEntry> readable = ref.watch(
       ghostProvider(session).select(
         (g) => [
           for (final e in chosen)
@@ -857,7 +827,7 @@ class _SelectionBar extends ConsumerWidget {
         ].lock,
       ),
     );
-    final pinned = ref.watch(
+    final bool pinned = ref.watch(
       addressBookProvider(session).select(
         (book) => chosen.every((e) => book.pinIds.contains(e.person.id)),
       ),

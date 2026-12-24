@@ -44,7 +44,7 @@ TextStyle _composerText(Color color) => type(
 /// (Eli 12-09: fewer lines), and never less than 480 dp or 70% of a
 /// phone's width.
 double bubbleMax(BuildContext c, double paneWidth) {
-  final screen = MediaQuery.sizeOf(c).width;
+  final double screen = MediaQuery.sizeOf(c).width;
   final pane = paneWidth > 0 ? paneWidth : screen;
   return math.min(
     screen * .70,
@@ -67,7 +67,7 @@ Widget messageBubble(
   bool flush = false,
   bool failed = false,
 }) {
-  final colors = Theme.of(c).colorScheme;
+  final ColorScheme colors = Theme.of(c).colorScheme;
   return ClipRRect(
     key: key,
     borderRadius: corners,
@@ -118,7 +118,7 @@ Widget composerField(
   bool covered = false,
   Widget Function(Widget field)? cover,
 }) {
-  final field = _composerField(
+  final Widget field = _composerField(
     c,
     controller: controller,
     leading: ExcludeFocus(excluding: covered, child: leading),
@@ -164,30 +164,17 @@ Widget _composerField(
   ),
   keyboardType: TextInputType.multiline,
   textCapitalization: TextCapitalization.sentences,
-  style: _composerText(
-    Theme.of(c).colorScheme.onSurface,
-  ),
+  style: _composerText(Theme.of(c).colorScheme.onSurface),
   decoration: InputDecoration(
     hintText: hint,
     hintStyle: _composerText(c.muted),
     filled: false,
     isDense: true,
-    contentPadding: const EdgeInsets.fromLTRB(
-      4,
-      15,
-      4,
-      15,
-    ),
+    contentPadding: const EdgeInsets.fromLTRB(4, 15, 4, 15),
     // The buttons keep their 48 px targets
     // without making the field taller.
-    prefixIconConstraints: const BoxConstraints(
-      minHeight: 48,
-      maxHeight: 48,
-    ),
-    suffixIconConstraints: const BoxConstraints(
-      minHeight: 48,
-      maxHeight: 48,
-    ),
+    prefixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
+    suffixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
     enabledBorder: InputBorder.none,
     focusedBorder: InputBorder.none,
     border: InputBorder.none,
@@ -204,7 +191,7 @@ Widget composerButton(
   required IconData icon,
   required VoidCallback? action,
 }) {
-  final cs = Theme.of(c).colorScheme;
+  final ColorScheme cs = Theme.of(c).colorScheme;
   return SizedBox.square(
     dimension: 48,
     child: Center(

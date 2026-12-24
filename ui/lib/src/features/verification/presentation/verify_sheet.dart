@@ -123,11 +123,12 @@ class IncomingVerification extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = session;
+    final LoomSession s = session;
     // The newest callback, without restarting the timer when it changes.
-    final verified = useRef(onVerified)..value = onVerified;
+    final ObjectRef<Future<void> Function()> verified = useRef(onVerified)
+      ..value = onVerified;
     useEffect(() {
-      final v = s.verification;
+      final DeviceVerification? v = s.verification;
       if (v == null) return null;
       var open = false;
       final t = Timer.periodic(const Duration(seconds: 2), (_) async {
@@ -143,7 +144,11 @@ class IncomingVerification extends HookWidget {
         }
         if (flow == null || first == null || !c.mounted || open) return;
         open = true;
-        final done = await c.showVerification(v, incoming: flow, first: first);
+        final bool done = await c.showVerification(
+          v,
+          incoming: flow,
+          first: first,
+        );
         // Verifying someone else says nothing about this device.
         if (done && first.peer == null && c.mounted) {
           await verified.value();
@@ -185,14 +190,15 @@ class _VerifySheet extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final v = verification;
-    final flow = useState<String?>(incoming);
-    final snap = useState<VerificationSnapshot?>(first);
-    final error = useState<String?>(null);
-    final busy = useState(false);
+    final DeviceVerification v = verification;
+    final ValueNotifier<String?> flow = useState<String?>(incoming);
+    final ValueNotifier<VerificationSnapshot?> snap =
+        useState<VerificationSnapshot?>(first);
+    final ValueNotifier<String?> error = useState<String?>(null);
+    final ValueNotifier<bool> busy = useState(false);
     // Only steps that need no judgement advance by themselves; the match
     // is always the person's call.
-    final started = useRef(false);
+    final ObjectRef<bool> started = useRef(false);
 
     Future<void> act(VerificationAction a) async {
       if (flow.value case final f?) {
@@ -217,15 +223,19 @@ class _VerifySheet extends HookWidget {
         if (polling) return;
         polling = true;
         try {
-          final id =
+          final String id =
               flow.value ??
               await switch (person) {
-                final p? => v.requestUserVerification(userId: p.userId),
+                final VerifyPerson p? => v.requestUserVerification(
+                  userId: p.userId,
+                ),
                 null => v.requestSelfVerification(),
               };
           if (!live) return;
           flow.value = id;
-          final next = await v.verificationState(flowId: id);
+          final VerificationSnapshot next = await v.verificationState(
+            flowId: id,
+          );
           if (!live) return;
           snap.value = next;
           if (next.state == "ready" && !started.value) {
@@ -239,12 +249,13 @@ class _VerifySheet extends HookWidget {
         } on Object catch (e) {
           trace("verification: $e");
           if (live) {
-            final unset = e.toString().contains("no cross-signing");
+            final bool unset = e.toString().contains("no cross-signing");
             error.value = switch (person) {
-              final p? when unset =>
+              final VerifyPerson p? when unset =>
                 "${p.name} hasn't set up encryption, so there is nothing "
                     "to compare yet.",
-              final p? => "Couldn't ask ${p.name}. Check your connection.",
+              final VerifyPerson p? =>
+                "Couldn't ask ${p.name}. Check your connection.",
               null when unset =>
                 "Set up recovery first, in Settings › Device verification.",
               null => "Couldn't reach your other devices.",
@@ -272,22 +283,24 @@ class _VerifySheet extends HookWidget {
     }, const []);
 
     // The other person, when this is not between the account's own devices.
-    final who = person?.name ?? snap.value?.peerName ?? snap.value?.peer;
+    final String? who =
+        person?.name ?? snap.value?.peerName ?? snap.value?.peer;
     // A name is anyone's to take, so every step about them also shows who
     // they are: the whole Matrix ID, unless that is already the name.
-    final whoId = switch (person?.userId ?? snap.value?.peer) {
-      final id? when id != who => id,
+    final String? whoId = switch (person?.userId ?? snap.value?.peer) {
+      final String id? when id != who => id,
       _ => null,
     };
 
-    final cs = Theme.of(c).colorScheme;
-    final state = snap.value?.state;
-    final emoji = snap.value?.emoji ?? const [];
-    final names = snap.value?.emojiNames ?? const [];
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final String? state = snap.value?.state;
+    final List<String> emoji = snap.value?.emoji ?? const [];
+    final List<String> names = snap.value?.emojiNames ?? const [];
 
     Widget header(IconData icon, String title, String line, {Color? tint}) =>
         verifyHeader(cs, icon, title, line, tint: tint, userId: whoId);
-    const pill = verifyPill;
+    const Widget Function(String label, VoidCallback? onPressed, {bool tonal})
+    pill = verifyPill;
 
     final List<Widget> body;
     if (error.value case final message?) {
@@ -399,14 +412,14 @@ class _VerifySheet extends HookWidget {
       // Requested, accepted, then the emoji exchange; the compare itself
       // is the last step, and is done only once its result is in.
       final confirming = state == "confirming";
-      final (step, label) = switch (state) {
+      final (int step, String label) = switch (state) {
         "ready" => (2, "Starting the emoji compare"),
         "sas" => (3, "Exchanging keys"),
         "confirming" => (4, "Checking the result"),
         _ when who != null => (1, "Waiting for $who to accept"),
         _ => (1, "Waiting for a device to accept"),
       };
-      final waiting = state == "ready" || state == "sas";
+      final bool waiting = state == "ready" || state == "sas";
       body = [
         if (confirming)
           header(
@@ -454,14 +467,10 @@ class _VerifySheet extends HookWidget {
             ),
           ],
         ),
-        pill(
-          "Cancel",
-          () async {
-            await act(VerificationAction.cancel);
-            if (c.mounted) Navigator.pop(c, false);
-          },
-          tonal: true,
-        ),
+        pill("Cancel", () async {
+          await act(VerificationAction.cancel);
+          if (c.mounted) Navigator.pop(c, false);
+        }, tonal: true),
       ];
     }
     return SafeArea(

@@ -7,6 +7,7 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 import "../features/networks/registry.dart" show roomMapProvider;
 import "../features/people/application/address_book.dart";
+import "../features/people/domain/app_profile.dart";
 import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
@@ -53,11 +54,11 @@ class Avatar extends ConsumerWidget {
   final int unread;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final art = ref.watch(avatarArtProvider);
-    final photo = art?.photos[p.id];
-    final icon = art?.icons[p.id];
-    final session = ref.watch(accountProvider).value;
-    final control = session == null
+    final AvatarArt? art = ref.watch(avatarArtProvider);
+    final String? photo = art?.photos[p.id];
+    final IconData? icon = art?.icons[p.id];
+    final LoomSession? session = ref.watch(accountProvider).value;
+    final Control? control = session == null
         ? null
         : ref
               .watch(
@@ -70,12 +71,12 @@ class Avatar extends ConsumerWidget {
 
     // Routes follow conversation chip order. An explicit account filter
     // changes the displayed badge without changing the send destination.
-    final routes = [
+    final List<Endpoint> routes = [
       ...p.routes.where((r) => r.roomId == active),
       ...p.routes.where((r) => r.roomId != active),
     ];
     final identities = <String>{};
-    final nets = [
+    final List<Endpoint> nets = [
       for (final r in routes)
         if ((onlyBadge == null || r.roomId == onlyBadge) &&
             enabled(r, NetworkOption.icon) &&
@@ -83,8 +84,12 @@ class Avatar extends ConsumerWidget {
           r,
     ];
     // Past three networks, two marks and a +N chip keep the photo visible.
-    final extra = nets.length > 3 ? nets.length - 2 : 0;
-    final shown = nets.take(extra > 0 ? 2 : 3).toList().reversed.toList();
+    final int extra = nets.length > 3 ? nets.length - 2 : 0;
+    final List<Endpoint> shown = nets
+        .take(extra > 0 ? 2 : 3)
+        .toList()
+        .reversed
+        .toList();
     // Mock geometry: a 16 dp badge on 40 dp avatars, 20 dp on 64 dp pins,
     // cut out of the avatar by a soft 2 dp fade of the surface ([MarkWrap]). The ring sits inside
     // the avatar's square bounds so nothing pokes past its lower-right
@@ -95,12 +100,13 @@ class Avatar extends ConsumerWidget {
     // overhanging the circle, which round 3 ruled out.
     // A live room's own avatar, or its DM partner's.
 
-    final savedPhoto = session == null || art != null
+    final Uint8List? savedPhoto = session == null || art != null
         ? null
         : ref.watch(
             addressBookProvider(session).select((book) => book.photo(p.id)),
           );
-    final customSource = session == null || art != null || savedPhoto != null
+    final String? customSource =
+        session == null || art != null || savedPhoto != null
         ? null
         : ref.watch(
             addressBookProvider(session)
@@ -111,14 +117,16 @@ class Avatar extends ConsumerWidget {
     // is on the badge. Only a photo chosen for it on this device comes
     // first. A member that only calls itself a bridge bot keeps its own.
     final (
-      :bot,
-      :avatar,
-      faces: twoFaces,
+      :bool bot,
+      :String? avatar,
+      faces: IList<Typer>? twoFaces,
     ) = session == null || photo != null || savedPhoto != null
         ? (bot: false, avatar: null, faces: null)
         : ref.watch(
             roomMapProvider(session).select((rooms) {
-              final linked = p.routes.map((r) => rooms[r.roomId]).nonNulls;
+              final Iterable<RoomSummary> linked = p.routes
+                  .map((r) => rooms[r.roomId])
+                  .nonNulls;
               return (
                 bot: linked.isNotEmpty && linked.every(ownBridgeBot),
                 avatar: linked.map((r) => r.avatar).nonNulls.firstOrNull,
@@ -130,19 +138,19 @@ class Avatar extends ConsumerWidget {
               );
             }),
           );
-    final source = customSource ?? avatar ?? photoSource;
+    final String? source = customSource ?? avatar ?? photoSource;
     // A group without a photo shows two of its people, the most recently
     // active in front (Eli 12-05; Beeper's stacked faces).
-    final faces = bot || source != null || photo != null
+    final IList<Typer> faces = bot || source != null || photo != null
         ? const IListConst<Typer>([])
         : twoFaces ?? const IListConst<Typer>([]);
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
     // How much of the +N chip shows from behind the last mark.
-    final chip = extra == 0 ? 0.0 : mark * .6 + ring;
-    final step = mark * (extra == 0 ? .75 : .55);
+    final double chip = extra == 0 ? 0.0 : mark * .6 + ring;
+    final double step = mark * (extra == 0 ? .75 : .55);
     Widget badge(Endpoint r) {
-      final icon = art?.element.contains(p.id) ?? false
+      final Widget icon = art?.element.contains(p.id) ?? false
           ? Mark(r.network, size: mark, element: true)
           : roomMark(control, r.roomId, r.network, mark);
       if (enabled(r, NetworkOption.colour)) {
@@ -347,10 +355,10 @@ class _FaceStack extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final profiles = ref.watch(profilesProvider(session));
-    final face = size * .64;
+    final Profiles profiles = ref.watch(profilesProvider(session));
+    final double face = size * .64;
     final ring = size >= 56 ? 2.0 : 1.5;
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     Widget one(Typer t) => ClipOval(
       child: Container(
         width: face,

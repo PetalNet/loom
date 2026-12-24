@@ -14,12 +14,12 @@ class MatrixAdapter implements NetworkAdapter {
   late final ChatAdapter chat = MatrixChatAdapter(session);
   @override
   String? senderLabel(String id) {
-    final account = prefs.account(id);
+    final String? account = prefs.account(id);
     if (account == null || !account.startsWith("account:")) return null;
-    final raw = account.split(":").skip(2).join(":");
+    final String raw = account.split(":").skip(2).join(":");
     if (raw.startsWith("manual-")) return null;
     try {
-      final pair = jsonDecode(raw);
+      final Object? pair = jsonDecode(raw);
       if (pair is List && pair.isNotEmpty) return pair.last.toString();
     } on FormatException {
       return raw.isEmpty ? null : raw;
@@ -42,16 +42,11 @@ class MatrixAdapter implements NetworkAdapter {
   Stream<IList<Event>> timeline(Ref ref, String id) {
     // Room changes are drawn only for who asked for them (#241); a chat
     // can inherit the choice from its account or the app.
-    final roomChanges = ref.watch(
-      controlProvider(session).select(
-        (p) => p.value(roomChangesKey, false, scope: roomScope(id)),
-      ),
+    final bool roomChanges = ref.watch(
+      controlProvider(session)
+          .select((p) => p.value(roomChangesKey, false, scope: roomScope(id))),
     );
-    final events = RoomEvents(
-      session.userId(),
-      id,
-      roomChanges: roomChanges,
-    );
+    final events = RoomEvents(session.userId(), id, roomChanges: roomChanges);
     return session
         .timeline(roomId: id)
         .map((entries) => events(entries).lockUnsafe);

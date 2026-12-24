@@ -59,51 +59,50 @@ class _Session extends MockLoom {
 
 void main() {
   test("room changes are left out unless they are turned on", () {
-    final events = RoomEvents("@me:x", "!room:x")(_timeline());
+    final List<Event> events = RoomEvents("@me:x", "!room:x")(_timeline());
     check(events.map((e) => e.body)).deepEquals(["Before", "After"]);
   });
 
   test(
     "turned on, each is a system line and an empty one is still left out",
     () {
-      final events = RoomEvents("@me:x", "!room:x", roomChanges: true)(
-        _timeline(),
-      );
+      final List<Event> events = RoomEvents(
+        "@me:x",
+        "!room:x",
+        roomChanges: true,
+      )(_timeline());
       check(events.map((e) => e.body)).deepEquals([
         "Before",
         for (final (_, _, body) in _changes) body,
         "After",
       ]);
-      check(
-        events.where((e) => isRoomChange(e.kind)).map((e) => e.delivery),
-      ).every((d) => d.equals(Delivery.system));
+      check(events.where((e) => isRoomChange(e.kind)).map((e) => e.delivery))
+          .every((d) => d.equals(Delivery.system));
       check(events.where((e) => isRoomChange(e.kind)).length).equals(5);
     },
   );
 
   test("turned off, lines already in the offline cache are left out", () {
-    final shown = RoomEvents("@me:x", "!room:x", roomChanges: true)(
+    final List<Event> shown = RoomEvents("@me:x", "!room:x", roomChanges: true)(
       _timeline(),
     );
-    final cache = timelineToCache(shown);
-    check(
-      timelineFromCache(cache, roomChanges: false).map((e) => e.body),
-    ).deepEquals(["Before", "After"]);
-    final kept = timelineFromCache(cache, roomChanges: true);
+    final String cache = timelineToCache(shown);
+    check(timelineFromCache(cache, roomChanges: false).map((e) => e.body))
+        .deepEquals(["Before", "After"]);
+    final IList<Event> kept = timelineFromCache(cache, roomChanges: true);
     check(kept.map((e) => e.body)).deepEquals(shown.map((e) => e.body));
-    check(
-      kept.where((e) => isRoomChange(e.kind)).map((e) => e.delivery),
-    ).every((d) => d.equals(Delivery.system));
+    check(kept.where((e) => isRoomChange(e.kind)).map((e) => e.delivery))
+        .every((d) => d.equals(Delivery.system));
   });
 
   test("the offline cache keeps the newest 60 events", () {
-    final cache = timelineToCache(
+    final String cache = timelineToCache(
       RoomEvents("@me:x", "!room:x")([
         for (var i = 0; i < 70; i++)
           _entry(String.fromCharCode(0x100 + i), "text", "Line $i"),
       ]),
     );
-    final events = timelineFromCache(cache, roomChanges: false);
+    final IList<Event> events = timelineFromCache(cache, roomChanges: false);
     check(events.length).equals(60);
     check(events.first.body).equals("Line 10");
     check(events.last.body).equals("Line 69");
@@ -114,8 +113,11 @@ void main() {
     final container = ProviderContainer.test(
       overrides: previewOverrides(session),
     );
-    final room = session.book.contacts.first.routes.first.roomId;
-    final sub = container.listen(timelineProvider(session, room), (_, _) {});
+    final String room = session.book.contacts.first.routes.first.roomId;
+    final ProviderSubscription<AsyncValue<IList<Event>>> sub = container.listen(
+      timelineProvider(session, room),
+      (_, _) {},
+    );
     Future<List<String>> bodies() async {
       await pumpEventQueue();
       return [
@@ -124,7 +126,7 @@ void main() {
     }
 
     check(await bodies()).deepEquals(["Before", "After"]);
-    final prefs = container.read(controlProvider(session));
+    final Control prefs = container.read(controlProvider(session));
     check(prefs.value(roomChangesKey, true)).isTrue();
     check(prefs.value(roomChangesKey, false)).isFalse();
     await prefs.set(roomChangesKey, true);
@@ -143,9 +145,13 @@ void main() {
     await t.binding.setSurfaceSize(const Size(420, 1200));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
-    final events = RoomEvents("@me:x", room, roomChanges: true)(_timeline());
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
+    final List<Event> events = RoomEvents("@me:x", room, roomChanges: true)(
+      _timeline(),
+    );
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: ProviderContainer.test(
@@ -169,15 +175,18 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     IconData? iconOf(String body) {
-      final row = find.ancestor(
+      final Finder row = find.ancestor(
         of: find.text(body),
         matching: find.byType(Row),
       );
-      final icons = find.descendant(of: row.first, matching: find.byType(Icon));
+      final Finder icons = find.descendant(
+        of: row.first,
+        matching: find.byType(Icon),
+      );
       return icons.evaluate().isEmpty ? null : t.widget<Icon>(icons.first).icon;
     }
 
-    const icons = {
+    const Map<String, IconData> icons = {
       "state_join": Symbols.person_add_rounded,
       "state_leave": Symbols.person_remove_rounded,
       "state_profile": Symbols.badge_rounded,

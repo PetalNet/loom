@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -63,8 +64,11 @@ class SharedMediaPage extends ConsumerWidget {
     List<Event> newest,
     Event at,
   ) {
-    final rooms = ref.read(unifiedRoomsProvider(session)).value?.unlock;
-    final group = person.routes.any(
+    final List<RoomSummary>? rooms = ref
+        .read(unifiedRoomsProvider(session))
+        .value
+        ?.unlock;
+    final bool group = person.routes.any(
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
     String name(Event e) => group ? eventSenderLabel(e) : person.name;
@@ -102,23 +106,26 @@ class SharedMediaPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final cs = Theme.of(c).colorScheme;
-    final photos = ref.watch(sharedPhotosProvider(person.id))?.entries.toList();
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final List<MapEntry<String, String>>? photos = ref
+        .watch(sharedPhotosProvider(person.id))
+        ?.entries
+        .toList();
     // Preview data is asset-backed. Live chats already have decrypted
     // media references in the loaded portion of their merged timeline.
-    final timeline = photos == null
+    final AsyncValue<IList<Event>>? timeline = photos == null
         ? ref.watch(mergedConversationProvider(session, person.id))
         : null;
-    final live = sharedMedia(timeline?.value?.unlockView);
-    final videos = live.where((e) => _isVideo(e.media!)).length;
-    final count = photos?.length ?? live.length;
+    final List<Event> live = sharedMedia(timeline?.value?.unlockView);
+    final int videos = live.where((e) => _isVideo(e.media!)).length;
+    final int count = photos?.length ?? live.length;
     // Day headers say "Today" and "Yesterday": they change at midnight.
-    final now = ref.watch(nowProvider(Tick.day));
+    final DateTime now = ref.watch(nowProvider(Tick.day));
 
     // Newest first, so each day's tiles are already together.
     final days = <(DateTime, List<Event>)>[];
     for (final e in live) {
-      final t = e.time.toLocal();
+      final DateTime t = e.time.toLocal();
       final day = DateTime(t.year, t.month, t.day);
       if (days.isEmpty || days.last.$1 != day) days.add((day, []));
       days.last.$2.add(e);
@@ -149,7 +156,7 @@ class SharedMediaPage extends ConsumerWidget {
               gridDelegate: _grid,
               itemCount: photos.length,
               itemBuilder: (c, i) {
-                final MapEntry(key: id, value: label) = photos[i];
+                final MapEntry(key: String id, value: String label) = photos[i];
                 final path = "assets/media/$id.jpg";
                 return _Tile(
                   label: label,
@@ -191,8 +198,8 @@ class SharedMediaPage extends ConsumerWidget {
                 gridDelegate: _grid,
                 itemCount: events.length,
                 itemBuilder: (c, i) {
-                  final e = events[i];
-                  final media = e.media!;
+                  final Event e = events[i];
+                  final MediaInfo media = e.media!;
                   return _Tile(
                     key: ValueKey(e.id),
                     label: _isVideo(media) ? "Video" : "Photo",
@@ -235,11 +242,7 @@ class SharedMediaPage extends ConsumerWidget {
                   photos == null
                       ? _summary(live.length - videos, videos)
                       : _summary(count, 0),
-                  style: type(
-                    12.5,
-                    FontWeight.w500,
-                    cs.primary,
-                  ).merge(figures),
+                  style: type(12.5, FontWeight.w500, cs.primary).merge(figures),
                 ),
             ],
           ),
@@ -307,7 +310,7 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Padding(
       padding: const EdgeInsets.all(32),
       child: Column(

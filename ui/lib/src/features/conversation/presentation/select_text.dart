@@ -37,7 +37,7 @@ final _code = RegExp(r"(?<![\d(-])\b\d{4,8}\b(?![\d)-])");
 
 /// Codes, links and phone numbers in [text], each once, in that order.
 List<(Detected, String)> detect(String text) {
-  final phones = _phone.allMatches(text).toList();
+  final List<RegExpMatch> phones = _phone.allMatches(text).toList();
   bool inPhone(Match m) =>
       phones.any((p) => m.start >= p.start && m.end <= p.end);
   final found = <(Detected, String)>[
@@ -52,8 +52,8 @@ List<(Detected, String)> detect(String text) {
 }
 
 Future<void> _copySelection(TextEditingController t) {
-  final sel = t.selection;
-  final text = sel.isValid && !sel.isCollapsed
+  final TextSelection sel = t.selection;
+  final String text = sel.isValid && !sel.isCollapsed
       ? sel.textInside(t.text)
       : t.text;
   return Clipboard.setData(ClipboardData(text: text));
@@ -67,12 +67,14 @@ class SelectBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
-    final cap =
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final TextStyle style = bubbleText(
+      own ? s.onPrimaryContainer : s.onSurface,
+    );
+    final double cap =
         math.min<double>(480, MediaQuery.sizeOf(c).width - 32) -
         bubblePadding.horizontal;
-    final width =
+    final double width =
         (TextPainter(
           text: TextSpan(text: text.text, style: style),
           textDirection: TextDirection.ltr,
@@ -155,7 +157,7 @@ class _SelectPillState extends State<SelectPill> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     Widget item(
       IconData icon,
       String label,
@@ -247,12 +249,7 @@ class _SelectPillState extends State<SelectPill> {
 
 /// One-tap chips for what [detect] finds; a tap copies it.
 class Chips extends StatefulWidget {
-  const new(
-    this.body, {
-    required this.onDone,
-    this.scroll = false,
-    super.key,
-  });
+  const new(this.body, {required this.onDone, this.scroll = false, super.key});
   final String body;
   final VoidCallback onDone;
 
@@ -277,8 +274,8 @@ class _ChipsState extends State<Chips> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final chips = [
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final List<Material> chips = [
       for (final (kind, value) in detect(widget.body))
         Material(
           color: s.surfaceContainerHigh,
@@ -383,7 +380,7 @@ class _SelectTextPageState extends State<SelectTextPage> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     void close() => Navigator.pop(c);
     return Scaffold(
       appBar: AppBar(

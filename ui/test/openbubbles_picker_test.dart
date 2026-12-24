@@ -5,19 +5,20 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/backup_section.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const picker = MethodChannel("dev.petalnet.loom/openbubbles_backup");
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
   test("streams a document and closes the picker after EOF", () async {
     const chat = "iMessage;-;sam@example.test";
-    final json = utf8.encode(
+    final Uint8List json = utf8.encode(
       jsonEncode({
         "chats": [
           {"guid": chat},
@@ -34,7 +35,7 @@ void main() {
         "atts": <Object?>[],
       }),
     );
-    final chunks = [
+    final Iterator<Uint8List> chunks = [
       (ByteData(4)..setUint32(0, json.length)).buffer.asUint8List(),
       json,
     ].iterator;
@@ -52,14 +53,14 @@ void main() {
           throw StateError(call.method);
       }
     });
-    final backup = await pickOpenBubblesBackup(active: () => true);
+    final Backup? backup = await pickOpenBubblesBackup(active: () => true);
     check(backup!.chats.single.messages.single.text).equals("hello");
     check(releases).equals(1);
   });
 
   test("all skipped messages are distinguished from an empty export", () async {
     const chat = "iMessage;-;sam@example.test";
-    final json = utf8.encode(
+    final Uint8List json = utf8.encode(
       jsonEncode({
         "chats": [
           {"guid": chat},
@@ -70,7 +71,7 @@ void main() {
         "atts": <Object?>[],
       }),
     );
-    final chunks = [
+    final Iterator<Uint8List> chunks = [
       (ByteData(4)..setUint32(0, json.length)).buffer.asUint8List(),
       json,
     ].iterator;
@@ -81,13 +82,12 @@ void main() {
       if (call.method == "release") released = true;
       return null;
     });
-    await check(
-      pickOpenBubblesBackup(active: () => true),
-    ).throws<FormatException>(
-      (failure) => failure
-          .has((e) => e.message, "message")
-          .contains("1 message was skipped"),
-    );
+    await check(pickOpenBubblesBackup(active: () => true))
+        .throws<FormatException>(
+          (failure) => failure
+              .has((e) => e.message, "message")
+              .contains("1 message was skipped"),
+        );
     check(released).isTrue();
   });
 

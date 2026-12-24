@@ -16,22 +16,23 @@ void main() {
     const local = MethodChannel("dev.petalnet.loom/local_imessage");
     const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
     const file = MethodChannel("dev.petalnet.loom/engine_file");
-    final messenger = t.binding.defaultBinaryMessenger
-      ..setMockMethodCallHandler(
-        gate,
-        (call) async => call.method == "globalEnabled",
-      )
-      ..setMockMethodCallHandler(local, (_) async => true)
-      ..setMockMethodCallHandler(file, (_) async => "ready")
-      ..setMockMethodCallHandler(
-        alerts,
-        (_) async => {
-          "background": true,
-          "enabled": true,
-          "permission": true,
-          "preview": "private",
-        },
-      );
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(
+            gate,
+            (call) async => call.method == "globalEnabled",
+          )
+          ..setMockMethodCallHandler(local, (_) async => true)
+          ..setMockMethodCallHandler(file, (_) async => "ready")
+          ..setMockMethodCallHandler(
+            alerts,
+            (_) async => {
+              "background": true,
+              "enabled": true,
+              "permission": true,
+              "preview": "private",
+            },
+          );
     final session = MockLoom();
     final network = OpenBubblesNetwork();
     addTearDown(() {

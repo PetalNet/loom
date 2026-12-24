@@ -46,8 +46,8 @@ class HoverActions extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final hover = useState(false);
-    final cs = Theme.of(c).colorScheme;
+    final ValueNotifier<bool> hover = useState(false);
+    final ColorScheme cs = Theme.of(c).colorScheme;
     // On a phone the bar never shows, and the room it keeps would narrow
     // every bubble (Parker 12-08).
     if (!c.canHover) return child;

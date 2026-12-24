@@ -1,5 +1,6 @@
 import "dart:async";
 import "dart:convert";
+import "dart:typed_data";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -103,9 +104,7 @@ void main() {
   // landed late made a second swap: letter, blurry, sharp.
   testWidgets(
     "a large photo with no thumbnail in memory asks only for itself",
-    (
-      t,
-    ) async {
+    (t) async {
       final session = _Tiered();
       await t.pumpWidget(
         ProviderScope(
@@ -242,10 +241,11 @@ void main() {
     final session = _ControlledDownloads();
     final container = ProviderContainer.test();
     MediaBytesProvider photo(int i) => mediaBytesProvider(session, "photo$i");
-    final rows = [
+    final List<ProviderSubscription<AsyncValue<Uint8List>>> rows = [
       for (var i = 0; i < 49; i++) container.listen(photo(i), (_, _) {}),
     ];
-    final otherViewer = container.listen(photo(1), (_, _) {});
+    final ProviderSubscription<AsyncValue<Uint8List>> otherViewer = container
+        .listen(photo(1), (_, _) {});
     check(session.loads).length.equals(48);
 
     rows[1].close(); // Another widget still needs this request.
@@ -267,7 +267,8 @@ void main() {
 
     otherViewer.close();
     await t.pump(const Duration(seconds: 20));
-    final returned = container.listen(photo(1), (_, _) {});
+    final ProviderSubscription<AsyncValue<Uint8List>> returned = container
+        .listen(photo(1), (_, _) {});
     check(returned.read().requireValue).deepEquals([12, 34]);
     returned.close();
     await t.pump(const Duration(seconds: 31));

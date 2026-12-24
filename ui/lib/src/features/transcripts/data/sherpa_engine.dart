@@ -43,8 +43,8 @@ class SherpaEngine implements SpeechEngine {
   _start() async {
     if (_worker case final worker?) return worker;
     final events = ReceivePort();
-    final stream = events.asBroadcastStream();
-    final ready = stream.first;
+    final Stream<dynamic> stream = events.asBroadcastStream();
+    final Future<dynamic> ready = stream.first;
     await Isolate.spawn(
       _work,
       (
@@ -57,7 +57,7 @@ class SherpaEngine implements SpeechEngine {
       onExit: events.sendPort,
       debugName: "voice transcripts",
     );
-    final commands = await ready;
+    final Object? commands = await ready;
     if (commands is! SendPort) {
       events.close();
       throw StateError("Speech engine did not start");
@@ -67,9 +67,9 @@ class SherpaEngine implements SpeechEngine {
 
   @override
   Stream<SpeechPart> run(Uint8List audio, {int fromMs = 0}) {
-    final job = ++_job;
+    final int job = ++_job;
     final finished = Completer<void>();
-    final before = _tail;
+    final Future<void> before = _tail;
     _tail = finished.future;
     StreamSubscription<Object?>? events;
     var cancelled = false;
@@ -85,7 +85,12 @@ class SherpaEngine implements SpeechEngine {
         await before;
         if (cancelled) return finish();
         try {
-          final worker = await _start();
+          final ({
+            SendPort commands,
+            ReceivePort events,
+            Stream<Object?> stream,
+          })
+          worker = await _start();
           events = worker.stream.listen((event) {
             switch (event) {
               case (final int id, final SpeechPart part) when id == job:
@@ -125,10 +130,11 @@ class SherpaEngine implements SpeechEngine {
   @override
   Future<void> unload() async {
     await _tail;
-    final worker = _worker;
+    final ({SendPort commands, ReceivePort events, Stream<Object?> stream})?
+    worker = _worker;
     if (worker == null) return;
     _worker = null;
-    final gone = worker.stream.firstWhere((e) => e == null);
+    final Future<Object?> gone = worker.stream.firstWhere((e) => e == null);
     worker.commands.send(null);
     await gone;
     worker.events.close();
@@ -188,8 +194,8 @@ Future<void> _transcribe(
   bool Function() stopped,
   void Function(SpeechPart) send,
 ) async {
-  final load = clock.elapsedMilliseconds;
-  final begin = from > _runUp ? from - _runUp : 0;
+  final int load = clock.elapsedMilliseconds;
+  final int begin = from > _runUp ? from - _runUp : 0;
   int? first;
   var memory = 0;
   // Where this rate's samples start, to add up without rounding each chunk.
@@ -206,7 +212,7 @@ Future<void> _transcribe(
     final meter = LevelMeter(begin);
     void emit(List<Word> found, {SpeechTiming? timing}) {
       // Words from the run-up are already there.
-      final fresh = [
+      final List<Word> fresh = [
         for (final w in found)
           if (from == 0 || (w.start + w.end) ~/ 2 > from) w,
       ];
@@ -228,7 +234,7 @@ Future<void> _transcribe(
 
     try {
       while (!stopped()) {
-        final chunk = await source.read();
+        final PcmChunk? chunk = await source.read();
         if (chunk == null) break;
         if (chunk.rate != rate) {
           end();
@@ -236,7 +242,7 @@ Future<void> _transcribe(
           base = heardMs;
           heard = 0;
         }
-        final s = stream ??= () {
+        final RecognizerStream s = stream ??= () {
           words = WordBuilder();
           return model.open(rate, heardMs);
         }();
@@ -246,7 +252,7 @@ Future<void> _transcribe(
         s.add(chunk.samples);
         emit(words.add(s.take()));
         if (s.paused) end();
-        final now = ProcessInfo.currentRss;
+        final int now = ProcessInfo.currentRss;
         if (now > memory) memory = now;
       }
       if (stopped()) return;

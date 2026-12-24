@@ -71,28 +71,30 @@ IMap<RowKey, TimelineRow> timelineRows(
   String personId, {
   String? room,
 }) {
-  final person = ref
+  final Contact? person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IMapConst({});
-  final flash = ref.watch(
+  final RowKey? flash = ref.watch(
     timelineViewProvider(session, personId).select((v) => v.flash),
   );
-  final list = ref
+  final List<Event> list = ref
       .watch(timelineListProvider(session, personId, room: room))
       .unlockView;
-  final readers = ref.watch(
+  final TimelineReaders readers = ref.watch(
     timelineReadersProvider(session, personId, room: room),
   );
-  final replies = ref.watch(replyLinesProvider(session, personId, room: room));
+  final IMap<RowKey, RowReply> replies = ref.watch(
+    replyLinesProvider(session, personId, room: room),
+  );
   // Only the person's rooms' kind and reaction support, so another room's
   // update (a message elsewhere, its unread count) keeps every row.
-  final ids = {
+  final Set<String> ids = {
     for (final r in person.routes) r.roomId,
     for (final e in list) e.roomId,
   };
-  final rooms = ref.watch(
+  final IMap<String, ({bool isDirect, bool reactions})> rooms = ref.watch(
     roomMapProvider(session).select(
       (all) => IMap({
         for (final id in ids)
@@ -101,21 +103,23 @@ IMap<RowKey, TimelineRow> timelineRows(
       }),
     ),
   );
-  final group = person.routes.any((r) => rooms[r.roomId]?.isDirect == false);
-  final annotations = session is EventAnnotations
+  final bool group = person.routes.any(
+    (r) => rooms[r.roomId]?.isDirect == false,
+  );
+  final EventAnnotations? annotations = session is EventAnnotations
       ? session as EventAnnotations
       : null;
   RowFooter footer(Event e) {
-    final key = (e.roomId, e.id);
-    final read = readers.at[key]?.isNotEmpty ?? false;
+    final (String, String) key = (e.roomId, e.id);
+    final bool read = readers.at[key]?.isNotEmpty ?? false;
     final isGroupRoom = rooms[e.roomId]?.isDirect == false;
-    final delivery =
+    final bool delivery =
         (e.delivery != Delivery.received &&
             (e.delivery == Delivery.queued ||
                 e.delivery == Delivery.failed ||
                 (read && (group || key == readers.last)))) ||
         (e.delivery == Delivery.received && isGroupRoom && read);
-    final retry = tapbacksOf(e)
+    final TapbackEntry? retry = tapbacksOf(e)
         .where(
           (t) =>
               t.mine && (t.step?.step == "failed" || (t.step?.retry ?? false)),
@@ -128,30 +132,32 @@ IMap<RowKey, TimelineRow> timelineRows(
   // the earlier ones take no room, so a "Sending…" or a read face of theirs
   // shows under the stack.
   RowFooter stackFooter(Iterable<Event> photos) {
-    final each = photos.map(footer).toList();
+    final List<RowFooter> each = photos.map(footer).toList();
     return (delivery: each.any((f) => f.delivery), retry: each.last.retry);
   }
 
   // Each stacked photo's index to where its stack starts and how many
   // photos it holds.
-  final stacks = {
+  final Map<int, (int, int)> stacks = {
     for (final MapEntry(key: first, value: count) in photoStacks(list).entries)
       for (var at = first; at < first + count; at++) at: (first, count),
   };
   return IMap({
     for (final (i, e) in list.indexed)
       (e.roomId, e.id): () {
-        final key = (e.roomId, e.id);
-        final stack = stacks[i];
-        final leads = stack != null && i == stack.$1 + stack.$2 - 1;
-        final members = leads ? list.sublist(stack.$1, i + 1).toIList() : null;
+        final (String, String) key = (e.roomId, e.id);
+        final (int, int)? stack = stacks[i];
+        final bool leads = stack != null && i == stack.$1 + stack.$2 - 1;
+        final IList<Event>? members = leads
+            ? list.sublist(stack.$1, i + 1).toIList()
+            : null;
         // A stack stands where its first photo does: what is above it is
         // what is above that photo.
-        final from = leads ? stack.$1 : i;
-        final prev = from > 0 ? list[from - 1] : null;
+        final int from = leads ? stack.$1 : i;
+        final Event? prev = from > 0 ? list[from - 1] : null;
         // The message above may itself be a stack.
-        final prevStack = stacks[from - 1];
-        final reply = replies[key]!;
+        final (int, int)? prevStack = stacks[from - 1];
+        final RowReply reply = replies[key]!;
         return (
           event: e,
           prev: prev,
@@ -171,9 +177,8 @@ IMap<RowKey, TimelineRow> timelineRows(
           // its photos, since the earlier photos have no row of their own.
           readers: members == null
               ? readers.at[key] ?? const IListConst<RowReader>([])
-              : [
-                  for (final m in members) ...?readers.at[(m.roomId, m.id)],
-                ].toIList(),
+              : [for (final m in members) ...?readers.at[(m.roomId, m.id)]]
+                    .toIList(),
           read: annotations?.readTime(e.roomId, e.id) ?? e.readAt,
           flash:
               flash == key ||

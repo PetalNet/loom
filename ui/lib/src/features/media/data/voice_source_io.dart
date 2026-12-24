@@ -7,7 +7,7 @@ import "package:record/record.dart";
 const voiceConfig = RecordConfig(numChannels: 1);
 
 Future<String> voicePath() async {
-  final dir = await getTemporaryDirectory();
+  final Directory dir = await getTemporaryDirectory();
   return "${dir.path}/loom-voice-${DateTime.now().microsecondsSinceEpoch}.m4a";
 }
 

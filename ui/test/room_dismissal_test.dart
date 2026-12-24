@@ -28,7 +28,7 @@ void main() {
   const stackKey = "push.stack.$room";
   const replacement = '[{"postedAt":200}]';
   const channel = MethodChannel("dexterous.com/flutter/local_notifications");
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   test("a missing receipt target does not dismiss a notification", () async {
@@ -60,7 +60,7 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await dismissRoom(room, startedAtMs: 100);
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     check(cancelled).deepEquals([notificationId(room)]);
     check(prefs.containsKey(stackKey)).isFalse();
     check(prefs.getString("push.stack.other")).equals("other");
@@ -75,14 +75,14 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await dismissRoom(room, startedAtMs: 100);
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     check(cancelled).isFalse();
     check(prefs.getString(stackKey)).equals(replacement);
   });
 
   test("a push saved while Android is cancelling retains its stack", () async {
     SharedPreferences.setMockInitialValues({stackKey: '[{"postedAt":80}]'});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == "cancel") await prefs.setString(stackKey, replacement);
       return null;

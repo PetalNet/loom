@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
@@ -84,14 +85,14 @@ class Lightbox extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final page = useState(initial);
-    final pager = usePageController(initialPage: initial);
-    final scale = useState<double>(1);
-    final view = useState<Rect?>(null);
-    final hidePhotoControls = useState(false);
+    final ValueNotifier<int> page = useState(initial);
+    final PageController pager = usePageController(initialPage: initial);
+    final ValueNotifier<double> scale = useState<double>(1);
+    final ValueNotifier<Rect?> view = useState<Rect?>(null);
+    final ValueNotifier<bool> hidePhotoControls = useState(false);
     // What Save, Share or Copy did, in place of the subtitle for a few
     // seconds (no snackbars, Eli).
-    final notice = useState<String?>(null);
+    final ValueNotifier<String?> notice = useState<String?>(null);
     useEffect(() {
       if (notice.value == null) return null;
       final t = Timer(const Duration(seconds: 4), () => notice.value = null);
@@ -101,17 +102,18 @@ class Lightbox extends HookWidget {
       if (c.mounted) notice.value = text;
     }
 
-    final e = items[page.value];
-    final media = e.media!;
-    final zoomed = scale.value > 1.02;
-    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-    final controlsHidden =
+    final Event e = items[page.value];
+    final MediaInfo media = e.media!;
+    final bool zoomed = scale.value > 1.02;
+    final bool android =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final bool controlsHidden =
         zoomed || (hidePhotoControls.value && !_isVideo(media));
     final now = DateTime.now();
-    final w = media.width ?? 0;
-    final h = media.height ?? 0;
-    final odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
-    final subtitle = [
+    final int w = media.width ?? 0;
+    final int h = media.height ?? 0;
+    final bool odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
+    final String subtitle = [
       "${dayLabel(e.written ?? e.time, now)} ${clock(e.written ?? e.time)}",
       if (media.durationMs case final d?)
         _length(Duration(milliseconds: d.toInt())),
@@ -126,7 +128,7 @@ class Lightbox extends HookWidget {
       f(e);
     }
 
-    const white = Colors.white;
+    const Color white = Colors.white;
     // The room the header takes above a photo and the strip, dots and pill
     // take below it: a photo is fitted between them, never under them (#62).
     final clear = EdgeInsets.only(top: 64, bottom: items.length > 1 ? 164 : 88);
@@ -407,7 +409,7 @@ class Lightbox extends HookWidget {
 
   Future<void> _save(Event e, ValueChanged<String> say) async {
     try {
-      final m = e.media!;
+      final MediaInfo m = e.media!;
       final file = XFile.fromData(
         await _bytes(e),
         mimeType: _mime(m),
@@ -417,7 +419,7 @@ class Lightbox extends HookWidget {
         // On the web saveTo downloads the file through the browser.
         await file.saveTo(m.filename);
       } else {
-        final dir =
+        final Directory dir =
             await getDownloadsDirectory() ??
             await getApplicationDocumentsDirectory();
         await file.saveTo("${dir.path}/${m.filename}");
@@ -430,7 +432,7 @@ class Lightbox extends HookWidget {
 
   Future<void> _share(Event e, ValueChanged<String> say) async {
     try {
-      final m = e.media!;
+      final MediaInfo m = e.media!;
       await SharePlus.instance.share(
         ShareParams(
           files: [
@@ -470,9 +472,9 @@ class Lightbox extends HookWidget {
     backgroundColor: Theme.of(c).colorScheme.surfaceContainerLow,
     constraints: const BoxConstraints(maxWidth: 480),
     builder: (s) {
-      final m = e.media!;
-      final cs = Theme.of(s).colorScheme;
-      final net = network(e);
+      final MediaInfo m = e.media!;
+      final ColorScheme cs = Theme.of(s).colorScheme;
+      final Network net = network(e);
       Widget row(IconData icon, String title, [String? detail]) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(
@@ -499,7 +501,7 @@ class Lightbox extends HookWidget {
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
         child: Text(t, style: type(13, FontWeight.w600, cs.onSurfaceVariant)),
       );
-      final size = [
+      final String size = [
         if (m.width != null && m.height != null) "${m.width} × ${m.height}",
         if (m.size case final b?) _bytesLabel(b.toInt()),
       ].join(" · ");
@@ -629,15 +631,15 @@ double? declaredScale(Uint8List b) {
   final d = ByteData.sublistView(b);
   var i = 8;
   while (i + 8 <= b.length) {
-    final len = d.getUint32(i);
+    final int len = d.getUint32(i);
     final type = String.fromCharCodes(b.sublist(i + 4, i + 8));
     if (type == "IDAT" || type == "IEND") return null;
     if (type == "pHYs" && len == 9 && i + 17 <= b.length) {
       // Unit 1 is metres; 72 dpi is about 2835 px/m.
       if (b[i + 16] != 1) return null;
-      final s = d.getUint32(i + 8) / 2834.6;
+      final double s = d.getUint32(i + 8) / 2834.6;
       // Round to the nearest half: 72 dpi is 1, 144 is 2, 216 is 3.
-      final r = (s * 2).round() / 2;
+      final double r = (s * 2).round() / 2;
       return r >= 1 ? r : null;
     }
     i += 12 + len;
@@ -658,7 +660,7 @@ double imageScale(
   if (_retinaHint.hasMatch(filename ?? "")) return 2;
   if (source != null) {
     try {
-      final name = Uri.tryParse(source)?.pathSegments.lastOrNull;
+      final String? name = Uri.tryParse(source)?.pathSegments.lastOrNull;
       if (name != null && _retinaHint.hasMatch(name)) return 2;
     } on FormatException {
       // URI parsing can succeed even when the path contains invalid UTF-8.
@@ -690,28 +692,30 @@ class _Photo extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bytes = ref.watch(mediaBytesProvider(session, media.source));
-    final ctrl = useTransformationController();
-    final tick = useSingleTickerProvider();
-    final anim = useMemoized(
+    final AsyncValue<Uint8List> bytes = ref.watch(
+      mediaBytesProvider(session, media.source),
+    );
+    final TransformationController ctrl = useTransformationController();
+    final TickerProvider tick = useSingleTickerProvider();
+    final AnimationController anim = useMemoized(
       () => AnimationController(vsync: tick, duration: c.motion),
     );
     useEffect(() => anim.dispose, const []);
-    final tap = useRef<Offset>(Offset.zero);
-    final last = useRef<VoidCallback?>(null);
-    final w = media.width ?? 0;
-    final h = media.height ?? 0;
-    final dpr = MediaQuery.devicePixelRatioOf(c);
+    final ObjectRef<Offset> tap = useRef<Offset>(Offset.zero);
+    final ObjectRef<VoidCallback?> last = useRef<VoidCallback?>(null);
+    final int w = media.width ?? 0;
+    final int h = media.height ?? 0;
+    final double dpr = MediaQuery.devicePixelRatioOf(c);
     return LayoutBuilder(
       builder: (c, box) {
-        final size = box.biggest;
-        final free = clear.deflateSize(size);
+        final Size size = box.biggest;
+        final Size free = clear.deflateSize(size);
         void report() {
-          final m = ctrl.value;
-          final s = m.getMaxScaleOnAxis();
+          final Matrix4 m = ctrl.value;
+          final double s = m.getMaxScaleOnAxis();
           final inv = Matrix4.inverted(m);
-          final tl = MatrixUtils.transformPoint(inv, Offset.zero);
-          final br = MatrixUtils.transformPoint(
+          final Offset tl = MatrixUtils.transformPoint(inv, Offset.zero);
+          final Offset br = MatrixUtils.transformPoint(
             inv,
             Offset(size.width, size.height),
           );
@@ -727,13 +731,13 @@ class _Photo extends HookConsumerWidget {
         }
 
         if (bytes.value case final data?) {
-          final px = imageScale(
+          final double px = imageScale(
             data,
             dpr,
             filename: media.filename,
             source: media.source,
           );
-          final openingScale = math.min(
+          final num openingScale = math.min(
             1,
             math.min(
               w > 0 ? free.width * px / w : 1.0,
@@ -747,8 +751,8 @@ class _Photo extends HookConsumerWidget {
               builder: (_, transform, _) {
                 // After opening, keep smooth sampling until a zoom makes a
                 // source pixel larger than a physical display pixel.
-                final zoom = transform.getMaxScaleOnAxis();
-                final magnified =
+                final double zoom = transform.getMaxScaleOnAxis();
+                final bool magnified =
                     zoom > 1 && openingScale * zoom * dpr / px > 1;
                 return NativeImage(
                   bytes: data,
@@ -766,8 +770,8 @@ class _Photo extends HookConsumerWidget {
           );
           // Keep #159's scrolling for extreme aspect ratios. Only constrain
           // the cross axis in that layout, and never stretch the image.
-          final tall = w > 0 && h > 0 && h / w > 2.2;
-          final wide = w > 0 && h > 0 && w / h > 2.5;
+          final bool tall = w > 0 && h > 0 && h / w > 2.2;
+          final bool wide = w > 0 && h > 0 && w / h > 2.5;
           if (tall || wide) {
             return GestureDetector(
               onTap: onTap,
@@ -805,8 +809,8 @@ class _Photo extends HookConsumerWidget {
             onTap: onTap,
             onDoubleTapDown: (d) => tap.value = d.localPosition,
             onDoubleTap: () {
-              final zoomed = ctrl.value.getMaxScaleOnAxis() > 1.02;
-              final p = tap.value;
+              final bool zoomed = ctrl.value.getMaxScaleOnAxis() > 1.02;
+              final Offset p = tap.value;
               const s = 2.5;
               final end = zoomed
                   ? Matrix4.identity()
@@ -884,10 +888,12 @@ class _Minimap extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bytes = ref.watch(mediaBytesProvider(session, media.source));
-    final page = MediaQuery.sizeOf(c);
+    final AsyncValue<Uint8List> bytes = ref.watch(
+      mediaBytesProvider(session, media.source),
+    );
+    final Size page = MediaQuery.sizeOf(c);
     const width = 72.0;
-    final height = width * page.height / page.width;
+    final double height = width * page.height / page.width;
     return Container(
       width: width,
       height: height,
@@ -952,7 +958,7 @@ class _Strip extends StatelessWidget {
         itemCount: items.length,
         separatorBuilder: (_, _) => const SizedBox(width: 4),
         itemBuilder: (c, i) {
-          final m = items[i].media!;
+          final MediaInfo m = items[i].media!;
           // A video without a poster gets a play mark, not broken bytes.
           if (_isVideo(m) && m.thumbnail == null) {
             return GestureDetector(
@@ -995,7 +1001,7 @@ class _Strip extends StatelessWidget {
                     height: m.thumbnail == null ? 96 : null,
                   ),
                 )) {
-                  AsyncData(:final value) => Image.memory(
+                  AsyncData(:final Uint8List value) => Image.memory(
                     value,
                     fit: BoxFit.cover,
                   ),
@@ -1041,8 +1047,8 @@ bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
 /// 0:42, 12:05, 1:02:09.
 String _length(Duration d) {
   String two(int n) => n.toString().padLeft(2, "0");
-  final m = d.inMinutes.remainder(60);
-  final s = two(d.inSeconds.remainder(60));
+  final int m = d.inMinutes.remainder(60);
+  final String s = two(d.inSeconds.remainder(60));
   return d.inHours > 0 ? "${d.inHours}:${two(m)}:$s" : "$m:$s";
 }
 
@@ -1061,7 +1067,9 @@ class _Video extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bytes = ref.watch(mediaBytesProvider(session, media.source));
+    final AsyncValue<Uint8List> bytes = ref.watch(
+      mediaBytesProvider(session, media.source),
+    );
     if (bytes.value case final data?) {
       return _Player(bytes: data, media: media, bottom: bottom);
     }
@@ -1099,12 +1107,12 @@ class _Player extends HookWidget {
   @override
   Widget build(BuildContext c) {
     // A new video gets a new player; the effect below disposes the old one.
-    final player = useMemoized(
+    final (VideoPlayerController, void Function()) player = useMemoized(
       () =>
           videoFromBytes(bytes, media.mimetype ?? "video/mp4", media.filename),
       [bytes, media],
     );
-    final ctrl = player.$1;
+    final VideoPlayerController ctrl = player.$1;
     useEffect(() {
       unawaited(
         ctrl.initialize().then((_) async {
@@ -1117,11 +1125,11 @@ class _Player extends HookWidget {
         player.$2();
       };
     }, [player, ctrl]);
-    final v = useValueListenable(ctrl);
-    final cs = Theme.of(c).colorScheme;
-    const white = Colors.white;
-    final total = v.duration.inMilliseconds;
-    final at = math.min(math.max(v.position.inMilliseconds, 0), total);
+    final VideoPlayerValue v = useValueListenable(ctrl);
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    const Color white = Colors.white;
+    final int total = v.duration.inMilliseconds;
+    final int at = math.min(math.max(v.position.inMilliseconds, 0), total);
     void toggle() => unawaited(v.isPlaying ? ctrl.pause() : ctrl.play());
     Widget pill(IconData icon, String label, VoidCallback? onTap) => Material(
       color: const Color(0xff282a2f),

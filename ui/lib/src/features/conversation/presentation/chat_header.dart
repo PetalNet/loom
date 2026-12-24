@@ -15,6 +15,7 @@ import "../../../components/avatar.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../media/presentation/shared_media.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
@@ -48,20 +49,20 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: p, room: _) = ref.watch(
+    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
       currentChatProvider,
     );
-    final route = ref.watch(chatRouteProvider);
-    final chat = ref
+    final Endpoint route = ref.watch(chatRouteProvider);
+    final ChatAdapter chat = ref
         .watch(networkRegistryProvider(session))
         .forRoom(route.roomId)
         .chat;
-    final shown = ref.watch(shownRoomProvider);
-    final shownRooms = [
+    final String? shown = ref.watch(shownRoomProvider);
+    final List<String> shownRooms = [
       for (final r in p.routes)
         if (shown == null || shown == r.roomId) r.roomId,
     ];
-    final direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
+    final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
     return AppBar(
       toolbarHeight: 64,
       flexibleSpace: GhostHeaderTint(
@@ -70,30 +71,19 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         rooms: shownRooms,
       ),
       actions: [
-        GhostHeaderPill(
-          session: session,
-          target: p.id,
-          rooms: shownRooms,
-        ),
-        if (direct)
-          _CallButton(
-            session: session,
-            person: p,
-            current: route,
-          ),
+        GhostHeaderPill(session: session, target: p.id, rooms: shownRooms),
+        if (direct) _CallButton(session: session, person: p, current: route),
         PopupMenuButton<_MenuAction>(
           tooltip: "More options",
           icon: const Icon(Symbols.more_vert_rounded),
           onSelected: (action) {
             switch (action) {
               case _MenuAction.media:
-                unawaited(
-                  c.openPage<void>(SharedMediaPage(p, session)),
-                );
+                unawaited(c.openPage<void>(SharedMediaPage(p, session)));
               case _MenuAction.ghost:
                 ref.read(preferencesProvider.notifier).tick();
-                final ghost = ref.read(ghostProvider(session));
-                final chatOn = contactGhosted(ghost, p);
+                final GhostController ghost = ref.read(ghostProvider(session));
+                final bool chatOn = contactGhosted(ghost, p);
                 unawaited(
                   ghost
                       .setChat(
@@ -116,11 +106,11 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
             }
           },
           itemBuilder: (menuCtx) {
-            final cs = Theme.of(menuCtx).colorScheme;
-            final ghost = ref.read(ghostProvider(session));
-            final chatOn = contactGhosted(ghost, p);
-            final globalOn = ghost.isGlobalActive;
-            final active = chatOn || globalOn;
+            final ColorScheme cs = Theme.of(menuCtx).colorScheme;
+            final GhostController ghost = ref.read(ghostProvider(session));
+            final bool chatOn = contactGhosted(ghost, p);
+            final bool globalOn = ghost.isGlobalActive;
+            final bool active = chatOn || globalOn;
             return [
               RoundedMenuItem.icon(
                 Symbols.photo_library_rounded,
@@ -198,9 +188,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                   active: route.roomId,
                   // Rooms often lack an avatar while the partner has one.
                   photoSource: direct
-                      ? ref.watch(
-                          heardProvider.select((e) => e?.senderAvatar),
-                        )
+                      ? ref.watch(heardProvider.select((e) => e?.senderAvatar))
                       : null,
                   badges:
                       p.routes.length == 1 &&
@@ -216,10 +204,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                       !chat.members
                           ? p.name
                           : ref.watch(
-                                  roomNameProvider(
-                                    session,
-                                    route.roomId,
-                                  ),
+                                  roomNameProvider(session, route.roomId),
                                 ) ??
                                 p.name,
                       maxLines: 1,
@@ -254,33 +239,41 @@ class _HeaderStatus extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: p, room: _) = ref.watch(
+    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
       currentChatProvider,
     );
-    final route = ref.watch(chatRouteProvider);
-    final shownRoom = ref.watch(shownRoomProvider);
-    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
-    final (:direct, :inGroup) = ref.watch(
+    final Endpoint route = ref.watch(chatRouteProvider);
+    final String? shownRoom = ref.watch(shownRoomProvider);
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, p.id))
+        .unlockView;
+    final (:bool direct, :bool inGroup) = ref.watch(
       chatRoomsProvider.select((r) => (direct: r.direct, inGroup: r.inGroup)),
     );
     // The line may list the members of a room whose network has them.
-    final listed = ref
+    final bool listed = ref
         .watch(networkRegistryProvider(session))
         .forRoom(route.roomId)
         .chat
         .members;
-    final typing = watchTyping(ref, session, p.routes, chips, shownRoom);
-    final typers = typing.typers;
+    final ({List<Endpoint> routes, List<Typer> typers}) typing = watchTyping(
+      ref,
+      session,
+      p.routes,
+      chips,
+      shownRoom,
+    );
+    final List<Typer> typers = typing.typers;
     // The mocks' second line (stock2, msgstates2): who is in a group, else
     // where a DM lives, with when they were last active when known.
-    final members = [
+    final List<String> members = [
       if (listed)
         for (final m
             in ref.watch(shownMembersProvider((session, route.roomId))) ??
                 const IListConst<Typer>([]))
           if (m.userId != session.userId()) m.name,
     ];
-    final style = type(12, FontWeight.w400, c.muted);
+    final TextStyle style = type(12, FontWeight.w400, c.muted);
     // Connection trouble lives in the header, in the error colour (stock1,
     // 2), once it has lasted.
     if (ref.watch(chatOfflineProvider)) {
@@ -319,12 +312,12 @@ class _HeaderStatus extends ConsumerWidget {
         style: style,
       );
     }
-    final heard = ref.watch(heardProvider);
-    final heardOn = heard == null
+    final Event? heard = ref.watch(heardProvider);
+    final Network? heardOn = heard == null
         ? null
         : p.routes.where((r) => r.roomId == heard.roomId).firstOrNull?.network;
     // Only the labels this line shows, not every preference.
-    final labels = ref.watch(
+    final ({String? heard, String route}) labels = ref.watch(
       controlProvider(session).select(
         (policy) => (
           heard: heard == null || heardOn == null
@@ -361,10 +354,10 @@ class _CallButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final dialer = ref.watch(dialerProvider);
-    final options = ref.watch(
+    final bool dialer = ref.watch(dialerProvider);
+    final IList<CallOption> options = ref.watch(
       addressBookProvider(session).select((book) {
-        final id = book.store.root(person.id);
+        final String id = book.store.root(person.id);
         return callOptions(
           dialer: dialer,
           handles: book.handles(id),

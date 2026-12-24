@@ -40,7 +40,7 @@ Rect bounds(double radius) => Rect.fromLTRB(
 /// Maps [knot] (bounds in knot units) to a square of [size], the knot's
 /// longer side spanning [fill] of it, centred.
 void fit(Canvas canvas, double size, double fill, Rect knot) {
-  final scale = size * fill / math.max(knot.width, knot.height);
+  final double scale = size * fill / math.max(knot.width, knot.height);
   canvas
     ..translate(size / 2, size / 2)
     ..scale(scale)
@@ -53,7 +53,7 @@ void paintKnot(Canvas canvas, double size, double fill) {
   // the middle.
   const square = 1000.0;
   const extent = 660.0;
-  final knot = bounds(LoomKnot.tubeRadius);
+  final ui.Rect knot = bounds(LoomKnot.tubeRadius);
   canvas.save();
   fit(canvas, size, fill, knot);
   canvas
@@ -78,13 +78,13 @@ const silhouetteClearance = .018;
 
 /// A band [width] wide along [centreline] from index [from] to [to].
 Path ribbon(int from, int to, double width) {
-  final n = centreline.length - 1;
+  final int n = centreline.length - 1;
   Offset xy(int i) => centreline[i % n].xy;
   final left = <Offset>[];
   final right = <Offset>[];
   for (var k = from; k <= to; k++) {
-    final tangent = xy(k + 1) - xy(k - 1);
-    final normal =
+    final ui.Offset tangent = xy(k + 1) - xy(k - 1);
+    final ui.Offset normal =
         Offset(-tangent.dy, tangent.dx) / tangent.distance * (width / 2);
     left.add(xy(k) + normal);
     right.add(xy(k) - normal);
@@ -96,30 +96,32 @@ Path ribbon(int from, int to, double width) {
 /// below cut where another passes over it, along edges parallel to the
 /// strand on top.
 Path silhouette() {
-  final n = centreline.length - 1;
+  final int n = centreline.length - 1;
   Offset xy(int i) => centreline[i % n].xy;
-  const width = silhouetteWidth;
+  const double width = silhouetteWidth;
   // Per crossing: the lower strand's index, how far along it the cut
   // reaches, in indices, and the band around the top strand to cut away.
   final cuts = <(int, int, Path)>[];
   for (var i = 0; i < n; i++) {
-    for (var j = i + 2; j < n; j++) {
+    for (int j = i + 2; j < n; j++) {
       if (i == 0 && j == n - 1) continue;
-      final a = xy(i);
-      final c = xy(j);
-      final r = xy(i + 1) - a;
-      final s = xy(j + 1) - c;
-      final denominator = r.dx * s.dy - r.dy * s.dx;
+      final ui.Offset a = xy(i);
+      final ui.Offset c = xy(j);
+      final ui.Offset r = xy(i + 1) - a;
+      final ui.Offset s = xy(j + 1) - c;
+      final double denominator = r.dx * s.dy - r.dy * s.dx;
       if (denominator == 0) continue;
-      final t = ((c - a).dx * s.dy - (c - a).dy * s.dx) / denominator;
-      final u = ((c - a).dx * r.dy - (c - a).dy * r.dx) / denominator;
+      final double t = ((c - a).dx * s.dy - (c - a).dy * s.dx) / denominator;
+      final double u = ((c - a).dx * r.dy - (c - a).dy * r.dx) / denominator;
       if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-      final zi = centreline[i].z + (centreline[i + 1].z - centreline[i].z) * t;
-      final zj = centreline[j].z + (centreline[j + 1].z - centreline[j].z) * u;
+      final double zi =
+          centreline[i].z + (centreline[i + 1].z - centreline[i].z) * t;
+      final double zj =
+          centreline[j].z + (centreline[j + 1].z - centreline[j].z) * u;
       final (top, under) = zi > zj ? (i, j) : (j, i);
       // Far enough along each strand to clear the other at this angle.
-      final sine = denominator.abs() / (r.distance * s.distance);
-      final reach = 1.5 * (width + silhouetteClearance) / sine;
+      final double sine = denominator.abs() / (r.distance * s.distance);
+      final double reach = 1.5 * (width + silhouetteClearance) / sine;
       int span(int k) {
         var m = 1;
         while ((xy(k + m) - xy(k - m)).distance < 2 * reach) {
@@ -128,7 +130,7 @@ Path silhouette() {
         return m;
       }
 
-      final m = span(top);
+      final int m = span(top);
       cuts.add((
         under,
         span(under),
@@ -140,9 +142,9 @@ Path silhouette() {
   const piece = 20;
   var shape = Path();
   for (var k = 0; k < n; k += piece) {
-    var part = ribbon(k, k + piece + 1, width);
+    ui.Path part = ribbon(k, k + piece + 1, width);
     for (final (under, reach, band) in cuts) {
-      final apart = (under - k - piece ~/ 2) % n;
+      final int apart = (under - k - piece ~/ 2) % n;
       if (math.min(apart, n - apart) <= piece ~/ 2 + reach) {
         part = Path.combine(PathOperation.difference, part, band);
       }
@@ -165,8 +167,8 @@ List<List<Offset>> polygons(Path path, double step) => [
 /// thread, back to front.
 List<(List<Offset>, Color)> threadSegments() {
   const step = 6;
-  final n = centreline.length - 1;
-  final segments = [
+  final int n = centreline.length - 1;
+  final List<List<int>> segments = [
     for (var s = 0; s < n; s += step)
       [for (var i = s; i <= math.min(s + step, n); i++) i],
   ]..sort((a, b) => depth(a).compareTo(depth(b)));
@@ -191,10 +193,7 @@ void paintFlat(Canvas canvas, double size, double fill) {
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
   for (final (points, color) in threadSegments()) {
-    canvas.drawPath(
-      Path()..addPolygon(points, false),
-      paint..color = color,
-    );
+    canvas.drawPath(Path()..addPolygon(points, false), paint..color = color);
   }
   canvas.restore();
 }
@@ -203,13 +202,13 @@ String hex(Color color) =>
     (color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, "0");
 
 String number(double v) {
-  final s = v.toStringAsFixed(2);
+  final String s = v.toStringAsFixed(2);
   return s.contains(".") ? s.replaceFirst(RegExp(r"\.?0+$"), "") : s;
 }
 
 /// Units of [pathData] per knot unit, for the same arguments.
 double pathScale(double size, double fill, double width) {
-  final knot = bounds(width / 2);
+  final ui.Rect knot = bounds(width / 2);
   return size * fill / math.max(knot.width, knot.height);
 }
 
@@ -222,8 +221,8 @@ String pathData(
   Iterable<List<Offset>> parts, {
   bool closed = false,
 }) {
-  final knot = bounds(width / 2);
-  final scale = pathScale(size, fill, width);
+  final ui.Rect knot = bounds(width / 2);
+  final double scale = pathScale(size, fill, width);
   Offset map(Offset p) => (p - knot.center) * scale + Offset(size, size) / 2;
   return [
     for (final part in parts)
@@ -242,12 +241,12 @@ Future<Uint8List> png(
 ) async {
   const supersample = 4;
   final big = ui.PictureRecorder();
-  draw(
-    Canvas(big)..scale(supersample.toDouble()),
-    size.toDouble(),
+  draw(Canvas(big)..scale(supersample.toDouble()), size.toDouble());
+  final ui.Picture picture = big.endRecording();
+  final ui.Image image = await picture.toImage(
+    size * supersample,
+    size * supersample,
   );
-  final picture = big.endRecording();
-  final image = await picture.toImage(size * supersample, size * supersample);
   picture.dispose();
   final small = ui.PictureRecorder();
   Canvas(small).drawImageRect(
@@ -262,10 +261,10 @@ Future<Uint8List> png(
     Paint()..filterQuality = FilterQuality.medium,
   );
   image.dispose();
-  final smallPicture = small.endRecording();
-  final out = await smallPicture.toImage(size, size);
+  final ui.Picture smallPicture = small.endRecording();
+  final ui.Image out = await smallPicture.toImage(size, size);
   smallPicture.dispose();
-  final bytes = await out.toByteData(format: ui.ImageByteFormat.png);
+  final ByteData? bytes = await out.toByteData(format: ui.ImageByteFormat.png);
   out.dispose();
   return bytes!.buffer.asUint8List();
 }
@@ -275,9 +274,9 @@ Uint8List ico(List<(int, Uint8List)> frames) {
   final header = ByteData(6 + 16 * frames.length)
     ..setUint16(2, 1, Endian.little)
     ..setUint16(4, frames.length, Endian.little);
-  var offset = header.lengthInBytes;
+  int offset = header.lengthInBytes;
   for (final (i, (size, data)) in frames.indexed) {
-    final e = 6 + 16 * i;
+    final int e = 6 + 16 * i;
     header
       ..setUint8(e, size % 256)
       ..setUint8(e + 1, size % 256)
@@ -294,18 +293,15 @@ Uint8List ico(List<(int, Uint8List)> frames) {
 }
 
 void main() {
-  final out = Platform.environment["LOOM_ICONS"];
+  final String? out = Platform.environment["LOOM_ICONS"];
 
   testWidgets("render icons", skip: out == null, (tester) async {
     await tester.runAsync(() async {
-      void write(String path, List<int> bytes) =>
-          (File("$out/$path")..createSync(recursive: true)).writeAsBytesSync(
-            bytes,
-          );
-      void tile(Canvas c, double size) => c.drawRect(
-        Rect.fromLTWH(0, 0, size, size),
-        Paint()..color = white,
-      );
+      void write(String path, List<int> bytes) => (File(
+        "$out/$path",
+      )..createSync(recursive: true)).writeAsBytesSync(bytes);
+      void tile(Canvas c, double size) =>
+          c.drawRect(Rect.fromLTWH(0, 0, size, size), Paint()..color = white);
 
       // Android: the adaptive foreground, also the splash icon, and the
       // legacy icon (a rounded white tile), per density. The knot reaches
@@ -363,7 +359,7 @@ void main() {
       );
 
       // Favicons: the flat thread, full bleed.
-      final frames = [
+      final List<(int, Uint8List)> frames = [
         for (final size in [16, 32, 48])
           (size, await png(size, (c, s) => paintFlat(c, s, 1))),
       ];
@@ -372,7 +368,7 @@ void main() {
       }
       write("web/favicon.png", frames[1].$2);
       write("web/favicon.ico", ico(frames));
-      final strokes = [
+      final List<String> strokes = [
         for (final (points, color) in threadSegments())
           '<path stroke="#${hex(color)}" d="${pathData(100, 1, flatWidth, [points])}"/>',
       ];

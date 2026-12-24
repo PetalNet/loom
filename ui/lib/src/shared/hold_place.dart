@@ -12,12 +12,15 @@ import "package:flutter/widgets.dart";
 /// message. A drag or fling in progress carries on.
 void holdPlace(BuildContext context, double growth) {
   if (growth == 0) return;
-  final scrollable = Scrollable.maybeOf(context, axis: Axis.vertical);
-  final box = context.findRenderObject();
-  final view = scrollable?.context.findRenderObject();
+  final ScrollableState? scrollable = Scrollable.maybeOf(
+    context,
+    axis: Axis.vertical,
+  );
+  final RenderObject? box = context.findRenderObject();
+  final RenderObject? view = scrollable?.context.findRenderObject();
   if (scrollable == null || box is! RenderBox || view is! RenderBox) return;
   if (!box.hasSize || !view.hasSize) return;
-  final p = scrollable.position;
+  final ScrollPosition p = scrollable.position;
   if (!p.hasPixels || !p.hasContentDimensions) return;
   if (p.pixels <= p.minScrollExtent + 1) return;
   RenderObject? sliver = box.parent;
@@ -25,14 +28,14 @@ void holdPlace(BuildContext context, double growth) {
     sliver = sliver.parent;
   }
   if (sliver is! RenderSliver) return;
-  final grows = applyGrowthDirectionToAxisDirection(
+  final AxisDirection grows = applyGrowthDirectionToAxisDirection(
     p.axisDirection,
     sliver.constraints.growthDirection,
   );
   // Growing downwards leaves the top alone already.
   if (grows != AxisDirection.up) return;
   // Starts above the screen: what shows is below the change.
-  final top = view.localToGlobal(Offset.zero).dy;
+  final double top = view.localToGlobal(Offset.zero).dy;
   if (box.localToGlobal(Offset.zero).dy < top) return;
   // Unlike a jump, this doesn't end the gesture that is scrolling.
   p.correctBy(math.max(growth, p.minScrollExtent - p.pixels));

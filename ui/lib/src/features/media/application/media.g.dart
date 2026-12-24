@@ -121,7 +121,7 @@ final class MediaBytesProvider
   }
 }
 
-String _$mediaBytesHash() => r'b7b88865f5212b96b47e8c62e9395f639173952c';
+String _$mediaBytesHash() => r'dc8661c0653a9f1d0877cc1f5c84a8f018d2456b';
 
 /// A photo, thumbnail or file, shared by every widget showing it. The SDK's
 /// media store (IndexedDB on web, SQLite elsewhere) keeps it across reloads;
@@ -230,7 +230,7 @@ final class MediaPixelsProvider
   }
 }
 
-String _$mediaPixelsHash() => r'd855b24ce1100aa27bbfa40ae8cc1ee09683508e';
+String _$mediaPixelsHash() => r'1035cbfb707dd2fec6d41c6d9da0f7bd53578a3a';
 
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or
@@ -339,7 +339,7 @@ final class LinkPreviewCacheProvider
   }
 }
 
-String _$linkPreviewCacheHash() => r'2a97c901ad043fc46b332938bfd2b3b15c7242d5';
+String _$linkPreviewCacheHash() => r'f9bfbe70e646914635ae9a4e317d77217aa02e74';
 
 /// Null when nothing is persisted (see [cacheStorage]).
 
@@ -426,7 +426,7 @@ final class LinkPreviewProvider
   }
 }
 
-String _$linkPreviewHash() => r'd7147229041e05ceeeafb4489601436795ca751d';
+String _$linkPreviewHash() => r'addfcc44f720a3b7224f3e13ed3e5b7ffdb34d8e';
 
 /// The preview service's card for a link, kept like [mediaBytes], and on the
 /// device for when the service can't be reached (#463).

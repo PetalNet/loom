@@ -90,7 +90,7 @@ void main() {
         "--slurp",
         final path,
       ]:
-        final runs = switch (path) {
+        final List<List<loom.Json>>? runs = switch (path) {
           "$listing/android.yml/runs?per_page=100" => pages,
           "$listing/ci.yml/runs?per_page=100" => ciPages,
           _ => fail("unexpected listing $path"),
@@ -128,7 +128,7 @@ void main() {
         return cert;
       case ["/tools/aapt", "dump", "badging", _]:
         if (downloads.isEmpty || downloads.last == 15) return badging;
-        final n = downloads.last + 18;
+        final int n = downloads.last + 18;
         return badging
             .replaceAll("2033", "${n + 2000}")
             .replaceAll("0.1.33", "0.1.$n");
@@ -140,9 +140,11 @@ void main() {
   /// Stands in for `fdroid update`: indexes every APK in repo/.
   Future<void> update() async {
     updates++;
-    final versions = loom.entries(index);
-    for (final file in index.parent.listSync().whereType<File>()) {
-      final code = RegExp(r"_(\d+)\.apk$").firstMatch(file.path)?.group(1);
+    final Map<int, String> versions = loom.entries(index);
+    for (final File file in index.parent.listSync().whereType<File>()) {
+      final String? code = RegExp(r"_(\d+)\.apk$")
+          .firstMatch(file.path)
+          ?.group(1);
       if (code != null) versions[int.parse(code)] = await loom.digest(file);
     }
     writeIndex(versions);
@@ -176,15 +178,20 @@ void main() {
   test("takes pushes in order across pages, behind unfinished ones", () async {
     await pull();
     run["run_attempt"] = 2; // Already published this push.
-    final oldSpike = {...run, "id": 14, "run_number": 9};
-    final second = {
+    final Map<String, dynamic> oldSpike = {...run, "id": 14, "run_number": 9};
+    final Map<String, dynamic> second = {
       ...run,
       "id": 16,
       "run_number": 11,
       "run_attempt": 1,
       "status": "in_progress",
     };
-    final third = {...run, "id": 17, "run_number": 12, "run_attempt": 1};
+    final Map<String, dynamic> third = {
+      ...run,
+      "id": 17,
+      "run_number": 12,
+      "run_attempt": 1,
+    };
     pages = [
       [third],
       [second, run, oldSpike],
@@ -196,17 +203,14 @@ void main() {
     await pull();
     expect(downloads, [15, 16, 17]);
     expect(updates, 3);
-    expect(
-      loom.entries(index).keys,
-      unorderedEquals([2032, 2033, 2034, 2035]),
-    );
+    expect(loom.entries(index).keys, unorderedEquals([2032, 2033, 2034, 2035]));
   });
 
   test("ci.yml runs follow android.yml's despite lower numbers", () async {
     // ci.yml restarts run numbers at 1; its pushes still come after
     // android.yml's, and a ci.yml run 1 never counts as already published.
     await pull();
-    final ci = {
+    final Map<String, dynamic> ci = {
       ...run,
       "id": 20,
       "run_number": 1,
@@ -258,9 +262,7 @@ void main() {
   });
 
   test("a failed rerun does not hide a successful attempt", () async {
-    priorAttempts["repos/PetalNet/loom/actions/runs/15/attempts/1"] = {
-      ...run,
-    };
+    priorAttempts["repos/PetalNet/loom/actions/runs/15/attempts/1"] = {...run};
     run.addAll({"conclusion": "failure", "run_attempt": 2});
     await pull();
     await pull();
@@ -270,10 +272,7 @@ void main() {
   test("finds the APK an earlier attempt signed", () async {
     // Attempt 1 signed, then one other job failed and was rerun alone twice.
     run["run_attempt"] = 3;
-    missing = {
-      "${loom.artifact}-attempt-3",
-      "${loom.artifact}-attempt-2",
-    };
+    missing = {"${loom.artifact}-attempt-3", "${loom.artifact}-attempt-2"};
     await pull();
     expect(artifacts.last, "${loom.artifact}-attempt-1");
     expect(loom.entries(index).keys, unorderedEquals([2032, 2033]));
@@ -281,10 +280,7 @@ void main() {
 
   test("a run with no signed APK still fails", () async {
     run["run_attempt"] = 2;
-    missing = {
-      "${loom.artifact}-attempt-2",
-      "${loom.artifact}-attempt-1",
-    };
+    missing = {"${loom.artifact}-attempt-2", "${loom.artifact}-attempt-1"};
     await expectLater(pull(), throwsA(isA<loom.CommandException>()));
     expect(loom.entries(index).keys, [2032]);
   });
@@ -349,7 +345,7 @@ void main() {
 
     test("other and additional signers", () async {
       final good = cert;
-      for (final bad in [
+      for (final String bad in [
         good.replaceAll(loom.certificate, "bad"),
         "$good\nSigner #2 certificate SHA-256 digest: bad",
       ]) {

@@ -15,7 +15,7 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),

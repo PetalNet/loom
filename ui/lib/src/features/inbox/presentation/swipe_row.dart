@@ -52,10 +52,10 @@ class SwipeRow extends HookWidget {
     String label(SwipeChoice a) =>
         archived && a == SwipeChoice.archive ? "Unarchive" : a.label;
 
-    final offset = useState<double>(0);
-    final dragging = useState(false);
-    final amount = offset.value;
-    final enabled = left != SwipeChoice.none || right != SwipeChoice.none;
+    final ValueNotifier<double> offset = useState<double>(0);
+    final ValueNotifier<bool> dragging = useState(false);
+    final double amount = offset.value;
+    final bool enabled = left != SwipeChoice.none || right != SwipeChoice.none;
     void trigger(SwipeChoice action) {
       offset.value = 0;
       if (action != SwipeChoice.none) run(action);
@@ -63,8 +63,8 @@ class SwipeRow extends HookWidget {
 
     void finish() {
       dragging.value = false;
-      final delta = offset.value;
-      final selected = delta < 0 ? left : right;
+      final double delta = offset.value;
+      final SwipeChoice selected = delta < 0 ? left : right;
       if (delta.abs() < 48) {
         offset.value = 0;
       } else if (selected == SwipeChoice.setup) {
@@ -130,10 +130,10 @@ class SwipeRow extends HookWidget {
               tween: Tween(end: amount),
               child: child,
               builder: (context, x, content) {
-                final shown = x < 0 ? left : right;
-                final open = x.abs();
-                final ready = (open / 48).clamp(0.0, 1.0);
-                final cs = Theme.of(context).colorScheme;
+                final SwipeChoice shown = x < 0 ? left : right;
+                final double open = x.abs();
+                final double ready = (open / 48).clamp(0.0, 1.0);
+                final ColorScheme cs = Theme.of(context).colorScheme;
                 return Stack(
                   children: [
                     if (backdrop case final fill?)

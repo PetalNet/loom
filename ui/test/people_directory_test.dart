@@ -15,7 +15,7 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final contacts = [
+    final IList<Contact> contacts = [
       for (final name in ["Zoe", "alex"])
         Contact(
           id: name,
@@ -42,8 +42,8 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final alex = find.text("alex");
-    final zoe = find.text("Zoe");
+    final Finder alex = find.text("alex");
+    final Finder zoe = find.text("Zoe");
     check(t.getTopLeft(alex).dy).isLessThan(t.getTopLeft(zoe).dy);
     await t.enterText(find.byType(TextField), "   @ALEX  ");
     await t.pump();

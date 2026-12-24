@@ -40,11 +40,14 @@ class RowAnchors {
   /// Notes which rows of [list] came in since [prev].
   void arrive(List<Event> prev, List<Event> list) {
     (String, String) key(Event e) => (e.roomId, e.id);
-    final keys = arrivedKeys(prev.map(key).toList(), list.map(key).toList());
+    final Set<(String, String)> keys = arrivedKeys(
+      prev.map(key).toList(),
+      list.map(key).toList(),
+    );
     if (keys.isEmpty) return;
     // Worked out from the new list itself: the rows derived from it are not
     // yet rebuilt when this hears of it.
-    final at = {
+    final Set<int> at = {
       for (final (i, e) in list.indexed)
         if (keys.contains(key(e))) i,
     };
@@ -57,16 +60,16 @@ class RowAnchors {
     for (final MapEntry(key: first, value: count) in photoStacks(
       list,
     ).entries) {
-      final last = first + count - 1;
+      final int last = first + count - 1;
       if (!at.contains(last)) continue;
-      final joined = [
+      final List<int> joined = [
         for (var i = first; i <= last; i++)
           if (at.contains(i)) i,
       ];
       folded.addAll(joined.where((i) => i != last));
       if (joined.length < count) joining[last] = joined.length;
     }
-    final arrived = [
+    final List<Arrival> arrived = [
       for (final i in at)
         if (!folded.contains(i))
           if (joining[i] case final joined?)

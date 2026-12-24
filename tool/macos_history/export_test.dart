@@ -20,11 +20,13 @@ void main() {
   late File destination;
 
   setUp(() {
-    final folder = Directory.systemTemp.createTempSync("export-test-");
+    final Directory folder = Directory.systemTemp.createTempSync(
+      "export-test-",
+    );
     addTearDown(() => folder.deleteSync(recursive: true));
     source = File("${folder.path}/chat ?#.db");
     destination = File("${folder.path}/out.json");
-    final created = Process.runSync("sqlite3", [
+    final ProcessResult created = Process.runSync("sqlite3", [
       "-bail",
       source.path,
       """
@@ -57,7 +59,7 @@ void main() {
   });
 
   test("exports iMessages to a new private file", () async {
-    final original = source.readAsBytesSync();
+    final Uint8List original = source.readAsBytesSync();
     expect(await export(source, destination), (
       chats: 1,
       messages: 3,
@@ -66,9 +68,9 @@ void main() {
     ));
     expect(source.readAsBytesSync(), original);
     expect(destination.statSync().mode & 0x1ff, 0x180); // rw-------
-    final data = destination.readAsBytesSync();
+    final Uint8List data = destination.readAsBytesSync();
     expect(ByteData.sublistView(data).getUint32(0), data.length - 4);
-    final text = utf8.decode(data.sublist(4));
+    final String text = utf8.decode(data.sublist(4));
     expect(text, isNot(contains("private")));
     expect(jsonDecode(text), {
       "messages": [
@@ -115,7 +117,7 @@ void main() {
       throwsA(isA<TooLargeException>()),
     );
     expect(destination.existsSync(), isFalse);
-    final stats = await export(
+    final Stats stats = await export(
       source,
       destination,
       since: 1678307201000,
@@ -126,12 +128,12 @@ void main() {
 
   test("reads only inline strings from attributed bodies", () {
     String? read(List<int> bytes) => attributedText(Uint8List.fromList(bytes));
-    final text = "🌷" * 50;
+    final String text = "🌷" * 50;
     expect(
       read([...prefix, 0x81, 0xc8, 0x00, ...utf8.encode(text), 0x86]),
       text,
     );
-    for (final invalid in [
+    for (final List<int> invalid in [
       prefix,
       [...prefix, 5, ...utf8.encode("abc"), 0x86],
       [...prefix, 1, 0xff, 0x86],

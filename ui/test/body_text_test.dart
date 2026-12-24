@@ -18,7 +18,7 @@ void main() {
     final urls = <Uri>[];
     final tap = TapGestureRecognizer();
     addTearDown(tap.dispose);
-    final span = bodySpan(
+    final TextSpan span = bodySpan(
       "[bad](http://[bad) [ok](https://example.org)",
       const TextStyle(),
       recognizerFor: (uri) {
@@ -43,7 +43,7 @@ void main() {
         "See https://example.org/a. Or (https://example.org/b), "
         "https://en.wikipedia.org/wiki/Loom_(disambiguation)! "
         "and [docs](https://example.org/c) ftp://no.example";
-    final span = bodySpan(
+    final TextSpan span = bodySpan(
       raw,
       const TextStyle(),
       recognizerFor: (uri) {

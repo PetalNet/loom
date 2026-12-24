@@ -67,37 +67,40 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   @override
   void initState() {
     super.initState();
-    final book = ref.read(addressBookProvider(widget.session));
-    final id = book.store.root(widget.contact.id);
-    final p = book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
-    final parts = _splitName(p.name);
+    final AddressBook book = ref.read(addressBookProvider(widget.session));
+    final String id = book.store.root(widget.contact.id);
+    final Contact p =
+        book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
+    final (String, String) parts = _splitName(p.name);
     _first = TextEditingController(text: parts.$1);
     _last = TextEditingController(text: parts.$2);
 
-    final savedLabels = book.handleLabels(id);
+    final Map<String, String> savedLabels = book.handleLabels(id);
     final seenPhones = <String>{};
     final seenEmails = <String>{};
-    for (final h in book.handles(id)) {
+    for (final String h in book.handles(id)) {
       if (h.startsWith("tel:")) {
-        final raw = h.substring(4).trim();
-        final key = mergeKey(h) ?? h.toLowerCase();
+        final String raw = h.substring(4).trim();
+        final String key = mergeKey(h) ?? h.toLowerCase();
         if (raw.isEmpty || !seenPhones.add(key)) continue;
-        final label = savedLabels[key] ?? savedLabels[h] ?? _phoneLabels.first;
+        final String label =
+            savedLabels[key] ?? savedLabels[h] ?? _phoneLabels.first;
         _phones.add(_EditableField(label: label, initial: raw));
       } else if (h.startsWith("mailto:")) {
-        final raw = h.substring(7).trim();
-        final key = mergeKey(h) ?? h.toLowerCase();
+        final String raw = h.substring(7).trim();
+        final String key = mergeKey(h) ?? h.toLowerCase();
         if (raw.isEmpty || !seenEmails.add(key)) continue;
-        final label = savedLabels[key] ?? savedLabels[h] ?? _emailLabels.first;
+        final String label =
+            savedLabels[key] ?? savedLabels[h] ?? _emailLabels.first;
         _emails.add(_EditableField(label: label, initial: raw));
       }
     }
   }
 
   static (String, String) _splitName(String full) {
-    final trimmed = full.trim();
+    final String trimmed = full.trim();
     if (trimmed.isEmpty) return ("", "");
-    final idx = trimmed.indexOf(RegExp(r"\s+"));
+    final int idx = trimmed.indexOf(RegExp(r"\s+"));
     if (idx < 0) return (trimmed, "");
     return (trimmed.substring(0, idx).trim(), trimmed.substring(idx).trim());
   }
@@ -106,17 +109,17 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   void dispose() {
     _first.dispose();
     _last.dispose();
-    for (final field in _phones) {
+    for (final _EditableField field in _phones) {
       field.dispose();
     }
-    for (final field in _emails) {
+    for (final _EditableField field in _emails) {
       field.dispose();
     }
     super.dispose();
   }
 
   void _cycleLabel(_EditableField field, List<String> cycle) {
-    final idx = cycle.indexOf(field.label);
+    final int idx = cycle.indexOf(field.label);
     setState(() {
       field.label = cycle[(idx + 1) % cycle.length];
     });
@@ -139,7 +142,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   void _removeField(List<_EditableField> list, int index) {
-    final removed = list.removeAt(index);
+    final _EditableField removed = list.removeAt(index);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
   }
@@ -148,27 +151,27 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final book = ref.read(addressBookProvider(widget.session));
-      final id = book.store.root(widget.contact.id);
-      final combinedName = [
+      final AddressBook book = ref.read(addressBookProvider(widget.session));
+      final String id = book.store.root(widget.contact.id);
+      final String combinedName = [
         _first.text.trim(),
         _last.text.trim(),
       ].where((s) => s.isNotEmpty).join(" ");
 
       final lines = <String>[];
       final labels = <String, String>{};
-      for (final f in _phones) {
-        final v = f.controller.text.trim();
+      for (final _EditableField f in _phones) {
+        final String v = f.controller.text.trim();
         if (v.isEmpty) continue;
         lines.add(v);
-        final key = mergeKey("tel:$v") ?? "tel:${v.toLowerCase()}";
+        final String key = mergeKey("tel:$v") ?? "tel:${v.toLowerCase()}";
         labels[key] = f.label;
       }
-      for (final f in _emails) {
-        final v = f.controller.text.trim();
+      for (final _EditableField f in _emails) {
+        final String v = f.controller.text.trim();
         if (v.isEmpty) continue;
         lines.add(v);
-        final key = mergeKey("mailto:$v") ?? "mailto:${v.toLowerCase()}";
+        final String key = mergeKey("mailto:$v") ?? "mailto:${v.toLowerCase()}";
         labels[key] = f.label;
       }
 
@@ -185,7 +188,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
-    final ok = await showDialog<bool>(
+    final bool? ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text("Remove from Loom?"),
@@ -218,12 +221,13 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final book = ref.watch(addressBookProvider(widget.session));
-    final id = book.store.root(widget.contact.id);
-    final p = book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final String id = book.store.root(widget.contact.id);
+    final Contact p =
+        book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
     final hasBanner = book.banner(id) != null;
-    final saved = book.store.saved(id);
+    final bool saved = book.store.saved(id);
 
     final page = Scaffold(
       backgroundColor: Colors.transparent,
@@ -400,11 +404,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
         ),
       ),
     );
-    return ContactBackdrop(
-      session: widget.session,
-      contact: p,
-      child: page,
-    );
+    return ContactBackdrop(session: widget.session, contact: p, child: page);
   }
 }
 
@@ -414,8 +414,8 @@ class _GroupedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final hairline = cs.outlineVariant.withValues(alpha: 0.35);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color hairline = cs.outlineVariant.withValues(alpha: 0.35);
     return Material(
       color: cs.surfaceContainer,
       borderRadius: BorderRadius.circular(20),
@@ -453,7 +453,7 @@ class _PlainInputRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: TextField(
@@ -507,7 +507,7 @@ class _LabeledInputRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       child: Row(
@@ -599,7 +599,7 @@ class _AddFieldRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       child: Padding(

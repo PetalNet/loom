@@ -5,7 +5,6 @@ include: package:very_good_analysis/analysis_options.yaml
 analyzer:
   errors:
     invalid_annotation_target: ignore
-    unused_element_parameter: ignore
 
   exclude:
     # Separate Android worker package with private, local-only dependencies.
@@ -42,8 +41,13 @@ linter:
     prefer_relative_imports: true
     always_use_package_imports: false
     lines_longer_than_80_chars: false
+    # The formatter adds and removes them.
+    require_trailing_commas: false
     public_member_api_docs: false
+    # Types are written where the right side doesn't show them.
     omit_local_variable_types: false
+    omit_obvious_local_variable_types: true
+    specify_nonobvious_local_variable_types: true
 
     # Extra rules, not in VGA
     avoid_classes_with_only_static_members: true
@@ -56,7 +60,6 @@ linter:
     prefer_mixin: true
     unnecessary_null_aware_operator_on_extension_on_nullable: true
     unreachable_from_main: true
-    require_trailing_commas: true
 
     # Rules with false-positives, not in VGA
     discarded_futures: true
@@ -71,7 +74,3 @@ linter:
     use_null_aware_elements: true
     unnecessary_ignore: true
     use_truncating_division: true
-
-
-formatter:
-  trailing_commas: preserve

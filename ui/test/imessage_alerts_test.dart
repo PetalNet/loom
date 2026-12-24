@@ -28,7 +28,7 @@ void main() {
         "preview": "private",
       });
     visible.clear();
-    final messenger =
+    final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           ..setMockMethodCallHandler(alerts, (call) async {
             if (call.method == "alertsVisible") {
@@ -57,7 +57,8 @@ void main() {
     (t) async {
       const system = MethodChannel("dev.petalnet.loom/alerts");
       final network = OpenBubblesNetwork();
-      final messenger = t.binding.defaultBinaryMessenger;
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
       const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
       var enabled = true;
       running = true;
@@ -86,9 +87,7 @@ void main() {
       await t.pumpWidget(
         ProviderScope(
           overrides: [openBubblesProvider.overrideWithValue(network)],
-          child: const MaterialApp(
-            home: BackgroundDeliveryPage(session: null),
-          ),
+          child: const MaterialApp(home: BackgroundDeliveryPage(session: null)),
         ),
       );
       await t.pumpAndSettle();
@@ -115,7 +114,8 @@ void main() {
   ) async {
     const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
     final network = OpenBubblesNetwork();
-    final messenger = t.binding.defaultBinaryMessenger;
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
     prefs["background"] = true;
     messenger.setMockMethodCallHandler(channel, (call) async => false);
     addTearDown(() {
@@ -141,9 +141,7 @@ void main() {
 
   testWidgets(
     "disabled background delivery can be turned on and off explicitly",
-    (
-      t,
-    ) async {
+    (t) async {
       check(await iMessageBackgroundEnabled()).isFalse();
       check(running).isFalse();
       await changeIMessageBackground(true);
@@ -177,8 +175,8 @@ void main() {
       check(visible.last["local"]).equals(local);
       check(visible.last["chat"]).equals(peer);
       check(prefs["preview"]).equals("full");
-      final hash = "a" * 64;
-      final scope = roomScope("$localApple:$hash");
+      final String hash = "a" * 64;
+      final String scope = roomScope("$localApple:$hash");
       await control.set("muted", true, scope: roomScope("matrix"));
       await control.set("muted", true, scope: scope);
       await t.pump();
@@ -195,7 +193,7 @@ void main() {
       check(prefs["preview"]).equals("sender");
       check(prefs["enabled"]).equals(false);
       check(running).isFalse();
-      final before = visible.length;
+      final int before = visible.length;
       await t.pump(const Duration(seconds: 20));
       check(visible.length).isGreaterThan(before);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

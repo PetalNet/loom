@@ -27,7 +27,10 @@ class AndroidPcmSource implements PcmSource {
 
   @override
   Future<PcmChunk?> read() async {
-    final chunk = await voiceChannel.invokeListMethod<Object?>("read", _id);
+    final List<Object?>? chunk = await voiceChannel.invokeListMethod<Object?>(
+      "read",
+      _id,
+    );
     if (chunk == null) return null;
     final bytes = chunk[1]! as Uint8List;
     return (
@@ -39,7 +42,7 @@ class AndroidPcmSource implements PcmSource {
 
   @override
   Future<void> close() async {
-    final id = _id;
+    final int? id = _id;
     _id = null;
     if (id != null) await voiceChannel.invokeMethod<void>("close", id);
   }

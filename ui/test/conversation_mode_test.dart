@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/shell.dart" show Shell;
@@ -23,11 +24,13 @@ void main() {
     t,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    final store = await SharedPreferences.getInstance();
+    final SharedPreferences store = await SharedPreferences.getInstance();
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final first = person.routes.first;
-    final last = person.routes.last;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final Endpoint first = person.routes.first;
+    final Endpoint last = person.routes.last;
     RoomDrafts(store, session.userId()).write(last.roomId, "unfinished", null);
     await t.pumpWidget(
       ProviderScope(
@@ -50,11 +53,11 @@ void main() {
     check(find.byTooltip("Send via ${last.network.label}").evaluate().length)
         .equals(1);
     check(find.text("unfinished").evaluate().length).equals(1);
-    final label = find.byTooltip("Send via ${last.network.label}");
+    final Finder label = find.byTooltip("Send via ${last.network.label}");
     await t.longPress(label);
     await t.pumpAndSettle();
     check(find.text("unfinished").evaluate().length).equals(1);
-    final gesture = await t.startGesture(t.getCenter(label));
+    final TestGesture gesture = await t.startGesture(t.getCenter(label));
     await t.pump(const Duration(milliseconds: 650));
     await gesture.moveBy(const Offset(0, -40));
     await t.pump();
@@ -74,7 +77,9 @@ void main() {
       await t.binding.setSurfaceSize(const Size(1220, 850));
       addTearDown(() => t.binding.setSurfaceSize(null));
       final session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
       Future<void> show(Endpoint route) async {
         await t.pumpWidget(
           ProviderScope(
@@ -91,7 +96,7 @@ void main() {
       }
 
       await show(person.routes.first);
-      final before = chatContainer(t);
+      final ProviderContainer before = chatContainer(t);
       await show(person.routes.last);
       check(identical(before, chatContainer(t))).isTrue();
     },
@@ -103,15 +108,11 @@ void main() {
       final prefs = Control("test-user", null);
       addTearDown(prefs.dispose);
       const local = "local:imessage:example";
-      final scope = roomScope(local);
+      final String scope = roomScope(local);
       await applyRouteSettings(
         prefs,
         [local, "!matrix:example.org"],
-        {
-          "typing": false,
-          "privateReceipts": true,
-          "shareAppleReads": true,
-        },
+        {"typing": false, "privateReceipts": true, "shareAppleReads": true},
       );
       check(prefs.local("typing", scope)).equals(false);
       check(prefs.local("privateReceipts", scope)).isNull();
@@ -143,13 +144,17 @@ void main() {
       "b" => "me@example.org",
       _ => null,
     };
-    final names = senderLabels(prefs, all, senderLabel: label);
+    final Map<String, String> names = senderLabels(
+      prefs,
+      all,
+      senderLabel: label,
+    );
     check(names["a"]).equals("iMessage · +15550123456");
     check(names["b"]).equals("iMessage · me@example.org");
     // Nothing tells these two apart: counted after the name, never before.
     check(names["personal"]).equals("Discord");
     check(names["work"]).equals("Discord (2)");
-    final reversed = senderLabels(
+    final Map<String, String> reversed = senderLabels(
       prefs,
       all.reversed.toList(),
       senderLabel: label,
@@ -175,11 +180,11 @@ void main() {
       network: Network.messages,
       handle: "!r:x",
     );
-    final to = senderLabels(
-      prefs,
-      [phone, mail, bare],
-      senderLabel: (_) => "+15550199",
-    );
+    final Map<String, String> to = senderLabels(prefs, [
+      phone,
+      mail,
+      bare,
+    ], senderLabel: (_) => "+15550199");
     check(to["p"]).equals("Google Messages · to +15550100");
     check(to["m"]).equals("Google Messages · to sam@example.org");
     // A room ID tells nobody anything.
@@ -190,13 +195,15 @@ void main() {
     "Combined keeps one sender, Split isolates history and row neighbors",
     (t) async {
       final session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-      final a = person.routes.first.roomId;
-      final b = person.routes.last.roomId;
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
+      final String a = person.routes.first.roomId;
+      final String b = person.routes.last.roomId;
       final container = ProviderContainer.test(
         overrides: previewOverrides(session),
       );
-      final prefs = container.read(controlProvider(session));
+      final Control prefs = container.read(controlProvider(session));
       check(combinedChat(prefs)).isTrue();
       await t.pumpWidget(
         UncontrolledProviderScope(
@@ -236,11 +243,11 @@ void main() {
           .setChat(person.id, ghostForever);
       await t.pumpAndSettle();
       check(find.text("Ghost").evaluate().length).equals(1);
-      final rows = container.read(
+      final IMap<RowKey, TimelineRow> rows = container.read(
         timelineRowsProvider(session, person.id, room: a),
       );
       check(rows.isNotEmpty).isTrue();
-      for (final r in rows.values) {
+      for (final TimelineRow r in rows.values) {
         check(r.merged).isFalse();
         check(r.event.roomId).equals(a);
         if (r.prev != null) check(r.prev!.roomId).equals(a);

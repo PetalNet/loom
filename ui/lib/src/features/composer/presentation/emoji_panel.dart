@@ -13,7 +13,7 @@ import "../../../app/theme.dart";
 import "../data/emoji_aliases.g.dart";
 
 Iterable<MapEntry<String, String>> shortcodeMatches(String prefix) sync* {
-  final exact = emojiAliases[prefix];
+  final String? exact = emojiAliases[prefix];
   if (exact != null) yield MapEntry(prefix, exact);
   yield* emojiAliases.entries.where(
     (a) => a.key != prefix && a.key.startsWith(prefix),
@@ -73,9 +73,9 @@ class _EmojiPanelState extends State<EmojiPanel> {
   }
 
   List<String> get shown {
-    final q = search.text.trim().toLowerCase();
+    final String q = search.text.trim().toLowerCase();
     if (q.isNotEmpty) {
-      final alias = q.replaceAll(RegExp(r"^:|:$"), "");
+      final String alias = q.replaceAll(RegExp(r"^:|:$"), "");
       return {
         if (alias.isNotEmpty) ...shortcodeMatches(alias).map((a) => a.value),
         for (final set in defaultEmojiSet)
@@ -83,7 +83,7 @@ class _EmojiPanelState extends State<EmojiPanel> {
             if (e.name.toLowerCase().contains(q)) e.emoji,
       }.toList();
     }
-    final cat = _tabs[tab].$1;
+    final Category? cat = _tabs[tab].$1;
     if (cat == null) return _recent;
     return [
       for (final e
@@ -102,8 +102,8 @@ class _EmojiPanelState extends State<EmojiPanel> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final list = shown;
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final List<String> list = shown;
     return ColoredBox(
       color: s.surfaceContainerLow,
       child: SizedBox(

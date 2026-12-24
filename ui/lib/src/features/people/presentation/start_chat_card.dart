@@ -26,8 +26,8 @@ class StartChatCard extends StatelessWidget {
       onStart(options.single);
       return;
     }
-    final senders = options.map((o) => o.sender).toSet().length > 1;
-    final chosen = await showDialog<NewChatTarget>(
+    final bool senders = options.map((o) => o.sender).toSet().length > 1;
+    final NewChatTarget? chosen = await showDialog<NewChatTarget>(
       context: context,
       builder: (c) => SimpleDialog(
         title: Text("Start ${service.label} chat with"),
@@ -46,9 +46,9 @@ class StartChatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     final services = <Network, List<NewChatTarget>>{};
-    for (final target in targets) {
+    for (final NewChatTarget target in targets) {
       services.putIfAbsent(target.service, () => []).add(target);
     }
     return Material(

@@ -12,12 +12,12 @@ const _every = Duration(minutes: 5);
 Stream<bool> deployedChanged(String running) async* {
   while (true) {
     try {
-      final res = await web.window
+      final web.Response res = await web.window
           .fetch("version.json".toJS, web.RequestInit(cache: "no-store"))
           .toDart;
       if (res.ok) {
-        final json = (await res.json().toDart).dartify();
-        final commit = json is Map ? json["commit"] : null;
+        final Object? json = (await res.json().toDart).dartify();
+        final Object? commit = json is Map ? json["commit"] : null;
         if (commit is String && commit.isNotEmpty && commit != running) {
           yield true;
           return;
@@ -36,7 +36,7 @@ external JSFunction? get _loomReload;
 /// Loads the deployed build: through index.html's `loomReload`, which hands
 /// over to the new release's service worker first, else a plain reload.
 void reload() {
-  final handOver = _loomReload;
+  final JSFunction<Function>? handOver = _loomReload;
   if (handOver != null) {
     handOver.callAsFunction();
   } else {

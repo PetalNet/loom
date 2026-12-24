@@ -25,7 +25,7 @@ int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
 ///   all refreshed at local midnight
 /// - a week or more: the date, with the year only when it is not this year
 (String, Tick?) ago(DateTime t, DateTime now, [String? locale]) {
-  final age = now.difference(t);
+  final Duration age = now.difference(t);
   if (age < Duration.zero) {
     // Bridge clocks can be a few seconds ahead. Refresh when we catch up.
     if (age > const Duration(seconds: -30)) return ("0s", Tick.second);
@@ -36,7 +36,7 @@ int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
     return ("${age.inSeconds ~/ 5 * 5}s", Tick.fiveSeconds);
   }
   if (age.inMinutes < 60) return ("${age.inMinutes}m", Tick.minute);
-  final days = _calendarDays(t, now);
+  final int days = _calendarDays(t, now);
   return switch (days) {
     0 => (DateFormat.jm(locale).format(t), Tick.day),
     1 => ("Yesterday", Tick.day),
@@ -49,7 +49,7 @@ int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
 /// The quiet day divider's label (stock2, 3): "Today", the weekday within a
 /// week, then the date, with the year only when it is not this year.
 String dayLabel(DateTime t, DateTime now, [String? locale]) {
-  final days = _calendarDays(t, now);
+  final int days = _calendarDays(t, now);
   return switch (days) {
     <= 0 => "Today",
     < 7 => DateFormat.EEEE(locale).format(t),
@@ -62,7 +62,7 @@ String dayLabel(DateTime t, DateTime now, [String? locale]) {
 /// "Yesterday", then the weekday and date, with the year only when it is not
 /// this year.
 String photoDayLabel(DateTime t, DateTime now, [String? locale]) {
-  final days = _calendarDays(t, now);
+  final int days = _calendarDays(t, now);
   return switch (days) {
     <= 0 => "Today",
     1 => "Yesterday",
@@ -84,7 +84,7 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final (label, tick) = ago(time, DateTime.now());
+    final (String label, Tick? tick) = ago(time, DateTime.now());
     // A shared daily tick can be hours old when a new label first subscribes.
     if (tick != null) ref.watch(nowProvider(tick));
     return Text("$prefix$label", style: style);

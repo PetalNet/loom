@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 import "dart:typed_data";
 
 import "package:flutter/foundation.dart"
@@ -30,8 +31,8 @@ bool isVideoPick(XFile x) =>
 /// The synthetic filename of a restored draft isn't a path. Read through
 /// XFile so the preview always uses the bytes the send will use.
 Widget pickThumb(XFile x, {double? size}) {
-  final video = isVideoPick(x);
-  final photo =
+  final bool video = isVideoPick(x);
+  final bool photo =
       x.mimeType?.startsWith("image/") == true ||
       RegExp(
         r"\.(png|jpe?g|gif|heic|webp|avif|bmp|heif)$",
@@ -49,8 +50,11 @@ Widget pickThumb(XFile x, {double? size}) {
   return HookBuilder(
     key: ObjectKey(x),
     builder: (context) {
-      final preview = useMemoized<Future<Uint8List>>(x.readAsBytes, [x]);
-      final bytes = useFuture(preview, preserveState: false).data;
+      final Future<Uint8List> preview = useMemoized<Future<Uint8List>>(
+        x.readAsBytes,
+        [x],
+      );
+      final Uint8List? bytes = useFuture(preview, preserveState: false).data;
       if (bytes == null) return fallback(Symbols.image_rounded);
       return Image.memory(
         bytes,
@@ -237,16 +241,13 @@ class _AttachPanelState extends State<AttachPanel> {
       error = null;
     });
     try {
-      final perm = request
+      final PermissionState perm = request
           ? await PhotoManager.requestPermissionExtend()
           : await PhotoManager.getPermissionState(
               requestOption: const PermissionRequestOption(),
             );
-      final result = perm.hasAccess
-          ? await PhotoManager.getAssetListRange(
-              start: 0,
-              end: 90,
-            )
+      final List<AssetEntity> result = perm.hasAccess
+          ? await PhotoManager.getAssetListRange(start: 0, end: 90)
           : <AssetEntity>[];
       if (mounted) {
         setState(() {
@@ -265,12 +266,12 @@ class _AttachPanelState extends State<AttachPanel> {
   }
 
   Future<void> toggleAsset(AssetEntity a) async {
-    final known = paths[a.id];
+    final String? known = paths[a.id];
     if (known != null) {
       return widget.onToggle(widget.picks.firstWhere((p) => p.path == known));
     }
     try {
-      final file = await a.file;
+      final File? file = await a.file;
       if (!mounted || file == null) return;
       paths[a.id] = file.path;
       widget.onToggle(XFile(file.path));
@@ -284,11 +285,11 @@ class _AttachPanelState extends State<AttachPanel> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final library = widget.library;
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final List<XFile> library = widget.library;
     // Browse comes first everywhere: on phones it opens the system photo
     // picker with multi-select, for older photos or limited access.
-    final count = 1 + (_recent ? photos.length : library.length);
+    final int count = 1 + (_recent ? photos.length : library.length);
     Widget tile({
       required Widget image,
       required int n,
@@ -434,7 +435,7 @@ class _AttachPanelState extends State<AttachPanel> {
                             itemCount: count,
                             itemBuilder: (c, i) {
                               if (_recent && i > 0) {
-                                final a = photos[i - 1];
+                                final AssetEntity a = photos[i - 1];
                                 final video = a.type == AssetType.video;
                                 return tile(
                                   label: video
@@ -483,7 +484,7 @@ class _AttachPanelState extends State<AttachPanel> {
                                   ),
                                 );
                               }
-                              final x = library[i - 1];
+                              final XFile x = library[i - 1];
                               return tile(
                                 label: x.name,
                                 n: number(x.path),

@@ -17,6 +17,5 @@ Stream<String> syncStatus(Ref ref, LoomSession session) {
 /// screen that shows it is in front.
 @Riverpod(retry: noRetry)
 Stream<List<int>?> historyProgress(Ref ref, LoomSession session) =>
-    Stream<void>.periodic(
-      const Duration(seconds: 1),
-    ).asyncMap((_) => session.historyProgress());
+    Stream<void>.periodic(const Duration(seconds: 1))
+        .asyncMap((_) => session.historyProgress());

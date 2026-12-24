@@ -17,7 +17,7 @@ const _picker = MethodChannel("dev.petalnet.loom/openbubbles_backup");
 
 Stream<List<int>> _chunks(bool Function() active) async* {
   while (active()) {
-    final chunk = await _picker.invokeMethod<Uint8List>("read");
+    final Uint8List? chunk = await _picker.invokeMethod<Uint8List>("read");
     if (chunk == null) return;
     yield chunk;
   }
@@ -27,10 +27,10 @@ Future<Backup?> pickOpenBubblesBackup({required bool Function() active}) async {
   if (await _picker.invokeMethod<bool>("pick") != true) return null;
   try {
     if (!active()) return null;
-    final backup = await readBackup(_chunks(active));
+    final Backup backup = await readBackup(_chunks(active));
     if (backup.chats.isEmpty) {
       // Chats with no importable messages are omitted by the decoder.
-      final skipped = backup.skipped;
+      final int skipped = backup.skipped;
       throw FormatException(
         skipped == 0
             ? "No iMessage history to import."
@@ -52,22 +52,24 @@ class BackupSection extends HookConsumerWidget {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       return const SizedBox.shrink();
     }
-    final network = useListenable(ref.watch(openBubblesProvider));
-    final backup = network.backup;
-    final working = useState(false);
-    final problem = useState<String?>(null);
+    final OpenBubblesNetwork network = useListenable(
+      ref.watch(openBubblesProvider),
+    );
+    final Backup? backup = network.backup;
+    final ValueNotifier<bool> working = useState(false);
+    final ValueNotifier<String?> problem = useState<String?>(null);
 
     Future<void> change({bool clear = false}) async {
       if (working.value) return;
       working.value = true;
       problem.value = null;
       try {
-        final next = clear
+        final Backup? next = clear
             ? null
             : await pickOpenBubblesBackup(active: () => c.mounted);
         if (!c.mounted || (!clear && next == null)) return;
         if (backup != null) {
-          final confirmed = await showDialog<bool>(
+          final bool? confirmed = await showDialog<bool>(
             context: c,
             builder: (context) => AlertDialog(
               title: Text(

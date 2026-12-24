@@ -54,7 +54,7 @@ class InboxActions extends _$InboxActions {
 
   /// Puts the pin [id] where [target] is.
   Future<void> move(String id, String target) async {
-    final index = _book.pinIds.indexOf(target);
+    final int index = _book.pinIds.indexOf(target);
     if (index < 0 || id == target) return;
     await _guard(id, () => _book.move(id, index));
   }
@@ -68,15 +68,15 @@ class InboxActions extends _$InboxActions {
   /// Swipe, the chat menu and the chat header all flip this one flag: the
   /// contact's (or group's), shown in place on the row. No snackbar.
   Future<void> _toggleGhost(Contact person) async {
-    final rooms = [for (final e in person.routes) e.roomId];
-    final ghost = _ghost;
+    final List<String> rooms = [for (final e in person.routes) e.roomId];
+    final GhostController ghost = _ghost;
     ref.read(preferencesProvider.notifier).tick();
     if (!contactGhosted(ghost, person)) {
       return await ghost.setChat(person.id, ghostForever, rooms: rooms);
     }
     // Off means off on every linked route, including a room flag kept
     // from before the contact was linked.
-    for (final id in [person.id, ...rooms]) {
+    for (final String id in [person.id, ...rooms]) {
       if (ghost.isChatActive(id)) await ghost.setChat(id, null);
     }
   }
@@ -90,9 +90,9 @@ class InboxActions extends _$InboxActions {
 
   Future<void> _apply(InboxEntry e, ChatAction action, bool? on) async {
     final InboxEntry(row: r, :person) = e;
-    final book = _book;
-    final session = _session;
-    final reads = ref.read(roomReadsProvider(session).notifier);
+    final AddressBook book = _book;
+    final LoomSession session = _session;
+    final RoomReads reads = ref.read(roomReadsProvider(session).notifier);
     switch (action) {
       case ChatAction.pin:
         return await book.pin(
@@ -118,10 +118,10 @@ class InboxActions extends _$InboxActions {
           ChatAction.archive ||
           ChatAction.read:
     }
-    final registry = ref.read(networkRegistryProvider(session));
-    final rooms = ref.read(roomMapProvider(session));
-    final toRead = on ?? r.unread > 0;
-    final markUnread = action == ChatAction.read && !toRead;
+    final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
+    final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+    final bool toRead = on ?? r.unread > 0;
+    final bool markUnread = action == ChatAction.read && !toRead;
     if (markUnread) reads.forget(r.latest.roomId);
     Future<void> read(String id) async {
       if (!ref.mounted) return;
@@ -134,8 +134,8 @@ class InboxActions extends _$InboxActions {
       await reads.mark(id);
     }
 
-    final ok = await applyRoomAction(r, (id) {
-      final adapter = registry.forRoom(id);
+    final bool ok = await applyRoomAction(r, (id) {
+      final NetworkAdapter adapter = registry.forRoom(id);
       return switch (action) {
         ChatAction.mute => adapter.setMuted(id, on ?? !r.muted),
         ChatAction.low => adapter.setLowPriority(
@@ -153,7 +153,7 @@ class InboxActions extends _$InboxActions {
     if (action == ChatAction.archive &&
         (on ?? r.folder != Folder.archive) &&
         book.pinIds.contains(person.id)) {
-      final archived = {for (final e in r.contact.routes) e.roomId};
+      final Set<String> archived = {for (final e in r.contact.routes) e.roomId};
       if (person.routes.every(
         (e) => archived.contains(e.roomId) || rooms[e.roomId]?.archived == true,
       )) {
@@ -171,7 +171,7 @@ class InboxActions extends _$InboxActions {
     ref.read(inboxPicksProvider.notifier).clear();
     String? bad;
     for (final e in entries) {
-      final ok = await apply(e, action, on: on);
+      final bool ok = await apply(e, action, on: on);
       if (!ref.mounted) return;
       if (!ok) bad ??= e.id;
     }

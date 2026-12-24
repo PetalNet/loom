@@ -13,8 +13,8 @@ Future<void> main() async {
   Directory.current = Directory.fromUri(Platform.script.resolve("../.."));
   final built = File("ui/web/pkg/.built");
   if (built.existsSync()) {
-    final time = built.lastModifiedSync();
-    final inputs = [
+    final DateTime time = built.lastModifiedSync();
+    final List<File> inputs = [
       ...sources(Directory("vendor")),
       ...sources(Directory("core/src")),
       ...sources(Directory("core/rust")),
@@ -33,7 +33,7 @@ Future<void> main() async {
 
   // Tuned for rebuild time over download size: parallel codegen units and no
   // wasm-opt, which takes longer than the compile.
-  final wasmPack = await Process.start(
+  final Process wasmPack = await Process.start(
     "wasm-pack",
     wasmPackArgs("${Directory.current.path}/ui/web/pkg", optimize: false),
     workingDirectory: "core/rust",
@@ -68,7 +68,7 @@ List<String> wasmPackArgs(String output, {bool optimize = true}) => [
 
 /// The files under [directory], without Cargo's build output.
 Iterable<File> sources(Directory directory) sync* {
-  for (final entry in directory.listSync(followLinks: false)) {
+  for (final FileSystemEntity entry in directory.listSync(followLinks: false)) {
     if (entry.path.endsWith("/target")) continue;
     if (entry is File) yield entry;
     if (entry is Directory) yield* sources(entry);

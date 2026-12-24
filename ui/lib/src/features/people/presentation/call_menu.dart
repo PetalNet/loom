@@ -61,19 +61,19 @@ IList<CallOption> callOptions({
 }) {
   if (!dialer) return const IListConst([]);
   final found = <String, CallOption>{};
-  for (final handle in [...handles, ...routes.map((r) => r.handle)]) {
-    final key = mergeKey(handle);
+  for (final String handle in [...handles, ...routes.map((r) => r.handle)]) {
+    final String? key = mergeKey(handle);
     if (key == null || !key.startsWith("tel:") || found.containsKey(key)) {
       continue;
     }
-    final label = labels[key] ?? labels[handle] ?? "mobile";
+    final String label = labels[key] ?? labels[handle] ?? "mobile";
     found[key] = (
       uri: handle.trim(),
       number: handle.trim().substring(4).trim(),
       label: "${label[0].toUpperCase()}${label.substring(1)}",
     );
   }
-  final first = current.map(mergeKey).nonNulls.toSet();
+  final Set<String> first = current.map(mergeKey).nonNulls.toSet();
   return [
     for (final e in found.entries)
       if (first.contains(e.key)) e.value,
@@ -125,7 +125,7 @@ class _CallMenuState extends State<CallMenu> {
   @override
   Widget build(BuildContext context) {
     if (widget.options.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    final ThemeData theme = Theme.of(context);
     return MenuAnchor(
       controller: _menu,
       reservedPadding: const EdgeInsets.all(12),

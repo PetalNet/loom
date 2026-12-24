@@ -18,7 +18,10 @@ void main() {
       final session = MockLoom();
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
-      const route = (peer: "tel:+14155550100", sender: "tel:+14155550200");
+      const ({String peer, String sender}) route = (
+        peer: "tel:+14155550100",
+        sender: "tel:+14155550200",
+      );
       final time = DateTime.now();
       network.chats[route] = {
         "test": {
@@ -60,8 +63,8 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), "Alpha");
       await t.pumpAndSettle();
-      final live = find.text("Alpha live", findRichText: true);
-      final saved = find.text("Alpha older", findRichText: true);
+      final Finder live = find.text("Alpha live", findRichText: true);
+      final Finder saved = find.text("Alpha older", findRichText: true);
       check(live).findsOne();
       check(saved).findsOne();
       check(t.getTopLeft(live).dy).isLessThan(t.getTopLeft(saved).dy);

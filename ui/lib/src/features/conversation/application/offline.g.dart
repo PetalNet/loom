@@ -58,7 +58,7 @@ final class ConnectionProvider
   }
 }
 
-String _$connectionHash() => r'106db0e4ceb9797631e40866ba5a2153206dc11a';
+String _$connectionHash() => r'7693bf6d26d712b17a7360693c1ffc0635392e85';
 
 final class ConnectionFamily extends $Family
     with

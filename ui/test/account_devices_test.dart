@@ -123,7 +123,7 @@ Future<
 _phone(WidgetTester t, {Completer<void>? slow}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.android;
   final session = _Stored();
-  final user = session.userId();
+  final String user = session.userId();
   final account = _Account()..slow = slow;
   final phone = _Phone(account.log);
   addTearDown(phone.dispose);
@@ -135,15 +135,15 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
     }),
     "openbubbles.engine": "kept",
   });
-  final store = await SharedPreferences.getInstance();
-  final dir = (await t.runAsync(
+  final SharedPreferences store = await SharedPreferences.getInstance();
+  final Directory dir = (await t.runAsync(
     () => Directory.systemTemp.createTemp("loom-sign-out"),
   ))!;
   addTearDown(() => dir.deleteSync(recursive: true));
   final record = File("${dir.path}/loom/session.json")
     ..createSync(recursive: true)
     ..writeAsStringSync(jsonEncode({"user_id": user}));
-  final messenger = t.binding.defaultBinaryMessenger;
+  final TestDefaultBinaryMessenger messenger = t.binding.defaultBinaryMessenger;
   MediaDrafts.reset();
   const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
   const paths = MethodChannel("plugins.flutter.io/path_provider");
@@ -192,7 +192,7 @@ Future<void> _signOut(WidgetTester t, String button) async {
     await t.runAsync(() => Future<void>.delayed(Durations.short1));
     await t.pump(Durations.medium2);
     for (final agree in ["Continue", "Sign out"]) {
-      final dialog = find.descendant(
+      final Finder dialog = find.descendant(
         of: find.byType(Dialog),
         matching: find.text(agree),
       );
@@ -208,8 +208,8 @@ Future<void> _signOut(WidgetTester t, String button) async {
 }
 
 Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
-  final session = signedIn ? _Stored() : MockLoom();
-  final account = signedIn ? _Account() : null;
+  final MockLoom session = signedIn ? _Stored() : MockLoom();
+  final _Account? account = signedIn ? _Account() : null;
   await t.pumpWidget(
     ProviderScope(
       overrides: previewOverrides(session),
@@ -222,9 +222,8 @@ Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
     // The preview's contacts never sync, which the indicator would spin for
     // (#411). These tests are of an account whose contacts have.
     await t.pump();
-    ProviderScope.containerOf(
-        t.element(find.byType(AccountDevices)),
-      ).read(addressBookProvider(session))
+    ProviderScope.containerOf(t.element(find.byType(AccountDevices)))
+        .read(addressBookProvider(session))
       ..pending = false
       ..status = "Synced"
       ..notifyListeners();
@@ -235,7 +234,7 @@ Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
 
 void main() {
   test("the sign-out confirmation is one full log out", () {
-    final plain = signOutNote(apple: false, text: 0, media: 0);
+    final String plain = signOutNote(apple: false, text: 0, media: 0);
     check(plain).contains("signed out of everything in Loom on this device");
     for (final gone in [
       "Matrix",
@@ -246,20 +245,17 @@ void main() {
       check(plain).not((it) => it.contains(gone));
     }
     // iMessage is named only where it runs, and never as something left behind.
-    final phone = signOutNote(apple: true, text: 0, media: 0);
+    final String phone = signOutNote(apple: true, text: 0, media: 0);
     check(phone).contains("including iMessage on this phone");
     check(phone).not((it) => it.contains("stay"));
     // Drafts are counted only while some would be lost: text drafts sync
     // with the account, so only ones that couldn't are named.
-    check(
-      signOutNote(apple: false, text: 2, media: 0),
-    ).endsWith("Text drafts not synced yet: 2");
-    check(
-      signOutNote(apple: false, text: 0, media: 3),
-    ).endsWith("Media drafts: 3");
-    check(
-      signOutNote(apple: false, text: 1),
-    ).endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    check(signOutNote(apple: false, text: 2, media: 0))
+        .endsWith("Text drafts not synced yet: 2");
+    check(signOutNote(apple: false, text: 0, media: 3))
+        .endsWith("Media drafts: 3");
+    check(signOutNote(apple: false, text: 1))
+        .endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
   });
 
   test("cache cleanup selects only that login’s keys", () {
@@ -311,7 +307,7 @@ void main() {
     check(find.text("Wren Okafor").evaluate()).length.equals(1);
     check(find.byTooltip("Change profile photo").evaluate()).isNotEmpty();
     // Sign out sits with the account at the top, above every group.
-    final out = t.getTopLeft(find.text("Sign out")).dy;
+    final double out = t.getTopLeft(find.text("Sign out")).dy;
     check(out).isLessThan(t.getTopLeft(find.byType(SettingsGroup).first).dy);
     for (final gone in [
       "Display name",
@@ -326,17 +322,15 @@ void main() {
       check(find.text(gone).evaluate()).isEmpty();
     }
     // One entry for each account chats come through, with its own status.
-    check(
-      find.widgetWithText(SettingsRow, "Matrix").evaluate(),
-    ).length.equals(1);
-    check(
-      find.text("https://matrix.example.org · Synced").evaluate(),
-    ).isNotEmpty();
+    check(find.widgetWithText(SettingsRow, "Matrix").evaluate()).length
+        .equals(1);
+    check(find.text("https://matrix.example.org · Synced").evaluate())
+        .isNotEmpty();
   });
 
   testWidgets("the name is edited in place", (t) async {
-    final account = (await _open(t))!;
-    final below = t.getTopLeft(find.text("Synced")).dy;
+    final _Account account = (await _open(t))!;
+    final double below = t.getTopLeft(find.text("Synced")).dy;
     await t.tap(find.text("Wren Okafor"));
     await t.pumpAndSettle();
     check(find.byType(AlertDialog).evaluate()).isEmpty();
@@ -393,36 +387,50 @@ void main() {
   });
 
   testWidgets("signing out wipes the Matrix data, then iMessage", (t) async {
-    final (:session, :account, :phone, :store, :record) = await _phone(t);
+    final (
+      :MockLoom session,
+      :_Account account,
+      :_Phone phone,
+      :SharedPreferences store,
+      :File record,
+    ) = await _phone(
+      t,
+    );
     await _signOut(t, "Sign out");
     // The server lets go first; iMessage goes last, after the Matrix data.
     check(account.log).deepEquals(["server", "media", "imessage"]);
     // The imported engine is not account data, and the alert generation
     // outlives every login so an old notification can't act on the next.
-    check(
-      store.getKeys(),
-    ).deepEquals({"openbubbles.engine", "alerts.generation"});
+    check(store.getKeys())
+        .deepEquals({"openbubbles.engine", "alerts.generation"});
     check(record.existsSync()).isFalse();
     debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets("iMessage that can’t be erased doesn’t hold back the Matrix "
       "wipe, and sign-out can be finished", (t) async {
-    final (:session, :account, :phone, :store, :record) = await _phone(t);
+    final (
+      :MockLoom session,
+      :_Account account,
+      :_Phone phone,
+      :SharedPreferences store,
+      :File record,
+    ) = await _phone(
+      t,
+    );
     phone.stuck = true;
     await _signOut(t, "Sign out");
     check(account.log).deepEquals(["server", "media", "imessage"]);
     // Everything of the Matrix account is gone although iMessage failed.
     // The imported engine is not account data, and the alert generation
     // outlives every login so an old notification can't act on the next.
-    check(
-      store.getKeys(),
-    ).deepEquals({"openbubbles.engine", "alerts.generation"});
+    check(store.getKeys())
+        .deepEquals({"openbubbles.engine", "alerts.generation"});
     check(record.existsSync()).isFalse();
     // The page stays, says what is left, and offers only to finish.
-    check(
-      find.textContaining("iMessage is still on this phone").evaluate(),
-    ).length.equals(1);
+    check(find.textContaining("iMessage is still on this phone").evaluate())
+        .length
+        .equals(1);
     check(find.text("Sign out").evaluate()).isEmpty();
     check(find.byType(SettingsGroup).evaluate()).isEmpty();
 
@@ -431,9 +439,8 @@ void main() {
     await _signOut(t, "Finish signing out");
     // The server is not asked twice, and nothing is asked of the user.
     check(account.log).deepEquals(["media", "imessage"]);
-    check(
-      find.textContaining("iMessage is still on this phone").evaluate(),
-    ).isEmpty();
+    check(find.textContaining("iMessage is still on this phone").evaluate())
+        .isEmpty();
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -441,11 +448,17 @@ void main() {
     t,
   ) async {
     final loading = Completer<void>();
-    final (:session, :account, :phone, :store, :record) = await _phone(
+    final (
+      :MockLoom session,
+      :_Account account,
+      :_Phone phone,
+      :SharedPreferences store,
+      :File record,
+    ) = await _phone(
       t,
       slow: loading,
     );
-    final book = ProviderScope.containerOf(
+    final AddressBook book = ProviderScope.containerOf(
       t.element(find.byType(AccountDevices)),
     ).read(addressBookProvider(session));
     Future<void> contacts({required bool pending, bool locked = false}) async {
@@ -503,7 +516,7 @@ void main() {
   });
 
   testWidgets("devices have their own short page", (t) async {
-    final account = (await _open(t))!;
+    final _Account account = (await _open(t))!;
     check(find.text("3 signed in").evaluate()).length.equals(1);
     await t.tap(find.text("Devices"));
     await t.pumpAndSettle();
@@ -564,9 +577,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    check(
-      find.text("Review drafts and cached Matrix data").evaluate(),
-    ).isEmpty();
+    check(find.text("Review drafts and cached Matrix data").evaluate())
+        .isEmpty();
     await tester.tap(find.text("Sign out"));
     await tester.pumpAndSettle();
     check(find.text("Sign out of Loom?").evaluate()).isEmpty();

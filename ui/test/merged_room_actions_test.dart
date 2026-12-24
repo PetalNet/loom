@@ -39,7 +39,10 @@ ThreadRow merged(List<RoomSummary> rooms) =>
 void main() {
   test("optimistic reads hide only the requested routes and flags", () {
     final book = PeopleBook([], {}, {}, fromRooms: true);
-    final rooms = [room("!a:x", marked: true), room("!b:x", unread: 2)];
+    final List<RoomSummary> rooms = [
+      room("!a:x", marked: true),
+      room("!b:x", unread: 2),
+    ];
     int unread(Set<String> read) =>
         book.inbox("@me:x", rooms, readRooms: read).single.unread;
     check(unread({"!a:x"})).equals(2);
@@ -48,7 +51,7 @@ void main() {
   });
 
   test("manual flags only add a badge if no messages are unread", () {
-    final flagged = room("!a:x", marked: true);
+    final RoomSummary flagged = room("!a:x", marked: true);
     check(merged([flagged, room("!b:x", marked: true)]).unread).equals(1);
     check(merged([flagged, room("!b:x", unread: 3)]).unread).equals(3);
     check(merged([room("!a:x"), room("!b:x")]).unread).equals(0);
@@ -57,16 +60,16 @@ void main() {
   test(
     "mark unread selects latest even when contact routes are reversed",
     () async {
-      final rooms = [room("!a:x"), room("!b:x")];
+      final List<RoomSummary> rooms = [room("!a:x"), room("!b:x")];
       final book = PeopleBook(
         [merged(rooms.reversed.toList()).contact],
         {},
         {},
       );
-      final row = book.inbox("@me:x", rooms).single;
+      final ThreadRow row = book.inbox("@me:x", rooms).single;
       check(row.contact.routes.first.roomId).equals("!b:x");
       final called = <String>[];
-      final ok = await applyRoomAction(
+      final bool ok = await applyRoomAction(
         row,
         (id) async => called.add(id),
         markUnread: true,
@@ -79,12 +82,14 @@ void main() {
   test(
     "one failed action does not block remaining rooms or exceed four in flight",
     () async {
-      final rooms = [for (var i = 0; i < 9; i++) room("!$i:x", unread: 1)];
+      final List<RoomSummary> rooms = [
+        for (var i = 0; i < 9; i++) room("!$i:x", unread: 1),
+      ];
       final gate = Completer<void>();
       final called = <String>[];
       var active = 0;
       var peak = 0;
-      final result = applyRoomAction(merged(rooms), (id) async {
+      final Future<bool> result = applyRoomAction(merged(rooms), (id) async {
         called.add(id);
         active++;
         if (active > peak) peak = active;

@@ -15,7 +15,7 @@ void main() {
   // #28: the SDK counts only others' messages, so your own replies and room
   // events after them don't move the first unread.
   test("the first unread counts back over others' messages only", () {
-    final list = [
+    final List<Event> list = [
       e("old", Delivery.received),
       e("u1", Delivery.received),
       e("mine", Delivery.read),

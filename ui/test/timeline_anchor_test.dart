@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
@@ -24,8 +25,10 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = _Session();
     addTearDown(session.changes.close);
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -39,11 +42,11 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final list = find.byWidgetPredicate(
+    final Finder list = find.byWidgetPredicate(
       (w) => w is ScrollView && w.reverse,
     );
-    final scroll = t.widget<ScrollView>(list).controller!;
-    final viewport = t.getRect(list);
+    final ScrollController scroll = t.widget<ScrollView>(list).controller!;
+    final Rect viewport = t.getRect(list);
     // A message wholly on screen, found again by its words after rebuilds.
     Finder onScreen() => find
         .descendant(of: list, matching: find.byType(Text))
@@ -57,15 +60,15 @@ void main() {
         .map((s) => find.text(s!, findRichText: true))
         .firstWhere((f) {
           if (f.evaluate().length != 1) return false;
-          final r = t.getRect(f);
+          final Rect r = t.getRect(f);
           return r.top > viewport.top + 40 && r.bottom < viewport.bottom - 40;
         });
 
     // A new row arrives between the first drag update and the bounce
     // physics starting to move the list. The finger owns the timeline.
-    final anchor = onScreen();
-    final top = t.getTopLeft(anchor).dy;
-    final drag = await t.startGesture(viewport.center);
+    final Finder anchor = onScreen();
+    final double top = t.getTopLeft(anchor).dy;
+    final TestGesture drag = await t.startGesture(viewport.center);
     await drag.moveBy(const Offset(0, 2));
     await session.sendText(roomId: room, body: "Arrived at drag start");
     await t.pump();
@@ -93,21 +96,24 @@ void main() {
     // Scrolled up and reading: a new message below must not move the page.
     scroll.jumpTo(scroll.position.minScrollExtent + 200);
     await t.pumpAndSettle();
-    final reading = onScreen();
-    final before = t.getRect(reading).top;
+    final Finder reading = onScreen();
+    final double before = t.getRect(reading).top;
     await session.sendText(roomId: room, body: "Arrived while you read");
     await t.pumpAndSettle();
     check(t.getRect(reading).top).equals(before);
 
     // Crossing the threshold repaints only the jump button.
-    final scope = ProviderScope.containerOf(t.element(list), listen: false);
-    final rows = timelineRowsProvider(session, person.id);
-    final view = timelineViewProvider(session, person.id);
-    final edge = scroll.position.minScrollExtent + 240;
+    final ProviderContainer scope = ProviderScope.containerOf(
+      t.element(list),
+      listen: false,
+    );
+    final TimelineRowsProvider rows = timelineRowsProvider(session, person.id);
+    final TimelineViewProvider view = timelineViewProvider(session, person.id);
+    final double edge = scroll.position.minScrollExtent + 240;
     scroll.jumpTo(edge - 1);
     await t.pumpAndSettle();
-    final composer = t.widget<TextField>(find.byType(TextField));
-    final previous = scope.read(rows);
+    final TextField composer = t.widget<TextField>(find.byType(TextField));
+    final IMap<RowKey, TimelineRow> previous = scope.read(rows);
     check(scope.read(view).jump.up).isFalse();
     scroll.jumpTo(edge + 1);
     await t.pumpAndSettle();
@@ -117,7 +123,7 @@ void main() {
         .isTrue();
     scope.read(view.notifier).received(3);
     await t.pump();
-    final latest = find.byTooltip("Jump to latest");
+    final Finder latest = find.byTooltip("Jump to latest");
     check(
       find.descendant(of: latest, matching: find.text("3")).evaluate().length,
     ).equals(1);
@@ -130,7 +136,7 @@ void main() {
     await t.pumpAndSettle();
     await session.sendText(roomId: room, body: "Arrived at the bottom");
     await t.pumpAndSettle();
-    final fresh = t.getRect(find.text("Arrived at the bottom"));
+    final Rect fresh = t.getRect(find.text("Arrived at the bottom"));
     check(fresh.bottom).isLessOrEqual(viewport.bottom);
     check(fresh.top).isGreaterThan(viewport.top);
   });

@@ -67,7 +67,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   }
 }
 
-String _$receiptsHash() => r'0123a9e9bcf9fe46401f30b1ab143a1afcea3247';
+String _$receiptsHash() => r'da3079fc5e4ba28ee33a70623a2186f18c6a5e72';
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.

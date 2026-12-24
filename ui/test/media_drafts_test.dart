@@ -21,14 +21,28 @@ void main() {
   final storage = <String, Uint8List>{};
   const user = "@lena:test";
   const room = "!test:example";
-  final image = (
+  final ({
+    Uint8List bytes,
+    String caption,
+    String mime,
+    String name,
+    Null voiceMs,
+  })
+  image = (
     name: "🌿.png",
     mime: "image/png",
     bytes: Uint8List.fromList([0, 255]),
     caption: "garden",
     voiceMs: null,
   );
-  final voice = (
+  final ({
+    Uint8List bytes,
+    String caption,
+    String mime,
+    String name,
+    int voiceMs,
+  })
+  voice = (
     name: "audio.ogg",
     mime: "audio/ogg",
     bytes: Uint8List.fromList([1, 2, 3]),
@@ -71,7 +85,7 @@ void main() {
     "binary media and captions survive reload, scoped to user and room",
     () async {
       await MediaDrafts.save(user, room, [image, voice]);
-      final items = await MediaDrafts.load(user, room);
+      final List<DraftItem> items = await MediaDrafts.load(user, room);
       check(items).length.equals(2);
       check(items.first.bytes).deepEquals([0, 255]);
       check(items.first.caption).equals("garden");
@@ -115,19 +129,19 @@ void main() {
   test(
     "staged file reads precede immediate restore and preserve missing MIME",
     () async {
-      final picks = [
+      final List<({String caption, XFile file})> picks = [
         (
           file: XFile.fromData(image.bytes, path: "one.png", name: "one.png"),
           caption: "Original",
         ),
       ];
-      final write = StagedDrafts.save(user, room, picks, null);
+      final Future<void> write = StagedDrafts.save(user, room, picks, null);
       picks.clear();
-      final restore = StagedDrafts.load(user, room);
+      final Future<StagedMedia> restore = StagedDrafts.load(user, room);
       await write;
-      final draft = await restore;
+      final StagedMedia draft = await restore;
       check(draft.voiceMs).isNull();
-      final item = draft.items.single;
+      final DraftPick item = draft.items.single;
       check(item.file.name).equals("one.png");
       check(item.file.mimeType).isNull();
       check(await item.file.readAsBytes()).deepEquals(image.bytes);
@@ -136,7 +150,7 @@ void main() {
   );
 
   test("voice duration only belongs to a single recording", () async {
-    final pick = (
+    final ({String caption, XFile file}) pick = (
       file: XFile.fromData(
         voice.bytes,
         path: voice.name,
@@ -146,10 +160,10 @@ void main() {
       caption: "",
     );
     await StagedDrafts.save(user, room, [pick], 1200);
-    final saved = await StagedDrafts.load(user, room);
+    final StagedMedia saved = await StagedDrafts.load(user, room);
     check(saved.voiceMs).equals(1200);
     check(saved.items.single.file.mimeType).equals("audio/ogg");
-    final photo = (
+    final ({String caption, XFile file}) photo = (
       file: XFile.fromData(image.bytes, mimeType: image.mime),
       caption: "",
     );
@@ -162,7 +176,7 @@ void main() {
   });
 
   test("oversized staged files are rejected before reading any data", () async {
-    final tooLarge = StagedDrafts.save(user, room, [
+    final Future<void> tooLarge = StagedDrafts.save(user, room, [
       (file: _Large(), caption: ""),
     ], null);
     await check(tooLarge).throws<StateError>();

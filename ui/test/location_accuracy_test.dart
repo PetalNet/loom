@@ -4,8 +4,8 @@ import "package:loom_ui_shell/src/features/composer/data/location.dart";
 
 void main() {
   test("invalid accuracy never breaks a valid location pin", () {
-    for (final value in ["9" * 400, "35oops", "3.5.1", "-4"]) {
-      final point = parseGeo("geo:12,34;u=$value")!;
+    for (final String value in ["9" * 400, "35oops", "3.5.1", "-4"]) {
+      final GeoPoint point = parseGeo("geo:12,34;u=$value")!;
       check(point.accuracy).isNull();
       check(geoUri(point)).equals("geo:12.000000,34.000000");
     }

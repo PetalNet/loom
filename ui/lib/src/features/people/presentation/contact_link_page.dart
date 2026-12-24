@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -95,9 +96,13 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   }
 
   void _findPeople() {
-    final registry = ref.read(networkRegistryProvider(widget.session));
-    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value;
-    for (final r in groupRooms(rooms ?? const [], big: _bigRooms)) {
+    final NetworkRegistry registry = ref.read(
+      networkRegistryProvider(widget.session),
+    );
+    final IList<RoomSummary>? rooms = ref
+        .read(unifiedRoomsProvider(widget.session))
+        .value;
+    for (final RoomSummary r in groupRooms(rooms ?? const [], big: _bigRooms)) {
       if (!registry.forRoom(r.id).deviceOnly && _asked.add(r.id)) {
         _queue.add(r.id);
       }
@@ -134,7 +139,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   }
 
   static String _displayHandle(String handle) {
-    final i = handle.indexOf(":");
+    final int i = handle.indexOf(":");
     if (handle.startsWith("tel:") || handle.startsWith("mailto:")) {
       return handle.substring(i + 1);
     }
@@ -148,18 +153,18 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     Contact candidate,
     AddressBook book,
   ) {
-    final candHandles = [
+    final List<String> candHandles = [
       ...book.handles(candidate.id),
       ...candidate.routes.map((r) => r.handle),
     ];
     for (final h in candHandles) {
-      final mk = mergeKey(h);
+      final String? mk = mergeKey(h);
       if (mk != null && targetMergeKeys.contains(mk)) return true;
     }
-    final candTokens = _nameTokens(candidate.name);
+    final Set<String> candTokens = _nameTokens(candidate.name);
     if (candTokens.any(targetTokens.contains)) return true;
     for (final h in candHandles) {
-      final lower = _displayHandle(h).toLowerCase();
+      final String lower = _displayHandle(h).toLowerCase();
       for (final tok in targetTokens) {
         if (tok.length >= 3 && lower.contains(tok)) return true;
       }
@@ -182,19 +187,19 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final toAdd = candidates
+      final List<Contact> toAdd = candidates
           .where((c) => _selectedCandidates.contains(c.id))
           .toList();
       for (final other in toAdd) {
         book.store.link(id, other.id);
       }
-      for (final roomId in _unlinkedRooms) {
-        final source = book.sources[roomId];
+      for (final String roomId in _unlinkedRooms) {
+        final String? source = book.sources[roomId];
         if (source != null) {
           book.detach(id, source);
         }
       }
-      for (final a in _selectedPeople.values) {
+      for (final Typer a in _selectedPeople.values) {
         book.linkAccount(id, a.userId, a.name);
       }
       _unlinkedAccounts.forEach(book.store.unlink);
@@ -211,22 +216,25 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final book = ref.watch(addressBookProvider(widget.session));
-    final rooms = ref.watch(roomMapProvider(widget.session));
-    final policy = ref.watch(controlProvider(widget.session));
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final Map<String, RoomSummary> rooms = ref.watch(
+      roomMapProvider(widget.session),
+    );
+    final Control policy = ref.watch(controlProvider(widget.session));
     // The offline preview names people by room, so look the card up by route.
-    final id = book.store.root(
+    final String id = book.store.root(
       book.sources[widget.contact.routes.firstOrNull?.roomId] ??
           widget.contact.id,
     );
-    final p = book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
-    final directRooms = book.rooms
+    final Contact p =
+        book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
+    final Set<String> directRooms = book.rooms
         .where((r) => r.isDirect)
         .map((r) => r.id)
         .toSet();
 
-    final candidates = [
+    final List<Contact> candidates = [
       for (final c in book.cards)
         if (c.id != id &&
             c.kind == Kind.chats &&
@@ -234,9 +242,10 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           c,
     ];
 
-    final groups = groupRooms(book.rooms, big: _bigRooms);
-    final accounts = book.accounts[id] ?? const <LinkedAccount>[];
-    final met = groupPeople(
+    final List<RoomSummary> groups = groupRooms(book.rooms, big: _bigRooms);
+    final List<LinkedAccount> accounts =
+        book.accounts[id] ?? const <LinkedAccount>[];
+    final List<GroupPerson> met = groupPeople(
       groups,
       _rosters,
       known: {
@@ -248,20 +257,22 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       },
     );
 
-    final allNetworks = <Network>{
+    final List<Network> allNetworks = <Network>{
       for (final r in p.routes) r.network,
       for (final c in candidates)
         for (final r in c.routes) r.network,
       for (final m in met) networkOf(m.room.network),
     }.toList();
 
-    final needle = _query.trim().toLowerCase();
+    final String needle = _query.trim().toLowerCase();
 
     bool routeMatches(Endpoint r) {
       if (_networkFilter != null && r.network != _networkFilter) return false;
       if (needle.isEmpty) return true;
-      final label = policy.label(r.roomId, r.network.label).toLowerCase();
-      final msg = (rooms[r.roomId]?.lastMessage ?? "").toLowerCase();
+      final String label = policy
+          .label(r.roomId, r.network.label)
+          .toLowerCase();
+      final String msg = (rooms[r.roomId]?.lastMessage ?? "").toLowerCase();
       return label.contains(needle) ||
           r.handle.toLowerCase().contains(needle) ||
           msg.contains(needle) ||
@@ -274,7 +285,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
         return false;
       }
       if (needle.isEmpty) return true;
-      final fields = [
+      final List<String> fields = [
         c.name,
         ...book.handles(c.id),
         for (final r in c.routes) ...[
@@ -286,7 +297,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       return fields.any((s) => s.toLowerCase().contains(needle));
     }
 
-    final metFiltered = [
+    final List<GroupPerson> metFiltered = [
       for (final m in met)
         if ((_networkFilter == null ||
                 networkOf(m.room.network) == _networkFilter) &&
@@ -297,7 +308,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
             ].any((s) => s.toLowerCase().contains(needle)))
           m,
     ];
-    final accountsFiltered = [
+    final List<LinkedAccount> accountsFiltered = [
       for (final a in accounts)
         if (_networkFilter == null &&
             [
@@ -307,17 +318,19 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
             ].any((s) => s.toLowerCase().contains(needle)))
           a,
     ];
-    final skipsHuge =
+    final bool skipsHuge =
         _bigRooms && book.rooms.any((r) => (r.memberCount ?? 0) > hugeRoom);
 
-    final targetTokens = _nameTokens(p.name);
-    final targetMergeKeys = {
+    final Set<String> targetTokens = _nameTokens(p.name);
+    final Set<String> targetMergeKeys = {
       for (final h in [...book.handles(id), ...p.routes.map((r) => r.handle)])
         ?mergeKey(h),
     };
 
-    final linkedFiltered = p.routes.where(routeMatches).toList();
-    final availFiltered = candidates.where(candidateMatches).toList();
+    final List<Endpoint> linkedFiltered = p.routes.where(routeMatches).toList();
+    final List<Contact> availFiltered = candidates
+        .where(candidateMatches)
+        .toList();
     final suggested = <Contact>[];
     final others = <Contact>[];
     // Saved contacts nobody has messaged yet, such as phone contacts.
@@ -332,18 +345,19 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       }
     }
 
-    final addCount =
+    final int addCount =
         _selectedCandidates
             .where((cid) => candidates.any((c) => c.id == cid))
             .length +
         _selectedPeople.length;
-    final removeCount =
+    final int removeCount =
         _unlinkedRooms
             .where((rid) => p.routes.any((r) => r.roomId == rid))
             .length +
         _unlinkedAccounts.length;
-    final hasChanges = addCount > 0 || removeCount > 0;
-    final canUnlinkAny = (book.members[id]?.length ?? 0) >= 2 || addCount > 0;
+    final bool hasChanges = addCount > 0 || removeCount > 0;
+    final bool canUnlinkAny =
+        (book.members[id]?.length ?? 0) >= 2 || addCount > 0;
 
     final resultNetworks = <Network>[
       for (final r in p.routes)
@@ -353,7 +367,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           for (final r in c.routes) r.network,
     ];
 
-    final dockLabel = switch ((addCount > 0, removeCount > 0)) {
+    final String dockLabel = switch ((addCount > 0, removeCount > 0)) {
       (true, false) => "Link ($addCount)",
       (false, true) => "Unlink ($removeCount)",
       (true, true) => "Save changes",
@@ -554,7 +568,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                       handle: switch (book
                                           .handles(c.id)
                                           .firstOrNull) {
-                                        final h? => _displayHandle(h),
+                                        final String h? => _displayHandle(h),
                                         null => null,
                                       },
                                       rooms: rooms,
@@ -589,7 +603,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                       m.person.userId,
                                     ),
                                     onToggle: () => setState(() {
-                                      final user = m.person.userId;
+                                      final String user = m.person.userId;
                                       if (_selectedPeople.remove(user) ==
                                           null) {
                                         _selectedPeople[user] = m.person;
@@ -741,11 +755,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
         ),
       ),
     );
-    return ContactBackdrop(
-      session: widget.session,
-      contact: p,
-      child: page,
-    );
+    return ContactBackdrop(session: widget.session, contact: p, child: page);
   }
 }
 
@@ -799,7 +809,7 @@ class _PersonRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Material(
       color: checked
           ? cs.secondaryContainer.withValues(alpha: 0.55)
@@ -875,7 +885,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Text(text, style: type(13.5, FontWeight.w600, cs.primary)),
@@ -904,7 +914,7 @@ class _FilterChipPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Material(
       color: selected ? cs.secondaryContainer : cs.surfaceContainer,
       borderRadius: BorderRadius.circular(16),
@@ -991,13 +1001,13 @@ class _LinkedRouteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final displayHandle =
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final String displayHandle =
         route.handle.startsWith("tel:") || route.handle.startsWith("mailto:")
         ? route.handle.substring(route.handle.indexOf(":") + 1)
         : route.handle;
-    final ts = room?.lastTs?.toInt();
-    final time = ts != null && ts > 0
+    final int? ts = room?.lastTs?.toInt();
+    final DateTime? time = ts != null && ts > 0
         ? DateTime.fromMillisecondsSinceEpoch(ts)
         : null;
 
@@ -1096,13 +1106,13 @@ class _CandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final primary = candidate.routes.firstOrNull;
-    final netLabel = primary == null
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Endpoint? primary = candidate.routes.firstOrNull;
+    final String? netLabel = primary == null
         ? null
         : policy.label(primary.roomId, primary.network.label);
-    final message = rooms[primary?.roomId]?.lastMessage;
-    final preview = message != null
+    final String? message = rooms[primary?.roomId]?.lastMessage;
+    final String preview = message != null
         ? plain(message)
         : primary?.handle ?? handle ?? "No chats yet";
 
@@ -1184,7 +1194,7 @@ class _CheckCircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 150),
       width: 24,

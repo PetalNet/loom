@@ -4,6 +4,7 @@ import "dart:io" show Platform;
 import "dart:ui" as ui;
 
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
@@ -40,9 +41,8 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
-ProviderContainer containerFor(MockLoom session) => ProviderContainer.test(
-  overrides: [...previewOverrides(session)],
-);
+ProviderContainer containerFor(MockLoom session) =>
+    ProviderContainer.test(overrides: [...previewOverrides(session)]);
 
 class _Counting extends MockLoom {
   final statuses = StreamController<String>.broadcast();
@@ -106,8 +106,8 @@ class _LateMedia extends MockLoom {
 Future<Uint8List> _png(int width, int height) async {
   final recorder = ui.PictureRecorder();
   Canvas(recorder).drawColor(Colors.teal, BlendMode.src);
-  final image = await recorder.endRecording().toImage(width, height);
-  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  final ui.Image image = await recorder.endRecording().toImage(width, height);
+  final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   return png!.buffer.asUint8List();
 }
@@ -280,7 +280,7 @@ class _EmptyChat extends MockLoom {
 class _LocalChat extends _EmptyChat {
   @override
   Stream<List<RoomSummary>> rooms() {
-    final id = book.contacts
+    final String id = book.contacts
         .firstWhere((p) => p.id == "theo")
         .routes
         .first
@@ -362,7 +362,9 @@ class _Growing extends MockLoom {
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
       Stream.multi((sink) {
         sink.add(_entries);
-        final sub = _more.stream.listen(sink.add);
+        final StreamSubscription<List<TimelineEntry>> sub = _more.stream.listen(
+          sink.add,
+        );
         sink.onCancel = sub.cancel;
       });
 }
@@ -404,22 +406,18 @@ void main() {
     );
     final s = _PeerRun();
     for (final id in ["theo", "weekenders"]) {
-      final p = s.book.contacts.firstWhere((p) => p.id == id);
+      final Contact p = s.book.contacts.firstWhere((p) => p.id == id);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [...previewOverrides(s)],
           child: MaterialApp(
-            home: Conversation(
-              key: ValueKey(id),
-              session: s,
-              person: p,
-            ),
+            home: Conversation(key: ValueKey(id), session: s, person: p),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      final name = find.text("Peer");
-      final face = find.descendant(
+      final Finder name = find.text("Peer");
+      final Finder face = find.descendant(
         of: find.byType(CustomScrollView),
         matching: find.byType(MatrixPhoto),
       );
@@ -451,7 +449,7 @@ void main() {
     ]) {
       check(networkOf(id)).equals(expected);
     }
-    for (final n in Network.values) {
+    for (final Network n in Network.values) {
       check((await rootBundle.load("assets/badges/${n.badge}")).lengthInBytes)
           .isGreaterThan(0);
     }
@@ -460,7 +458,7 @@ void main() {
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     Future<void> show(_Device session) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -673,9 +671,7 @@ void main() {
   });
   testWidgets(
     "a photo whose download fails retries without reopening the chat",
-    (
-      tester,
-    ) async {
+    (tester) async {
       final s = _LateMedia();
       await tester.pumpWidget(
         ProviderScope(
@@ -709,25 +705,24 @@ void main() {
     );
     final s = MockLoom();
     for (final id in ["weekenders", "theo"]) {
-      final person = s.book.contacts.firstWhere((p) => p.id == id);
+      final Contact person = s.book.contacts.firstWhere((p) => p.id == id);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [...previewOverrides(s)],
           child: MaterialApp(
-            home: Conversation(
-              key: ValueKey(id),
-              session: s,
-              person: person,
-            ),
+            home: Conversation(key: ValueKey(id), session: s, person: person),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      final header = find.descendant(
+      final Finder header = find.descendant(
         of: find.byType(AppBar),
         matching: find.byType(Avatar),
       );
-      final badge = find.descendant(of: header, matching: find.byType(Mark));
+      final Finder badge = find.descendant(
+        of: header,
+        matching: find.byType(Mark),
+      );
       check(badge.evaluate().length).equals(id == "weekenders" ? 1 : 0);
     }
   });
@@ -742,7 +737,7 @@ void main() {
       (_) async => null,
     );
     final s = _RunTimeline();
-    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact dm = s.book.contacts.firstWhere((p) => p.id == "theo");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -755,7 +750,7 @@ void main() {
     // Midnight before 1, reactions under 2 and 5, failed send at 4,
     // failed reaction under 5, visible DM receipt under 7 (not 2).
     BorderRadius corners(int i) {
-      final clip = tester.widget<ClipRRect>(
+      final ClipRRect clip = tester.widget<ClipRRect>(
         find
             .ancestor(
               of: find.text("fixture $i"),
@@ -769,7 +764,7 @@ void main() {
     check(find.text("Retry")).findsOne();
     check(find.textContaining("Seen by ")).findsOne();
     for (var i = 0; i < 9; i++) {
-      final radius = corners(i);
+      final BorderRadius radius = corners(i);
       check(radius.topRight.x).equals(i == 2 || i == 7 ? 6 : 20);
       check(radius.bottomRight.x).equals(i == 1 || i == 6 ? 6 : 20);
     }
@@ -788,7 +783,7 @@ void main() {
       (_) async => null,
     );
     final s = _BotReads();
-    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact dm = s.book.contacts.firstWhere((p) => p.id == "theo");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -808,7 +803,7 @@ void main() {
       (_) async => null,
     );
     final s = _LateMembers();
-    final studio = s.book.contacts.firstWhere((p) => p.id == "studio");
+    final Contact studio = s.book.contacts.firstWhere((p) => p.id == "studio");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -832,7 +827,7 @@ void main() {
       (_) async => null,
     );
     final s = _EmptyChat();
-    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact dm = s.book.contacts.firstWhere((p) => p.id == "theo");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -854,7 +849,7 @@ void main() {
       (_) async => null,
     );
     final s = _LocalChat();
-    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact dm = s.book.contacts.firstWhere((p) => p.id == "theo");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -865,7 +860,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     check(find.text("No messages yet")).findsNothing();
-    final state = find.byType(EmptyState);
+    final Finder state = find.byType(EmptyState);
     check(
       find.descendant(
         of: state,
@@ -892,7 +887,7 @@ void main() {
       (_) async => null,
     );
     final s = _Growing();
-    final dm = s.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact dm = s.book.contacts.firstWhere((p) => p.id == "theo");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -911,7 +906,7 @@ void main() {
     s.typers.add([]);
     await tester.pumpAndSettle();
     // Off screen and back: the rows are built again from the cache.
-    final list = find.byType(Scrollable).first;
+    final Finder list = find.byType(Scrollable).first;
     await tester.drag(list, const Offset(0, 4000));
     await tester.pumpAndSettle();
     await tester.drag(list, const Offset(0, -8000));
@@ -969,13 +964,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final scroll = find.byType(CustomScrollView);
+      final Finder scroll = find.byType(CustomScrollView);
       await tester.fling(scroll, const Offset(0, -1300), 2400);
       await tester.pumpAndSettle();
-      final last = tester.getRect(
+      final ui.Rect last = tester.getRect(
         find.widgetWithText(InkWell, "Ruth Finn").first,
       );
-      final fab = tester.getRect(find.byType(FloatingActionButton));
+      final ui.Rect fab = tester.getRect(find.byType(FloatingActionButton));
       check(last.bottom).isLessOrEqual(fab.top);
       check(find.text("Low")).findsNothing();
       await tester.tap(find.byTooltip("Search"));
@@ -993,7 +988,7 @@ void main() {
     "All hides only the selected network; its setting survives reopening",
     () async {
       SharedPreferences.setMockInitialValues({});
-      final store = await SharedPreferences.getInstance();
+      final SharedPreferences store = await SharedPreferences.getInstance();
       final s = MockLoom();
       ProviderContainer open() => ProviderContainer.test(
         overrides: [
@@ -1001,21 +996,26 @@ void main() {
           ...previewOverrides(s),
         ],
       );
-      final c = open();
-      final all = c.listen(inboxRowsProvider(s, all: true), (_, _) {});
-      final chats = c.listen(inboxRowsProvider(s), (_, _) {});
+      final ProviderContainer c = open();
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> all = c.listen(
+        inboxRowsProvider(s, all: true),
+        (_, _) {},
+      );
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> chats = c.listen(
+        inboxRowsProvider(s),
+        (_, _) {},
+      );
       await c.read(roomListProvider(s).future);
-      final controls = c.read(controlProvider(s));
-      final chatsOnGoogle = s.book.contacts
+      final Control controls = c.read(controlProvider(s));
+      final List<Endpoint> chatsOnGoogle = s.book.contacts
           .expand((c) => c.routes)
           .where((r) => r.network == Network.chat)
           .toList();
       for (final route in chatsOnGoogle) {
         await controls.set("inAll", false, scope: roomScope(route.roomId));
       }
-      check(
-        all.read().requireValue.map((r) => r.contact.id),
-      ).not((it) => it.contains("june"));
+      check(all.read().requireValue.map((r) => r.contact.id))
+          .not((it) => it.contains("june"));
       check(chats.read().requireValue.map((r) => r.contact.id))
           .contains("june");
       check(
@@ -1035,14 +1035,12 @@ void main() {
   );
   testWidgets(
     "in Split mode reopening a room restores only its own unsent draft",
-    (
-      tester,
-    ) async {
+    (tester) async {
       SharedPreferences.setMockInitialValues({});
-      final store = await SharedPreferences.getInstance();
+      final SharedPreferences store = await SharedPreferences.getInstance();
       final session = MockLoom();
       await Control(session.userId(), store).set("combined", false);
-      final p = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact p = session.book.contacts.firstWhere((p) => p.id == "ines");
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel("com.llfbandit.record/messages"),
         (_) async => null,
@@ -1067,7 +1065,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      final field = find.byType(TextField);
+      final Finder field = find.byType(TextField);
       await open(p.routes.first.roomId);
       await tester.enterText(field, "Unsent on first route");
       await open(p.routes.last.roomId);
@@ -1081,10 +1079,10 @@ void main() {
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    final store = await SharedPreferences.getInstance();
+    final SharedPreferences store = await SharedPreferences.getInstance();
     final session = _Replies();
-    final p = session.book.contacts.firstWhere((p) => p.id == "theo");
-    final room = p.routes.single.roomId;
+    final Contact p = session.book.contacts.firstWhere((p) => p.id == "theo");
+    final String room = p.routes.single.roomId;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
@@ -1113,11 +1111,7 @@ void main() {
           ...previewOverrides(session),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: p,
-            initialRoom: room,
-          ),
+          home: Conversation(session: session, person: p, initialRoom: room),
         ),
       ),
     );
@@ -1140,8 +1134,11 @@ void main() {
         },
       }),
     });
-    final store = await SharedPreferences.getInstance();
-    final draft = RoomDrafts(store, "@me:x").read("!room:x");
+    final SharedPreferences store = await SharedPreferences.getInstance();
+    final ({Event? reply, String text}) draft = RoomDrafts(
+      store,
+      "@me:x",
+    ).read("!room:x");
     check(draft.text).equals("On it");
     check(draft.reply).isNull();
   });
@@ -1153,7 +1150,9 @@ void main() {
       (_) async => null,
     );
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "theo");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "theo",
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -1167,7 +1166,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await tester.showKeyboard(field);
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
@@ -1178,7 +1177,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.text("👍 :thumbsup:"));
     await tester.pumpAndSettle();
-    final value = tester.widget<TextField>(field).controller!.value;
+    final TextEditingValue value = tester
+        .widget<TextField>(field)
+        .controller!
+        .value;
     check(value.text).equals("Hi 👍 everyone");
     check(value.selection.baseOffset).equals("Hi 👍".length);
   });
@@ -1190,7 +1192,7 @@ void main() {
       (_) async => null,
     );
     final s = _DelayedSend();
-    final p = s.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact p = s.book.contacts.firstWhere((p) => p.id == "ines");
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
@@ -1218,19 +1220,20 @@ void main() {
     await tester.pump();
     s.sent.complete();
     await tester.pumpAndSettle();
-    check(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
-    ).equals("Same text");
+    check(tester.widget<TextField>(find.byType(TextField)).controller!.text)
+        .equals("Same text");
   });
   test(
     "without identity metadata, equal display names stay separate",
     () async {
       final book = PeopleBook([], {}, {}, fromRooms: true);
       final s = _SameNames();
-      final rows = book.inbox(s.userId(), await s.rooms().first);
-      check(
-        rows.map((r) => r.contact.routes.single.roomId),
-      ).unorderedEquals(["!one:x", "!two:x"]);
+      final List<ThreadRow> rows = book.inbox(
+        s.userId(),
+        await s.rooms().first,
+      );
+      check(rows.map((r) => r.contact.routes.single.roomId))
+          .unorderedEquals(["!one:x", "!two:x"]);
       check(rows.map((r) => r.unread)).deepEquals([1, 1]);
     },
   );
@@ -1267,7 +1270,7 @@ void main() {
       archived: archived,
     );
     final book = PeopleBook([], {}, {}, fromRooms: true);
-    final rows = book.inbox("@me:x", [
+    final List<ThreadRow> rows = book.inbox("@me:x", [
       dm("!voice:x", "Robin", 10, "gvoice", ["tel:+1 (314) 555-0100"]),
       dm("!chat:x", "Robin Vale", 20, "googlechat", [
         "mailto:Robin@Example.com",
@@ -1279,13 +1282,12 @@ void main() {
         "tel:+13145550100",
       ], direct: false),
     ]);
-    final merged = rows.singleWhere((r) => r.contact.routes.length > 1);
+    final ThreadRow merged = rows.singleWhere(
+      (r) => r.contact.routes.length > 1,
+    );
     check(
       merged.contact.routes.map((r) => (r.roomId, r.network)),
-    ).unorderedEquals([
-      ("!voice:x", Network.voice),
-      ("!chat:x", Network.chat),
-    ]);
+    ).unorderedEquals([("!voice:x", Network.voice), ("!chat:x", Network.chat)]);
     // The core ranked Voice first even though Chat's clock is later.
     check(merged.contact.name).equals("Robin");
     check(rows.first.latest.roomId).equals("!voice:x");
@@ -1311,28 +1313,37 @@ void main() {
   });
   test("two rooms share one inbox row and timeline; a send uses only the selected room", () async {
     final s = MockLoom();
-    final book = s.book;
-    final p = book.contacts.firstWhere((p) => p.name == "Inés Park");
-    final chat = p.routes.firstWhere((r) => r.network == Network.chat);
-    final discord = p.routes.firstWhere((r) => r.network == Network.discord);
-    final c = containerFor(s);
+    final PeopleBook book = s.book;
+    final Contact p = book.contacts.firstWhere((p) => p.name == "Inés Park");
+    final Endpoint chat = p.routes.firstWhere((r) => r.network == Network.chat);
+    final Endpoint discord = p.routes.firstWhere(
+      (r) => r.network == Network.discord,
+    );
+    final ProviderContainer c = containerFor(s);
     final updated = Completer<void>();
     final inboxUpdated = Completer<void>();
-    final merged = c.listen(mergedConversationProvider(s, p.id), (_, v) {
-      if (!updated.isCompleted && v.value?.lastOrNull?.body == "Meet at ten.") {
-        updated.complete();
-      }
-    });
-    final inbox = c.listen(inboxRowsProvider(s), (_, v) {
-      if (!inboxUpdated.isCompleted &&
-          v.value?.firstOrNull?.latest.body == "Meet at ten.") {
-        inboxUpdated.complete();
-      }
-    });
+    final ProviderSubscription<AsyncValue<IList<Event>>> merged = c.listen(
+      mergedConversationProvider(s, p.id),
+      (_, v) {
+        if (!updated.isCompleted &&
+            v.value?.lastOrNull?.body == "Meet at ten.") {
+          updated.complete();
+        }
+      },
+    );
+    final ProviderSubscription<AsyncValue<IList<ThreadRow>>> inbox = c.listen(
+      inboxRowsProvider(s),
+      (_, v) {
+        if (!inboxUpdated.isCompleted &&
+            v.value?.firstOrNull?.latest.body == "Meet at ten.") {
+          inboxUpdated.complete();
+        }
+      },
+    );
     await c.read(timelineProvider(s, discord.roomId).future);
     await c.read(timelineProvider(s, chat.roomId).future);
     await c.pump();
-    final before = merged.read().requireValue;
+    final IList<Event> before = merged.read().requireValue;
     check(before.map((e) => e.roomId).toSet())
         .unorderedEquals({chat.roomId, discord.roomId});
     check(before.first.body)
@@ -1340,10 +1351,9 @@ void main() {
     check(before.last.body).equals("See you by the west doors.");
     check(await submitText(c, s, discord.roomId, "Meet at ten.")).isTrue();
     await Future.wait([updated.future, inboxUpdated.future]);
-    final rows = inbox.read().requireValue;
-    check(
-      rows.where((r) => r.contact.id == p.id).single.latest.roomId,
-    ).equals(discord.roomId);
+    final IList<ThreadRow> rows = inbox.read().requireValue;
+    check(rows.where((r) => r.contact.id == p.id).single.latest.roomId)
+        .equals(discord.roomId);
     check(merged.read().requireValue.last.body).equals("Meet at ten.");
     check(
       (await s.timeline(roomId: chat.roomId).first).where(
@@ -1356,12 +1366,16 @@ void main() {
     () async {
       final old = MockLoom();
       final next = MockLoom();
-      final c = containerFor(old);
-      final room = old.book.contacts.first.routes.first.roomId;
+      final ProviderContainer c = containerFor(old);
+      final String room = old.book.contacts.first.routes.first.roomId;
       await old.sendText(roomId: room, body: "Only old account");
-      final timeline = timelineProvider(old, room);
-      final view = c.listen(timeline, (_, _) {});
-      final inbox = c.listen(roomListProvider(old), (_, _) {});
+      final TimelineProvider timeline = timelineProvider(old, room);
+      final ProviderSubscription<AsyncValue<IList<Event>>> view = c.listen(
+        timeline,
+        (_, _) {},
+      );
+      final ProviderSubscription<AsyncValue<IList<RoomSummary>>> inbox = c
+          .listen(roomListProvider(old), (_, _) {});
       await c.read(roomListProvider(old).future);
       check((await c.read(timeline.future)).last.body)
           .equals("Only old account");
@@ -1385,12 +1399,15 @@ void main() {
     "inbox, directory and revisited conversation share session subscriptions",
     () async {
       final s = _Counting();
-      final c = containerFor(s);
+      final ProviderContainer c = containerFor(s);
       addTearDown(s.statuses.close);
       final offline = Completer<void>();
-      final inbox = c.listen(inboxRowsProvider(s), (_, v) {
-        if (v.hasError && !offline.isCompleted) offline.complete();
-      });
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> inbox = c.listen(
+        inboxRowsProvider(s),
+        (_, v) {
+          if (v.hasError && !offline.isCompleted) offline.complete();
+        },
+      );
       c.listen(contactsProvider(s), (_, _) {});
       check(s.lists).equals(0);
       s.statuses.add("error:offline");
@@ -1398,10 +1415,16 @@ void main() {
       check(inbox.read().hasError).isTrue();
       s.statuses.add("running");
       await c.read(roomListProvider(s).future);
-      final p = s.book.contacts.firstWhere((p) => p.id == "ines");
-      final view = mergedConversationProvider(s, p.id);
-      final first = c.listen(view, (_, _) {});
-      for (final r in p.routes) {
+      final Contact p = s.book.contacts.firstWhere((p) => p.id == "ines");
+      final MergedConversationProvider view = mergedConversationProvider(
+        s,
+        p.id,
+      );
+      final ProviderSubscription<AsyncValue<IList<Event>>> first = c.listen(
+        view,
+        (_, _) {},
+      );
+      for (final Endpoint r in p.routes) {
         await c.read(timelineProvider(s, r.roomId).future);
       }
       first.close();
@@ -1420,11 +1443,14 @@ void main() {
     "observing a failed command never replays it or fails another room",
     () async {
       final s = _Counting();
-      final c = containerFor(s);
-      final a = sendMessage((s, "a"));
-      final b = sendMessage((s, "b"));
-      final obs = c.listen(a, (_, _) {});
-      final attempt = submitText(c, s, "a", "hello");
+      final ProviderContainer c = containerFor(s);
+      final Mutation<void> a = sendMessage((s, "a"));
+      final Mutation<void> b = sendMessage((s, "b"));
+      final ProviderSubscription<MutationState<void>> obs = c.listen(
+        a,
+        (_, _) {},
+      );
+      final Future<bool> attempt = submitText(c, s, "a", "hello");
       check(c.read(a)).isA<MutationPending<void>>();
       check(c.read(b)).isA<MutationIdle<void>>();
       check(await submitText(c, s, "a", "duplicate")).isFalse();
@@ -1440,14 +1466,12 @@ void main() {
   );
   test("preview code must match the active request", () async {
     final signIn = MockSignIn();
-    final id = await signIn.requestCode("avery@example.org");
-    await check(
-      signIn.code(request: id, code: "999999"),
-    ).throws<FormatException>();
+    final String id = await signIn.requestCode("avery@example.org");
+    await check(signIn.code(request: id, code: "999999"))
+        .throws<FormatException>();
     check(await signIn.code(request: id, code: "123456")).isA<MockLoom>();
-    await check(
-      signIn.code(request: id, code: "123456"),
-    ).throws<FormatException>();
+    await check(signIn.code(request: id, code: "123456"))
+        .throws<FormatException>();
   });
 }
 
@@ -1543,25 +1567,23 @@ void ageTests() {
       ),
     );
     await tester.pumpAndSettle();
-    final fan = find.byType(Avatar).first;
+    final Finder fan = find.byType(Avatar).first;
     check(find.descendant(of: fan, matching: find.byType(Mark)))
         .findsExactly(2);
     check(find.descendant(of: fan, matching: find.text("+2"))).findsOne();
-    for (final a in find.byType(Avatar).evaluate()) {
-      final box = tester.getRect(find.byWidget(a.widget));
-      final marks = find.descendant(
+    for (final Element a in find.byType(Avatar).evaluate()) {
+      final ui.Rect box = tester.getRect(find.byWidget(a.widget));
+      final Finder marks = find.descendant(
         of: find.byWidget(a.widget),
         matching: find.byType(Mark),
       );
-      for (final m in marks.evaluate()) {
-        final r = tester.getRect(find.byWidget(m.widget));
+      for (final Element m in marks.evaluate()) {
+        final ui.Rect r = tester.getRect(find.byWidget(m.widget));
         check(r.right).isLessOrEqual(box.right);
         check(r.bottom).isLessOrEqual(box.bottom);
       }
     }
-    await check(
-      find.byKey(const Key("badges")),
-    ).matchesGoldenFileStringPath(
+    await check(find.byKey(const Key("badges"))).matchesGoldenFileStringPath(
       Platform.isMacOS
           ? "goldens/avatar_badges_macos.png"
           : "goldens/avatar_badges.png",
@@ -1589,18 +1611,18 @@ void ageTests() {
       ),
     );
     await tester.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await tester.longPressAt(tester.getTopLeft(field) + const Offset(30, 12));
     await tester.pumpAndSettle();
-    final t = tester.widget<TextField>(field).controller!.selection;
+    final TextSelection t = tester
+        .widget<TextField>(field)
+        .controller!
+        .selection;
     check(t.isCollapsed).isFalse();
-    final scheme = theme(night: true).colorScheme;
-    check(
-      theme(night: true).textSelectionTheme.selectionHandleColor,
-    ).equals(scheme.primary);
-    await check(
-      find.byKey(const Key("app")),
-    ).matchesGoldenFileStringPath(
+    final ColorScheme scheme = theme(night: true).colorScheme;
+    check(theme(night: true).textSelectionTheme.selectionHandleColor)
+        .equals(scheme.primary);
+    await check(find.byKey(const Key("app"))).matchesGoldenFileStringPath(
       Platform.isMacOS
           ? "goldens/selection_handles_macos.png"
           : "goldens/selection_handles.png",
@@ -1608,21 +1630,14 @@ void ageTests() {
   });
 
   test("geo: URIs parse with accuracy and reject out-of-range points", () {
-    check(parseGeo("geo:38.627,-90.199;u=35")).equals((
-      lat: 38.627,
-      lon: -90.199,
-      accuracy: 35.0,
-    ));
-    check(parseGeo("GEO:-33.9,151.2,12")).equals((
-      lat: -33.9,
-      lon: 151.2,
-      accuracy: null,
-    ));
+    check(parseGeo("geo:38.627,-90.199;u=35"))
+        .equals((lat: 38.627, lon: -90.199, accuracy: 35.0));
+    check(parseGeo("GEO:-33.9,151.2,12"))
+        .equals((lat: -33.9, lon: 151.2, accuracy: null));
     check(parseGeo("geo:91,0")).isNull();
     check(parseGeo("geo:0,181")).isNull();
     check(parseGeo("https://example.org")).isNull();
-    check(
-      geoUri((lat: 38.6270004, lon: -90.199, accuracy: 34.6)),
-    ).equals("geo:38.627000,-90.199000;u=35");
+    check(geoUri((lat: 38.6270004, lon: -90.199, accuracy: 34.6)))
+        .equals("geo:38.627000,-90.199000;u=35");
   });
 }

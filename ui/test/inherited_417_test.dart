@@ -51,12 +51,12 @@ void main() {
     () async {
       SharedPreferences.setMockInitialValues({});
       final session = _Logins();
-      final p = await Control.load(session.userId());
+      final Control p = await Control.load(session.userId());
       addTearDown(p.dispose);
-      final rooms = await session.rooms().first;
+      final List<RoomSummary> rooms = await session.rooms().first;
       p.updateRooms(rooms);
-      final chat = roomScope(rooms.single.id);
-      final account = p.account(rooms.single.id)!;
+      final String chat = roomScope(rooms.single.id);
+      final String account = p.account(rooms.single.id)!;
       await p.set("name", "Allotment", scope: account);
 
       // Nothing set: both follow the Settings page that holds the value.
@@ -65,17 +65,15 @@ void main() {
         own: false,
         reset: "Use the app setting",
       ));
-      check(
-        inherited(p, "notifications", chat).label,
-      ).equals("Follows Settings › Notifications");
+      check(inherited(p, "notifications", chat).label)
+          .equals("Follows Settings › Notifications");
 
       // The account takes its own value; the chat now follows the account.
       await p.set("typing", false, scope: account);
       check(inherited(p, "typing", account).label).equals("Only this account");
       check(inherited(p, "typing", account).own).isTrue();
-      check(
-        inherited(p, "typing", chat).label,
-      ).equals("Follows the Allotment account");
+      check(inherited(p, "typing", chat).label)
+          .equals("Follows the Allotment account");
 
       // The chat takes its own; giving it up goes back to the account.
       await p.set("typing", true, scope: chat);
@@ -97,7 +95,7 @@ void main() {
     final container = ProviderContainer.test(
       overrides: previewOverrides(session),
     );
-    final prefs = container.read(controlProvider(session));
+    final Control prefs = container.read(controlProvider(session));
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -108,7 +106,10 @@ void main() {
     await t.tap(find.textContaining("Matrix · Main login").first);
     await t.pumpAndSettle();
     const scope = "account:matrix:home";
-    final typing = find.widgetWithText(SettingsRow, "Share typing activity");
+    final Finder typing = find.widgetWithText(
+      SettingsRow,
+      "Share typing activity",
+    );
     await t.scrollUntilVisible(typing, 175);
     await t.ensureVisible(typing);
     await t.pumpAndSettle();
@@ -125,9 +126,8 @@ void main() {
     await t.pumpAndSettle();
     check(prefs.local("typing", scope)).equals(false);
     check(prefs.local("typing", null)).isNull();
-    check(
-      find.descendant(of: typing, matching: find.text("Only this account")),
-    ).findsOne();
+    check(find.descendant(of: typing, matching: find.text("Only this account")))
+        .findsOne();
 
     await t.tap(find.text("Use the app setting"));
     await t.pumpAndSettle();
@@ -142,7 +142,7 @@ void main() {
     );
 
     // Inbox appearance exists per account only: no marking, no reset.
-    final all = find.widgetWithText(SettingsRow, "Show in All Chats");
+    final Finder all = find.widgetWithText(SettingsRow, "Show in All Chats");
     await t.scrollUntilVisible(all, 175);
     check(t.widget<SettingsRow>(all).source).isNull();
     await t.pumpWidget(const SizedBox.shrink());
@@ -155,7 +155,7 @@ void main() {
     final container = ProviderContainer.test(
       overrides: previewOverrides(session),
     );
-    final prefs = container.read(controlProvider(session));
+    final Control prefs = container.read(controlProvider(session));
     const scope = "account:discord:work";
     await t.pumpWidget(
       UncontrolledProviderScope(
@@ -181,7 +181,7 @@ void main() {
 
   testWidgets("a way back that is the last row of its group opens and shuts "
       "without the rounded end jumping", (t) async {
-    final show = ValueNotifier(false);
+    final ValueNotifier<bool> show = ValueNotifier(false);
     addTearDown(show.dispose);
     await t.pumpWidget(
       MaterialApp(
@@ -233,7 +233,7 @@ void main() {
         ..isLessThan(22);
       check(ends(reset).bottomLeft.x).equals(22);
       check(ends(reset).topLeft.x).equals(5);
-      final clip = find.ancestor(
+      final Finder clip = find.ancestor(
         of: find.text(reset),
         matching: find.byType(ClipRect),
       );

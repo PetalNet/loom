@@ -46,10 +46,10 @@ class MessageText extends HookWidget {
         case TargetPlatform.android || TargetPlatform.iOS) {
       return child;
     }
-    final focus = useFocusNode();
-    final selected = useRef(false);
-    final click = useRef<Timer?>(null);
-    final press = useRef<Offset?>(null);
+    final FocusNode focus = useFocusNode();
+    final ObjectRef<bool> selected = useRef(false);
+    final ObjectRef<Timer?> click = useRef<Timer?>(null);
+    final ObjectRef<Offset?> press = useRef<Offset?>(null);
     useEffect(
       () =>
           () => click.value?.cancel(),

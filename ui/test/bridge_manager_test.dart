@@ -141,7 +141,7 @@ Future<void> _settings(WidgetTester t, _Bridged session) async {
 
 void main() {
   test("a bot's help reply becomes the buttons that need nothing typed", () {
-    final (:actions, :typed) = helpMenu(_help)!;
+    final (:List<BridgeAction> actions, :List<String> typed) = helpMenu(_help)!;
     check(actions.map((a) => a.command)).deepEquals([
       "help",
       "cancel",
@@ -151,7 +151,9 @@ void main() {
       "sync-chat",
       "delete-all-portals",
     ]);
-    final by = {for (final a in actions) a.command: a};
+    final Map<String, BridgeAction> by = {
+      for (final a in actions) a.command: a,
+    };
     // Loom's wording where it has some, else the bot's own.
     check(by["login"]!.title).equals("Log in");
     check(by["sync-chat"]!.title).equals("Sync the current portal room");
@@ -165,8 +167,10 @@ void main() {
   });
 
   test("a command that takes a login is a button for each login", () {
-    final menu = helpMenu(_help, loginsIn(_logins))!;
-    final by = {for (final a in menu.actions) a.command: a};
+    final BridgeMenu menu = helpMenu(_help, loginsIn(_logins))!;
+    final Map<String, BridgeAction> by = {
+      for (final a in menu.actions) a.command: a,
+    };
     check(by["logout 15550100"]!.title).equals("Log out of Mina Okafor");
     check(by["logout 15550101"]!.title).equals("Log out of Work phone");
     check(by["logout 15550100"]!.confirm).isTrue();
@@ -175,9 +179,8 @@ void main() {
     check(menu.actions.map((a) => a.command).toList().sublist(3, 6))
         .deepEquals(["login", "logout 15550100", "logout 15550101"]);
     // Logged out everywhere: nothing to log out of, so no button.
-    check(
-      helpMenu(_help, const [])!.actions.map((a) => a.command),
-    ).not((c) => c.any((c) => c.startsWith("logout")));
+    check(helpMenu(_help, const [])!.actions.map((a) => a.command))
+        .not((c) => c.any((c) => c.startsWith("logout")));
   });
 
   test("a bot's logins are read from its list, and from a usage reply", () {
@@ -185,9 +188,10 @@ void main() {
       (id: "15550100", name: "Mina Okafor"),
       (id: "15550101", name: "Work phone"),
     ]);
-    check(
-      loginsIn("Usage: `logout <login ID>`\n\nYour logins:\n\n$_logins"),
-    ).isNotNull().length.equals(2);
+    check(loginsIn("Usage: `logout <login ID>`\n\nYour logins:\n\n$_logins"))
+        .isNotNull()
+        .length
+        .equals(2);
     check(loginsIn("You're not logged in")).isNotNull().isEmpty();
     check(loginsIn("* a list in `code` (of sorts) - not this")).isNull();
     check(loginsIn(_help)).isNull();
@@ -201,24 +205,22 @@ void main() {
 
   test("before any help reply, the commands every bridge has", () {
     // Not logout: a current bridge only answers it with how to use it.
-    final menu = bridgeMenu([_theirs("Hello, I'm a bridge bot.")]);
+    final BridgeMenu menu = bridgeMenu([_theirs("Hello, I'm a bridge bot.")]);
     check(menu.actions.map((a) => a.command))
         .deepEquals(["login", "cancel", "version", "help"]);
     check(menu.typed).isEmpty();
     // The newest help reply decides, whatever came after it.
     check(
-      bridgeMenu([_theirs(_help), _theirs("Logged in")]).actions.map(
-        (a) => a.command,
-      ),
+      bridgeMenu([_theirs(_help), _theirs("Logged in")]).actions
+          .map((a) => a.command),
     ).contains("list-logins");
   });
 
   test("the list of logins follows what was sent since", () {
-    Iterable<String> offered(List<BridgeMessage> more) => bridgeMenu([
-      _theirs(_help),
-      _theirs(_logins),
-      ...more,
-    ]).actions.map((a) => a.command).where((c) => c.startsWith("logout"));
+    Iterable<String> offered(List<BridgeMessage> more) =>
+        bridgeMenu([_theirs(_help), _theirs(_logins), ...more]).actions
+            .map((a) => a.command)
+            .where((c) => c.startsWith("logout"));
     check(offered([])).deepEquals(["logout 15550100", "logout 15550101"]);
     // What this account typed is not the bot's word on anything.
     check(offered([_me(_logins.split("\n").first)])).length.equals(2);
@@ -238,7 +240,7 @@ void main() {
     // Named for the network and who runs it is not needed with one bridge.
     check(find.text("Signal bridge").evaluate()).length.equals(1);
     check(find.textContaining("Signal bridge bot").evaluate()).isNotEmpty();
-    final photo = t.widget<Image>(
+    final Image photo = t.widget<Image>(
       find.descendant(of: find.byType(Avatar), matching: find.byType(Image)),
     );
     check(photo.image)
@@ -308,9 +310,7 @@ void main() {
     check(find.byType(Conversation).evaluate()).length.equals(1);
   });
 
-  testWidgets("logging out names a login, and is asked about first", (
-    t,
-  ) async {
+  testWidgets("logging out names a login, and is asked about first", (t) async {
     final session = _Bridged(said: [_help, _logins]);
     await _page(t, session);
     await t.tap(find.text("Log out of Mina Okafor"));
@@ -338,8 +338,8 @@ void main() {
     // there, and what can only be typed is named for the chat.
     check(find.textContaining("gets its own “Log out”").evaluate()).length
         .equals(1);
-    check(
-      find.textContaining("set-preferred-login <login ID>").evaluate(),
-    ).length.equals(1);
+    check(find.textContaining("set-preferred-login <login ID>").evaluate())
+        .length
+        .equals(1);
   });
 }

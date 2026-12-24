@@ -30,9 +30,9 @@ void main() {
   }
 
   // The sample account's unpinned chats include these two.
-  final remy = find.byKey(const ValueKey("pick remy"));
-  final ash = find.byKey(const ValueKey("pick ash"));
-  final bar = find.byKey(const ValueKey("selection bar"));
+  final Finder remy = find.byKey(const ValueKey("pick remy"));
+  final Finder ash = find.byKey(const ValueKey("pick ash"));
+  final Finder bar = find.byKey(const ValueKey("selection bar"));
   double opacityOver(WidgetTester t, Finder of) => t
       .widget<AnimatedOpacity>(
         find.ancestor(of: of, matching: find.byType(AnimatedOpacity)).first,
@@ -109,12 +109,14 @@ void main() {
     await open(t);
     await t.ensureVisible(remy);
     await t.pumpAndSettle();
-    final box = find.descendant(
+    final Finder box = find.descendant(
       of: remy,
       matching: find.byIcon(Symbols.check_box_outline_blank_rounded),
     );
     check(opacityOver(t, box)).equals(0);
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(remy));
@@ -139,7 +141,7 @@ void main() {
     t,
   ) async {
     await open(t, search: true);
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await t.enterText(field, "Remy");
     await t.pumpAndSettle();
     await t.tap(remy);
@@ -168,7 +170,7 @@ void main() {
     await open(t);
     await t.ensureVisible(remy);
     await t.pumpAndSettle();
-    final read = find.byWidgetPredicate(
+    final Finder read = find.byWidgetPredicate(
       (w) =>
           w is IconButton &&
           (w.tooltip == "Mark as read" || w.tooltip == "Mark as unread"),

@@ -14,9 +14,8 @@ void main() {
   });
 
   test("a pill shows the name before a bot's status, else the localpart", () {
-    check(
-      mentionLabel("Janet | 🟢 87% weekly left", "@janet:beeper.com"),
-    ).equals("Janet");
+    check(mentionLabel("Janet | 🟢 87% weekly left", "@janet:beeper.com"))
+        .equals("Janet");
     check(mentionLabel("Ann Lee", "@annlee:y.net")).equals("Ann Lee");
     check(mentionLabel(" | away", "@sam:x.org")).equals("sam");
   });
@@ -25,20 +24,23 @@ void main() {
     final draft = MentionController(pill: (_) => const SizedBox())
       ..text = "old \uE000 new ";
     addTearDown(draft.dispose);
-    final token = draft.add((userId: "@sam:x.org", label: "Sam", avatar: null));
-    check(draft.toMarkdown("${draft.text}$token")).equals(
-      "old  new [Sam](https://matrix.to/#/@sam:x.org)",
-    );
+    final String token = draft.add((
+      userId: "@sam:x.org",
+      label: "Sam",
+      avatar: null,
+    ));
+    check(draft.toMarkdown("${draft.text}$token"))
+        .equals("old  new [Sam](https://matrix.to/#/@sam:x.org)");
   });
 
   test("pills send as links, take one character, and unknown ones drop", () {
     final draft = MentionController(pill: (_) => const SizedBox());
-    final janet = draft.add((
+    final String janet = draft.add((
       userId: "@janet:beeper.com",
       label: "Janet",
       avatar: null,
     ));
-    final ops = draft.add((
+    final String ops = draft.add((
       userId: "@sam:x.org",
       label: "[Ops] Sam",
       avatar: null,

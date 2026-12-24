@@ -11,11 +11,13 @@ void main() {
       r"showSnackBar|\bSnackBar\(|ScaffoldMessenger|fluttertoast|Fluttertoast|showToast",
     );
     final hits = <String>[];
-    for (final file in Directory("lib").listSync(recursive: true)) {
+    for (final FileSystemEntity file in Directory(
+      "lib",
+    ).listSync(recursive: true)) {
       if (file is! File || !file.path.endsWith(".dart")) continue;
-      final lines = file.readAsLinesSync();
+      final List<String> lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
-        final line = lines[i];
+        final String line = lines[i];
         if (line.trimLeft().startsWith("//")) continue;
         if (banned.hasMatch(line)) hits.add("${file.path}:${i + 1}: $line");
       }

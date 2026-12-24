@@ -1,6 +1,7 @@
 import "dart:async";
 
-import "package:riverpod_annotation/riverpod_annotation.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart" show Ref;
+import "package:hooks_riverpod/misc.dart" show KeepAliveLink;
 
 Duration? noRetry(int _, Object _) => null;
 
@@ -16,7 +17,7 @@ extension CacheForExtension on Ref {
   /// listener leaves, not when the provider is created, so something on
   /// screen for longer than [duration] still gets the full grace period.
   void cacheFor(Duration duration) {
-    final link = keepAlive();
+    final KeepAliveLink link = keepAlive();
     Timer? timer;
     onCancel(() => timer = Timer(duration, link.close));
     onResume(() => timer?.cancel());

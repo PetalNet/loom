@@ -57,7 +57,7 @@ class _ReviewState extends State<_Review> {
 
   @override
   void dispose() {
-    for (final row in _rows) {
+    for (final _Entry row in _rows) {
       row.caption.dispose();
     }
     super.dispose();
@@ -70,7 +70,7 @@ class _ReviewState extends State<_Review> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final ColorScheme colors = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -106,7 +106,7 @@ class _ReviewState extends State<_Review> {
                   onReorderItem: _move,
                   itemCount: _rows.length,
                   itemBuilder: (context, i) {
-                    final row = _rows[i];
+                    final _Entry row = _rows[i];
                     return Padding(
                       key: ObjectKey(row),
                       padding: const EdgeInsets.fromLTRB(16, 4, 12, 12),
@@ -135,8 +135,8 @@ class _ReviewState extends State<_Review> {
                                     // Keep all three 48 dp controls reachable
                                     // when split-screen leaves too little room
                                     // beside the thumbnail for a single row.
-                                    final width = constraints.maxWidth;
-                                    final inline =
+                                    final double width = constraints.maxWidth;
+                                    final bool inline =
                                         _rows.length > 1 && width >= 216;
                                     return Wrap(
                                       crossAxisAlignment:

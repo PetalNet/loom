@@ -31,8 +31,8 @@ Future<List<NewChatTarget>> _pump(
 
 void main() {
   testWidgets("a network with one address starts straight away", (t) async {
-    final only = _target("+15550100002");
-    final started = await _pump(t, [only]);
+    final NewChatTarget only = _target("+15550100002");
+    final List<NewChatTarget> started = await _pump(t, [only]);
 
     await t.tap(find.text("iMessage"));
     await t.pumpAndSettle();
@@ -43,9 +43,9 @@ void main() {
   testWidgets("a network is listed once and asks which address to use", (
     t,
   ) async {
-    final phone = _target("+15550100002");
-    final email = _target("remy@example.org");
-    final started = await _pump(t, [phone, email]);
+    final NewChatTarget phone = _target("+15550100002");
+    final NewChatTarget email = _target("remy@example.org");
+    final List<NewChatTarget> started = await _pump(t, [phone, email]);
 
     check(find.text("iMessage")).findsOne();
     await t.tap(find.text("iMessage"));

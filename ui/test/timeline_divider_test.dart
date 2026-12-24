@@ -68,7 +68,9 @@ void main() {
     await t.binding.setSurfaceSize(Size(width, 1200));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = _Session();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     final container = ProviderContainer.test(
       overrides: [
         ...previewOverrides(session),
@@ -120,11 +122,17 @@ void main() {
   // network and day between them, with and without the start of history.
   for (final start in [false, true]) {
     testWidgets("no two dividers ever touch (start loaded: $start)", (t) async {
-      final chat = await open(t);
-      final [a, b, ...] = chat.rooms;
+      final ({
+        ProviderContainer container,
+        Contact person,
+        List<String> rooms,
+        _Session session,
+      })
+      chat = await open(t);
+      final [String a, String b, ...] = chat.rooms;
       const bodies = {"one", "two", "three"};
       if (start) chat.session.reached.complete(true);
-      final view = chat.container.read(
+      final TimelineView view = chat.container.read(
         timelineViewProvider(chat.session, chat.person.id).notifier,
       );
       for (final middle in ["message", "notice", "blank", "hidden"]) {
@@ -152,9 +160,9 @@ void main() {
           ]);
           await t.pump();
           await t.pump(const Duration(seconds: 1));
-          final rows = read(t, bodies);
+          final List<String> rows = read(t, bodies);
           final reason = "$middle $room2 $day2 $room3 $day3: $rows";
-          final shown = middle == "message" || middle == "notice";
+          final bool shown = middle == "message" || middle == "notice";
           check(
             because: reason,
             rows.where((r) => !r.startsWith("- ")),
@@ -177,25 +185,30 @@ void main() {
             rows.skip(1).where((r) => r.contains("Start of")),
           ).isEmpty();
           // Each change is said, however the middle row is drawn.
-          final days = {0, if (shown) day2, day3}.length;
+          final int days = {0, if (shown) day2, day3}.length;
           check(
             because: reason,
             rows.where((r) => r.contains("2025")).length,
           ).equals(days);
           // Nothing else in the timeline draws a line.
-          check(find.byType(Divider)).findsExactly(
-            2 * rows.where((r) => r.startsWith("- ")).length,
-          );
+          check(find.byType(Divider))
+              .findsExactly(2 * rows.where((r) => r.startsWith("- ")).length);
         }
       }
     });
   }
 
   testWidgets("the start moves with the oldest message", (t) async {
-    final chat = await open(t);
-    final [a, b, ...] = chat.rooms;
-    final events = chat.container.read(_events.notifier);
-    final (one, two, three) = (
+    final ({
+      ProviderContainer container,
+      Contact person,
+      List<String> rooms,
+      _Session session,
+    })
+    chat = await open(t);
+    final [String a, String b, ...] = chat.rooms;
+    final _Events events = chat.container.read(_events.notifier);
+    final (Event one, Event two, Event three) = (
       _event("one", a, monday),
       _event("two", b, tuesday),
       _event("three", b, tuesday.add(const Duration(hours: 1))),
@@ -209,13 +222,10 @@ void main() {
     }
 
     const chatName = "Google Chat";
-    check(await show([two, three])).deepEquals([
-      "- Discord · Mar 4, 2025",
-      "two",
-      "three",
-    ]);
+    check(await show([two, three]))
+        .deepEquals(["- Discord · Mar 4, 2025", "two", "three"]);
     // Older history arrives above without moving what is on screen.
-    final before = t.getTopLeft(find.text("three"));
+    final Offset before = t.getTopLeft(find.text("three"));
     check(await show([one, two, three])).deepEquals([
       "- $chatName · Mar 3, 2025",
       "one",
@@ -245,8 +255,12 @@ void main() {
   });
 
   test("a chat on one network names only the start and the day", () {
-    final one = _event("one", "!a", monday);
-    final two = _event("two", "!a", monday.add(const Duration(minutes: 1)));
+    final Event one = _event("one", "!a", monday);
+    final Event two = _event(
+      "two",
+      "!a",
+      monday.add(const Duration(minutes: 1)),
+    );
     check(gapAbove(null, one, merged: false, start: conversationStart))
         .equals((start: conversationStart, network: false, day: true));
     check(gapAbove(one, two, merged: false, start: conversationStart)).isNull();
@@ -261,7 +275,7 @@ void main() {
     await font.load();
   });
 
-  const chatNetwork = (
+  const ({String label, SizedBox mark}) chatNetwork = (
     mark: SizedBox.square(dimension: 16),
     label: "Google Chat",
   );
@@ -309,7 +323,7 @@ void main() {
       check(find.text(" · Mar 3, 2025")).findsOne();
       check(texts(t).any((p) => p.didExceedMaxLines)).isFalse();
     }
-    final semantics = t.ensureSemantics();
+    final SemanticsHandle semantics = t.ensureSemantics();
     check(
       find.bySemanticsLabel("Start of conversation, Google Chat, Mar 3, 2025"),
     ).findsOne();
@@ -318,16 +332,24 @@ void main() {
 
   testWidgets("the day is never cut, at any width or text size", (t) async {
     await loadFont(t);
-    const long = (
+    const ({String label, SizedBox mark}) long = (
       mark: SizedBox.square(dimension: 16),
       label: "A very long name for a work account on some network",
     );
-    const elsewhere = (
+    const ({Null short, String text}) elsewhere = (
       text: "Google Voice messages are on another device",
       short: null,
     );
-    for (final start in [null, conversationStart, elsewhere]) {
-      for (final network in [null, chatNetwork, long]) {
+    for (final ({String? short, String text})? start in [
+      null,
+      conversationStart,
+      elsewhere,
+    ]) {
+      for (final ({String label, SizedBox mark})? network in [
+        null,
+        chatNetwork,
+        long,
+      ]) {
         for (final width in [320.0, 360.0, 420.0]) {
           for (final scale in [1.0, 1.3, 2.0, 3.0]) {
             await divider(
@@ -342,8 +364,8 @@ void main() {
             );
             final reason = "${start?.text} ${network?.label} $width $scale";
             check(because: reason, t.takeException()).isNull();
-            for (final p in texts(t)) {
-              final text = p.text.toPlainText();
+            for (final RenderParagraph p in texts(t)) {
+              final String text = p.text.toPlainText();
               if (text == network?.label) continue;
               check(because: "$reason: $text", p.didExceedMaxLines).isFalse();
             }

@@ -1,6 +1,7 @@
 import "dart:io";
 
 import "package:checks/checks.dart";
+import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
@@ -33,9 +34,10 @@ void main() {
   test(
     "Android routes actions privately and leaves dismissal to Dart",
     () async {
-      final manifest = await File("android/app/src/main/AndroidManifest.xml")
-          .readAsString();
-      final receiver = RegExp("<receiver[^>]*>")
+      final String manifest = await File(
+        "android/app/src/main/AndroidManifest.xml",
+      ).readAsString();
+      final String receiver = RegExp("<receiver[^>]*>")
           .allMatches(manifest)
           .map((m) => m[0]!)
           .singleWhere(
@@ -46,7 +48,7 @@ void main() {
       check(receiver).contains('android:exported="false"');
       check(messageActions.map((a) => a.id))
           .deepEquals(["reply", "read", "mute"]);
-      for (final action in messageActions) {
+      for (final AndroidNotificationAction action in messageActions) {
         check(action.cancelNotification).isFalse();
         check(action.showsUserInterface).isFalse();
       }

@@ -16,11 +16,7 @@ typedef Levels = ({int from, Uint8List values});
 
 /// New words as they are worked out, and the levels heard on the way. The
 /// last one has the timing.
-typedef SpeechPart = ({
-  List<Word> words,
-  Levels? levels,
-  SpeechTiming? timing,
-});
+typedef SpeechPart = ({List<Word> words, Levels? levels, SpeechTiming? timing});
 
 /// Turns speech into words on this device. Implementations never send audio
 /// or text anywhere.

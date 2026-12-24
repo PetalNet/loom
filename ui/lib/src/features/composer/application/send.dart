@@ -19,7 +19,7 @@ Future<bool> submitText(
   String roomId,
   String body,
 ) async {
-  final mutation = sendMessage((session, roomId));
+  final Mutation<void> mutation = sendMessage((session, roomId));
   if (target.container.read(mutation) is MutationPending) return false;
   try {
     await mutation.run(

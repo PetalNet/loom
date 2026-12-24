@@ -26,9 +26,11 @@ void main() {
     bool haptics = true,
   }) async {
     SharedPreferences.setMockInitialValues({"preferences.haptics": haptics});
-    final store = await SharedPreferences.getInstance();
+    final SharedPreferences store = await SharedPreferences.getInstance();
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [
@@ -51,16 +53,16 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  final label = find.byType(NetworkSwipeLabel);
-  final box = find.byType(TextField);
+  final Finder label = find.byType(NetworkSwipeLabel);
+  final Finder box = find.byType(TextField);
   NetworkSwipeLabel state(WidgetTester t) => t.widget<NetworkSwipeLabel>(label);
   Endpoint current(WidgetTester t) => state(t).current;
 
   /// The other network, and the sideways direction a finger moves to reach
   /// it: left for the next one in the row, right for the one before.
   (Endpoint, double) other(WidgetTester t) {
-    final s = state(t);
-    final i = s.routes.indexWhere((r) => r.roomId == s.current.roomId);
+    final NetworkSwipeLabel s = state(t);
+    final int i = s.routes.indexWhere((r) => r.roomId == s.current.roomId);
     return i + 1 < s.routes.length
         ? (s.routes[i + 1], -1)
         : (s.routes[i - 1], 1);
@@ -77,20 +79,22 @@ void main() {
   testWidgets("a swipe that starts on the far side of an empty message bar "
       "switches network, and shows where it is going on the way", (t) async {
     await open(t);
-    final (target, dir) = other(t);
-    final before = current(t);
-    final bar = t.getRect(box);
-    final strip = t.getRect(label);
+    final (Endpoint target, double dir) = other(t);
+    final Endpoint before = current(t);
+    final Rect bar = t.getRect(box);
+    final Rect strip = t.getRect(label);
 
     // Start well away from the label, at the other end of the bar.
-    final g = await t.startGesture(bar.centerRight - const Offset(90, 0));
+    final TestGesture g = await t.startGesture(
+      bar.centerRight - const Offset(90, 0),
+    );
     await g.moveBy(Offset(dir * 20, 0));
     await g.moveBy(Offset(dir * 30, 0));
     await t.pump();
 
     // Mid-swipe: both networks are drawn, the old one fading as the new one
     // comes up, and nothing has switched yet.
-    final mid = shown(t);
+    final List<double> mid = shown(t);
     check(mid.length).equals(2);
     check(mid.first).isLessThan(1);
     check(mid.last).isGreaterThan(0);
@@ -115,12 +119,12 @@ void main() {
 
   testWidgets("the new label settles exactly where it then rests", (t) async {
     await open(t);
-    final (_, dir) = other(t);
+    final (_, double dir) = other(t);
     // The neighbour's label is laid out unseen before the swipe.
-    final seen = t
+    final String? seen = t
         .widget<Text>(find.descendant(of: label, matching: find.byType(Text)))
         .data;
-    final waiting = t
+    final String waiting = t
         .widgetList<Text>(
           find.descendant(
             of: label,
@@ -130,21 +134,24 @@ void main() {
         )
         .map((w) => w.data!)
         .singleWhere((name) => name != seen);
-    final name = find.descendant(of: label, matching: find.text(waiting));
-    final g = await t.startGesture(t.getCenter(box));
+    final Finder name = find.descendant(
+      of: label,
+      matching: find.text(waiting),
+    );
+    final TestGesture g = await t.startGesture(t.getCenter(box));
     await g.moveBy(Offset(dir * 20, 0));
     await g.moveBy(Offset(dir * 110, 0));
     await t.pump();
-    final mid = t.getTopLeft(name);
+    final Offset mid = t.getTopLeft(name);
     await g.up();
     await t.pump();
     // One frame short of the end of the settle.
     await t.pump(const Duration(milliseconds: 268));
-    final late = t.getTopLeft(name);
+    final Offset late = t.getTopLeft(name);
     check(shown(t).length).equals(2);
     await t.pumpAndSettle();
     check(shown(t)).deepEquals([1.0]);
-    final rest = t.getTopLeft(name);
+    final Offset rest = t.getTopLeft(name);
     check((late.dx - rest.dx).abs()).isLessThan(.5);
     check(late.dy).equals(rest.dy);
     // It came the way the finger went, and never past its resting place.
@@ -154,8 +161,8 @@ void main() {
   testWidgets("a swipe starting on a button in the bar switches network "
       "without pressing the button", (t) async {
     await open(t);
-    final (target, dir) = other(t);
-    final g = await t.startGesture(
+    final (Endpoint target, double dir) = other(t);
+    final TestGesture g = await t.startGesture(
       t.getCenter(find.byTooltip("Attachments")),
     );
     await g.moveBy(Offset(dir * 20, 0));
@@ -185,10 +192,10 @@ void main() {
         ),
       );
       await open(t, haptics: haptics);
-      final (_, dir) = other(t);
-      final before = current(t);
+      final (_, double dir) = other(t);
+      final Endpoint before = current(t);
       ticks = 0;
-      final g = await t.startGesture(t.getCenter(box));
+      final TestGesture g = await t.startGesture(t.getCenter(box));
       await g.moveBy(Offset(dir * 20, 0));
       // Past half way, then back short of it.
       await g.moveBy(Offset(dir * 200, 0));
@@ -205,9 +212,9 @@ void main() {
 
   testWidgets("letting go early springs back and keeps the network", (t) async {
     await open(t);
-    final (_, dir) = other(t);
-    final before = current(t);
-    final g = await t.startGesture(t.getCenter(box));
+    final (_, double dir) = other(t);
+    final Endpoint before = current(t);
+    final TestGesture g = await t.startGesture(t.getCenter(box));
     await g.moveBy(Offset(dir * 20, 0));
     await g.moveBy(Offset(dir * 20, 0));
     await t.pump();
@@ -222,9 +229,9 @@ void main() {
 
   testWidgets("at the end of the row there is nothing to land on", (t) async {
     await open(t);
-    final (_, dir) = other(t);
-    final before = current(t);
-    final g = await t.startGesture(t.getCenter(box));
+    final (_, double dir) = other(t);
+    final Endpoint before = current(t);
+    final TestGesture g = await t.startGesture(t.getCenter(box));
     // Away from the only other network.
     await g.moveBy(Offset(-dir * 20, 0));
     await g.moveBy(Offset(-dir * 160, 0));
@@ -238,8 +245,8 @@ void main() {
   testWidgets("with text in the box the bar does not swipe, but the label "
       "still does", (t) async {
     await open(t);
-    final (target, dir) = other(t);
-    final before = current(t);
+    final (Endpoint target, double dir) = other(t);
+    final Endpoint before = current(t);
     await t.enterText(box, "On my way");
     await t.pump(typingPause * 2);
 
@@ -247,7 +254,7 @@ void main() {
     await t.pumpAndSettle();
     check(current(t)).equals(before);
 
-    final g = await t.startGesture(t.getCenter(label));
+    final TestGesture g = await t.startGesture(t.getCenter(label));
     await g.moveBy(Offset(dir * 20, 0));
     await g.moveBy(Offset(dir * 200, 0));
     await g.up();
@@ -258,8 +265,8 @@ void main() {
   testWidgets("the bar does not swipe while someone is typing, even at the "
       "moment the box is empty", (t) async {
     await open(t);
-    final (target, dir) = other(t);
-    final before = current(t);
+    final (Endpoint target, double dir) = other(t);
+    final Endpoint before = current(t);
     await t.enterText(box, "O");
     await t.pump();
     await t.enterText(box, "");
@@ -304,14 +311,14 @@ void main() {
         (_) async => null,
       );
       await open(t);
-      final (target, dir) = other(t);
-      final before = current(t);
-      final bar = find.byType(VoiceBar);
-      final composer = chatContainer(t).read(composerProvider.notifier)
+      final (Endpoint target, double dir) = other(t);
+      final Endpoint before = current(t);
+      final Finder bar = find.byType(VoiceBar);
+      final Composer composer = chatContainer(t).read(composerProvider.notifier)
         ..show(taken);
       await t.pump(const Duration(milliseconds: 500));
 
-      final g = await t.startGesture(t.getCenter(bar));
+      final TestGesture g = await t.startGesture(t.getCenter(bar));
       await g.moveBy(Offset(dir * 20, 0));
       await g.moveBy(Offset(dir * 30, 0));
       await t.pump();
@@ -335,8 +342,8 @@ void main() {
     t,
   ) async {
     await open(t, still: true);
-    final (target, dir) = other(t);
-    final g = await t.startGesture(t.getCenter(box));
+    final (Endpoint target, double dir) = other(t);
+    final TestGesture g = await t.startGesture(t.getCenter(box));
     await g.moveBy(Offset(dir * 20, 0));
     await g.moveBy(Offset(dir * 20, 0));
     await t.pump();

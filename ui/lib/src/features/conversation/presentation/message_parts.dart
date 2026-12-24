@@ -104,9 +104,9 @@ class MediaView extends HookConsumerWidget {
 
   /// A video's length as a grid tile shows it: "1:15", "1:02:03".
   static String length(Duration d) {
-    final s = (d.inSeconds % 60).toString().padLeft(2, "0");
+    final String s = (d.inSeconds % 60).toString().padLeft(2, "0");
     if (d.inHours == 0) return "${d.inMinutes}:$s";
-    final m = (d.inMinutes % 60).toString().padLeft(2, "0");
+    final String m = (d.inMinutes % 60).toString().padLeft(2, "0");
     return "${d.inHours}:$m:$s";
   }
 
@@ -127,12 +127,16 @@ class MediaView extends HookConsumerWidget {
   /// not square, so the server scales the photo down instead of cropping it.
   static ({String source, int? width, int? height}) _shown(MediaInfo m) =>
       switch (m.thumbnail) {
-        final thumbnail? => (source: thumbnail, width: null, height: null),
+        final String thumbnail? => (
+          source: thumbnail,
+          width: null,
+          height: null,
+        ),
         null => (source: m.source, width: 1200, height: 900),
       };
 
   static MediaPixelsProvider _pixels(LoomSession session, MediaInfo m) {
-    final (:source, :width, :height) = _shown(m);
+    final (:String source, :int? width, :int? height) = _shown(m);
     return mediaPixelsProvider(session, source, width: width, height: height);
   }
 
@@ -146,15 +150,17 @@ class MediaView extends HookConsumerWidget {
     LoomSession session,
     MediaInfo m,
   ) {
-    final maxW = tileWidth(c);
-    final pixels = _hasPicture(m) ? ref.watch(_pixels(session, m)).value : null;
-    final aspect = switch ((m.width, m.height)) {
+    final double maxW = tileWidth(c);
+    final Size? pixels = _hasPicture(m)
+        ? ref.watch(_pixels(session, m)).value
+        : null;
+    final double aspect = switch ((m.width, m.height)) {
       _ when pixels != null => pixels.aspectRatio,
-      (final w?, final h?) when w > 0 && h > 0 => w / h,
+      (final int w?, final int h?) when w > 0 && h > 0 => w / h,
       _ => 4 / 3,
     }.clamp(1 / 3, 4.0);
     var w = maxW;
-    var h = w / aspect;
+    double h = w / aspect;
     if (h > 360) {
       h = 360;
       w = h * aspect;
@@ -165,7 +171,7 @@ class MediaView extends HookConsumerWidget {
   /// A sticker fits a 160 dp square, keeping its shape; square if the
   /// sender gave no size.
   static Size stickerSize(MediaInfo m) => switch ((m.width, m.height)) {
-    (final w?, final h?) when w > 0 && h > 0 =>
+    (final int w?, final int h?) when w > 0 && h > 0 =>
       w >= h
           ? Size(160, math.max(40, 160 * h / w))
           : Size(math.max(40, 160 * w / h), 160),
@@ -177,16 +183,16 @@ class MediaView extends HookConsumerWidget {
     // A photo that arrives while its chat is open can fail its first
     // download; retry after 2, 4 and 8 s, then on a tap, instead of
     // keeping the broken tile until the chat is reopened.
-    final attempt = useState(0);
-    final visual = sticker || _hasPicture(media);
-    final (:source, :width, :height) = _shown(media);
-    final photo = mediaBytesProvider(
+    final ValueNotifier<int> attempt = useState(0);
+    final bool visual = sticker || _hasPicture(media);
+    final (:String source, :int? width, :int? height) = _shown(media);
+    final MediaBytesProvider photo = mediaBytesProvider(
       session,
       source,
       width: width,
       height: height,
     );
-    final data = visual ? ref.watch(photo) : null;
+    final AsyncValue<Uint8List>? data = visual ? ref.watch(photo) : null;
     void retry() {
       attempt.value++;
       ref
@@ -195,7 +201,7 @@ class MediaView extends HookConsumerWidget {
     }
 
     // Not while a retry is loading: it keeps the error it replaces.
-    final failed = data != null && data.hasError && !data.isLoading;
+    final bool failed = data != null && data.hasError && !data.isLoading;
     useEffect(() {
       if (!failed) return null;
       debugPrint(
@@ -209,7 +215,7 @@ class MediaView extends HookConsumerWidget {
       // ignore_keys: data, retry
     }, [failed, attempt.value]);
     // Split up once, not on every build of the player.
-    final bars = useMemoized(() => barsFromHex(media.waveform), [
+    final List<double>? bars = useMemoized(() => barsFromHex(media.waveform), [
       media.waveform,
     ]);
     if (!sticker && (audio || (media.mimetype ?? "").startsWith("audio/"))) {
@@ -270,9 +276,9 @@ class MediaView extends HookConsumerWidget {
         ),
       );
     }
-    final video = (media.mimetype ?? "").startsWith("video/");
+    final bool video = (media.mimetype ?? "").startsWith("video/");
     // A tonal block, at the final size when the sender gave the right one.
-    final blank = Theme.of(c).colorScheme.surfaceContainerHigh;
+    final Color blank = Theme.of(c).colorScheme.surfaceContainerHigh;
     // The block stays until the picture is decoded, then the two crossfade
     // as the tile eases to its shape. One already decoded shows at once.
     Widget picture(Uint8List data) => Image.memory(
@@ -295,7 +301,7 @@ class MediaView extends HookConsumerWidget {
               child: child,
             ),
     );
-    final content = switch (data) {
+    final Widget content = switch (data) {
       _ when !visual => GestureDetector(
         onTap: onOpen,
         child: ColoredBox(
@@ -345,10 +351,7 @@ class MediaView extends HookConsumerWidget {
                   ),
                 ),
             ] else
-              NativeImage(
-                bytes: data,
-                child: picture(data),
-              ),
+              NativeImage(bytes: data, child: picture(data)),
           ],
         ),
       ),
@@ -545,8 +548,8 @@ class QuoteThumb extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final px = (size * MediaQuery.devicePixelRatioOf(c)).ceil();
-    final bytes = shows(media)
+    final int px = (size * MediaQuery.devicePixelRatioOf(c)).ceil();
+    final AsyncValue<Uint8List>? bytes = shows(media)
         ? ref.watch(
             mediaBytesProvider(
               session,
@@ -559,21 +562,25 @@ class QuoteThumb extends HookConsumerWidget {
     // A pinch zoom changes the pixel ratio and so the size to decode: keep
     // the last thumbnail up while the new one loads, or the quote shrinks
     // to its fallback and the chat jumps under the pinch.
-    final src = media.thumbnail ?? media.source;
-    final last = useRef<(Object, Uint8List)?>(null);
+    final String src = media.thumbnail ?? media.source;
+    final ObjectRef<(Object, Uint8List)?> last = useRef<(Object, Uint8List)?>(
+      null,
+    );
     if (bytes?.value case final data?) last.value = (src, data);
     return switch (last.value) {
-      (final s, final data) when s == src && bytes is! AsyncError => ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.memory(
-          data,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          errorBuilder: (_, _, _) => fallback,
+      (final Object s, final Uint8List data)
+          when s == src && bytes is! AsyncError =>
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.memory(
+            data,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => fallback,
+          ),
         ),
-      ),
       _ => fallback,
     };
   }
@@ -615,9 +622,12 @@ class ReplyQuoteView extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final preview = quotePreview(quote, (body) => previewOf(plain(body)));
-    final hasThumb =
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final PreviewPresentation preview = quotePreview(
+      quote,
+      (body) => previewOf(plain(body)),
+    );
+    final bool hasThumb =
         session != null &&
         quote.media != null &&
         QuoteThumb.shows(quote.media!);
@@ -723,12 +733,12 @@ class SwipeToReply extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final back = useAnimationController(
+    final AnimationController back = useAnimationController(
       duration: const Duration(milliseconds: 180),
     );
-    final onReply = this.onReply;
-    final dx = useState<double>(0);
-    final from = useRef<double>(0);
+    final VoidCallback? onReply = this.onReply;
+    final ValueNotifier<double> dx = useState<double>(0);
+    final ObjectRef<double> from = useRef<double>(0);
     useEffect(() {
       void tick() => dx.value =
           from.value * (1 - Easing.emphasizedDecelerate.transform(back.value));
@@ -736,11 +746,11 @@ class SwipeToReply extends HookWidget {
       return () => back.removeListener(tick);
     }, const []);
     final sign = own ? -1.0 : 1.0;
-    final pulled = (dx.value * sign).clamp(0.0, threshold);
-    final armed = pulled >= threshold;
-    final s = Theme.of(c).colorScheme;
+    final double pulled = (dx.value * sign).clamp(0.0, threshold);
+    final bool armed = pulled >= threshold;
+    final ColorScheme s = Theme.of(c).colorScheme;
     void pull(double by) {
-      final was = (dx.value * sign) >= threshold;
+      final bool was = (dx.value * sign) >= threshold;
       dx.value = ((dx.value + by) * sign).clamp(0.0, threshold) * sign;
       if (!was && (dx.value * sign) >= threshold) {
         unawaited(HapticFeedback.selectionClick());
@@ -754,12 +764,12 @@ class SwipeToReply extends HookWidget {
       back.forward(from: 0);
     }
 
-    final scrollEnd = useRef<Timer?>(null);
+    final ObjectRef<Timer?> scrollEnd = useRef<Timer?>(null);
     // The last sideways delta, how many shrank in a row, and whether this
     // scroll has let go and only its momentum is still arriving.
-    final lastDx = useRef<double>(0);
-    final shrinking = useRef(0);
-    final coasting = useRef(false);
+    final ObjectRef<double> lastDx = useRef<double>(0);
+    final ObjectRef<int> shrinking = useRef(0);
+    final ObjectRef<bool> coasting = useRef(false);
     useEffect(
       () =>
           () => scrollEnd.value?.cancel(),
@@ -768,7 +778,7 @@ class SwipeToReply extends HookWidget {
     return Listener(
       onPointerSignal: (e) {
         if (onReply == null || e is! PointerScrollEvent) return;
-        final d = e.scrollDelta;
+        final Offset d = e.scrollDelta;
         // Only a clearly sideways scroll; vertical scrolling stays the list's.
         if (d.dx.abs() <= 2 * d.dy.abs() || d.dx == 0) return;
         GestureBinding.instance.pointerSignalResolver.register(e, (_) {
@@ -894,23 +904,24 @@ List<ReplyLine> nearbyReplyLines(
   required bool Function(Event) gutter,
   bool Function(Event)? ringed,
 }) {
-  final lines = List.filled(events.length, (
-    into: false,
-    onward: false,
-    hook: false,
-    joined: false,
-  ));
+  final List<({bool hook, bool into, bool joined, bool onward})> lines =
+      List.filled(events.length, (
+        into: false,
+        onward: false,
+        hook: false,
+        joined: false,
+      ));
   var start = 0;
   var end = -1;
   for (var b = 0; b < events.length; b++) {
-    final event = events[b];
-    final original = event.reply?.eventId;
+    final Event event = events[b];
+    final String? original = event.reply?.eventId;
     if (original == null ||
         event.delivery == Delivery.system ||
         !gutter(event) && !(ringed?.call(event) ?? false)) {
       continue;
     }
-    for (var a = b - 1; a >= 0 && b - a <= 6; a--) {
+    for (int a = b - 1; a >= 0 && b - a <= 6; a--) {
       if (events[a].delivery == Delivery.system) break;
       if (events[a].eventId != original || events[a].roomId != event.roomId) {
         continue;
@@ -920,7 +931,7 @@ List<ReplyLine> nearbyReplyLines(
       if (a > end) start = a;
       end = b;
       for (var k = a; k <= b; k++) {
-        final old = lines[k];
+        final ({bool hook, bool into, bool joined, bool onward}) old = lines[k];
         lines[k] = (
           into: old.into || k > a,
           onward: old.onward || k < b,
@@ -987,14 +998,15 @@ class ThreadLine extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final key = useMemoized(GlobalKey.new);
-    final center = useMemoized(
+    final GlobalKey<State<StatefulWidget>> key = useMemoized(GlobalKey.new);
+    final double? Function() center = useMemoized(
       () => () {
-        final anchor = key.currentContext;
-        final bubble = anchor is RenderObjectElement && anchor.mounted
+        final BuildContext? anchor = key.currentContext;
+        final RenderObject? bubble =
+            anchor is RenderObjectElement && anchor.mounted
             ? anchor.renderObject
             : null;
-        final row = c.findRenderObject();
+        final RenderObject? row = c.findRenderObject();
         if (bubble is! RenderBox ||
             !bubble.attached ||
             !bubble.hasSize ||
@@ -1007,10 +1019,10 @@ class ThreadLine extends HookWidget {
             .dy;
       },
     );
-    final start = useMemoized(
+    final double? Function() start = useMemoized(
       () => () {
-        final face = from?.currentContext?.findRenderObject();
-        final row = c.findRenderObject();
+        final RenderObject? face = from?.currentContext?.findRenderObject();
+        final RenderObject? row = c.findRenderObject();
         if (face is! RenderBox ||
             !face.attached ||
             !face.hasSize ||
@@ -1085,10 +1097,10 @@ class _ThreadPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final px = rtl ? size.width - x : x;
+    final double px = rtl ? size.width - x : x;
     final dir = rtl ? -1.0 : 1.0;
-    final mid = bubbleCenter?.call() ?? size.height / 2;
-    final r = math.min<double>(16, math.min(mid, size.height - mid));
+    final double mid = bubbleCenter?.call() ?? size.height / 2;
+    final double r = math.min<double>(16, math.min(mid, size.height - mid));
     final paint = Paint()
       ..color = color
       ..strokeWidth = 2.75
@@ -1098,7 +1110,7 @@ class _ThreadPainter extends CustomPainter {
     final path = Path();
     if (loop case final turn?) {
       // Leave room for the 28 dp sender avatar centered on the gutter.
-      final outside = px - dir * 17;
+      final double outside = px - dir * 17;
       path.moveTo(turn.first ? px : outside, -gap);
       if (turn.first) path.cubicTo(px, 0, outside, 2, outside, 8);
       path.lineTo(outside, size.height - (turn.last ? 8 : 0));
@@ -1111,7 +1123,7 @@ class _ThreadPainter extends CustomPainter {
     if (ring && (hook || !into && !onward)) {
       // One of your bubbles across the way. When the line continues, keep the
       // run straight and branch off it with the same hook as at an endpoint.
-      final top = start?.call();
+      final double? top = start?.call();
       if (into) {
         path
           ..moveTo(px, -gap)
@@ -1222,8 +1234,8 @@ class DeliveryLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final scheme = Theme.of(c).colorScheme;
-    final small = type(12, FontWeight.w500, c.muted).merge(figures);
+    final ColorScheme scheme = Theme.of(c).colorScheme;
+    final TextStyle small = type(12, FontWeight.w500, c.muted).merge(figures);
     switch (event.delivery) {
       case Delivery.queued when offline:
         return _row([
@@ -1232,7 +1244,7 @@ class DeliveryLine extends StatelessWidget {
           Flexible(child: Text("Waiting for connection", style: small)),
         ]);
       case Delivery.queued:
-        final progress = event.uploadPercent;
+        final int? progress = event.uploadPercent;
         if (progress != null && progress < 100) {
           return _row([
             SizedBox.square(
@@ -1274,8 +1286,9 @@ class DeliveryLine extends StatelessWidget {
     }
     // Beeper's "Seen by" line: up to three names, then a count of others,
     // deduplicating shared display names; tapping opens the full list.
-    final who = {for (final r in readers) names(r.userId)}.toList();
-    final seen = switch (who) {
+    final List<String> who = {for (final r in readers) names(r.userId)}
+        .toList();
+    final String seen = switch (who) {
       [final a] => a,
       [final a, final b] => "$a and $b",
       [final a, final b, final c] => "$a, $b and $c",
@@ -1322,8 +1335,9 @@ class Face extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final scheme = Theme.of(c).colorScheme;
-    final letter = name.replaceFirst("@", "").characters.firstOrNull ?? "?";
+    final ColorScheme scheme = Theme.of(c).colorScheme;
+    final String letter =
+        name.replaceFirst("@", "").characters.firstOrNull ?? "?";
     return Container(
       width: size,
       height: size,

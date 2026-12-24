@@ -43,7 +43,7 @@ void main() {
   ];
 
   test("a call is a system line, never a message bubble or a receipt", () {
-    final events = RoomEvents("@me:x", "!room:x")([
+    final List<Event> events = RoomEvents("@me:x", "!room:x")([
       for (final (id, kind, body) in lines) _call(id, kind, body),
       _call("mine", "call_video", "You started a video call", own: true),
     ]);
@@ -68,9 +68,11 @@ void main() {
     await t.binding.setSurfaceSize(const Size(420, 1200));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
-    final events = RoomEvents("@me:x", room)([
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
+    final List<Event> events = RoomEvents("@me:x", room)([
       for (final (id, kind, body) in lines) _call(id, kind, body),
     ]);
     await t.pumpWidget(
@@ -96,11 +98,14 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     IconData? iconOf(String body) {
-      final row = find.ancestor(
+      final Finder row = find.ancestor(
         of: find.text(body),
         matching: find.byType(Row),
       );
-      final icons = find.descendant(of: row.first, matching: find.byType(Icon));
+      final Finder icons = find.descendant(
+        of: row.first,
+        matching: find.byType(Icon),
+      );
       return icons.evaluate().isEmpty ? null : t.widget<Icon>(icons.first).icon;
     }
 

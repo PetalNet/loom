@@ -17,11 +17,11 @@ const _arrivalLimit = 3;
 /// is not new either.
 Set<K> arrivedKeys<K>(List<K> prev, List<K> next) {
   if (prev.isEmpty || next.isEmpty) return const {};
-  final now = next.toSet();
-  final anchor = prev.lastIndexWhere(now.contains);
+  final Set<K> now = next.toSet();
+  final int anchor = prev.lastIndexWhere(now.contains);
   if (anchor < 0) return const {};
-  final replaced = prev.length - 1 - anchor;
-  final from = next.lastIndexOf(prev[anchor]) + 1 + replaced;
+  final int replaced = prev.length - 1 - anchor;
+  final int from = next.lastIndexOf(prev[anchor]) + 1 + replaced;
   if (from >= next.length || next.length - from > _arrivalLimit) {
     return const {};
   }
@@ -84,9 +84,9 @@ class _MessageArrivalState extends State<MessageArrival>
   @override
   void initState() {
     super.initState();
-    final arrival = widget.arrival;
+    final Arrival? arrival = widget.arrival;
     if (arrival == null || !arrival.take()) return;
-    final open = _open = AnimationController(
+    final AnimationController open = _open = AnimationController(
       vsync: this,
       duration: arrivalMotion,
     );
@@ -104,7 +104,7 @@ class _MessageArrivalState extends State<MessageArrival>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final open = _open;
+    final AnimationController? open = _open;
     if (open == null || open.isCompleted) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       open.value = 1;
@@ -121,7 +121,7 @@ class _MessageArrivalState extends State<MessageArrival>
 
   @override
   Widget build(BuildContext context) {
-    final open = _open;
+    final AnimationController? open = _open;
     if (open == null) return widget.child;
     // The same three widgets while opening and once open, so the row under
     // them keeps its state when the motion ends; settled, they neither clip
@@ -130,7 +130,7 @@ class _MessageArrivalState extends State<MessageArrival>
     return AnimatedBuilder(
       animation: open,
       builder: (_, child) {
-        final done = open.isCompleted;
+        final bool done = open.isCompleted;
         return ClipRect(
           clipBehavior: done ? Clip.none : Clip.hardEdge,
           child: Align(
@@ -183,7 +183,7 @@ class _ArrivalSlotState extends State<ArrivalSlot>
   @override
   void didUpdateWidget(ArrivalSlot old) {
     super.didUpdateWidget(old);
-    final child = widget.child;
+    final Widget? child = widget.child;
     if (child != null) _shown = child;
     final closing = child == null;
     if (closing == _closing) return;
@@ -209,14 +209,14 @@ class _ArrivalSlotState extends State<ArrivalSlot>
 
   @override
   Widget build(BuildContext context) {
-    final shown = _shown;
+    final Widget? shown = _shown;
     if (shown == null) return const SizedBox.shrink();
     return AnimatedBuilder(
       animation: _move,
       builder: (_, child) {
         // The same widgets moving and at rest, so the child keeps its state.
-        final rest = _move.isCompleted && !_closing;
-        final open = _closing ? 1 - _eased.value : _eased.value;
+        final bool rest = _move.isCompleted && !_closing;
+        final double open = _closing ? 1 - _eased.value : _eased.value;
         return ClipRect(
           clipBehavior: rest ? Clip.none : Clip.hardEdge,
           child: Align(

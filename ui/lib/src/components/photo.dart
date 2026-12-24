@@ -48,16 +48,21 @@ class MatrixPhoto extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final src = source;
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(c) ?? 2;
-    final px = _photoPx(size, dpr);
+    final String? src = source;
+    final double dpr = MediaQuery.maybeDevicePixelRatioOf(c) ?? 2;
+    final int px = _photoPx(size, dpr);
     Uint8List? bytes;
     if (contactPhotoField(src) case final field?) {
       bytes = ref.watch(
         addressBookProvider(session).select((book) => book.photoField(field)),
       );
     } else if (src != null) {
-      final photo = mediaBytesProvider(session, src, width: px, height: px);
+      final MediaBytesProvider photo = mediaBytesProvider(
+        session,
+        src,
+        width: px,
+        height: px,
+      );
       ref.listen(photo, (_, next) {
         if (next.hasError) trace("avatar: ${next.error}");
       });
@@ -70,12 +75,12 @@ class MatrixPhoto extends HookConsumerWidget {
       if (bytes != null || src == null || contactPhotoField(src) != null) {
         return null;
       }
-      final smaller = {
+      final List<int> smaller = {
         if (shownAt case final at?) _photoPx(at, dpr),
         96,
       }.where((side) => side < px).toList()..sort((a, b) => b - a);
       for (final side in smaller) {
-        final small = mediaBytesProvider(
+        final MediaBytesProvider small = mediaBytesProvider(
           session,
           src,
           width: side,
@@ -84,7 +89,7 @@ class MatrixPhoto extends HookConsumerWidget {
         // Only one something else already asked for: reading a provider
         // that does not exist would start the download.
         if (!ref.read(small.exists)) continue;
-        final ready = ref.read(small).value;
+        final Uint8List? ready = ref.read(small).value;
         if (ready != null && ready.isNotEmpty) return ready;
       }
       return null;
@@ -93,12 +98,12 @@ class MatrixPhoto extends HookConsumerWidget {
     // Picked once, when this photo first shows, and kept under the sharp
     // photo while that fades in.
     // ignore_keys: standIn, key
-    final low = useMemoized(standIn, [key]);
+    final Uint8List? low = useMemoized(standIn, [key]);
     // Already loaded when this source first showed here: no fade, so
     // scrolling back never flickers.
     // ignore_keys: bytes, key
-    final cached = useMemoized(() => bytes != null, [key]);
-    final photo = bytes == null
+    final bool cached = useMemoized(() => bytes != null, [key]);
+    final Image? photo = bytes == null
         ? null
         : Image.memory(
             bytes,
@@ -110,7 +115,7 @@ class MatrixPhoto extends HookConsumerWidget {
             errorBuilder: (_, _, _) => fallback,
           );
     if (cached) return photo!;
-    final fade = c.motion == Duration.zero
+    final Duration fade = c.motion == Duration.zero
         ? Duration.zero
         : const Duration(milliseconds: 200);
     return AnimatedSwitcher(
@@ -162,7 +167,7 @@ class AccountPhoto extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final source = useFuture(
+    final String? source = useFuture(
       _sources[session] ??= session.ownAvatar().catchError((Object _) => null),
     ).data;
     final placeholder = CircleAvatar(

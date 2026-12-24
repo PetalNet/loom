@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -83,11 +84,7 @@ Future<void> showRoomPeople(
 );
 
 class _RoomPeople extends ConsumerStatefulWidget {
-  const new({
-    required this.session,
-    required this.room,
-    required this.matrix,
-  });
+  const new({required this.session, required this.room, required this.matrix});
 
   final LoomSession session;
   final String room;
@@ -130,18 +127,18 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final self = widget.session.userId();
-    final people =
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final String self = widget.session.userId();
+    final List<Typer> people =
         ref
             .watch(shownMembersProvider((widget.session, widget.room)))
             ?.where((m) => m.userId != self)
             .toList() ??
         const <Typer>[];
-    final ignored = widget.matrix
+    final IList<String>? ignored = widget.matrix
         ? ref.watch(ignoredUsersProvider(widget.session)).value
         : null;
-    final failed = _failed;
+    final ({bool on, String user})? failed = _failed;
     String? note(String id) => failed?.user == id
         ? (failed!.on
               ? "Could not ignore. Check your connection."
@@ -173,7 +170,7 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
               icon: const Icon(Symbols.more_vert_rounded),
               onSelected: (on) => unawaited(_setIgnored(id, name, on: on)),
               itemBuilder: (_) {
-                final isIgnored = ignored.contains(id);
+                final bool isIgnored = ignored.contains(id);
                 return [
                   RoundedMenuItem.icon(
                     isIgnored ? Symbols.undo_rounded : Symbols.block_rounded,

@@ -31,6 +31,7 @@ import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
 import "../../composer/presentation/emoji_panel.dart";
 import "../../media/presentation/review.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
@@ -80,20 +81,22 @@ class ComposerBar extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
-    final route = ref.watch(chatRouteProvider);
-    final adapter = ref.watch(chatAdapterProvider);
-    final controls = ref.watch(chatControlsProvider);
-    final text = controls.text;
-    final state = ref.watch(composerProvider);
-    final composer = ref.watch(composerProvider.notifier);
-    final widePicker = c.isWide;
+    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final Endpoint route = ref.watch(chatRouteProvider);
+    final ChatAdapter adapter = ref.watch(chatAdapterProvider);
+    final ChatControls controls = ref.watch(chatControlsProvider);
+    final ComposerText text = controls.text;
+    final ComposerState state = ref.watch(composerProvider);
+    final Composer composer = ref.watch(composerProvider.notifier);
+    final bool widePicker = c.isWide;
     // The attach popover follows the state on wide layouts, and closes for
     // the inline panel when the window narrows. A menu can't open or close
     // during build.
     useEffect(() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final open = widePicker && state.attaching;
+        final bool open = widePicker && state.attaching;
         if (!c.mounted || open == controls.attachMenu.isOpen) return;
         if (open) {
           controls.attachMenu.open();
@@ -109,24 +112,27 @@ class ComposerBar extends HookConsumerWidget {
         title: Text("Read-only history"),
       );
     }
-    final command = ref.watch(sendMessage((session, route.roomId)));
-    final sending = command is MutationPending || state.uploading;
-    final busy =
+    final MutationState<void> command = ref.watch(
+      sendMessage((session, route.roomId)),
+    );
+    final bool sending = command is MutationPending || state.uploading;
+    final bool busy =
         sending || state.capturing || state.recording || state.voice != null;
     // The gap under the composer matches the 12 dp at its sides (#393). A
     // system inset below the chat already supplies part of it.
-    final composerGap = math.max<double>(
-      4,
-      12 - padding,
-    );
-    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
-    final names = ref.watch(networkNamesProvider).unlockView;
+    final double composerGap = math.max<double>(4, 12 - padding);
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, p.id))
+        .unlockView;
+    final Map<String, String> names = ref
+        .watch(networkNamesProvider)
+        .unlockView;
     // pickRoute refuses a switch during these, so the swipe is off as well.
-    final canSwitch = state.editing == null && !state.busy;
+    final bool canSwitch = state.editing == null && !state.busy;
     // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
     // and nothing staged that a switch would drop.
-    final wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
-    final inlineTray =
+    final bool wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
+    final bool inlineTray =
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.android &&
         !widePicker;
@@ -156,7 +162,7 @@ class ComposerBar extends HookConsumerWidget {
     );
     @Dependencies([Composer])
     Future<void> review() async {
-      final result = await reviewMedia(c, composer.staged());
+      final List<ReviewPick>? result = await reviewMedia(c, composer.staged());
       if (!c.mounted || result == null) return;
       if (ref.read(composerProvider).uploading) return;
       composer
@@ -171,9 +177,8 @@ class ComposerBar extends HookConsumerWidget {
       onBrowse: () => unawaited(composer.browse()),
       onAction: (a) => unawaited(_attach(c, ref, a)),
       location: ref.watch(
-        roomMapProvider(
-          session,
-        ).select((rooms) => rooms[route.roomId]?.locations ?? true),
+        roomMapProvider(session)
+            .select((rooms) => rooms[route.roomId]?.locations ?? true),
       ),
     );
     return Column(
@@ -212,10 +217,7 @@ class ComposerBar extends HookConsumerWidget {
                   current: route,
                   last: ref
                       .watch(
-                        mergedConversationProvider(
-                          session,
-                          p.id,
-                        ).select(
+                        mergedConversationProvider(session, p.id).select(
                           (s) => IMap({
                             for (final e
                                 in s.value ?? const IListConst<Event>([]))
@@ -253,7 +255,7 @@ class ComposerBar extends HookConsumerWidget {
                       defaultTargetPlatform == TargetPlatform.windows)
                     const SingleActivator(LogicalKeyboardKey.enter): () {
                       if (text.mention.value case final q?) {
-                        final rows = mentioned();
+                        final List<Typer> rows = mentioned();
                         if (rows.isNotEmpty) {
                           text.completeMention(
                             q,
@@ -265,11 +267,10 @@ class ComposerBar extends HookConsumerWidget {
                           return;
                         }
                       }
-                      final prefix = text.shortcode;
+                      final String? prefix = text.shortcode;
                       if (prefix != null) {
-                        final alias = shortcodeMatches(
-                          prefix.toLowerCase(),
-                        ).firstOrNull;
+                        final MapEntry<String, String>? alias =
+                            shortcodeMatches(prefix.toLowerCase()).firstOrNull;
                         if (alias != null) {
                           text.completeEmoji(prefix, alias.value);
                           return;
@@ -368,9 +369,7 @@ class ComposerBar extends HookConsumerWidget {
                                   ),
                                 ),
                               ),
-                              padding: WidgetStatePropertyAll(
-                                EdgeInsets.zero,
-                              ),
+                              padding: WidgetStatePropertyAll(EdgeInsets.zero),
                             ),
                             menuChildren: [
                               if (widePicker)
@@ -392,9 +391,7 @@ class ComposerBar extends HookConsumerWidget {
                                     : Theme.of(c).colorScheme.onSurfaceVariant,
                                 onPressed: busy
                                     ? null
-                                    : () => composer.attach(
-                                        inline: inlineTray,
-                                      ),
+                                    : () => composer.attach(inline: inlineTray),
                                 icon: Badge.count(
                                   count: state.picks.length,
                                   isLabelVisible: state.picks.isNotEmpty,
@@ -479,9 +476,7 @@ class ComposerBar extends HookConsumerWidget {
                                     ? null
                                     : () {
                                         ref
-                                            .read(
-                                              preferencesProvider.notifier,
-                                            )
+                                            .read(preferencesProvider.notifier)
                                             .tick();
                                         unawaited(composer.takePhoto());
                                       },
@@ -493,11 +488,11 @@ class ComposerBar extends HookConsumerWidget {
                             ValueListenableBuilder(
                               valueListenable: text.input,
                               builder: (c, input, _) {
-                                final typed = input.$1;
+                                final bool typed = input.$1;
                                 final (
-                                  tip,
-                                  icon,
-                                  action,
+                                  String tip,
+                                  IconData icon,
+                                  void Function()? action,
                                 ) = typed || state.picks.isNotEmpty
                                     ? (
                                         "Send message",
@@ -538,9 +533,7 @@ class ComposerBar extends HookConsumerWidget {
         const _TrackersRemoved(),
         if (state.panel && !widePicker)
           CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): emoji,
-            },
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): emoji},
             child: Focus(
               focusNode: controls.emojiFocus,
               child: EmojiPanel(onPick: pickEmoji),
@@ -549,19 +542,16 @@ class ComposerBar extends HookConsumerWidget {
         if (state.attaching && !widePicker)
           attachPanel
         else if (!widePicker && !state.panel && state.handoff)
-          SizedBox(
-            height: math.max(
-              0,
-              panelHeight - keyboard,
-            ),
-          ),
+          SizedBox(height: math.max(0, panelHeight - keyboard)),
       ],
     );
   }
 
   Future<void> _attach(BuildContext c, WidgetRef ref, String action) async {
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
-    final composer = ref.read(composerProvider.notifier);
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
+    final Composer composer = ref.read(composerProvider.notifier);
     switch (action) {
       case "Camera":
         await composer.takePhoto();
@@ -590,10 +580,10 @@ class ComposerBar extends HookConsumerWidget {
           ),
         );
       case "Contact":
-        final people = ref
+        final Iterable<Contact> people = ref
             .read(contactsProvider(session))
             .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
-        final handle = await showDialog<String>(
+        final String? handle = await showDialog<String>(
           context: c,
           builder: (c) => Dialog(
             child: ListView(
@@ -685,13 +675,17 @@ class _Shortcodes extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    final ComposerText text = ref.watch(
+      chatControlsProvider.select((c) => c.text),
+    );
     return ValueListenableBuilder(
       valueListenable: text.input,
       builder: (c, state, _) {
-        final prefix = state.$2;
+        final String? prefix = state.$2;
         if (prefix == null) return const SizedBox.shrink();
-        final matches = shortcodeMatches(prefix.toLowerCase()).take(5);
+        final Iterable<MapEntry<String, String>> matches = shortcodeMatches(
+          prefix.toLowerCase(),
+        ).take(5);
         if (matches.isEmpty) return const SizedBox.shrink();
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -719,10 +713,14 @@ class _MentionPicker extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(currentChatProvider.select((c) => c.session));
-    final route = ref.watch(chatRouteProvider);
-    final adapter = ref.watch(chatAdapterProvider);
-    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    final LoomSession session = ref.watch(
+      currentChatProvider.select((c) => c.session),
+    );
+    final Endpoint route = ref.watch(chatRouteProvider);
+    final ChatAdapter adapter = ref.watch(chatAdapterProvider);
+    final ComposerText text = ref.watch(
+      chatControlsProvider.select((c) => c.text),
+    );
     return ValueListenableBuilder(
       valueListenable: text.mention,
       builder: (c, query, _) {
@@ -731,14 +729,9 @@ class _MentionPicker extends ConsumerWidget {
         }
         return Consumer(
           builder: (c, ref, _) {
-            final matches = mentionMatches(
+            final List<Typer> matches = mentionMatches(
               ref
-                      .watch(
-                        roomMembersProvider(
-                          session,
-                          route.roomId,
-                        ),
-                      )
+                      .watch(roomMembersProvider(session, route.roomId))
                       .value
                       ?.unlockView ??
                   const [],
@@ -749,12 +742,7 @@ class _MentionPicker extends ConsumerWidget {
             return Align(
               alignment: AlignmentDirectional.centerStart,
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                  60,
-                  0,
-                  12,
-                  6,
-                ),
+                padding: const EdgeInsetsDirectional.fromSTEB(60, 0, 12, 6),
                 child: ValueListenableBuilder(
                   valueListenable: text.mentionRow,
                   builder: (c, pick, _) => MentionMenu(
@@ -783,23 +771,18 @@ class _ReplyBar extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final (
-      :session,
-      person: Contact(:name, id: _, routes: _, kind: _),
+      :LoomSession session,
+      person: Contact(:String name, id: _, routes: _, kind: _),
       room: _,
     ) = ref.watch(
       currentChatProvider,
     );
-    final group = ref.watch(chatRoomsProvider.select((r) => r.group));
-    final composer = ref.watch(composerProvider.notifier);
-    final preview = eventPreview(r, previewOf);
-    final thumb = r.media != null && QuoteThumb.shows(r.media!);
+    final bool group = ref.watch(chatRoomsProvider.select((r) => r.group));
+    final Composer composer = ref.watch(composerProvider.notifier);
+    final PreviewPresentation preview = eventPreview(r, previewOf);
+    final bool thumb = r.media != null && QuoteThumb.shows(r.media!);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        16,
-        8,
-        4,
-        0,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
       child: Row(
         spacing: 6,
         children: [
@@ -813,11 +796,7 @@ class _ReplyBar extends ConsumerWidget {
           // a sender, only the preview (Eli 12-05).
           if (editing
                   ? "Editing"
-                  : replyBarSenderName(
-                      r,
-                      groupRoom: group,
-                      peerName: name,
-                    )
+                  : replyBarSenderName(r, groupRoom: group, peerName: name)
               case final who?)
             Text(
               who,
@@ -855,11 +834,7 @@ class _ReplyBar extends ConsumerWidget {
               preview.text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: type(
-                13,
-                FontWeight.w400,
-                c.muted,
-              ),
+              style: type(13, FontWeight.w400, c.muted),
             ),
           ),
           IconButton(
@@ -890,13 +865,15 @@ class _TrackersRemoved extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final text = ref.watch(chatControlsProvider.select((c) => c.text));
+    final ComposerText text = ref.watch(
+      chatControlsProvider.select((c) => c.text),
+    );
     return ListenableBuilder(
       listenable: text.draft,
       builder: (c, _) {
-        final n = text.trackersRemoved;
+        final int n = text.trackersRemoved;
         if (n == 0) return const SizedBox.shrink();
-        final cs = Theme.of(c).colorScheme;
+        final ColorScheme cs = Theme.of(c).colorScheme;
         return Padding(
           padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
           child: Row(

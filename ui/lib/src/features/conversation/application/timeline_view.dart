@@ -20,11 +20,8 @@ typedef TimelineViewState = ({
 @riverpod
 class TimelineView extends _$TimelineView {
   @override
-  TimelineViewState build(LoomSession session, String personId) => (
-    flash: null,
-    hidden: const ISetConst({}),
-    jump: (up: false, count: 0),
-  );
+  TimelineViewState build(LoomSession session, String personId) =>
+      (flash: null, hidden: const ISetConst({}), jump: (up: false, count: 0));
 
   void scroll({required bool up}) {
     if (up != state.jump.up) _jump(up: up, count: 0);
@@ -46,11 +43,8 @@ class TimelineView extends _$TimelineView {
     jump: (up: up, count: count),
   );
 
-  void flash(RowKey? key) => state = (
-    jump: state.jump,
-    flash: key,
-    hidden: state.hidden,
-  );
+  void flash(RowKey? key) =>
+      state = (jump: state.jump, flash: key, hidden: state.hidden);
 
   void hide(RowKey key, {bool hidden = true}) => state = (
     jump: state.jump,

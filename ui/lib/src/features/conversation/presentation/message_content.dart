@@ -80,28 +80,30 @@ class MessageContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final e = event;
+    final Event e = event;
     final own = e.delivery != Delivery.received;
-    final session = ref.watch(currentChatProvider.select((c) => c.session));
-    final dialogs = ref.watch(messageDialogsProvider.notifier);
-    final scheme = Theme.of(c).colorScheme;
+    final LoomSession session = ref.watch(
+      currentChatProvider.select((c) => c.session),
+    );
+    final MessageDialogs dialogs = ref.watch(messageDialogsProvider.notifier);
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     Widget selectable(Widget text) =>
         MessageText(onTap: () => dialogs.tap(e), onMenu: onMenu, child: text);
-    final ink = e.delivery == Delivery.failed
+    final Color ink = e.delivery == Delivery.failed
         ? scheme.error
         : own
         ? scheme.onPrimaryContainer
         : scheme.onSurface;
     // An emote is an action, in italics; a notice is a bot talking, quieter
     // than a person (#233).
-    final bodyStyle = switch (e.kind) {
+    final TextStyle bodyStyle = switch (e.kind) {
       "emote" => bubbleText(ink).copyWith(fontStyle: FontStyle.italic),
       "notice" when e.delivery != Delivery.failed => bubbleText(
         own ? ink.withValues(alpha: .72) : scheme.onSurfaceVariant,
       ),
       _ => bubbleText(ink),
     };
-    final media = e.media;
+    final MediaInfo? media = e.media;
     // A long caption is cut off like a long message (#31).
     Widget caption(String cap) => selectable(
       ExpandableBody(

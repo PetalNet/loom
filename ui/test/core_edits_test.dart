@@ -51,13 +51,12 @@ class _Core extends Fake implements rust.LoomSession {
 void main() {
   test("a timeline follows the edits the core sends", () async {
     RustLib.initMock(api: _Api());
-    final lists = await LiveSession(
+    final List<List<rust.TimelineEntry>> lists = await LiveSession(
       _Core(),
       "@me:x",
     ).timeline(roomId: "!r:x").toList();
-    check([
-      for (final l in lists) l.map((e) => e.id).join(),
-    ]).deepEquals(["", "ab", "abc", "axyc", "zaxyc", "zc"]);
+    check([for (final l in lists) l.map((e) => e.id).join()])
+        .deepEquals(["", "ab", "abc", "axyc", "zaxyc", "zc"]);
     // What an edit doesn't touch is the same object, so nothing maps it again.
     check(identical(lists.last.last, lists[2].last)).isTrue();
   });

@@ -11,6 +11,7 @@ import "../../../shared/storage.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -41,13 +42,15 @@ class Timeline extends _$Timeline {
   @override
   Stream<IList<Event>> build(LoomSession session, String roomId) {
     ref.retainSessionFor(session, _chatGrace);
-    final me = session.userId();
-    final adapter = ref.watch(networkRegistryProvider(session)).forRoom(roomId);
+    final String me = session.userId();
+    final NetworkAdapter adapter = ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(roomId);
     // The same choice the live timeline is built with (#241).
-    final roomChanges = ref.watch(
-      controlProvider(session).select(
-        (p) => p.value(roomChangesKey, false, scope: roomScope(roomId)),
-      ),
+    final bool roomChanges = ref.watch(
+      controlProvider(
+        session,
+      ).select((p) => p.value(roomChangesKey, false, scope: roomScope(roomId))),
     );
     if (ref.watch(cacheStorageProvider) case final storage?
         when !adapter.deviceOnly) {
@@ -69,17 +72,19 @@ AsyncValue<IList<Event>> mergedConversation(
   LoomSession session,
   String personId,
 ) {
-  final person = ref
+  final Contact? person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const AsyncData(IListConst([]));
-  final parts = [
+  final List<AsyncValue<IList<Event>>> parts = [
     for (final r in person.routes)
       ref.watch(timelineProvider(session, r.roomId)),
   ];
-  final profiles = ref.watch(profilesProvider(session));
-  final loaded = parts.where((p) => p.hasValue);
+  final Profiles profiles = ref.watch(profilesProvider(session));
+  final Iterable<AsyncValue<IList<Event>>> loaded = parts.where(
+    (p) => p.hasValue,
+  );
   if (loaded.isEmpty && parts.isNotEmpty) return parts.first;
   return AsyncData(
     // byTime returns a fresh list or an already unmodifiable view.

@@ -1,3 +1,5 @@
+import "dart:typed_data";
+
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:record/record.dart";
 import "package:web/web.dart" as web;
@@ -15,7 +17,7 @@ Future<XFile> voiceFile(String url) async {
   if (!url.startsWith("blob:")) {
     throw const FormatException("Invalid recording");
   }
-  final bytes = await XFile(url).readAsBytes();
+  final Uint8List bytes = await XFile(url).readAsBytes();
   if (bytes.length <= 44) throw const FormatException("Empty recording");
   // Cache the bytes directly; XFile.fromData would create a second object URL.
   return XFile(

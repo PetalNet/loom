@@ -13,7 +13,7 @@ void main() {
     "a pin past three accounts has two marks, newest in front, with overflow and a filter",
     (tester) async {
       final session = MockLoom();
-      final Contact contact = Contact(
+      final contact = Contact(
         id: "test-pin",
         kind: Kind.chats,
         name: "Maya",

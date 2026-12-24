@@ -35,10 +35,10 @@ class DirectoryPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final query = useState("");
-    final needle = query.value.trim().toLowerCase();
-    final book = ref.watch(addressBookProvider(session));
-    final people = ref.watch(directoryProvider(session));
+    final ValueNotifier<String> query = useState("");
+    final String needle = query.value.trim().toLowerCase();
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    final DirectoryPeople people = ref.watch(directoryProvider(session));
     bool matches(Contact p) =>
         needle.isEmpty ||
         [
@@ -51,8 +51,8 @@ class DirectoryPage extends HookConsumerWidget {
       "From chats": people.fromChats.where(matches).toList(),
     };
     final rows = <Object>[];
-    for (final entry in groups.entries) {
-      final matches = entry.value;
+    for (final MapEntry<String, List<Contact>> entry in groups.entries) {
+      final List<Contact> matches = entry.value;
       if (matches.isEmpty) continue;
       matches.sort(
         (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
@@ -63,7 +63,7 @@ class DirectoryPage extends HookConsumerWidget {
     }
     // Chat names are the only preference this list shows. Selecting them
     // keeps an unrelated write from regrouping and re-sorting every contact.
-    final labels = ref.watch(
+    final IMap<(String, String), String> labels = ref.watch(
       controlProvider(session).select(
         (policy) => {
           for (final row in rows)
@@ -125,13 +125,13 @@ class DirectoryPage extends HookConsumerWidget {
               child: ListView.builder(
                 itemCount: rows.length,
                 itemBuilder: (context, index) {
-                  final item = rows[index];
+                  final Object item = rows[index];
                   if (item is String) {
                     return Section(item, detail: "${groups[item]!.length}");
                   }
                   final p = item as Contact;
-                  final saved = people.contacts.contains(p);
-                  final detail = p.routes.isEmpty
+                  final bool saved = people.contacts.contains(p);
+                  final String? detail = p.routes.isEmpty
                       ? book.handles(p.id).firstOrNull
                       : p.routes
                             .map((r) => labels[(r.roomId, r.network.label)]!)

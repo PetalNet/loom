@@ -46,14 +46,14 @@ void main() {
   // #43: a Beeper cloud bridge and a self-hosted one both said
   // "Google Messages".
   test("two bridges to one network say who runs each", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([
       _room("!a:x", "gmessages", host: "beeper", account: '["gmessages","1"]'),
       _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
       _room("!c:x", "whatsapp", host: "beeper", account: '["whatsapp","2"]'),
       _room("!d:x", "matrix"),
     ]);
-    final label = Network.messages.label;
+    final String label = Network.messages.label;
     check(p.label("!a:x", label)).equals("Google Messages · Beeper");
     check(p.label("!b:x", label)).equals("Google Messages · Self-hosted");
     check(p.scopeName(p.account("!a:x")!, Network.messages))
@@ -75,8 +75,8 @@ void main() {
   // #427: the two chats' marks are the same picture, so the Beeper-hosted
   // one carries Beeper's own; one bridge alone needs no explaining.
   test("Beeper's mark is for a network two bridges reach", () async {
-    final p = await Control.load("@me:test");
-    final cloud = _room(
+    final Control p = await Control.load("@me:test");
+    final RoomSummary cloud = _room(
       "!a:x",
       "gmessages",
       host: "beeper",
@@ -105,7 +105,7 @@ void main() {
   // What a room calls itself or its bridge is no say in who hosts it: only
   // the core's `bridgeHost` is.
   test("a name that says Beeper earns no Beeper mark", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([
       _room("!a:x", "gmessages", name: "Beeper", account: '["beeper","1"]'),
       _room("!b:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
@@ -117,10 +117,10 @@ void main() {
   });
 
   test("the plain name returns when only one bridge is left", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     var redraws = 0;
     p.addListener(() => redraws++);
-    final cloud = _room("!a:x", "gmessages", host: "beeper");
+    final RoomSummary cloud = _room("!a:x", "gmessages", host: "beeper");
     p.updateRooms([cloud, _room("!b:x", "gmessages", host: "local")]);
     check(p.label("!b:x", "Google Messages"))
         .equals("Google Messages · On-device");
@@ -134,8 +134,8 @@ void main() {
   });
 
   test("a bridge that is removed stops counting", () async {
-    final p = await Control.load("@me:test");
-    final cloud = _room("!a:x", "gmessages", host: "beeper");
+    final Control p = await Control.load("@me:test");
+    final RoomSummary cloud = _room("!a:x", "gmessages", host: "beeper");
     p.updateRooms([cloud, _room("!b:x", "gmessages", host: "self")]);
     check(p.label("!a:x", "Google Messages"))
         .equals("Google Messages · Beeper");
@@ -149,7 +149,7 @@ void main() {
   });
 
   test("two bridges with one host go by their own names", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([
       _room("!a:x", "gmessages", host: "self", account: '["sh-gmessages","1"]'),
       _room(
@@ -182,7 +182,7 @@ void main() {
   // A management chat has no bridge account. It was listed under
   // "Unassigned chats" once the core named the network its bot bridges.
   test("a bridge bot's chat stays in the Matrix account", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([
       _room("!a:x", "whatsapp", name: "WhatsApp bridge bot", bot: true),
       _room("!b:x", "gmessages", host: "self", bot: true),
@@ -194,7 +194,7 @@ void main() {
     check(p.scopeNetwork("account:matrix:home")).equals(Network.matrix);
     // A portal that names no account is still one to assign.
     check(p.account("!c:x")).isNull();
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     final saved = jsonDecode(
       prefs.getString(
         prefs.getKeys().singleWhere((k) => k.endsWith(".registry")),

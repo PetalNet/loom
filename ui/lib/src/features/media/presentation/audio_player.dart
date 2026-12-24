@@ -133,11 +133,11 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
   ({bool ready, bool playing, int duration})? _seen;
 
   Future<void> _close() async {
-    final ctrl = _controller;
+    final VideoPlayerController? ctrl = _controller;
     if (ctrl == null) return;
     if (_playing == ctrl) _playing = null;
     _controller = null;
-    final release = _release;
+    final VoidCallback? release = _release;
     _release = null;
     ctrl.removeListener(_refresh);
     try {
@@ -158,8 +158,8 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
   /// The player reports many times a second; only the place follows each one.
   void _refresh() {
     if (!mounted) return;
-    final value = _controller!.value;
-    final now = (
+    final VideoPlayerValue value = _controller!.value;
+    final ({int duration, bool playing, bool ready}) now = (
       ready: value.isInitialized,
       playing: value.isPlaying,
       duration: value.duration.inMilliseconds,
@@ -169,7 +169,7 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
       setState(() => _error = value.hasError);
     }
     if (now.ready && !_dragging && !_busy) {
-      final at = value.position.inMilliseconds;
+      final int at = value.position.inMilliseconds;
       _position.value = at < now.duration ? at : 0;
     }
   }
@@ -181,17 +181,18 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
 
   Future<void> _toggle() async {
     if (_busy) return;
-    final tap = ++_latestTap;
+    final int tap = ++_latestTap;
     setState(() => _busy = true);
     try {
       if (_error) await _close();
       if (!mounted || tap != _latestTap) return;
       _error = false;
       if (_controller == null) {
-        final bytes = await widget.load();
+        final Uint8List bytes = await widget.load();
         if (!mounted || tap != _latestTap) return;
         if (bytes.isEmpty) throw const FormatException("Empty audio");
-        final (player, release) = videoFromBytes(bytes, widget.mime, "clip");
+        final (VideoPlayerController player, void Function() release) =
+            videoFromBytes(bytes, widget.mime, "clip");
         _controller = player;
         _release = release;
         player.addListener(_refresh);
@@ -205,11 +206,11 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
         await _close();
         return;
       }
-      final ctrl = _controller!;
+      final VideoPlayerController ctrl = _controller!;
       if (ctrl.value.isPlaying) {
         await ctrl.pause();
       } else {
-        final other = _playing;
+        final VideoPlayerController? other = _playing;
         _playing = ctrl;
         if (other != ctrl) await other?.pause();
         if (mounted && tap == _latestTap && _playing == ctrl) await ctrl.play();
@@ -225,7 +226,7 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
   /// Before the audio is here, only remembers where to start.
   Future<void> _seek(int ms) async {
     _position.value = ms;
-    final ctrl = _controller;
+    final VideoPlayerController? ctrl = _controller;
     if (ctrl == null || _error || !ctrl.value.isInitialized) return;
     try {
       await ctrl.seekTo(Duration(milliseconds: ms));
@@ -239,16 +240,16 @@ class _AudioPlayerState extends State<AudioPlayerTile> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final own = widget.own;
-    final ink = own ? scheme.onPrimaryContainer : scheme.onSurface;
-    final value = _controller?.value;
-    final ready = value?.isInitialized ?? false;
-    final playing = value?.isPlaying ?? false;
-    final duration = ready
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool own = widget.own;
+    final Color ink = own ? scheme.onPrimaryContainer : scheme.onSurface;
+    final VideoPlayerValue? value = _controller?.value;
+    final bool ready = value?.isInitialized ?? false;
+    final bool playing = value?.isPlaying ?? false;
+    final int duration = ready
         ? value!.duration.inMilliseconds
         : widget.durationMs ?? 0;
-    final text = widget.text;
+    final AudioText? text = widget.text;
     final controls = ListenableBuilder(
       listenable: _link,
       builder: (context, _) => Row(
@@ -382,8 +383,8 @@ class _PlayButtonState extends State<_PlayButton> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ink = widget.playing ? scheme.onPrimary : widget.onRest;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Color ink = widget.playing ? scheme.onPrimary : widget.onRest;
     final corner = BorderRadius.circular(
       _pressed
           ? 10
@@ -469,11 +470,13 @@ class _TimePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = type(13, FontWeight.w600, ink).copyWith(
-      fontFeatures: figures.fontFeatures,
-    );
-    final total = duration <= 0 ? "Audio" : format(duration);
-    final toggle = onToggle;
+    final TextStyle style = type(
+      13,
+      FontWeight.w600,
+      ink,
+    ).copyWith(fontFeatures: figures.fontFeatures);
+    final String total = duration <= 0 ? "Audio" : format(duration);
+    final VoidCallback? toggle = onToggle;
     final pill = AnimatedContainer(
       height: 32,
       duration: context.springMotion,

@@ -64,16 +64,16 @@ void main() {
     t,
   ) async {
     for (final scale in [1.0, 2.0]) {
-      final f = await FakeSpeech.create();
+      final FakeSpeech f = await FakeSpeech.create();
       await t.pumpWidget(_app(f, scale: scale));
-      final status = height(t);
+      final double status = height(t);
       await t.pump();
       await t.pump();
       check(find.text("Transcribing…").evaluate()).isNotEmpty();
       check(height(t)).equals(status);
       f.runs.single.finish(_long);
       await t.pumpAndSettle();
-      final text = height(t);
+      final double text = height(t);
       check(text).isGreaterThan(status);
       await t.pumpWidget(_app(f, scale: scale, position: 20000, playing: true));
       for (var i = 0; i < 10; i++) {
@@ -83,10 +83,9 @@ void main() {
       await t.pumpWidget(_app(f, scale: scale, position: 59900, playing: true));
       await t.pumpAndSettle();
       // The last line has the one before it above, not a blank one below.
-      final last = find.textContaining("word119");
-      check(t.getBottomLeft(last).dy).equals(
-        t.getBottomLeft(find.byType(ListView)).dy,
-      );
+      final Finder last = find.textContaining("word119");
+      check(t.getBottomLeft(last).dy)
+          .equals(t.getBottomLeft(find.byType(ListView)).dy);
       check(t.takeException()).isNull();
       await t.pumpWidget(const SizedBox());
       f.transcripts.dispose();
@@ -94,12 +93,14 @@ void main() {
   });
 
   testWidgets("asking by pressing play keeps the height too", (t) async {
-    final f = await FakeSpeech.create(prefs: {"transcripts.auto": false});
+    final FakeSpeech f = await FakeSpeech.create(
+      prefs: {"transcripts.auto": false},
+    );
     await t.pumpWidget(_app(f));
     await t.pump();
     await t.pump();
     check(find.text("Show text").evaluate()).isNotEmpty();
-    final before = height(t);
+    final double before = height(t);
     await t.pumpWidget(_app(f, playing: true));
     await t.pump();
     await t.pump();
@@ -110,7 +111,7 @@ void main() {
   });
 
   testWidgets("opened, it is as tall as its text up to eight lines", (t) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     await t.pumpWidget(_app(f));
     await t.pump();
     await t.pump();
@@ -119,11 +120,10 @@ void main() {
     _link.toggle();
     await t.pump();
     await t.pump(const Duration(seconds: 1));
-    final list = find.byType(ListView);
-    final lines = find.descendant(of: list, matching: find.byType(Text));
-    check(t.getSize(list).height).equals(
-      lines.evaluate().length * t.getSize(lines.first).height,
-    );
+    final Finder list = find.byType(ListView);
+    final Finder lines = find.descendant(of: list, matching: find.byType(Text));
+    check(t.getSize(list).height)
+        .equals(lines.evaluate().length * t.getSize(lines.first).height);
     f.runs.single.finish(_long);
     await t.pumpAndSettle();
     check(t.getSize(list).height).equals(8 * t.getSize(lines.first).height);
@@ -137,7 +137,7 @@ void main() {
   testWidgets("the line being said sits on top, and a tap seeks to a word", (
     t,
   ) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     final seeks = <int>[];
     await t.pumpWidget(_app(f, onSeek: seeks.add));
     await t.pump();
@@ -149,12 +149,12 @@ void main() {
     );
     await t.pumpAndSettle();
     // Word 60 starts at 30 s.
-    final line = find.textContaining("word60");
-    final list = t.getTopLeft(find.byType(ListView));
+    final Finder line = find.textContaining("word60");
+    final Offset list = t.getTopLeft(find.byType(ListView));
     check(t.getTopLeft(line).dy).equals(list.dy);
     await t.tapAt(t.getTopLeft(line) + const Offset(2, 4));
-    final shown = t.widget<Text>(line).data!;
-    final first = int.parse(shown.split(" ").first.substring(4));
+    final String shown = t.widget<Text>(line).data!;
+    final int first = int.parse(shown.split(" ").first.substring(4));
     check(seeks).deepEquals([first * 500]);
     await t.pumpWidget(const SizedBox());
     f.transcripts.dispose();
@@ -163,7 +163,7 @@ void main() {
   testWidgets("opened, it follows until scrolled by hand, then on request", (
     t,
   ) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     await t.pumpWidget(_app(f, position: 1, playing: true));
     await t.pump();
     await t.pump();
@@ -189,7 +189,7 @@ void main() {
   });
 
   testWidgets("no speech, failure and a missing model each say so", (t) async {
-    var f = await FakeSpeech.create();
+    FakeSpeech f = await FakeSpeech.create();
     await t.pumpWidget(_app(f));
     await t.pump();
     await t.pump();
@@ -222,7 +222,7 @@ void main() {
   });
 
   testWidgets("while off it is mentioned once, until dismissed", (t) async {
-    final f = await FakeSpeech.create(on: false);
+    final FakeSpeech f = await FakeSpeech.create(on: false);
     Widget note(String id) => VoiceText(
       id: id,
       load: someAudio,
@@ -251,7 +251,7 @@ void main() {
   testWidgets("settings show the size, progress, timing and removal", (
     t,
   ) async {
-    final f = await FakeSpeech.create(on: false, present: false);
+    final FakeSpeech f = await FakeSpeech.create(on: false, present: false);
     await t.pumpWidget(
       ProviderScope(
         overrides: [transcriptsProvider.overrideWithValue(f.transcripts)],
@@ -274,7 +274,9 @@ void main() {
 
   testWidgets("lines are the same however the words arrive", (t) async {
     const style = TextStyle(fontSize: 14);
-    final words = said(List.generate(900, (i) => "w${i * i}").join(" "));
+    final List<Word> words = said(
+      List.generate(900, (i) => "w${i * i}").join(" "),
+    );
     final once = LineBreaker(style, TextScaler.noScaling, 230)..update(words);
     final bits = LineBreaker(style, TextScaler.noScaling, 230);
     final grown = <Word>[];

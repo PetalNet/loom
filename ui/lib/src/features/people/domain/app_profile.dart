@@ -1,6 +1,7 @@
 import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:html/dom.dart";
 import "package:html/parser.dart" show parseFragment;
 
 import "../../conversation/domain/sender_label.dart";
@@ -41,7 +42,7 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
 
   Typer typer(Typer t) => switch (this[t.userId]) {
     null => t,
-    final p => Typer(
+    final AppProfile p => Typer(
       userId: t.userId,
       name: p.name,
       avatar: p.avatar ?? t.avatar,
@@ -50,7 +51,7 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
 
   ReplyQuote? _quote(ReplyQuote? q) => switch (this[q?.sender]) {
     null => q,
-    final p => ReplyQuote(
+    final AppProfile p => ReplyQuote(
       eventId: q!.eventId,
       sender: q.sender,
       senderName: p.name,
@@ -60,17 +61,17 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
   };
 
   Event event(Event e) {
-    final sender = this[e.sender];
-    final reply = _quote(e.reply);
+    final AppProfile? sender = this[e.sender];
+    final ReplyQuote? reply = _quote(e.reply);
     // An emote's line names its sender, and was built from the room's
     // name: it must agree with the name above it (#233).
-    final (was, now) = sender != null && e.kind == "emote"
+    final (String was, String now) = sender != null && e.kind == "emote"
         ? (
             senderLabel(e.senderName, e.sender),
             senderLabel(sender.name, e.sender),
           )
         : ("", "");
-    final html = _mentions(
+    final String? html = _mentions(
       e.html == null ? null : emoteHtmlAs(e.html!, was, now),
     );
     if (sender == null && identical(reply, e.reply) && html == e.html) return e;
@@ -89,10 +90,10 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
     if (html == null || byUser.isEmpty || !html.contains("matrix.to/#/")) {
       return html;
     }
-    final doc = parseFragment(html);
+    final DocumentFragment doc = parseFragment(html);
     var changed = false;
-    for (final a in doc.querySelectorAll("a")) {
-      final p = this[_mentioned(a.attributes["href"])];
+    for (final Element a in doc.querySelectorAll("a")) {
+      final AppProfile? p = this[_mentioned(a.attributes["href"])];
       if (p == null || a.text == p.name) continue;
       a.text = p.name;
       changed = true;
@@ -105,7 +106,9 @@ String? _mentioned(String? href) {
   const to = "https://matrix.to/#/";
   if (href == null || !href.startsWith(to)) return null;
   try {
-    final id = Uri.decodeComponent(href.substring(to.length).split("?").first);
+    final String id = Uri.decodeComponent(
+      href.substring(to.length).split("?").first,
+    );
     return id.startsWith("@") ? id : null;
   } on Object {
     return null;

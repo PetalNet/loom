@@ -15,7 +15,7 @@ void main() {
 
   test("a slightly fast bridge clock refreshes within a second", () {
     final now = DateTime(2026, 3, 9, 9);
-    final sent = now.add(const Duration(seconds: 2));
+    final DateTime sent = now.add(const Duration(seconds: 2));
     check(ago(sent, now, "en_US")).equals(("0s", Tick.second));
     check(ago(sent, now.add(const Duration(seconds: 4)), "en_US"))
         .equals(("2s", Tick.second));

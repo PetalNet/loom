@@ -11,7 +11,7 @@ void main() {
   const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
   const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
   const history = MethodChannel("dev.petalnet.loom/openbubbles_history");
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() {
     for (final channel in [bridge, alerts, history]) {
@@ -19,7 +19,10 @@ void main() {
     }
   });
 
-  const route = (sender: "mailto:me@example.org", peer: "tel:+14155550123");
+  const ({String peer, String sender}) route = (
+    sender: "mailto:me@example.org",
+    peer: "tel:+14155550123",
+  );
 
   /// A connected phone with one saved chat. Returns what the phone was asked.
   List<String> phone({bool erases = true}) {
@@ -65,7 +68,7 @@ void main() {
 
   testWidgets("signing out erases iMessage from the phone", (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    final calls = phone();
+    final List<String> calls = phone();
     final network = OpenBubblesNetwork();
     addTearDown(network.dispose);
     await network.request("restore");
@@ -77,11 +80,8 @@ void main() {
 
     // Delivery is paused, then the phone erases the login, then the
     // imported history goes. No stop or send reaches the old worker.
-    check(calls).deepEquals([
-      "alerts.alertsConfigure",
-      "signOut",
-      "history.clear",
-    ]);
+    check(calls)
+        .deepEquals(["alerts.alertsConfigure", "signOut", "history.clear"]);
     check(network.connected).isFalse();
     check(network.chats).isEmpty();
     check(network.handles).isEmpty();
@@ -102,7 +102,7 @@ void main() {
     t,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    final calls = phone(erases: false);
+    final List<String> calls = phone(erases: false);
     final network = OpenBubblesNetwork();
     addTearDown(network.dispose);
     await check(network.signOut()).throws<PlatformException>();
@@ -114,7 +114,7 @@ void main() {
     t,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    final calls = phone();
+    final List<String> calls = phone();
     final network = OpenBubblesNetwork();
     addTearDown(network.dispose);
     await network.signOut();

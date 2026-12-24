@@ -6,6 +6,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "../domain/room_events.dart";
 import "../domain/sender_label.dart";
@@ -35,10 +36,10 @@ IList<Event> timelineList(
         .where((e) => e.roomId == room)
         .toIList();
   }
-  final hidden = ref.watch(
+  final ISet<RowKey> hidden = ref.watch(
     timelineViewProvider(session, personId).select((v) => v.hidden),
   );
-  final all =
+  final IList<Event> all =
       ref.watch(mergedConversationProvider(session, personId)).value ??
       const IListConst<Event>([]);
   bool shown(Event e) => !hidden.contains((e.roomId, e.id)) && !_blank(e);
@@ -54,7 +55,7 @@ bool _blank(Event e) =>
 /// reorders; only a message does.
 @riverpod
 IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) {
-  final person = ref
+  final Contact? person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
       .firstOrNull;
@@ -78,15 +79,15 @@ TimelineReaders timelineReaders(
   String personId, {
   String? room,
 }) {
-  final person = ref
+  final Contact? person = ref
       .watch(contactsProvider(session))
       .where((p) => p.id == personId)
       .firstOrNull;
-  final list = ref
+  final List<Event> list = ref
       .watch(timelineListProvider(session, personId, room: room))
       .unlockView;
   // Only whether each route is a DM or group, not every room's update.
-  final groupRooms = ref.watch(
+  final ISet<String> groupRooms = ref.watch(
     roomMapProvider(session).select(
       (rooms) => ISet({
         for (final r in person?.routes ?? const <Endpoint>[])
@@ -94,33 +95,33 @@ TimelineReaders timelineReaders(
       }),
     ),
   );
-  final direct = person != null && groupRooms.isEmpty;
+  final bool direct = person != null && groupRooms.isEmpty;
   // Readers' names and photos come from the room's members (#34), in DMs
   // too: bridge bots and service accounts send receipts, and a DM would
   // otherwise name each of them after the person ("Seen by Parker and
   // Parker", Eli 12-08). Once the members are known, only they count.
-  final facesAt = seenAt(
+  final Map<(String, String), List<ReadReceipt>> facesAt = seenAt(
     list,
     groupRooms: groupRooms.unlockView,
     self: session.userId(),
   );
-  final members = {
+  final Map<String, IList<Typer>?> members = {
     for (final (roomId, _) in facesAt.keys)
       roomId: ref.watch(shownMembersProvider((session, roomId))),
   };
-  for (final key in facesAt.keys.toList()) {
-    final people = members[key.$1];
+  for (final (String, String) key in facesAt.keys.toList()) {
+    final IList<Typer>? people = members[key.$1];
     if (people == null) continue;
-    final readers = facesAt[key]!
+    final List<ReadReceipt> readers = facesAt[key]!
       ..retainWhere((r) => people.any((p) => p.userId == r.userId));
     if (readers.isEmpty) facesAt.remove(key);
   }
   // A reader's name: their room member name, else the name on their
   // messages here, else in a DM the person's, else the ID's localpart. A
   // group's own name is never a reader's (#34).
-  final profiles = ref.watch(profilesProvider(session));
+  final Profiles profiles = ref.watch(profilesProvider(session));
   RowReader reader(String roomId, ReadReceipt r) {
-    final member = members[roomId]
+    final Typer? member = members[roomId]
         ?.where((p) => p.userId == r.userId)
         .firstOrNull;
     return (
@@ -137,7 +138,7 @@ TimelineReaders timelineReaders(
     );
   }
 
-  final last = list
+  final Event? last = list
       .where((e) => facesAt.containsKey((e.roomId, e.id)))
       .lastOrNull;
   return (
@@ -166,12 +167,12 @@ IMap<RowKey, RowReply> replyLines(
   String personId, {
   String? room,
 }) {
-  final list = ref
+  final List<Event> list = ref
       .watch(timelineListProvider(session, personId, room: room))
       .unlockView;
   // Only which of the timeline's rooms are groups, not every room's update.
-  final ids = {for (final e in list) e.roomId};
-  final groups = ref.watch(
+  final Set<String> ids = {for (final e in list) e.roomId};
+  final ISet<String> groups = ref.watch(
     roomMapProvider(session).select(
       (rooms) => ISet({
         for (final id in ids)
@@ -179,14 +180,14 @@ IMap<RowKey, RowReply> replyLines(
       }),
     ),
   );
-  final originals = {
+  final Map<(String, String?), int> originals = {
     for (final (i, e) in list.indexed)
       if (e.eventId != null && e.delivery != Delivery.system)
         (e.roomId, e.eventId): i,
   };
   // The line runs in the face column, which only incoming group
   // bubbles have; a reply to yours starts at a ring across from it.
-  final lines = nearbyReplyLines(
+  final List<ReplyLine> lines = nearbyReplyLines(
     list,
     gutter: (e) => e.delivery == Delivery.received && groups.contains(e.roomId),
     ringed: (e) =>
@@ -203,7 +204,7 @@ IMap<RowKey, RowReply> replyLines(
   for (var i = 0; i < list.length; i++) {
     if (!passesLeft(i)) continue;
     final first = i;
-    final room = list[i].roomId;
+    final String room = list[i].roomId;
     while (i + 1 < list.length &&
         list[i + 1].roomId == room &&
         passesLeft(i + 1)) {
@@ -225,7 +226,7 @@ IMap<RowKey, RowReply> replyLines(
   return IMap({
     for (final (i, e) in list.indexed)
       (e.roomId, e.id): () {
-        final original = originals[(e.roomId, e.reply?.eventId)];
+        final int? original = originals[(e.roomId, e.reply?.eventId)];
         return (
           line: lines[i],
           loop: loops[i],

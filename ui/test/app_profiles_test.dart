@@ -158,7 +158,7 @@ void _view(WidgetTester t) {
 
 void main() {
   group("people from groups", () {
-    final rooms = [
+    final List<rust.RoomSummary> rooms = [
       _room("!huge:x", "Everyone", members: 9000),
       _room("!big:x", "City chat", members: 50),
       _room("!mid:x", "Climbing", members: 12),
@@ -182,7 +182,7 @@ void main() {
       const ava = Typer(userId: "@ava:x", name: "Ava");
       const bo = Typer(userId: "@bo:x", name: "Bo");
       const cy = Typer(userId: "@cy:x", name: "Cy");
-      final met = groupPeople(
+      final List<GroupPerson> met = groupPeople(
         groupRooms(rooms, big: true),
         const {
           "!big:x": [ava, bo, cy, _roomSam],
@@ -201,11 +201,16 @@ void main() {
   });
 
   group("an account linked by hand", () {
-    final ines = _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x");
+    final rust.RoomSummary ines = _room(
+      "!ines:x",
+      "Inés",
+      isDirect: true,
+      dmUser: "@ines:x",
+    );
 
     test("survives a restart and sync, and can be unlinked", () async {
-      final a = _book([ines, _group]);
-      final id = a.cards.firstWhere((c) => c.name == "Inés").id;
+      final AddressBook a = _book([ines, _group]);
+      final String id = a.cards.firstWhere((c) => c.name == "Inés").id;
       a.linkAccount(id, _sam, "samwise_92");
       await a.commit();
       check(a.profiles[_sam]?.name).equals("Inés");
@@ -213,10 +218,10 @@ void main() {
       check(a.cards.length).equals(2);
       check(a.cards.firstWhere((c) => c.id == id).routes.length).equals(1);
 
-      final b = _book([]);
+      final AddressBook b = _book([]);
       b.store.merge(a.store.encode());
       b.update([ines, _group]);
-      final account = b.accounts[id]!.single;
+      final LinkedAccount account = b.accounts[id]!.single;
       check((account.userId, account.name)).equals((_sam, "samwise_92"));
       check(b.profiles[_sam]?.contactId).equals(id);
 
@@ -234,18 +239,18 @@ void main() {
     });
 
     test("writes only fields older versions skip", () {
-      final a = _book([ines]);
-      final id = a.cards.single.id;
+      final AddressBook a = _book([ines]);
+      final String id = a.cards.single.id;
       a.linkAccount(id, _sam, "samwise_92");
-      final source = ContactStore.key(MockLoom().userId(), _sam);
+      final String source = ContactStore.key(MockLoom().userId(), _sam);
       for (final field in ["profile", "handles", "phone", "saved", "edited"]) {
         check(a.store.has("$field/$source")).isFalse();
       }
     });
 
     test("brings its chat along once there is one", () async {
-      final a = _book([ines]);
-      final id = a.cards.single.id;
+      final AddressBook a = _book([ines]);
+      final String id = a.cards.single.id;
       a.linkAccount(id, _sam, "samwise_92");
       await a.commit();
       a.update([ines, _dm]);
@@ -258,8 +263,8 @@ void main() {
     });
 
     test("splitting the contact takes it off too", () async {
-      final a = _book([ines]);
-      final card = a.cards.single;
+      final AddressBook a = _book([ines]);
+      final Contact card = a.cards.single;
       a.linkAccount(card.id, _sam, "samwise_92");
       await a.commit();
       await a.split(card);
@@ -269,22 +274,22 @@ void main() {
 
   group("the resolver", () {
     test("knows a DM's partner by the contact's name and photo", () async {
-      final a = _book([_dm, _group]);
-      final id = a.cards.firstWhere((c) => c.name == "Sam Ortiz").id;
+      final AddressBook a = _book([_dm, _group]);
+      final String id = a.cards.firstWhere((c) => c.name == "Sam Ortiz").id;
       check(a.profiles[_sam]?.name).equals("Sam Ortiz");
       a.store
         ..save(id)
         ..put("name/$id", "Sam from work");
       await a.setAvatarBytes(id, base64Decode(_png));
-      final p = a.profiles[_sam]!;
+      final AppProfile p = a.profiles[_sam]!;
       check(p.name).equals("Sam from work");
-      final field = contactPhotoField(p.avatar);
+      final String? field = contactPhotoField(p.avatar);
       check(field).equals("avatar/$id");
       check(a.photoField(field!)).isNotNull();
     });
 
     test("leaves strangers, groups and chats titled by number alone", () {
-      final a = _book([
+      final AddressBook a = _book([
         _group,
         _room("!n:x", "+1 (555) 010-0100", isDirect: true, dmUser: "@n:x"),
         _room("!i:x", "@id:x", isDirect: true, dmUser: "@id:x"),
@@ -304,10 +309,14 @@ void main() {
 
   test("notifications use the contact saved on the device", () async {
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final user = MockLoom().userId();
-    final a = _book([_dm], cache: PrefsStorage(prefs), preview: false);
-    final id = a.cards.single.id;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String user = MockLoom().userId();
+    final AddressBook a = _book(
+      [_dm],
+      cache: PrefsStorage(prefs),
+      preview: false,
+    );
+    final String id = a.cards.single.id;
     a.store.put("name/$id", "Sam from work");
     await a.setAvatarBytes(id, base64Decode(_png));
     await a.commit();
@@ -322,8 +331,8 @@ void main() {
       isDirect: false,
       ts: BigInt.one,
     );
-    final profiles = savedProfiles(prefs, user);
-    final m = asContact(notice(_sam), profiles);
+    final Profiles profiles = savedProfiles(prefs, user);
+    final rust.PushPreview_Message m = asContact(notice(_sam), profiles);
     check(noticeText(m)).equals(("Climbing", "Sam from work: hi"));
     check(savedPhoto(prefs, user, contactPhotoField(m.senderAvatar)!))
         .isNotNull();
@@ -359,7 +368,7 @@ void main() {
     );
     addTearDown(s.typers.close);
     final c = ProviderContainer.test(overrides: previewOverrides(s));
-    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
     await t.pumpWidget(
       UncontrolledProviderScope(container: c, child: const SizedBox()),
     );
@@ -370,7 +379,7 @@ void main() {
         child: MaterialApp(
           home: Consumer(
             builder: (_, ref, _) {
-              final person = ref
+              final Contact? person = ref
                   .watch(contactsProvider(s))
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
@@ -400,14 +409,13 @@ void main() {
     await t.longPress(find.text("🔥").first);
     await t.pumpAndSettle();
     check(has("samwise_92")).findsNothing();
-    check(
-      find.descendant(of: find.byType(Dialog), matching: has("Sam Ortiz")),
-    ).findsOne();
+    check(find.descendant(of: find.byType(Dialog), matching: has("Sam Ortiz")))
+        .findsOne();
     await t.tapAt(const Offset(5, 5));
     await t.pumpAndSettle();
 
     // Renaming the contact renames them here at once.
-    final id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
+    final String id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
     book.store
       ..save(id)
       ..put("name/$id", "Sam from work");
@@ -415,11 +423,12 @@ void main() {
     await t.pumpAndSettle();
     check(has("Sam Ortiz")).findsNothing();
     check(has("Sam from work climb on")).findsOne();
-    check(
-      c.read(shownMembersProvider((s, "!group:x")))!.map((p) => p.name),
-    ).contains("Sam from work");
+    check(c.read(shownMembersProvider((s, "!group:x")))!.map((p) => p.name))
+        .contains("Sam from work");
     // The room's own profile is still there for what gets sent.
-    final raw = await c.read(roomMembersProvider(s, "!group:x").future);
+    final IList<rust.Typer> raw = await c.read(
+      roomMembersProvider(s, "!group:x").future,
+    );
     check(raw.map((p) => p.name)).contains("samwise_92");
   });
 
@@ -434,7 +443,7 @@ void main() {
     );
     addTearDown(s.typers.close);
     final c = ProviderContainer.test(overrides: previewOverrides(s));
-    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
     await t.pumpWidget(
       UncontrolledProviderScope(container: c, child: const SizedBox()),
     );
@@ -445,7 +454,7 @@ void main() {
         child: MaterialApp(
           home: Consumer(
             builder: (_, ref, _) {
-              final person = ref
+              final Contact? person = ref
                   .watch(contactsProvider(s))
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
@@ -458,7 +467,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
+    final String id = book.cards.firstWhere((p) => p.name == "Sam Ortiz").id;
     book.store
       ..save(id)
       ..put("name/$id", "Landlord");
@@ -497,7 +506,7 @@ void main() {
     );
     addTearDown(s.typers.close);
     final c = ProviderContainer.test(overrides: previewOverrides(s));
-    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
     await t.pumpWidget(
       UncontrolledProviderScope(container: c, child: const SizedBox()),
     );
@@ -562,12 +571,12 @@ void main() {
     final s = _Session([_dm]);
     addTearDown(s.typers.close);
     final c = ProviderContainer.test(overrides: previewOverrides(s));
-    final book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
     await t.pumpWidget(
       UncontrolledProviderScope(container: c, child: const SizedBox()),
     );
     await t.pumpAndSettle();
-    final id = book.cards.single.id;
+    final String id = book.cards.single.id;
     await book.setAvatarBytes(id, base64Decode(_png));
     await t.pumpWidget(
       UncontrolledProviderScope(

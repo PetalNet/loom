@@ -22,7 +22,7 @@ void main() {
       ),
     );
     Future<void> drag(PointerDeviceKind kind, double dx) async {
-      final g = await t.startGesture(
+      final TestGesture g = await t.startGesture(
         t.getCenter(find.text("Maya")),
         kind: kind,
       );
@@ -58,20 +58,22 @@ void main() {
         ),
       ),
     );
-    final reveal = find.byKey(const ValueKey("swipe-reveal"));
-    final home = t.getTopLeft(find.text("Maya")).dx;
+    final Finder reveal = find.byKey(const ValueKey("swipe-reveal"));
+    final double home = t.getTopLeft(find.text("Maya")).dx;
     // The strip always ends exactly where the row begins: no gap, no overlap.
     void joined() {
-      final moved = home - t.getTopLeft(find.text("Maya")).dx;
+      final double moved = home - t.getTopLeft(find.text("Maya")).dx;
       if (moved == 0) return check(reveal).findsNothing();
-      final strip = t.getRect(reveal);
+      final Rect strip = t.getRect(reveal);
       check(strip.width).isCloseTo(moved, 0.01);
       check(strip.right).equals(t.getRect(find.byType(SwipeRow)).right);
       check(strip.height).equals(72);
     }
 
     check(reveal).findsNothing();
-    final g = await t.startGesture(t.getCenter(find.byType(SwipeRow)));
+    final TestGesture g = await t.startGesture(
+      t.getCenter(find.byType(SwipeRow)),
+    );
     for (var i = 0; i < 6; i++) {
       await g.moveBy(const Offset(-10, 0));
       await t.pump();
@@ -79,18 +81,17 @@ void main() {
     }
     check(reveal).findsOne();
     // One outer rounded clip, and the action has no rounded fill of its own.
-    final clip = t.widget<ClipRRect>(
+    final ClipRRect clip = t.widget<ClipRRect>(
       find.descendant(
         of: find.byType(SwipeRow),
         matching: find.byType(ClipRRect),
       ),
     );
     check(clip.borderRadius).equals(BorderRadius.circular(16));
-    final button = t.widget<IconButton>(find.byType(IconButton));
+    final IconButton button = t.widget<IconButton>(find.byType(IconButton));
     check(button.style).isNull();
-    check(
-      find.descendant(of: reveal, matching: find.byType(DecoratedBox)),
-    ).findsNothing();
+    check(find.descendant(of: reveal, matching: find.byType(DecoratedBox)))
+        .findsNothing();
 
     // Letting go closes the strip with the row, frame by frame.
     // (A filled row is covered by the next test.)
@@ -128,11 +129,13 @@ void main() {
         ),
       ),
     );
-    final fill = find.byKey(const ValueKey("fill"));
-    final whole = t.getRect(find.byType(SwipeRow));
+    final Finder fill = find.byKey(const ValueKey("fill"));
+    final Rect whole = t.getRect(find.byType(SwipeRow));
     check(t.getRect(fill)).equals(whole);
-    final home = t.getTopLeft(find.text("Maya")).dx;
-    final g = await t.startGesture(t.getCenter(find.byType(SwipeRow)));
+    final double home = t.getTopLeft(find.text("Maya")).dx;
+    final TestGesture g = await t.startGesture(
+      t.getCenter(find.byType(SwipeRow)),
+    );
     for (var i = 0; i < 6; i++) {
       await g.moveBy(const Offset(10, 0));
       await t.pump();
@@ -142,9 +145,7 @@ void main() {
     }
     check(t.getTopLeft(find.text("Maya")).dx).isGreaterThan(home);
     // The fill is inside the swipe's single rounded clip.
-    check(
-      find.ancestor(of: fill, matching: find.byType(ClipRRect)),
-    ).findsOne();
+    check(find.ancestor(of: fill, matching: find.byType(ClipRRect))).findsOne();
     await g.up();
     await t.pumpAndSettle();
   });

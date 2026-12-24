@@ -46,7 +46,7 @@ final class PreferencesProvider
   }
 }
 
-String _$preferencesHash() => r'59a4514b5157169e3730ca75a11474a162300457';
+String _$preferencesHash() => r'c0e26f3e9b1f9e4b546281b1e0f4d19c14d0d3d5';
 
 abstract class _$Preferences
     extends $Notifier<({bool haptics, bool night, bool system})> {

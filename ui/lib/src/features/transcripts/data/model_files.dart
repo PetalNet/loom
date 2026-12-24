@@ -55,8 +55,8 @@ class DownloadedModel implements ModelFiles {
 
   @override
   Future<bool> present() async {
-    final path = await folder();
-    for (final f in model.files) {
+    final String path = await folder();
+    for (final ModelFile f in model.files) {
       final file = File("$path/${f.name}");
       if (!file.existsSync() || file.lengthSync() != f.bytes) return false;
     }
@@ -88,7 +88,7 @@ class DownloadedModel implements ModelFiles {
           }
         });
         try {
-          final path = await folder();
+          final String path = await folder();
           worker = await Isolate.spawn(_fetch, (
             model,
             path,
@@ -121,35 +121,35 @@ Future<void> _fetch((SpeechModel, String, SendPort) args) async {
     ..connectionTimeout = const Duration(seconds: 20)
     ..userAgent = "Loom";
   var before = 0;
-  for (final f in model.files) {
+  for (final ModelFile f in model.files) {
     final target = File("$path/${f.name}");
     if (target.existsSync() && target.lengthSync() == f.bytes) {
       port.send(before += f.bytes);
       continue;
     }
     final part = File("$path/${f.name}.part");
-    var have = part.existsSync() ? part.lengthSync() : 0;
+    int have = part.existsSync() ? part.lengthSync() : 0;
     if (have > f.bytes) {
       part.deleteSync();
       have = 0;
     }
     if (have < f.bytes) {
-      final request = await client.getUrl(
+      final HttpClientRequest request = await client.getUrl(
         Uri.parse("${model.base}/${f.name}"),
       );
       if (have > 0) request.headers.set("range", "bytes=$have-");
-      final response = await request.close();
+      final HttpClientResponse response = await request.close();
       if (response.statusCode == HttpStatus.ok) {
         have = 0;
       } else if (response.statusCode != HttpStatus.partialContent) {
         throw HttpException("HTTP ${response.statusCode}");
       }
-      final out = part.openSync(
+      final RandomAccessFile out = part.openSync(
         mode: have == 0 ? FileMode.writeOnly : FileMode.writeOnlyAppend,
       );
       try {
         var told = have;
-        await for (final chunk in response.timeout(
+        await for (final List<int> chunk in response.timeout(
           const Duration(seconds: 30),
         )) {
           have += chunk.length;
@@ -161,7 +161,7 @@ Future<void> _fetch((SpeechModel, String, SendPort) args) async {
         out.closeSync();
       }
     }
-    final hash = await sha256.bind(part.openRead()).first;
+    final Digest hash = await sha256.bind(part.openRead()).first;
     if ("$hash" != f.sha256) {
       // Start this file over next time rather than resume bad bytes.
       part.deleteSync();

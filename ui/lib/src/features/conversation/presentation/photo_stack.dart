@@ -30,8 +30,8 @@ const stackGap = 2.0;
 /// oldest first: two side by side, three as one large and two small, four
 /// as a square, and five or more as two over three.
 List<Rect> stackLayout(int count, double width) {
-  final half = (width - stackGap) / 2;
-  final third = (width - stackGap * 2) / 3;
+  final double half = (width - stackGap) / 2;
+  final double third = (width - stackGap * 2) / 3;
   switch (count) {
     case 2:
       return [
@@ -39,8 +39,8 @@ List<Rect> stackLayout(int count, double width) {
         Rect.fromLTWH(half + stackGap, 0, half, half),
       ];
     case 3:
-      final height = third * 2 + stackGap;
-      final big = width - stackGap - third;
+      final double height = third * 2 + stackGap;
+      final double big = width - stackGap - third;
       return [
         Rect.fromLTWH(0, 0, big, height),
         Rect.fromLTWH(big + stackGap, 0, third, third),
@@ -73,7 +73,9 @@ typedef _Cell = ({Rect box, BorderRadius shape});
 /// and the size of the whole block. One photo is the lone tile it was
 /// before a second joined it, at [lone].
 (List<_Cell>, Size) _cells(int count, double width, Size lone) {
-  final boxes = count < 2 ? [Offset.zero & lone] : stackLayout(count, width);
+  final List<Rect> boxes = count < 2
+      ? [Offset.zero & lone]
+      : stackLayout(count, width);
   final size = count < 2
       ? lone
       : Size(width, boxes.fold<double>(0, (h, r) => math.max(h, r.bottom)));
@@ -84,10 +86,10 @@ typedef _Cell = ({Rect box, BorderRadius shape});
     [
       for (final box in boxes)
         () {
-          final left = box.left < 1;
-          final top = box.top < 1;
-          final right = box.right > size.width - 1;
-          final bottom = box.bottom > size.height - 1;
+          final bool left = box.left < 1;
+          final bool top = box.top < 1;
+          final bool right = box.right > size.width - 1;
+          final bool bottom = box.bottom > size.height - 1;
           return (
             box: box,
             shape: BorderRadius.only(
@@ -216,7 +218,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
   void initState() {
     super.initState();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
-    final arrival = widget.arrival;
+    final Arrival? arrival = widget.arrival;
     if (arrival == null ||
         arrival.joined < 1 ||
         arrival.joined >= widget.photos.length ||
@@ -224,7 +226,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
       return;
     }
     _before = widget.photos.length - arrival.joined;
-    final join = _join = AnimationController(
+    final AnimationController join = _join = AnimationController(
       vsync: this,
       duration: arrivalMotion,
     );
@@ -239,7 +241,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final join = _join;
+    final AnimationController? join = _join;
     if (join == null || join.isCompleted) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       join.value = 1;
@@ -265,7 +267,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
   /// A finger that comes down anywhere but on the photo last touched no
   /// longer means that photo. Cells hear a touch before this does.
   void _onPointer(PointerEvent event) {
-    final aim = widget.aim;
+    final StackAim? aim = widget.aim;
     if (aim == null ||
         event is! PointerDownEvent ||
         event.kind == PointerDeviceKind.mouse ||
@@ -278,9 +280,9 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
 
   @override
   Widget build(BuildContext c) {
-    final photos = widget.photos;
-    final join = _join;
-    final first = _tile ??= MediaView.tileSize(
+    final List<Event> photos = widget.photos;
+    final AnimationController? join = _join;
+    final Size first = _tile ??= MediaView.tileSize(
       c,
       ref,
       widget.session,
@@ -290,17 +292,21 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
       builder: (c, limits) {
         // Never wider than the bubble it sits in, which on a phone is a
         // little narrower than a tile may be.
-        final width = math.min(MediaView.tileWidth(c), limits.maxWidth);
-        final lone = first.width > width
+        final double width = math.min(MediaView.tileWidth(c), limits.maxWidth);
+        final Size lone = first.width > width
             ? first * (width / first.width)
             : first;
-        final (cells, size) = _cells(photos.length, width, lone);
-        final more = photos.length - cells.length;
+        final (List<_Cell> cells, Size size) = _cells(
+          photos.length,
+          width,
+          lone,
+        );
+        final int more = photos.length - cells.length;
         if (join == null || join.isCompleted) {
           return _block(c, cells, cells, size, 1, 1, more, more);
         }
-        final (from, fromSize) = _cells(_before, width, lone);
-        final moreBefore = math.max(0, _before - from.length);
+        final (List<_Cell> from, Size fromSize) = _cells(_before, width, lone);
+        final int moreBefore = math.max(0, _before - from.length);
         return AnimatedBuilder(
           animation: join,
           builder: (c, _) => _block(
@@ -331,14 +337,16 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
     int moreBefore,
     int more,
   ) {
-    final photos = widget.photos;
-    final aim = widget.aim;
-    final scheme = Theme.of(c).colorScheme;
+    final List<Event> photos = widget.photos;
+    final StackAim? aim = widget.aim;
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     Widget cell(int i) {
-      final photo = photos[i];
-      final fresh = i >= from.length;
-      final box = fresh ? to[i].box : Rect.lerp(from[i].box, to[i].box, t)!;
-      final shape = fresh
+      final Event photo = photos[i];
+      final bool fresh = i >= from.length;
+      final Rect box = fresh
+          ? to[i].box
+          : Rect.lerp(from[i].box, to[i].box, t)!;
+      final BorderRadius shape = fresh
           ? to[i].shape
           : BorderRadius.lerp(from[i].shape, to[i].shape, t)!;
       final hidden = i == to.length - 1 ? more : 0;
@@ -426,9 +434,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
                           : ListenableBuilder(
                               listenable: aim,
                               builder: (_, _) => TweenAnimationBuilder<double>(
-                                tween: Tween(
-                                  end: aim.hovered == photo ? 1 : 0,
-                                ),
+                                tween: Tween(end: aim.hovered == photo ? 1 : 0),
                                 duration: c.motion,
                                 builder: (_, marked, _) => framed(cell, marked),
                               ),

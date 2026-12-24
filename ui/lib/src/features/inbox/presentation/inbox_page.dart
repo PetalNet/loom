@@ -75,9 +75,9 @@ part "inbox_list.dart";
 /// room ("Notes to self") shows its whole name. The chat list and header
 /// keep the full name.
 String pinLabel(String name, {required bool direct}) {
-  final n = name.trim();
+  final String n = name.trim();
   if (!direct) return n;
-  final first = n.split(",").first.trim().split(RegExp(r"\s+")).first;
+  final String first = n.split(",").first.trim().split(RegExp(r"\s+")).first;
   return first.length < 2 ? n : first;
 }
 
@@ -112,11 +112,13 @@ class _InboxPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final registry = ref.watch(networkRegistryProvider(session));
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final NetworkRegistry registry = ref.watch(
+      networkRegistryProvider(session),
+    );
     // Rows the first sync left without a preview stay loading until this
     // fill reaches their room (#330); more rooms make it go round again.
-    final roomIds = ref.watch(
+    final ISet<String> roomIds = ref.watch(
       roomMapProvider(session).select((rooms) => rooms.keys.toISet()),
     );
     useEffect(() {
@@ -125,18 +127,18 @@ class _InboxPage extends HookConsumerWidget {
     }, [registry, roomIds]);
     // Held here, so a row that scrolls away keeps what it said.
     ref.listen(inboxActionsProvider, (_, _) {});
-    final filter = ref.watch(
+    final ({bool searching, String tab}) filter = ref.watch(
       inboxFiltersProvider.select((f) => (tab: f.tab, searching: f.searching)),
     );
     @Dependencies([InboxFilters])
     InboxFilter current() => ref.read(inboxFiltersProvider);
-    final picking = ref.watch(
+    final bool picking = ref.watch(
       inboxPicksProvider.select((picks) => picks.isNotEmpty),
     );
-    final scroll = useScrollController();
+    final ScrollController scroll = useScrollController();
     // Where the bar's marker sits, in tabs: it follows a finger on the bar
     // and eases to the tab it lands on.
-    final position = useAnimationController(
+    final AnimationController position = useAnimationController(
       upperBound: _Toolbar.tabs.length - 1,
       initialValue: _Toolbar.tabs.indexOf(filter.tab).toDouble(),
     );
@@ -146,11 +148,11 @@ class _InboxPage extends HookConsumerWidget {
     // in from the other side (M3 shared axis, #386). A finger on the bar
     // scrubs the same change: the page is gone halfway between two tabs,
     // and the tab under the marker is the one that shows.
-    final reveal = useAnimationController(initialValue: 1);
-    final side = useRef<double>(0);
-    final tracking = useRef(false);
+    final AnimationController reveal = useAnimationController(initialValue: 1);
+    final ObjectRef<double> side = useRef<double>(0);
+    final ObjectRef<bool> tracking = useRef(false);
     // The window to go back to from Search.
-    final window = useRef("Chats");
+    final ObjectRef<String> window = useRef("Chats");
     // Swaps the page. Only ever called while nothing shows.
     @Dependencies([InboxPicks, InboxFilters])
     void change(String name) {
@@ -164,10 +166,13 @@ class _InboxPage extends HookConsumerWidget {
 
     @Dependencies([InboxPicks, InboxFilters])
     void go(String name) {
-      final to = _Toolbar.tabs.indexOf(name);
+      final int to = _Toolbar.tabs.indexOf(name);
       final leaving = name != current().tab;
-      final out = leaving ? c.motion * (0.5 * reveal.value) : Duration.zero;
-      final enter = c.motion * (1.2 * (leaving ? 1 : 1 - reveal.value));
+      final Duration out = leaving
+          ? c.motion * (0.5 * reveal.value)
+          : Duration.zero;
+      final Duration enter =
+          c.motion * (1.2 * (leaving ? 1 : 1 - reveal.value));
       // The marker and the page arrive on the same frame.
       position.animateTo(
         to.toDouble(),
@@ -176,7 +181,7 @@ class _InboxPage extends HookConsumerWidget {
       );
       unawaited(() async {
         if (leaving) {
-          final from = _Toolbar.tabs.indexOf(current().tab);
+          final int from = _Toolbar.tabs.indexOf(current().tab);
           // A page caught on its way in leaves by the side it came from.
           if (reveal.value == 1) side.value = to > from ? -1 : 1;
           await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
@@ -232,10 +237,7 @@ class _InboxPage extends HookConsumerWidget {
                     builder: (_, page) => IgnorePointer(
                       ignoring: reveal.value == 0,
                       child: Transform.translate(
-                        offset: Offset(
-                          side.value * 30 * (1 - reveal.value),
-                          0,
-                        ),
+                        offset: Offset(side.value * 30 * (1 - reveal.value), 0),
                         child: page,
                       ),
                     ),
@@ -273,8 +275,8 @@ class _InboxPage extends HookConsumerWidget {
                       // never leaves the screen empty: its page fades out
                       // toward the halfway point and the next one fades in
                       // from there.
-                      final near = position.value.round();
-                      final away = position.value - near;
+                      final int near = position.value.round();
+                      final double away = position.value - near;
                       if (_Toolbar.tabs[near] != current().tab) {
                         change(_Toolbar.tabs[near]);
                       }
@@ -283,8 +285,8 @@ class _InboxPage extends HookConsumerWidget {
                     },
                     onDragEnd: (speed) {
                       tracking.value = false;
-                      final at = position.value;
-                      final to = speed.abs() < 300
+                      final double at = position.value;
+                      final int to = speed.abs() < 300
                           ? at.round()
                           : speed > 0
                           ? at.ceil()
@@ -322,8 +324,8 @@ const _gutter = 12.0;
 /// A pinned chat's tile: 120 dp, plus what large text adds to its 13 sp name
 /// and 12 sp message.
 double _pinHeight(BuildContext c) {
-  final scaler = MediaQuery.textScalerOf(c);
-  final added = scaler.scale(13) - 13 + scaler.scale(12) - 12;
+  final TextScaler scaler = MediaQuery.textScalerOf(c);
+  final double added = scaler.scale(13) - 13 + scaler.scale(12) - 12;
   return 120 + math.max(0, added * type(13).height!);
 }
 
@@ -335,9 +337,7 @@ double _pinHeight(BuildContext c) {
 int? Function(Key) _rowIndex(Iterable<String> ids, {String prefix = ""}) {
   Map<String, int>? at;
   return (key) => key is ValueKey<String>
-      ? (at ??= {
-          for (final (i, id) in ids.indexed) "$prefix$id": i,
-        })[key.value]
+      ? (at ??= {for (final (i, id) in ids.indexed) "$prefix$id": i})[key.value]
       : null;
 }
 
@@ -349,7 +349,7 @@ class _Count extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Container(
       constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -379,19 +379,22 @@ class _Count extends StatelessWidget {
 /// after them in a one-line preview.
 /// A match deep in a long message starts the preview just before it.
 String _snippet(String text, String q) {
-  final i = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
+  final int i = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
   return i > 24 ? "…${text.substring(i - 16)}" : text;
 }
 
 /// [text] with every case-insensitive match of [q] in bold.
 TextSpan _hits(String text, String q, TextStyle style, Color hit) {
   if (q.isEmpty) return TextSpan(text: text, style: style);
-  final lower = text.toLowerCase();
-  final needle = q.toLowerCase();
-  final strong = style.copyWith(fontWeight: FontWeight.w800, color: hit);
+  final String lower = text.toLowerCase();
+  final String needle = q.toLowerCase();
+  final TextStyle strong = style.copyWith(
+    fontWeight: FontWeight.w800,
+    color: hit,
+  );
   final spans = <TextSpan>[];
   var at = 0;
-  for (var i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, at)) {
+  for (int i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, at)) {
     if (i > at) spans.add(TextSpan(text: text.substring(at, i)));
     spans.add(TextSpan(text: text.substring(i, i + q.length), style: strong));
     at = i + q.length;
@@ -431,7 +434,6 @@ class _InboxRow extends HookWidget {
     this.hashTile = false,
     this.ticked = false,
     this.onPick,
-    super.key,
   });
   final LoomSession session;
   final Contact contact;
@@ -471,10 +473,10 @@ class _InboxRow extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final hovered = useState(false);
-    final overPhoto = useState(false);
+    final ValueNotifier<bool> hovered = useState(false);
+    final ValueNotifier<bool> overPhoto = useState(false);
 
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     // The photo as a checkbox. Both faces sit over the photo and fade with
     // it in place, so nothing moves: the empty box while a mouse is over an
     // unticked photo, the tick once it is chosen.
@@ -561,12 +563,7 @@ class _InboxRow extends HookWidget {
             )
           else if (compact)
             pickable(
-              Avatar(
-                contact,
-                size: 36,
-                active: roomId,
-                unread: unread,
-              ),
+              Avatar(contact, size: 36, active: roomId, unread: unread),
               36,
               live: hero,
             )
@@ -807,16 +804,18 @@ class _RowText extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final name = ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
-    final cs = Theme.of(c).colorScheme;
-    final bold = unread > 0;
-    final own = delivery != Delivery.received && delivery != Delivery.system;
-    final text = preview.value ?? "";
-    final parsed = media != null
+    final String name =
+        ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final bool bold = unread > 0;
+    final bool own =
+        delivery != Delivery.received && delivery != Delivery.system;
+    final String text = preview.value ?? "";
+    final ({IconData? icon, String text}) parsed = media != null
         ? mediaPreview(media!)
         : previewPresentation(text);
-    final shown = own ? "You: ${parsed.text}" : parsed.text;
-    final showThumb = media != null && QuoteThumb.shows(media!);
+    final String shown = own ? "You: ${parsed.text}" : parsed.text;
+    final bool showThumb = media != null && QuoteThumb.shows(media!);
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1010,7 +1009,7 @@ class ReadWaitingMark extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final waiting = ref.watch(
+    final bool waiting = ref.watch(
       roomReadsProvider(session).select(
         (reads) =>
             contact.routes.any((r) => reads[r.roomId] == PendingRead.waiting),
@@ -1018,7 +1017,7 @@ class ReadWaitingMark extends ConsumerWidget {
     );
     if (!waiting) return const SizedBox.shrink();
     const label = "Read here. Waiting for a connection to sync";
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     final icon = Icon(
       Symbols.cloud_off_rounded,
       size: onPhoto ? 14 : 16,
@@ -1079,19 +1078,24 @@ class _SelectionSwap extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     // The bar keeps its last count and actions while it fades away.
-    final last = useRef((count: count, batch: batch));
+    final ObjectRef<({_Batch batch, int count})> last = useRef((
+      count: count,
+      batch: batch,
+    ));
     if (count > 0) last.value = (count: count, batch: batch);
-    final (count: n, batch: b) = last.value;
-    final on = count > 0;
-    final fade = useAnimationController(initialValue: on ? 1 : 0);
-    final motion = c.motion;
+    final (count: int n, batch: _Batch b) = last.value;
+    final bool on = count > 0;
+    final AnimationController fade = useAnimationController(
+      initialValue: on ? 1 : 0,
+    );
+    final Duration motion = c.motion;
     useEffect(() {
       fade.animateTo(on ? 1 : 0, duration: motion);
       return null;
     }, [on, motion]);
-    final shown = Curves.easeOutCubic.transform(useAnimation(fade));
+    final double shown = Curves.easeOutCubic.transform(useAnimation(fade));
     Widget action(
       String tip,
       IconData icon,
@@ -1268,15 +1272,15 @@ class _Toolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     const shadow = [
       BoxShadow(color: Color(0x99000000), blurRadius: 8, offset: Offset(0, 2)),
     ];
-    final label = DefaultTextStyle.of(c).style
+    final TextStyle label = DefaultTextStyle.of(c).style
         .merge(type(14, FontWeight.w600, cs.onSecondaryContainer));
     // A selected slot fits its label: 14 dp, the icon, 7 dp, the label and
     // 14 dp.
-    final chips = [
+    final List<double> chips = [
       for (final name in tabs)
         () {
           final painter = TextPainter(
@@ -1285,7 +1289,7 @@ class _Toolbar extends StatelessWidget {
             textScaler: MediaQuery.textScalerOf(c),
             maxLines: 1,
           )..layout();
-          final width = (56 + painter.width).ceilToDouble();
+          final double width = (56 + painter.width).ceilToDouble();
           painter.dispose();
           return width;
         }(),
@@ -1296,7 +1300,7 @@ class _Toolbar extends StatelessWidget {
         // edges, two bare slots, the divider, the windows' gaps and the New
         // chat button. Labels show only where the widest one fits, so the
         // bar never changes kind between tabs.
-        final labelled = limits.maxWidth >= 159 + chips.reduce(math.max);
+        final bool labelled = limits.maxWidth >= 159 + chips.reduce(math.max);
         return SizedBox(
           height: 52,
           child: Row(
@@ -1323,13 +1327,13 @@ class _Toolbar extends StatelessWidget {
                       child: AnimatedBuilder(
                         animation: position,
                         builder: (c, _) {
-                          final at = position.value;
+                          final double at = position.value;
                           // How selected each slot is, from 0 to 1.
-                          final on = [
+                          final List<double> on = [
                             for (var i = 0; i < tabs.length; i++)
                               (1 - (at - i).abs()).clamp(0.0, 1.0),
                           ];
-                          final widths = [
+                          final List<double> widths = [
                             for (var i = 0; i < tabs.length; i++)
                               if (labelled)
                                 38 + (chips[i] - 38) * on[i]
@@ -1338,7 +1342,7 @@ class _Toolbar extends StatelessWidget {
                           ];
                           // Search, the 11 dp divider, then the windows 3 dp
                           // apart.
-                          final lefts = [
+                          final List<double> lefts = [
                             0.0,
                             widths[0] + 11,
                             widths[0] + 11 + widths[1] + 3,
@@ -1347,11 +1351,11 @@ class _Toolbar extends StatelessWidget {
                           // resting place to the next, so it never doubles
                           // back while the slots change width under it.
                           (double, double) rest(int i) {
-                            final w = [
+                            final List<double> w = [
                               for (var j = 0; j < tabs.length; j++)
                                 if (labelled && j == i) chips[j] else 38.0,
                             ];
-                            final left = switch (i) {
+                            final double left = switch (i) {
                               0 => 0.0,
                               1 => w[0] + 11,
                               _ => w[0] + 11 + w[1] + 3,
@@ -1359,13 +1363,13 @@ class _Toolbar extends StatelessWidget {
                             return (left, left + w[i]);
                           }
 
-                          final from = at.floor().clamp(0, tabs.length - 2);
-                          final part = at - from;
-                          final (fromStart, fromEnd) = rest(from);
-                          final (toStart, toEnd) = rest(from + 1);
-                          final start =
+                          final int from = at.floor().clamp(0, tabs.length - 2);
+                          final double part = at - from;
+                          final (double fromStart, double fromEnd) = rest(from);
+                          final (double toStart, double toEnd) = rest(from + 1);
+                          final double start =
                               fromStart + (toStart - fromStart) * part;
-                          final end = fromEnd + (toEnd - fromEnd) * part;
+                          final double end = fromEnd + (toEnd - fromEnd) * part;
                           return SizedBox(
                             width: lefts[2] + widths[2] + 3,
                             height: 38,
@@ -1465,7 +1469,7 @@ class _Toolbar extends StatelessWidget {
     required bool labelled,
   }) {
     // The icon is centred in a bare slot and 14 dp in under a label.
-    final inset = labelled ? 8.5 + 5.5 * on : 8.5;
+    final double inset = labelled ? 8.5 + 5.5 * on : 8.5;
     return Semantics(
       button: true,
       selected: selected,

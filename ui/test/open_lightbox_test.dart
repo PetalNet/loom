@@ -82,7 +82,7 @@ void main() {
         ),
       ),
     );
-    final at = t.getCenter(find.text("Photo"));
+    final Offset at = t.getCenter(find.text("Photo"));
     await t.tapAt(at);
     await t.pump();
     await t.pump(const Duration(milliseconds: 16));

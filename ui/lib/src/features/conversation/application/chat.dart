@@ -35,7 +35,7 @@ class PickedRoute extends _$PickedRoute {
   Endpoint build() {
     // Only what the chat opened with: a later change of routes or room goes
     // through the composer, which may be busy with the old one.
-    final chat = ref.read(currentChatProvider);
+    final ChatEntry chat = ref.read(currentChatProvider);
     return chat.person.routes.firstWhere(
       (r) => r.roomId == chat.room,
       orElse: () => chat.person.routes.first,
@@ -50,7 +50,7 @@ class PickedRoute extends _$PickedRoute {
 /// The route the chat sends on, as the person's routes have it.
 @Riverpod(dependencies: [currentChat, PickedRoute])
 Endpoint chatRoute(Ref ref) {
-  final picked = ref.watch(pickedRouteProvider);
+  final Endpoint picked = ref.watch(pickedRouteProvider);
   return ref
           .watch(currentChatProvider)
           .person
@@ -68,7 +68,9 @@ Network networkIn(Contact person, Endpoint route, String room) => person.routes
 /// The one room the chat shows, or null when it shows all of the person's.
 @Riverpod(dependencies: [currentChat, chatRoute])
 String? shownRoom(Ref ref) {
-  final (:session, :person, room: _) = ref.watch(currentChatProvider);
+  final (:LoomSession session, :Contact person, room: _) = ref.watch(
+    currentChatProvider,
+  );
   return person.routes.length > 1 &&
           !ref.watch(controlProvider(session).select(combinedChat))
       ? ref.watch(chatRouteProvider).roomId
@@ -83,10 +85,10 @@ typedef ShownTimeline = ({String? room, IList<Event> events});
 /// boundaries, paging and automatic receipts) follows this one list.
 @Riverpod(dependencies: [currentChat, shownRoom])
 ShownTimeline shownTimeline(Ref ref) {
-  final (session, id) = ref.watch(
+  final (LoomSession session, String id) = ref.watch(
     currentChatProvider.select((c) => (c.session, c.person.id)),
   );
-  final room = ref.watch(shownRoomProvider);
+  final String? room = ref.watch(shownRoomProvider);
   return (
     room: room,
     events: ref.watch(timelineListProvider(session, id, room: room)),
@@ -96,16 +98,20 @@ ShownTimeline shownTimeline(Ref ref) {
 /// Whether the network the chat sends on has lost its connection.
 @Riverpod(dependencies: [currentChat, chatRoute])
 bool chatOffline(Ref ref) {
-  final session = ref.watch(currentChatProvider.select((c) => c.session));
-  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  final LoomSession session = ref.watch(
+    currentChatProvider.select((c) => c.session),
+  );
+  final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
   return ref.watch(connectionProvider(session, room).select((c) => c.offline));
 }
 
 /// Whether that network's last status was a failure, lasting or not.
 @Riverpod(dependencies: [currentChat, chatRoute])
 bool chatFailing(Ref ref) {
-  final session = ref.watch(currentChatProvider.select((c) => c.session));
-  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  final LoomSession session = ref.watch(
+    currentChatProvider.select((c) => c.session),
+  );
+  final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
   return ref.watch(connectionProvider(session, room).select((c) => c.failing));
 }
 
@@ -127,10 +133,12 @@ typedef ChatRooms = ({
 /// as it was.
 @Riverpod(dependencies: [currentChat, chatRoute])
 ChatRooms chatRooms(Ref ref) {
-  final (:session, :person, room: _) = ref.watch(currentChatProvider);
-  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
-  final routes = person.routes;
-  final mine = {
+  final (:LoomSession session, :Contact person, room: _) = ref.watch(
+    currentChatProvider,
+  );
+  final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  final List<Endpoint> routes = person.routes;
+  final Set<String> mine = {
     for (final r in [
       ...routes,
       ...ref.watch(chipOrderProvider(session, person.id)),
@@ -158,9 +166,13 @@ ChatRooms chatRooms(Ref ref) {
 /// Each of the chat's networks by the name to show, by room.
 @Riverpod(dependencies: [currentChat])
 IMap<String, String> networkNames(Ref ref) {
-  final (:session, :person, room: _) = ref.watch(currentChatProvider);
-  final registry = ref.watch(networkRegistryProvider(session));
-  final chips = ref.watch(chipOrderProvider(session, person.id)).unlockView;
+  final (:LoomSession session, :Contact person, room: _) = ref.watch(
+    currentChatProvider,
+  );
+  final NetworkRegistry registry = ref.watch(networkRegistryProvider(session));
+  final List<Endpoint> chips = ref
+      .watch(chipOrderProvider(session, person.id))
+      .unlockView;
   return ref.watch(
     controlProvider(session).select(
       (policy) => IMap(
@@ -177,8 +189,10 @@ IMap<String, String> networkNames(Ref ref) {
 /// Their latest message here.
 @Riverpod(dependencies: [currentChat, shownRoom])
 Event? heard(Ref ref) {
-  final (:session, :person, room: _) = ref.watch(currentChatProvider);
-  final room = ref.watch(shownRoomProvider);
+  final (:LoomSession session, :Contact person, room: _) = ref.watch(
+    currentChatProvider,
+  );
+  final String? room = ref.watch(shownRoomProvider);
   return ref
       .watch(timelineListProvider(session, person.id, room: room))
       .where((e) => e.delivery == Delivery.received)
@@ -188,7 +202,9 @@ Event? heard(Ref ref) {
 /// How the network the chat sends on talks to it.
 @Riverpod(dependencies: [currentChat, chatRoute])
 ChatAdapter chatAdapter(Ref ref) {
-  final session = ref.watch(currentChatProvider.select((c) => c.session));
-  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  final LoomSession session = ref.watch(
+    currentChatProvider.select((c) => c.session),
+  );
+  final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
   return ref.watch(networkRegistryProvider(session)).forRoom(room).chat;
 }

@@ -60,7 +60,7 @@ class MockLoom implements LoomSession, EventAnnotations {
     this.longMessages = false,
     this.spaces = const {},
   }) {
-    final base = now ?? DateTime.now();
+    final DateTime base = now ?? DateTime.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
       String id,
@@ -71,7 +71,7 @@ class MockLoom implements LoomSession, EventAnnotations {
       int unread, [
       Kind kind = Kind.chats,
     ]) {
-      final routes = nets
+      final List<Endpoint> routes = nets
           .map(
             (n) => Endpoint(
               roomId: "!$id-${n.name}:example.org",
@@ -296,7 +296,7 @@ class MockLoom implements LoomSession, EventAnnotations {
       -1040,
       0,
     );
-    final routes = _people.first.routes;
+    final List<Endpoint> routes = _people.first.routes;
     add(
       "lev",
       "Lev Novak",
@@ -403,7 +403,10 @@ class MockLoom implements LoomSession, EventAnnotations {
       ),
     );
     // A group run, so the preview shows names and faces (stock2, 5-7).
-    final walk = _people.firstWhere((p) => p.id == "weekenders").routes.first;
+    final Endpoint walk = _people
+        .firstWhere((p) => p.id == "weekenders")
+        .routes
+        .first;
     _events["weekenders"]!.insertAll(0, [
       for (final (n, (who, name, face, mins, body, quote)) in [
         (
@@ -450,7 +453,7 @@ class MockLoom implements LoomSession, EventAnnotations {
           senderAvatar: face,
         ),
     ]);
-    final last = _events["weekenders"]!.removeLast();
+    final Event last = _events["weekenders"]!.removeLast();
     _events["weekenders"]!.add(
       Event(
         id: last.id,
@@ -501,14 +504,10 @@ class MockLoom implements LoomSession, EventAnnotations {
       0,
       Kind.channels,
     );
-    final events = _events[replyLinesChat]!;
-    final room = events.single.roomId;
-    const people = {
-      "nora": "Nora Vale",
-      "lev": "Lev Ortiz",
-      "ash": "Ash Chen",
-    };
-    const lines = [
+    final List<Event> events = _events[replyLinesChat]!;
+    final String room = events.single.roomId;
+    const people = {"nora": "Nora Vale", "lev": "Lev Ortiz", "ash": "Ash Chen"};
+    const List<(String?, String, int?)> lines = [
       ("nora", "Who still has the 50mm from the loan shelf?", null),
       ("lev", "I do. It goes back on Friday.", 0),
       ("ash", "Is the darkroom free on Thursday night?", null),
@@ -523,7 +522,7 @@ class MockLoom implements LoomSession, EventAnnotations {
       ("ash", "Thanks, all.", null),
     ];
     Event at(int n) {
-      final (who, body, target) = lines[n];
+      final (String? who, String body, int? target) = lines[n];
       return Event(
         id: "swap-$n",
         roomId: room,
@@ -535,7 +534,7 @@ class MockLoom implements LoomSession, EventAnnotations {
             : ReplyQuote(
                 eventId: "swap-$target",
                 sender: switch (lines[target].$1) {
-                  final id? => "@$id:example.org",
+                  final String id? => "@$id:example.org",
                   null => userId(),
                 },
                 senderName: people[lines[target].$1],
@@ -572,9 +571,9 @@ class MockLoom implements LoomSession, EventAnnotations {
       590,
       0,
     );
-    final events = _events[longMessagesChat]!;
-    final room = events.single.roomId;
-    final plain = [
+    final List<Event> events = _events[longMessagesChat]!;
+    final String room = events.single.roomId;
+    final String plain = [
       "Notes from the zine meeting, before I forget any of it.",
       for (final (n, note) in const [
         "The cover stays two colours. Teal and the warm red, no black plate.",
@@ -708,13 +707,7 @@ echo "$sheets sheets written to $out"''';
         // fold a run like this away yet, so every reply shows.
         at(5, _threadAsk),
         for (final (n, line) in _threadReplies.indexed)
-          at(
-            6 + n,
-            line,
-            own: n.isOdd,
-            reply: (5, _threadAsk),
-            toMine: false,
-          ),
+          at(6 + n, line, own: n.isOdd, reply: (5, _threadAsk), toMine: false),
         at(6 + _threadReplies.length, "Short version: yes.", reply: (3, code)),
       ]);
   }
@@ -868,7 +861,7 @@ echo "$sheets sheets written to $out"''';
   };
   late final DateTime day;
   Stream<T> _watch<T>(T Function() snapshot) => Stream.multi((sink) {
-    final sub = _updates.stream.listen((_) {
+    final StreamSubscription<void> sub = _updates.stream.listen((_) {
       sink.add(snapshot());
     });
     sink
@@ -885,7 +878,7 @@ echo "$sheets sheets written to $out"''';
       _people.firstWhere((p) => p.routes.any((r) => r.roomId == roomId)).id;
   @override
   Future<void> setFavourite({required String roomId, required bool on}) async {
-    final id = _person(roomId);
+    final String id = _person(roomId);
     on ? _pins.add(id) : _pins.remove(id);
     _updates.add(null);
   }
@@ -895,7 +888,7 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required bool on,
   }) async {
-    final id = _person(roomId);
+    final String id = _person(roomId);
     on ? _folders[id] = Folder.low : _folders.remove(id);
     _updates.add(null);
   }
@@ -919,7 +912,7 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<void> setArchived({required String roomId, required bool on}) async {
-    final id = _person(roomId);
+    final String id = _person(roomId);
     on ? _folders[id] = Folder.archive : _folders.remove(id);
     _updates.add(null);
   }
@@ -927,7 +920,7 @@ echo "$sheets sheets written to $out"''';
   /// The chat's person, then whoever else has written in it.
   @override
   Future<List<Typer>> mentionCandidates({required String roomId}) async {
-    final contact = _people.firstWhere(
+    final Contact contact = _people.firstWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
     );
     final people = <String, Typer>{
@@ -936,7 +929,7 @@ echo "$sheets sheets written to $out"''';
         name: contact.name,
       ),
     };
-    for (final e in _events[contact.id] ?? const <Event>[]) {
+    for (final Event e in _events[contact.id] ?? const <Event>[]) {
       if (e.sender case final id? when e.delivery == Delivery.received) {
         people.putIfAbsent(
           id,
@@ -974,14 +967,14 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<void> setMuted({required String roomId, required bool on}) async {
-    final id = _person(roomId);
+    final String id = _person(roomId);
     on ? _muted.add(id) : _muted.remove(id);
     _updates.add(null);
   }
 
   @override
   Future<void> markUnread({required String roomId}) async {
-    final id = _person(roomId);
+    final String id = _person(roomId);
     _unread[id] = (_unread[id] ?? 0) == 0 ? 1 : _unread[id]!;
     _updates.add(null);
   }
@@ -997,9 +990,11 @@ echo "$sheets sheets written to $out"''';
   @override
   Stream<List<RoomSummary>> rooms() => _watch(() {
     final rows = <RoomSummary>[];
-    for (final p in _people) {
-      for (final r in p.routes) {
-        final e = _events[p.id]!.where((e) => e.roomId == r.roomId).lastOrNull;
+    for (final Contact p in _people) {
+      for (final Endpoint r in p.routes) {
+        final Event? e = _events[p.id]!
+            .where((e) => e.roomId == r.roomId)
+            .lastOrNull;
         rows.add(
           RoomSummary(
             id: r.roomId,
@@ -1088,7 +1083,7 @@ echo "$sheets sheets written to $out"''';
             body: e.body,
             ts: BigInt.from(e.time.millisecondsSinceEpoch),
             written: switch (e.written?.millisecondsSinceEpoch) {
-              final ts? => BigInt.from(ts),
+              final int ts? => BigInt.from(ts),
               null => null,
             },
             isOwn: e.delivery != Delivery.received,
@@ -1162,7 +1157,7 @@ echo "$sheets sheets written to $out"''';
     bool private = false,
     String? upTo,
   }) async {
-    for (final p in _people) {
+    for (final Contact p in _people) {
       if (p.routes.any((r) => r.roomId == roomId)) _unread[p.id] = 0;
     }
     _updates.add(null);
@@ -1194,7 +1189,7 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required String itemId,
   }) async {
-    for (final events in _events.values) {
+    for (final List<Event> events in _events.values) {
       events.removeWhere((e) => e.roomId == roomId && e.id == itemId);
     }
     _updates.add(null);
@@ -1231,7 +1226,7 @@ echo "$sheets sheets written to $out"''';
     required String url,
     String? shown,
   }) async {
-    final uri = Uri.parse(url);
+    final Uri uri = Uri.parse(url);
     if (uri.host != "www.androidauthority.com") return null;
     return LinkPreview(
       url: Uri.parse(url.split("?").first),
@@ -1260,10 +1255,12 @@ echo "$sheets sheets written to $out"''';
     required String itemId,
     required String body,
   }) async {
-    for (final events in _events.values) {
-      final i = events.indexWhere((e) => e.roomId == roomId && e.id == itemId);
+    for (final List<Event> events in _events.values) {
+      final int i = events.indexWhere(
+        (e) => e.roomId == roomId && e.id == itemId,
+      );
       if (i < 0) continue;
-      final e = events[i];
+      final Event e = events[i];
       events[i] = e.copyWith(body: body.trim(), kind: "text", edited: false);
     }
     _updates.add(null);
@@ -1281,7 +1278,7 @@ echo "$sheets sheets written to $out"''';
   }) async => _append(roomId, body, geoUri);
 
   void _append(String roomId, String body, [String? geo]) {
-    final p = _people.singleWhere(
+    final Contact p = _people.singleWhere(
       (p) => p.routes.any((e) => e.roomId == roomId),
     );
     if (body.trim().isEmpty) return;
@@ -1289,7 +1286,7 @@ echo "$sheets sheets written to $out"''';
     if (_folders[p.id] == Folder.archive) _folders.remove(p.id);
     final transactionId = "preview-${_sequence++}";
     // Fixtures run on a 09:42 demo clock, so new messages always follow the seed.
-    final last = _events.values
+    final DateTime last = _events.values
         .map((v) => v.last.time)
         .reduce((a, b) => a.isAfter(b) ? a : b);
     _events[p.id]!.add(

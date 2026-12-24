@@ -15,9 +15,9 @@ const stickerLabel = "Sticker";
 /// it with no type at all, so whoever knows says so; it is never a "File".
 PreviewPresentation mediaPreview(MediaInfo m, {bool sticker = false}) {
   if (sticker) return previewPresentation(stickerLabel);
-  final caption = m.caption?.trim();
-  final mime = m.mimetype ?? "";
-  final (icon, fallback) = switch (mime) {
+  final String? caption = m.caption?.trim();
+  final String mime = m.mimetype ?? "";
+  final (IconData icon, String fallback) = switch (mime) {
     _ when mime.startsWith("audio/") => (Symbols.mic_rounded, "Voice message"),
     _ when mime.startsWith("video/") || m.durationMs != null => (
       Symbols.videocam_rounded,
@@ -41,7 +41,10 @@ PreviewPresentation quotePreview(
   ReplyQuote quote,
   String Function(String) formatBody,
 ) => switch (quote.media) {
-  final m? => mediaPreview(m, sticker: quote.body?.trim() == stickerLabel),
+  final MediaInfo m? => mediaPreview(
+    m,
+    sticker: quote.body?.trim() == stickerLabel,
+  ),
   null => previewPresentation(formatBody(quote.body ?? "…")),
 };
 

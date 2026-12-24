@@ -72,9 +72,10 @@ String? showNotice({
 
 /// Closes [room]'s open notifications, once it's been opened or read.
 void closeNotices(String room, {int? startedAtMs}) {
-  final notices = _open[room];
+  final Map<web.Notification, int>? notices = _open[room];
   if (notices == null) return;
-  for (final entry in notices.entries.toList()) {
+  for (final MapEntry<web.Notification, int> entry
+      in notices.entries.toList()) {
     if (startedAtMs != null && entry.value > startedAtMs) continue;
     notices.remove(entry.key);
     entry.key.close();

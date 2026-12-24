@@ -39,13 +39,13 @@ void main() {
         ),
       ),
     );
-    final body = find.byType(ExpandableBody);
+    final Finder body = find.byType(ExpandableBody);
     await show(170);
     check(find.text("Show more")).findsNothing();
     check(t.getSize(body).height).equals(170);
 
     await show(171);
-    final top = t.getTopLeft(body).dy;
+    final double top = t.getTopLeft(body).dy;
     check(t.getSize(body).height).equals(160); // 15 body lines + the control.
     check(t.getTopLeft(find.text("Show more")).dy).equals(top + 150);
     await t.tap(find.text("Show more"));
@@ -81,10 +81,10 @@ void main() {
         ),
       ),
     );
-    final body = find.byType(ExpandableBody);
-    final top = t.getTopLeft(body).dy;
-    final more = find.text("Show more");
-    final less = find.text("Show less");
+    final Finder body = find.byType(ExpandableBody);
+    final double top = t.getTopLeft(body).dy;
+    final Finder more = find.text("Show more");
+    final Finder less = find.text("Show less");
     await t.tap(more);
     await t.pumpAndSettle();
     check(t.getTopLeft(body).dy).isCloseTo(top, .5);
@@ -93,7 +93,7 @@ void main() {
     await t.pumpAndSettle();
     check(t.getTopLeft(body).dy)
         .isLessThan(t.getTopLeft(find.byType(ListView)).dy);
-    final controlY = t.getCenter(less).dy;
+    final double controlY = t.getCenter(less).dy;
     await t.tap(less);
     await t.pumpAndSettle();
     check(more.hitTestable()).findsOne();
@@ -130,7 +130,7 @@ void main() {
         ),
       ),
     );
-    final body = find.byType(ExpandableBody);
+    final Finder body = find.byType(ExpandableBody);
     await show(15 * 7);
     check(find.text("Show more")).findsNothing();
     check(t.getSize(body).height).equals(170);

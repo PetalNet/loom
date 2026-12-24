@@ -26,8 +26,8 @@ final ChangeNotifierProviderFamily<AddressBook, LoomSession>
 addressBookProvider = ChangeNotifierProvider.autoDispose
     .family<AddressBook, LoomSession>((ref, session) {
       ref.retainSession(session);
-      final preview = ref.watch(offlinePreviewProvider);
-      final prefs = ref.read(controlProvider(session));
+      final bool preview = ref.watch(offlinePreviewProvider);
+      final Control prefs = ref.read(controlProvider(session));
       final legacy = prefs.local("deviceLinks", null) as String?;
       final book = AddressBook(
         session,
@@ -37,7 +37,7 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
       );
       ref
         ..listen(unifiedRoomsProvider(session), (_, next) {
-          final rows = next.value;
+          final IList<RoomSummary>? rows = next.value;
           if (rows == null) return;
           prefs.updateRooms(rows);
           book.update(rows.toList());
@@ -120,7 +120,7 @@ class AddressBook extends ChangeNotifier {
   }) : _remote =
            remote ??
            (session is LiveSession ? _LiveContactSyncPort(session) : null) {
-    final raw = cache?.read(_cacheKey)?.data;
+    final String? raw = cache?.read(_cacheKey)?.data;
     if (raw != null) {
       final data = jsonDecode(raw) as Map<String, dynamic>;
       store.merge(data["store"] as String);
@@ -169,7 +169,7 @@ class AddressBook extends ChangeNotifier {
     }
     if (cache[key]?.$1 == value) return cache[key]!.$2;
     try {
-      final data = base64Decode(value);
+      final Uint8List data = base64Decode(value);
       cache[key] = (value, data);
       return data;
     } on FormatException {
@@ -190,7 +190,7 @@ class AddressBook extends ChangeNotifier {
 
   /// Moves the uploaded photo in use, if any, out of use without losing it.
   void _setAvatarAside(String id) {
-    final raw = store.get("avatar/$id");
+    final Object? raw = store.get("avatar/$id");
     if (raw is String && raw.isNotEmpty) {
       store
         ..save(id)
@@ -204,7 +204,7 @@ class AddressBook extends ChangeNotifier {
   /// [id], if any.
   String? avatarSource(String id) {
     if (customAvatar(id) != null) return null;
-    final value = store.get("avatarSource/$id");
+    final Object? value = store.get("avatarSource/$id");
     return value is String && value.isNotEmpty ? value : null;
   }
 
@@ -213,11 +213,11 @@ class AddressBook extends ChangeNotifier {
       _decode(_photos, key, store.get("photo/$key"));
 
   Uint8List? photo(String id) {
-    final custom = customAvatar(id);
+    final Uint8List? custom = customAvatar(id);
     if (custom != null) return custom;
     if (avatarSource(id) != null) return null;
-    for (final key in members[id] ?? [id]) {
-      final data = memberPhoto(key);
+    for (final String key in members[id] ?? [id]) {
+      final Uint8List? data = memberPhoto(key);
       if (data != null) return data;
     }
     return null;
@@ -225,8 +225,8 @@ class AddressBook extends ChangeNotifier {
 
   /// The photo a [contactPhoto] source names.
   Uint8List? photoField(String field) {
-    final (kind, id) = switch (field.split("/")) {
-      [final kind, ...final id] => (kind, id.join("/")),
+    final (String kind, String id) = switch (field.split("/")) {
+      [final String kind, ...final List<String> id] => (kind, id.join("/")),
       _ => ("", ""),
     };
     return switch (kind) {
@@ -239,10 +239,10 @@ class AddressBook extends ChangeNotifier {
   /// What [photo] and [avatarSource] pick for [id], without decoding it.
   String? _profileAvatar(String id, Iterable<RoomSummary> linked) {
     String? stored(String field) {
-      final raw = store.get(field);
+      final Object? raw = store.get(field);
       if (raw is! String || raw.isEmpty) return null;
-      final known = _photoHashes[field];
-      final hash = known != null && known.$1 == raw
+      final (String, String)? known = _photoHashes[field];
+      final String hash = known != null && known.$1 == raw
           ? known.$2
           : "${sha256.convert(utf8.encode(raw))}".substring(0, 16);
       _photoHashes[field] = (raw, hash);
@@ -260,9 +260,9 @@ class AddressBook extends ChangeNotifier {
 
   void _indexProfiles(Map<String, List<RoomSummary>> groups) {
     accounts = {};
-    for (final source in store.ids("account")) {
-      final main = store.root(source);
-      final user = store.get("account/$source");
+    for (final String source in store.ids("account")) {
+      final String main = store.root(source);
+      final Object? user = store.get("account/$source");
       if (main == source || user is! String) continue;
       (accounts[main] ??= []).add((
         source: source,
@@ -273,15 +273,15 @@ class AddressBook extends ChangeNotifier {
     final next = <String, AppProfile>{};
     final byHandle = <String, AppProfile>{};
     final shared = <String>{};
-    final me = session.userId();
+    final String me = session.userId();
     // Saved contacts first: of two chats with one account, theirs names it.
-    final people = [
+    final List<Contact> people = [
       for (final saved in [true, false])
         for (final p in cards)
           if (p.kind == Kind.chats && store.saved(p.id) == saved) p,
     ];
     for (final p in people) {
-      final linked = groups[p.id] ?? const <RoomSummary>[];
+      final List<RoomSummary> linked = groups[p.id] ?? const <RoomSummary>[];
       // A group is no one, and a card without a name has none to give.
       if (linked.any((r) => !r.isDirect || r.isBridgeBot) ||
           p.name == unnamed) {
@@ -304,17 +304,18 @@ class AddressBook extends ChangeNotifier {
           next.putIfAbsent(user, () => profile);
         }
       }
-      for (final key in handles(p.id).map(mergeKey).nonNulls.toSet()) {
+      for (final String key in handles(p.id).map(mergeKey).nonNulls.toSet()) {
         if (byHandle.containsKey(key)) shared.add(key);
         byHandle[key] = profile;
       }
       // A link made by hand always wins.
-      for (final a in accounts[p.id] ?? const <LinkedAccount>[]) {
+      for (final LinkedAccount a in accounts[p.id] ?? const <LinkedAccount>[]) {
         next[a.userId] = profile;
       }
     }
     byHandle.removeWhere((key, _) => shared.contains(key));
-    final all = IMap({...byHandle, ...next});
+    final IMap<String, ({String? avatar, String contactId, String name})> all =
+        IMap({...byHandle, ...next});
     if (all == profiles) return;
     profiles = all;
     if (!preview && !_closed) {
@@ -340,7 +341,7 @@ class AddressBook extends ChangeNotifier {
   /// Optional per-handle labels (`mobile`, `work`, `personal`, …) saved by the
   /// Loom contact editor, keyed by normalized `mergeKey` or raw handle.
   Map<String, String> handleLabels(String id) {
-    final raw = store.get("labels/$id");
+    final Object? raw = store.get("labels/$id");
     if (raw is! String || raw.isEmpty) return const {};
     try {
       return (jsonDecode(raw) as Map<String, dynamic>).map(
@@ -356,7 +357,7 @@ class AddressBook extends ChangeNotifier {
       store.put("banner/$id", null);
       _banners.remove(id);
     } else {
-      final encoded = base64Encode(bytes);
+      final String encoded = base64Encode(bytes);
       _banners[id] = (encoded, bytes);
       store
         ..save(id)
@@ -366,7 +367,7 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> setAvatarBytes(String id, Uint8List bytes) async {
-    final encoded = base64Encode(bytes);
+    final String encoded = base64Encode(bytes);
     _photos["avatar/$id"] = (encoded, bytes);
     store
       ..save(id)
@@ -502,19 +503,24 @@ class AddressBook extends ChangeNotifier {
       }
     } finally {
       _busy = false;
-      final done = _syncDone;
+      final Completer<void>? done = _syncDone;
       _syncDone = null;
       done?.complete();
     }
   }
 
   Future<void> _syncOnce({String? recoveryKey}) async {
-    final remote = _remote;
+    final ContactSyncPort? remote = _remote;
     if (_closed || remote == null) return;
-    final previous = (store.revision, status, pending, locked);
+    final (int, String, bool, bool) previous = (
+      store.revision,
+      status,
+      pending,
+      locked,
+    );
     try {
       if (recoveryKey != null) await remote.unlockContacts(key: recoveryKey);
-      final remoteData = await remote.readContacts();
+      final String? remoteData = await remote.readContacts();
       if (ready && legacy == null) {
         legacy = parseLinks(await session.peopleLinks());
       }
@@ -525,8 +531,8 @@ class AddressBook extends ChangeNotifier {
       // waits for a synced room snapshot. A cleared list keeps the marker.
       update(rooms, notify: false);
       pinIds = store.pins;
-      final data = store.encode();
-      final version = store.revision;
+      final String data = store.encode();
+      final int version = store.revision;
       if (remoteData != data && store.has("imported")) {
         await remote.writeContacts(data: data);
       }
@@ -535,7 +541,7 @@ class AddressBook extends ChangeNotifier {
       status = pending ? "Pending" : "Synced";
     } on Object catch (e) {
       final message = e.toString();
-      final unverified = message.contains("Device verification required");
+      final bool unverified = message.contains("Device verification required");
       locked =
           !unverified &&
           (message.contains("Unlock contact sync") ||
@@ -557,55 +563,55 @@ class AddressBook extends ChangeNotifier {
   }
 
   void _import() {
-    final entries = rooms.where((r) => r.favourite && !r.isSpace).toList()
-      ..sort((a, b) {
-        final localOrder = (a.id.startsWith("local:") ? 1 : 0).compareTo(
-          b.id.startsWith("local:") ? 1 : 0,
-        );
-        if (localOrder != 0) return localOrder;
-        final order = (a.pinOrder ?? double.infinity).compareTo(
-          b.pinOrder ?? double.infinity,
-        );
-        return order != 0 ? order : a.id.compareTo(b.id);
-      });
+    final List<RoomSummary> entries =
+        rooms.where((r) => r.favourite && !r.isSpace).toList()..sort((a, b) {
+          final int localOrder = (a.id.startsWith("local:") ? 1 : 0).compareTo(
+            b.id.startsWith("local:") ? 1 : 0,
+          );
+          if (localOrder != 0) return localOrder;
+          final int order = (a.pinOrder ?? double.infinity).compareTo(
+            b.pinOrder ?? double.infinity,
+          );
+          return order != 0 ? order : a.id.compareTo(b.id);
+        });
     store.importPins(entries.map((r) => sources[r.id]).nonNulls);
   }
 
   void update(List<RoomSummary> next, {bool notify = true}) {
-    final before = store.revision;
+    final int before = store.revision;
     rooms = next;
     sources.clear();
     final groups = <String, List<RoomSummary>>{};
     final byHandle = <String, Set<String>>{};
-    for (final id in {...store.ids("phone"), ...store.ids("edited")}) {
+    for (final String id in {...store.ids("phone"), ...store.ids("edited")}) {
       if (!store.saved(id)) continue;
-      for (final key in handles(id).map(mergeKey).nonNulls) {
+      for (final String key in handles(id).map(mergeKey).nonNulls) {
         (byHandle[key] ??= {}).add(store.root(id));
       }
     }
     final direct = <String>{};
     // Match a previously observed source before considering a new chat.
     // Never give a new, more recent room ownership of an existing pin.
-    for (final source in store.ids("profile")) {
-      final owner = store.root(source);
+    for (final String source in store.ids("profile")) {
+      final String owner = store.root(source);
       if (store.get("apart/$source") == true ||
           store.get("saved/$owner") == false) {
         continue;
       }
       if (!store.saved(owner) && !store.pinned(owner)) continue;
-      for (final key in store.handles(source).map(mergeKey).nonNulls) {
+      for (final String key in store.handles(source).map(mergeKey).nonNulls) {
         if (!byHandle.containsKey(key)) byHandle[key] = {owner};
       }
     }
-    for (final r in rooms) {
+    for (final RoomSummary r in rooms) {
       if (r.isSpace) continue;
-      final seed = local.putIfAbsent(
+      final String seed = local.putIfAbsent(
         r.id,
         () => r.id.startsWith("local:")
             ? ContactStore.id()
             : ContactStore.key(session.userId(), r.id),
       );
-      final id = store.get("route/$seed") as String? ?? seed;
+      final String id = store.get("route/$seed") as String? ?? seed;
       sources[r.id] = id;
       if (!r.isDirect) continue;
       direct.add(r.id);
@@ -624,14 +630,14 @@ class AddressBook extends ChangeNotifier {
       }
     }
     if (ready && legacy != null && !store.has("migrated")) {
-      for (final links in [legacy!, deviceLinks]) {
+      for (final PeopleLinks links in [legacy!, deviceLinks]) {
         links.apart.map((r) => sources[r]).nonNulls.forEach(store.unlink);
-        for (final link in links.links) {
-          final ids = link
+        for (final Set<String> link in links.links) {
+          final List<String> ids = link
               .where(direct.contains)
               .map((r) => sources[r]!)
               .toList();
-          for (final id in ids.skip(1)) {
+          for (final String id in ids.skip(1)) {
             store.link(ids.first, id);
           }
         }
@@ -639,14 +645,14 @@ class AddressBook extends ChangeNotifier {
       if (ready && rooms.isNotEmpty) store.put("migrated", true);
     }
     // An account linked by hand brings its chat along once there is one.
-    final byAccount = {
+    final Map<Object?, String> byAccount = {
       for (final source in store.ids("account"))
         if (store.root(source) case final main when main != source)
           store.get("account/$source"): main,
     };
-    for (final r in rooms.where((r) => r.isDirect)) {
-      final id = sources[r.id]!;
-      final owner = byAccount[r.dmUser];
+    for (final RoomSummary r in rooms.where((r) => r.isDirect)) {
+      final String id = sources[r.id]!;
+      final String? owner = byAccount[r.dmUser];
       if (owner != null &&
           store.get("saved/$owner") != false &&
           store.root(id) != owner &&
@@ -659,8 +665,10 @@ class AddressBook extends ChangeNotifier {
           store.get("saved/$id") == false) {
         continue;
       }
-      final keys = r.dmIdentifiers.map(mergeKey).nonNulls.toList();
-      final candidates = {for (final key in keys) ...?byHandle[key]};
+      final List<String> keys = r.dmIdentifiers.map(mergeKey).nonNulls.toList();
+      final Set<String> candidates = {
+        for (final key in keys) ...?byHandle[key],
+      };
       if (candidates.length > 1) continue;
       if (candidates.length == 1 && candidates.first != id) {
         store.link(candidates.first, id);
@@ -669,28 +677,28 @@ class AddressBook extends ChangeNotifier {
         (byHandle[key] ??= {}).add(store.root(id));
       }
     }
-    for (final r in rooms) {
-      final source = sources[r.id];
+    for (final RoomSummary r in rooms) {
+      final String? source = sources[r.id];
       if (source == null) continue;
       (groups[store.root(source)] ??= []).add(r);
     }
     members = {};
-    for (final id in {
+    for (final String id in {
       ...store.ids("profile"),
       ...store.ids("phone"),
       ...store.ids("saved"),
     }) {
-      final main = store.root(id);
+      final String main = store.root(id);
       (members[main] ??= []).add(id);
       if (store.saved(main)) groups.putIfAbsent(main, () => []);
     }
     cards = [];
     names = {};
-    for (final entry in groups.entries) {
-      final id = entry.key;
-      final group = entry.value;
-      final ids = members[id] ?? [id];
-      final name =
+    for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
+      final String id = entry.key;
+      final List<RoomSummary> group = entry.value;
+      final List<String> ids = members[id] ?? [id];
+      final String name =
           [
             store.get("name/$id"),
             for (final i in ids) store.get("phone/$i"),
@@ -727,7 +735,7 @@ class AddressBook extends ChangeNotifier {
         ),
       );
     }
-    final moves = IMap({
+    final IMap<String, bool> moves = IMap({
       for (final id in store.ids("channel"))
         if (store.get("channel/$id") case final bool on) id: on,
     });
@@ -775,7 +783,7 @@ class AddressBook extends ChangeNotifier {
   String detach(String main, String source) {
     var removed = source;
     if (main == source) {
-      final next = ContactStore.id();
+      final String next = ContactStore.id();
       removed = next;
       store
         ..put("profile/$next", store.get("profile/$main"))
@@ -799,15 +807,19 @@ class AddressBook extends ChangeNotifier {
     if (automatic && await _channel.invokeMethod<bool>("permitted") != true) {
       return;
     }
-    final rows = await _channel.invokeListMethod<Object?>("read");
+    final List<Object?>? rows = await _channel.invokeListMethod<Object?>(
+      "read",
+    );
     if (rows == null || _closed) return;
     local["import"] = "yes";
-    final missing = local.keys.where((k) => k.startsWith("phone:")).toSet();
-    for (final row in rows) {
-      final data = (row! as Map).cast<String, Object?>();
+    final Set<String> missing = local.keys
+        .where((k) => k.startsWith("phone:"))
+        .toSet();
+    for (final Object? row in rows) {
+      final Map<String, Object?> data = (row! as Map).cast<String, Object?>();
       final key = "phone:${data["id"]}";
       missing.remove(key);
-      final id = local.putIfAbsent(key, ContactStore.id);
+      final String id = local.putIfAbsent(key, ContactStore.id);
       store.phone(
         id,
         data["name"]! as String,
@@ -816,7 +828,7 @@ class AddressBook extends ChangeNotifier {
       );
     }
     for (final key in missing) {
-      final id = local[key]!;
+      final String id = local[key]!;
       if (store.get("phone/$id") != null) {
         store
           ..put("phone/$id", null)
@@ -836,7 +848,7 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> pin(String id, bool value) async {
-    final card = cards.where((p) => p.id == id).firstOrNull;
+    final Contact? card = cards.where((p) => p.id == id).firstOrNull;
     if (card != null && !store.has("profile/$id")) {
       store.put("profile/$id", card.name);
     }
@@ -875,7 +887,7 @@ class AddressBook extends ChangeNotifier {
   /// inbox row. The entry carries no `profile/` field, so versions of Loom
   /// from before this one skip it.
   void linkAccount(String main, String userId, String name) {
-    final id = ContactStore.key(session.userId(), userId);
+    final String id = ContactStore.key(session.userId(), userId);
     // Linking joins whole contacts, so take it off any other one first.
     if (store.root(id) != id) store.unlink(id);
     store
@@ -885,7 +897,7 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> split(Contact p) async {
-    for (final a in accounts[p.id] ?? const <LinkedAccount>[]) {
+    for (final LinkedAccount a in accounts[p.id] ?? const <LinkedAccount>[]) {
       store.unlink(a.source);
     }
     (members[p.id] ?? [p.id]).forEach(store.unlink);

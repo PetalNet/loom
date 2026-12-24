@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -19,8 +20,10 @@ import "../../../components/identity.dart";
 import "../../../shared/browser_menu.dart";
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
+import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../application/timeline_row.dart";
 import "../domain/sender_label.dart";
@@ -33,6 +36,7 @@ import "message_parts.dart";
 import "photo_stack.dart";
 import "reaction_people.dart";
 import "reaction_pills.dart";
+import "row_anchors.dart";
 import "sender_face.dart";
 import "tapback.dart";
 import "time_reveal.dart";
@@ -107,11 +111,11 @@ class MessageRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (session, personId) = ref.watch(
+    final (LoomSession session, String personId) = ref.watch(
       currentChatProvider.select((c) => (c.session, c.person.id)),
     );
-    final key = ref.watch(currentRowKeyProvider);
-    final r = ref.watch(
+    final RowKey key = ref.watch(currentRowKeyProvider);
+    final TimelineRow? r = ref.watch(
       timelineRowsProvider(
         session,
         personId,
@@ -119,7 +123,7 @@ class MessageRow extends ConsumerWidget {
       ).select((rows) => rows[key]),
     );
     // Only a message on its way says it is waiting for a connection (#458).
-    final offline =
+    final bool offline =
         (r?.below.delivery ?? false) && ref.watch(chatOfflineProvider);
     if (r == null) return const SizedBox.shrink();
     // Slides with every other row when times are swiped into view (#400).
@@ -141,47 +145,52 @@ class _MessageRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (session, personId) = ref.watch(
+    final (LoomSession session, String personId) = ref.watch(
       currentChatProvider.select((c) => (c.session, c.person.id)),
     );
     // A new registry can change what every adapter allows (link previews,
     // members).
     ref.watch(networkRegistryProvider(session));
-    final start = TimelinePane.startOf(c);
-    final anchors = ref.watch(chatHistoryProvider.notifier).anchors;
-    final composer = ref.watch(composerProvider.notifier);
-    final actions = ref.watch(messageActionsProvider.notifier);
-    final carries = actions.carries;
-    final dialogs = ref.watch(messageDialogsProvider.notifier);
-    final r = row;
-    final e = r.event;
-    final prev = r.prev;
-    final gap = gapAbove(prev, e, merged: r.merged, start: start);
-    final divider = gap == null ? null : _RowDivider(r, gap);
+    final HistoryStart? start = TimelinePane.startOf(c);
+    final RowAnchors anchors = ref.watch(chatHistoryProvider.notifier).anchors;
+    final Composer composer = ref.watch(composerProvider.notifier);
+    final MessageActions actions = ref.watch(messageActionsProvider.notifier);
+    final bool Function(String room, bool Function(RoomSummary) feature)
+    carries = actions.carries;
+    final MessageDialogs dialogs = ref.watch(messageDialogsProvider.notifier);
+    final TimelineRow r = row;
+    final Event e = r.event;
+    final Event? prev = r.prev;
+    final TimelineGap? gap = gapAbove(prev, e, merged: r.merged, start: start);
+    final _RowDivider? divider = gap == null ? null : _RowDivider(r, gap);
     if (e.delivery == Delivery.system) return _Notice(e, divider);
-    final next = r.next;
+    final Event? next = r.next;
     final own = e.delivery != Delivery.received;
-    final key = (e.roomId, e.id);
-    final links = messageLinks(e, actions.chat(e.roomId));
+    final (String, String) key = (e.roomId, e.id);
+    final List<MessageLink> links = messageLinks(e, actions.chat(e.roomId));
     // An earlier photo of a stack: the stack's last row draws it (#399).
     if (r.folded) return SizedBox.shrink(key: anchors.rows[key]);
-    final stack = r.stack;
+    final IList<Event>? stack = r.stack;
     // What acts on the whole row goes to the photo the pointer means.
-    final aim = stack == null ? null : anchors.aims[key] ??= StackAim();
+    final StackAim? aim = stack == null
+        ? null
+        : anchors.aims[key] ??= StackAim();
     // Who wrote what (stock2 5-7, Beeper): the name above the first bubble
     // of a run, the face beside its last.
-    final face = !own && r.groupRoom;
-    final firstInRun = !_sameRun(prev, e);
-    final joinsNext = _sameRun(e, next);
-    final taps = tapbacksOf(e);
-    final below = r.below;
+    final bool face = !own && r.groupRoom;
+    final bool firstInRun = !_sameRun(prev, e);
+    final bool joinsNext = _sameRun(e, next);
+    final List<TapbackEntry> taps = tapbacksOf(e);
+    final RowFooter below = r.below;
     // Identity still groups names and faces across a footer; only the two
     // edges on either side of it untuck.
-    final above = firstInRun ? null : r.above;
-    final names = {for (final x in r.readers) x.receipt.userId: x};
+    final RowFooter? above = firstInRun ? null : r.above;
+    final Map<String, RowReader> names = {
+      for (final x in r.readers) x.receipt.userId: x,
+    };
     // Sent, delivered or read, shown with the time (#400). A stack with a
     // photo still on its way, or one that failed, says that under it instead.
-    final status =
+    final String? status =
         stack != null &&
             stack.any(
               (m) =>
@@ -190,7 +199,7 @@ class _MessageRow extends ConsumerWidget {
             )
         ? null
         : sentStatus(e, r.read);
-    final corners = bubbleCorners(
+    final BorderRadius corners = bubbleCorners(
       own: own,
       first:
           above == null ||
@@ -418,7 +427,7 @@ class _MessageRow extends ConsumerWidget {
                         readers: [for (final x in r.readers) x.receipt.userId],
                         readAt: (id) => switch (names[id]?.receipt.ts) {
                           null => null,
-                          final ts =>
+                          final BigInt ts =>
                             "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
                         },
                         session: session,
@@ -455,7 +464,7 @@ class _RowDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final controls = currentControls(c);
+    final Control? controls = currentControls(c);
     return TimelineDivider(
       start: gap.start,
       network: gap.network
@@ -488,13 +497,13 @@ class _Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final e = event;
+    final Event e = event;
     final text = Text(
       e.body,
       textAlign: TextAlign.center,
       style: type(13, FontWeight.w400, c.muted),
     );
-    final icon = switch (e.kind) {
+    final IconData? icon = switch (e.kind) {
       "utd" => Symbols.lock_rounded,
       "state_join" => Symbols.person_add_rounded,
       "state_leave" => Symbols.person_remove_rounded,
@@ -547,14 +556,14 @@ class _QuotePill extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (session, peerName) = ref.watch(
+    final (LoomSession session, String peerName) = ref.watch(
       currentChatProvider.select((c) => (c.session, c.person.name)),
     );
-    final original = row.original;
-    final me = session.userId();
-    final mine =
+    final Event? original = row.original;
+    final String me = session.userId();
+    final bool mine =
         quote.sender == me || (quote.sender == null && original?.sender == me);
-    final name = replyQuoteSenderName(
+    final String? name = replyQuoteSenderName(
       quote,
       me: me,
       groupRoom: row.groupRoom,

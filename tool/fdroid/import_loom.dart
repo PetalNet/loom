@@ -70,24 +70,21 @@ Future<int> _run(
   Map<String, String>? environment,
   String? workingDirectory,
 }) async {
-  final process = await Process.start(
+  final Process process = await Process.start(
     command.first,
     command.sublist(1),
     environment: environment,
     workingDirectory: workingDirectory,
   );
   await process.stdin.close();
-  await Future.wait([
-    read(process.stdout),
-    process.stderr.forEach(stderr.add),
-  ]);
+  await Future.wait([read(process.stdout), process.stderr.forEach(stderr.add)]);
   return await process.exitCode;
 }
 
 /// Runs commands with [environment] on top of this process's own.
 Output outputWith([Map<String, String>? environment]) => (command) async {
   final text = StringBuffer();
-  final code = await _run(
+  final int code = await _run(
     command,
     (stdout) => stdout.transform(utf8.decoder).forEach(text.write),
     environment: environment,
@@ -102,7 +99,7 @@ Future<void> fdroidUpdate(
   Map<String, String>? environment,
 ]) async {
   final command = ["${store.path}/.venv/bin/fdroid", "update"];
-  final code = await _run(
+  final int code = await _run(
     command,
     (output) => output.forEach(stdout.add),
     environment: environment,
@@ -120,13 +117,13 @@ Future<int> verify(
   int? expected,
 }) async {
   // The SDK launcher requires /bin/bash, which the NixOS CI runner lacks.
-  final certs = await output([
+  final String certs = await output([
     ...["java", "-Xmx256m", "-jar", "${tools.path}/lib/apksigner.jar"],
     ...["verify", "--print-certs", apk.path],
   ]);
   // Build-tools versions label the same certificate "Signer #1" or "V2 Signer".
   const label = "certificate SHA-256 digest: ";
-  final digests = {
+  final Set<String> digests = {
     for (final line in const LineSplitter().convert(certs))
       if (line.contains(label) && !line.startsWith("Source Stamp"))
         line.substring(line.indexOf(label) + label.length),
@@ -134,10 +131,10 @@ Future<int> verify(
   if (digests.length != 1 || digests.single != certificate) {
     throw RejectedException("unexpected APK signer set");
   }
-  final manifest = await output([
+  final String manifest = await output([
     ...["${tools.path}/aapt", "dump", "badging", apk.path],
   ]);
-  final badge = RegExp(
+  final RegExpMatch? badge = RegExp(
     r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",
     multiLine: true,
   ).firstMatch(manifest);
@@ -148,8 +145,8 @@ Future<int> verify(
           .contains("native-code: 'arm64-v8a'")) {
     throw RejectedException("unexpected package or ABI");
   }
-  final code = int.parse(badge[2]!);
-  final n = code - abiOffset;
+  final int code = int.parse(badge[2]!);
+  final int n = code - abiOffset;
   if (n < 32 || badge[3] != "0.1.$n" || (expected != null && expected != n)) {
     throw RejectedException("unexpected APK version");
   }
@@ -166,9 +163,10 @@ Future<String> digest(File file) async =>
 Map<int, String> entries(File index) {
   final packages =
       (jsonDecode(index.readAsStringSync()) as Json)["packages"] as Json;
-  final versions = (packages[package] as Json?)?["versions"] as Json? ?? {};
+  final Map<String, dynamic> versions =
+      (packages[package] as Json?)?["versions"] as Json? ?? {};
   final result = <int, String>{};
-  for (final version in versions.values.cast<Json>()) {
+  for (final Json version in versions.values.cast<Json>()) {
     final code = (version["manifest"] as Json)["versionCode"] as int;
     final sha = (version["file"] as Json)["sha256"] as String;
     if (result.putIfAbsent(code, () => sha) != sha) {
@@ -188,14 +186,16 @@ String runKey(String workflow, int number) =>
 /// run_number.
 int comparePushes(String a, String b) {
   (int, int) order(String key) {
-    final colon = key.lastIndexOf(":");
-    final workflow = colon < 0 ? 0 : workflows.indexOf(key.substring(0, colon));
+    final int colon = key.lastIndexOf(":");
+    final int workflow = colon < 0
+        ? 0
+        : workflows.indexOf(key.substring(0, colon));
     if (workflow < 0) throw RejectedException("unknown workflow in $key");
     return (workflow, int.parse(key.substring(colon + 1)));
   }
 
-  final (workflowA, numberA) = order(a);
-  final (workflowB, numberB) = order(b);
+  final (int workflowA, int numberA) = order(a);
+  final (int workflowB, int numberB) = order(b);
   return workflowA != workflowB
       ? workflowA.compareTo(workflowB)
       : numberA.compareTo(numberB);
@@ -227,7 +227,7 @@ class Importer {
   Future<Map<String, (String workflow, Json run)>> _pushes(int firstRun) async {
     final runs = <String, (String, Json)>{};
     var listed = 0;
-    for (final workflow in workflows) {
+    for (final String workflow in workflows) {
       final String text;
       try {
         text = await output([
@@ -241,8 +241,8 @@ class Importer {
         continue;
       }
       listed++;
-      for (final page in (jsonDecode(text) as List).cast<Json>()) {
-        for (final run in (page["workflow_runs"] as List).cast<Json>()) {
+      for (final Json page in (jsonDecode(text) as List).cast<Json>()) {
+        for (final Json run in (page["workflow_runs"] as List).cast<Json>()) {
           final number = run["run_number"] as int;
           if ((workflow != workflows.first || number >= firstRun) &&
               run["head_branch"] == "main" &&
@@ -262,7 +262,7 @@ class Importer {
     required int firstRun,
     required bool check,
   }) async {
-    final runs = await _pushes(firstRun);
+    final Map<String, (String, Json)> runs = await _pushes(firstRun);
     final state = File("${store.path}/.loom-ui-import.json");
     final ledger = state.existsSync()
         ? jsonDecode(state.readAsStringSync()) as Json
@@ -273,7 +273,7 @@ class Importer {
     if (firstRun < 1 || ledger["first_run"] != firstRun) {
       throw RejectedException("invalid or changed first delivery run number");
     }
-    final published = {
+    final Map<String, ({int code, String sha})> published = {
       for (final MapEntry(:key, :value)
           in (ledger["published"] as Json).entries)
         key: switch (value) {
@@ -281,28 +281,30 @@ class Importer {
           _ => throw RejectedException("unreadable ledger entry $key"),
         },
     };
-    final active = entries(_index);
-    final highest = active.keys.fold(0, max);
+    final Map<int, String> active = entries(_index);
+    final int highest = active.keys.fold(0, max);
     if (highest < baseline) {
       throw RejectedException("unexpected public index baseline");
     }
     if (published.isNotEmpty) {
-      final last = published.values.reduce((a, b) => b.code > a.code ? b : a);
+      final ({int code, String sha}) last = published.values.reduce(
+        (a, b) => b.code > a.code ? b : a,
+      );
       if (highest < last.code ||
           (highest == last.code && active[highest] != last.sha)) {
         throw RejectedException("public index regressed since last import");
       }
     }
 
-    for (final key in runs.keys.toList()..sort(comparePushes)) {
-      final (workflow, run) = runs[key]!;
+    for (final String key in runs.keys.toList()..sort(comparePushes)) {
+      final (String workflow, Json run) = runs[key]!;
       // A rerun is not a new push.
       if (published.containsKey(key)) continue;
       if ((run["head_repository"] as Json)["full_name"] != repository ||
           run["path"] != ".github/workflows/$workflow") {
         throw RejectedException("unexpected workflow provenance");
       }
-      final attempt = await _successfulAttempt(run);
+      final int? attempt = await _successfulAttempt(run);
       if (attempt == null) {
         if (run["status"] != "completed") {
           stdout.writeln(
@@ -312,7 +314,7 @@ class Importer {
         }
         continue; // Reconsider if a later attempt succeeds.
       }
-      final release = await _importRun(
+      final Release release = await _importRun(
         run,
         key,
         attempt,
@@ -368,8 +370,8 @@ class Importer {
     required bool check,
   }) async {
     final id = run["id"] as int;
-    final highest = active.keys.reduce(max);
-    final stage = store.createTempSync(".loom-ui-");
+    final int highest = active.keys.reduce(max);
+    final Directory stage = store.createTempSync(".loom-ui-");
     try {
       // Rerunning only a failed job leaves the APK under the attempt that
       // signed it, so look back from the attempt that succeeded.
@@ -382,25 +384,29 @@ class Importer {
           break;
         } on CommandException {
           if (signed == 1) rethrow;
-          for (final left in stage.listSync(followLinks: false)) {
+          for (final FileSystemEntity left in stage.listSync(
+            followLinks: false,
+          )) {
             left.deleteSync(recursive: true);
           }
         }
       }
       final apk = File("${stage.path}/$artifact.apk");
-      final contents = stage.listSync(followLinks: false);
+      final List<FileSystemEntity> contents = stage.listSync(
+        followLinks: false,
+      );
       if (contents.length != 1 ||
           contents.single is! File ||
           contents.single.path != apk.path) {
         throw RejectedException("unexpected artifact contents");
       }
-      final code = await verify(apk, tools, output: output);
-      final sha = await digest(apk);
-      final later = [
+      final int code = await verify(apk, tools, output: output);
+      final String sha = await digest(apk);
+      final List<int> later = [
         for (final MapEntry(key: other, :value) in published.entries)
           if (comparePushes(other, key) > 0) value.code,
       ];
-      final earlier = [
+      final List<int> earlier = [
         for (final MapEntry(key: other, :value) in published.entries)
           if (comparePushes(other, key) < 0) value.code,
       ];
@@ -411,7 +417,7 @@ class Importer {
           "refusing out-of-sequence version: index $highest, candidate $code",
         );
       }
-      final archived = _archive.existsSync()
+      final Map<int, String> archived = _archive.existsSync()
           ? entries(_archive)
           : <int, String>{};
       if ([active, archived].any((index) => (index[code] ?? sha) != sha)) {
@@ -432,7 +438,7 @@ class Importer {
           !archived.containsKey(code) &&
           !target.existsSync() &&
           !retired.existsSync()) {
-        final local = outputWith();
+        final Output local = outputWith();
         await local(["chmod", "644", apk.path]);
         // Atomic and no overwrite; stage on the same filesystem.
         await local(["ln", "-T", "--", apk.path, target.path]);
@@ -440,7 +446,7 @@ class Importer {
       // Retry even when the file/index exists: update may previously have failed
       // after writing the JSON but before signing the index for clients.
       await update();
-      final updated = entries(_index);
+      final Map<int, String> updated = entries(_index);
       if (updated[max(highest, code)] !=
           (code < highest ? active[highest] : sha)) {
         throw RejectedException(
@@ -449,9 +455,7 @@ class Importer {
       }
       if (updated[code] != sha &&
           !(_archive.existsSync() && entries(_archive)[code] == sha)) {
-        throw RejectedException(
-          "fdroid update did not index the verified APK",
-        );
+        throw RejectedException("fdroid update did not index the verified APK");
       }
       return (code: code, sha: sha);
     } finally {
@@ -466,12 +470,12 @@ class Importer {
 /// The child holds the lock until its stdin closes, so the lock also ends if
 /// this process dies.
 Future<void> withLock(String path, Future<void> Function() action) async {
-  final holder = await Process.start("flock", [
+  final Process holder = await Process.start("flock", [
     ...["--exclusive", path, "sh", "-c", "echo locked && exec cat"],
   ]);
-  final errors = holder.stderr.forEach(stderr.add);
+  final Future<void> errors = holder.stderr.forEach(stderr.add);
   try {
-    final lines = holder.stdout
+    final Stream<String> lines = holder.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter());
     if (await lines.isEmpty) throw RejectedException("cannot lock $path");
@@ -489,12 +493,12 @@ Future<void> _importPending({
   // Where the importer finds the public F-Droid store, the Android build tools
   // and JDK 21 on the host that runs it. Set these in the importer's
   // environment (for example on its cron line) when they live elsewhere.
-  final env = Platform.environment;
+  final Map<String, String> env = Platform.environment;
   final store = Directory(env["LOOM_FDROID_STORE"] ?? "/srv/fdroid");
   final tools = Directory(
     env["LOOM_FDROID_TOOLS"] ?? "/srv/android-sdk/build-tools/35.0.0",
   );
-  final jdk = env["LOOM_FDROID_JDK"] ?? "/srv/jdk21";
+  final String jdk = env["LOOM_FDROID_JDK"] ?? "/srv/jdk21";
   final commands = {
     "JAVA_HOME": jdk,
     "PATH": "$jdk/bin:${tools.path}:${env["PATH"]}",
@@ -511,10 +515,10 @@ Future<void> _importPending({
 }
 
 Future<void> main(List<String> args) async {
-  final check = args.contains("--check");
+  final bool check = args.contains("--check");
   try {
     switch (args.where((arg) => arg != "--check").toList()) {
-      case ["verify", final apk, final tools, final count]
+      case ["verify", final String apk, final String tools, final String count]
           when !check && int.tryParse(count) != null:
         await verify(
           File(apk),
@@ -522,7 +526,7 @@ Future<void> main(List<String> args) async {
           expected: int.parse(count),
           output: outputWith(),
         );
-      case ["import-pending", "--first-run", final run]
+      case ["import-pending", "--first-run", final String run]
           when int.tryParse(run) != null:
         await _importPending(firstRun: int.parse(run), check: check);
       default:

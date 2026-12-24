@@ -24,10 +24,10 @@ Future<(Uint8List, int, int)?> renderThumbnail(
   required int maxWidth,
   required int maxHeight,
 }) async {
-  final dir = await Directory.systemTemp.createTemp("loom-thumbnail");
+  final Directory dir = await Directory.systemTemp.createTemp("loom-thumbnail");
   try {
     final file = File("${dir.path}/${name.replaceAll(RegExp(r"[/\\]"), "_")}");
-    final sink = await file.open(mode: FileMode.writeOnly);
+    final RandomAccessFile sink = await file.open(mode: FileMode.writeOnly);
     try {
       for (var at = 0; at < bytes.length; at += _piece) {
         await sink.writeFrom(bytes, at, math.min(at + _piece, bytes.length));
@@ -35,13 +35,10 @@ Future<(Uint8List, int, int)?> renderThumbnail(
     } finally {
       await sink.close();
     }
-    final made = await _channel.invokeMethod<List<Object?>>("render", [
-      file.path,
-      video,
-      output,
-      maxWidth,
-      maxHeight,
-    ]);
+    final List<Object?>? made = await _channel.invokeMethod<List<Object?>>(
+      "render",
+      [file.path, video, output, maxWidth, maxHeight],
+    );
     if (made case [final Uint8List data, final int w, final int h]) {
       return (data, w, h);
     }

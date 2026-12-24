@@ -37,14 +37,13 @@ class LocalIMessagePage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    final network = useListenable(ref.watch(openBubblesProvider));
+    final OpenBubblesNetwork network = useListenable(
+      ref.watch(openBubblesProvider),
+    );
     return Scaffold(
-      appBar: AppBar(
-        title: const Text("iMessage"),
-        centerTitle: true,
-      ),
+      appBar: AppBar(title: const Text("iMessage"), centerTitle: true),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -125,7 +124,7 @@ class _EngineSetupState extends State<_EngineSetup> {
 
   Future<void> _check({bool afterImport = false}) async {
     try {
-      final status = await _channel.invokeMethod<String>("status");
+      final String? status = await _channel.invokeMethod<String>("status");
       if (!mounted) return;
       setState(() {
         _state = switch (status) {
@@ -158,7 +157,7 @@ class _EngineSetupState extends State<_EngineSetup> {
       _error = null;
     });
     try {
-      final imported = await _channel.invokeMethod<bool>("import");
+      final bool? imported = await _channel.invokeMethod<bool>("import");
       if (!mounted) return;
       if (imported == true) {
         await _check(afterImport: true);
@@ -232,13 +231,13 @@ class _Connection extends HookConsumerWidget {
   const new();
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final n = useListenable(ref.watch(openBubblesProvider));
-    final key = useTextEditingController();
-    final user = useTextEditingController();
-    final password = useTextEditingController();
-    final code = useTextEditingController();
-    final problem = useState<String?>(null);
-    final stage = n.stage;
+    final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
+    final TextEditingController key = useTextEditingController();
+    final TextEditingController user = useTextEditingController();
+    final TextEditingController password = useTextEditingController();
+    final TextEditingController code = useTextEditingController();
+    final ValueNotifier<String?> problem = useState<String?>(null);
+    final String stage = n.stage;
     Widget input(
       String label,
       TextEditingController controller, {
@@ -263,7 +262,8 @@ class _Connection extends HookConsumerWidget {
               : () {
                   problem.value = null;
                   try {
-                    final fields = payload?.call() ?? <String, Object?>{};
+                    final Map<String, Object?> fields =
+                        payload?.call() ?? <String, Object?>{};
                     unawaited(n.request(type, fields));
                   } on FormatException catch (e) {
                     problem.value = e.message;
@@ -284,7 +284,7 @@ class _Connection extends HookConsumerWidget {
           ),
           input("Mac registration key", key, secret: true),
           action("Use this Mac", "configure", () {
-            final hardware = macPrototype(key.text);
+            final String hardware = macPrototype(key.text);
             key.clear();
             return {"hardware": hardware};
           }),
@@ -299,14 +299,14 @@ class _Connection extends HookConsumerWidget {
                 "Enter your Apple Account and password.",
               );
             }
-            final value = password.text;
+            final String value = password.text;
             password.clear();
             return {"username": user.text.trim(), "password": value};
           }),
         ] else if (stage == "trusted_device_code" || stage == "sms_code") ...[
           input("Verification code", code, secret: true),
           action("Verify", "verify_code", () {
-            final value = code.text.trim();
+            final String value = code.text.trim();
             if (!RegExp(r"^[0-9]{6}$").hasMatch(value)) {
               throw const FormatException(
                 "Enter the six-digit verification code.",
@@ -376,7 +376,7 @@ class _Connection extends HookConsumerWidget {
             onTap: n.busy
                 ? null
                 : () async {
-                    final scope = n.historyScope;
+                    final String? scope = n.historyScope;
                     if (await _confirmClearHistory(c) &&
                         c.mounted &&
                         n.connected &&
@@ -399,7 +399,7 @@ class _Connection extends HookConsumerWidget {
                     problem.value = null;
                     // Stop polling immediately, including when Android cannot
                     // save or report its background delivery preference.
-                    final stopped = n.request("stop");
+                    final Future<bool> stopped = n.request("stop");
                     try {
                       await pauseIMessageBackground();
                     } on Object {
@@ -420,7 +420,7 @@ class LocalChatRow extends ConsumerWidget {
   final Direct route;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
     return SettingsRow(
       appleHandleLabel(route.peer),
@@ -441,26 +441,25 @@ class LocalChatRow extends ConsumerWidget {
 }
 
 class DirectPage extends HookConsumerWidget {
-  const new({
-    required this.sender,
-    super.key,
-    this.peer,
-  });
+  const new({required this.sender, super.key, this.peer});
   final String sender;
   final String? peer;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    final n = useListenable(ref.watch(openBubblesProvider));
-    final target = useState(peer);
-    final to = useTextEditingController();
-    final invalid = useState(false);
-    final scope = useMemoized(() => n.historyScope, [n]);
-    final recipient = target.value;
-    final route = (sender: sender, peer: recipient ?? "");
-    final id = localRoomId(route, scope);
-    final person = recipient == null
+    final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
+    final ValueNotifier<String?> target = useState(peer);
+    final TextEditingController to = useTextEditingController();
+    final ValueNotifier<bool> invalid = useState(false);
+    final String? scope = useMemoized(() => n.historyScope, [n]);
+    final String? recipient = target.value;
+    final ({String peer, String sender}) route = (
+      sender: sender,
+      peer: recipient ?? "",
+    );
+    final String id = localRoomId(route, scope);
+    final Contact? person = recipient == null
         ? null
         : ref
               .watch(contactsProvider(session))
@@ -472,7 +471,7 @@ class DirectPage extends HookConsumerWidget {
     }, [n, peer, recipient, route, scope]);
     if (recipient == null && scope == n.historyScope) {
       void choose() {
-        final dest = address(to.text);
+        final String? dest = address(to.text);
         if (dest == null || !n.beginDirect((sender: sender, peer: dest))) {
           invalid.value = true;
           return;
@@ -526,9 +525,7 @@ class DirectPage extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(
-        FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"),
-      )
+      ..add(FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"))
       ..add(FlagProperty("newChat", value: peer == null, ifTrue: "yes"));
   }
 }
@@ -537,9 +534,7 @@ Future<bool> _confirmClearHistory(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text(
-          "Clear connection history?",
-        ),
+        title: const Text("Clear connection history?"),
         content: const Text(
           "Remove live messages and imported iCloud messages for this connection from this phone. File backups, iCloud previews and other devices are unaffected.",
         ),

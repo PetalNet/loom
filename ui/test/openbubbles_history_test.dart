@@ -52,11 +52,12 @@ void main() {
     final network = OpenBubblesNetwork()..backup = backup;
     addTearDown(network.dispose);
     const record = MethodChannel("com.llfbandit.record/messages");
-    final messenger = t.binding.defaultBinaryMessenger
-      ..setMockMethodCallHandler(record, (_) async => null);
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(record, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(record, null));
-    final chat = backup.chats.first;
-    final Contact person = Contact(
+    final BackupChat chat = backup.chats.first;
+    final person = Contact(
       id: chat.id,
       name: chat.title,
       kind: Kind.chats,
@@ -73,7 +74,7 @@ void main() {
         overrides: [
           ...previewOverrides(session),
           networkRegistryProvider(session).overrideWith((ref) {
-            final prefs = ref.read(controlProvider(session));
+            final Control prefs = ref.read(controlProvider(session));
             return NetworkRegistry([
               MatrixAdapter(session, prefs),
               OpenBubblesAdapter(session, prefs, network, readOnly: true),

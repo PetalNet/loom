@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -25,16 +26,14 @@ typedef _Bot = ({RoomSummary room, Contact chat});
 /// buttons here: they would send it "login" and open its chat to ask for a
 /// code.
 List<_Bot> _bots(WidgetRef ref, LoomSession session) {
-  final rooms = ref.watch(roomMapProvider(session));
-  final chats = ref.watch(contactsProvider(session));
+  final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+  final IList<Contact> chats = ref.watch(contactsProvider(session));
   return [
     for (final room in rooms.values)
       if (ownBridgeBot(room))
         for (final chat
             in chats
-                .where(
-                  (p) => p.routes.any((r) => r.roomId == room.id),
-                )
+                .where((p) => p.routes.any((r) => r.roomId == room.id))
                 .take(1))
           (room: room, chat: chat),
   ]..sort((a, b) => a.chat.name.compareTo(b.chat.name));
@@ -48,7 +47,7 @@ class BridgeManager extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bots = _bots(ref, session);
+    final List<_Bot> bots = _bots(ref, session);
     return Scaffold(
       appBar: AppBar(title: const Text("Bridges")),
       body: SafeArea(
@@ -65,9 +64,8 @@ class BridgeManager extends ConsumerWidget {
                       if (bot.room.name != bot.chat.name) bot.room.name,
                     ].join(" · ").orNull,
                     leading: Avatar(bot.chat, size: 40),
-                    onTap: () => c.openPage<void>(
-                      _BridgePage(session, bot.room.id),
-                    ),
+                    onTap: () =>
+                        c.openPage<void>(_BridgePage(session, bot.room.id)),
                   ),
               ]),
             SettingsNote(
@@ -107,7 +105,7 @@ class _BridgePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bot = _bots(
+    final _Bot? bot = _bots(
       ref,
       session,
     ).where((b) => b.room.id == roomId).firstOrNull;
@@ -115,8 +113,8 @@ class _BridgePage extends ConsumerWidget {
     if (bot == null) {
       return Scaffold(appBar: AppBar(title: const Text("Bridges")));
     }
-    final chat = bot.chat;
-    final (:actions, :typed) = bridgeMenu([
+    final Contact chat = bot.chat;
+    final (:List<BridgeAction> actions, :List<String> typed) = bridgeMenu([
       for (final e
           in ref.watch(timelineProvider(session, roomId)).value ??
               const <Event>[])

@@ -49,15 +49,19 @@ final class MatrixChatAdapter extends ChatAdapter {
   Widget? visibility(String room) => null;
   @override
   VoidCallback listenConnection(Ref ref, ValueChanged<bool> report) {
-    final sub = ref.listen(syncStatusProvider(session), (_, sync) {
-      if (sync.hasError ||
-          sync.value == "terminated" ||
-          (sync.value?.startsWith("error") ?? false)) {
-        report(false);
-      } else if (!sync.isLoading) {
-        report(true);
-      }
-    }, fireImmediately: true);
+    final ProviderSubscription<AsyncValue<String>> sub = ref.listen(
+      syncStatusProvider(session),
+      (_, sync) {
+        if (sync.hasError ||
+            sync.value == "terminated" ||
+            (sync.value?.startsWith("error") ?? false)) {
+          report(false);
+        } else if (!sync.isLoading) {
+          report(true);
+        }
+      },
+      fireImmediately: true,
+    );
     return sub.close;
   }
 
@@ -71,8 +75,8 @@ final class MatrixChatAdapter extends ChatAdapter {
   // restoring long after the chat has opened from the cache.
   @override
   Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async {
-    final shown = cache.read(room);
-    final draft = await cache.pull(session, room);
+    final ({Event? reply, String text}) shown = cache.read(room);
+    final ({Event? reply, String text}) draft = await cache.pull(session, room);
     // A draft that couldn't reach the account earlier gets another try.
     unawaited(syncDraft(cache, room).catchError((Object _) {}));
     return draft.text == shown.text &&

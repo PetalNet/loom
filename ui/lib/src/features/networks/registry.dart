@@ -71,12 +71,14 @@ class NetworkRegistry {
   NetworkAdapter forRoom(String id) => adapters.singleWhere((a) => a.owns(id));
 
   Future<void> fillPreviews(Iterable<String> ids) async {
-    final owners = ids.map(forRoom).toSet();
+    final Set<NetworkAdapter> owners = ids.map(forRoom).toSet();
     await Future.wait(owners.map((a) => a.fillPreviews()));
   }
 
   AsyncValue<IList<RoomSummary>> rooms(Ref ref) {
-    final sources = [for (final a in adapters) a.rooms(ref)];
+    final List<AsyncValue<IList<RoomSummary>>> sources = [
+      for (final a in adapters) a.rooms(ref),
+    ];
     // Reject a route from the wrong source before it can become selectable.
     for (final (index, source) in sources.indexed) {
       if (source.value?.any(
@@ -86,15 +88,17 @@ class NetworkRegistry {
         throw StateError("Unexpected room namespace");
       }
     }
-    final available = sources.where(
+    final Iterable<AsyncValue<IList<RoomSummary>>> available = sources.where(
       (s) => s.hasValue && s.requireValue.isNotEmpty,
     );
     if (available.isEmpty) return sources.first;
     if (available.length == 1) return available.single;
-    final rows = [for (final s in available) ...s.requireValue];
-    final rank = {for (final (i, r) in rows.indexed) r.id: i};
+    final List<RoomSummary> rows = [
+      for (final s in available) ...s.requireValue,
+    ];
+    final Map<String, int> rank = {for (final (i, r) in rows.indexed) r.id: i};
     rows.sort((a, b) {
-      final order = (b.lastTs ?? BigInt.zero).compareTo(
+      final int order = (b.lastTs ?? BigInt.zero).compareTo(
         a.lastTs ?? BigInt.zero,
       );
       return order != 0 ? order : rank[a.id]!.compareTo(rank[b.id]!);
@@ -107,7 +111,9 @@ class NetworkRegistry {
 /// local adapters own their state independently of the login's sync cache.
 final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
     Provider.autoDispose.family<NetworkRegistry, LoomSession>((ref, session) {
-      final prefs = ref.watch(controlProvider(session).select((p) => p));
+      final Control prefs = ref.watch(
+        controlProvider(session).select((p) => p),
+      );
       return NetworkRegistry([
         MatrixAdapter(session, prefs),
         if (ref.watch(localIMessageProvider)) ...[
@@ -144,7 +150,7 @@ extension RoomFeatures on Map<String, RoomSummary> {
   /// (#402). What it cannot carry is left out of the chat, not disabled.
   bool carries(String room, bool Function(RoomSummary) feature) =>
       switch (this[room]) {
-        final r? => feature(r),
+        final RoomSummary r? => feature(r),
         null => true,
       };
 }

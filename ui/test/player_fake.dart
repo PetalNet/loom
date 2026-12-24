@@ -22,7 +22,7 @@ class FakePlayer extends VideoPlayerPlatform {
 
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
-    final id = ++_last;
+    final int id = ++_last;
     _events[id] = StreamController<VideoEvent>()
       ..add(
         VideoEvent(

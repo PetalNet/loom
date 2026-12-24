@@ -28,7 +28,7 @@ void main() {
     await t.tap(find.widgetWithText(ChoiceChip, "Archive"));
     await t.pumpAndSettle();
     // The sample account has one archived chat.
-    final row = find.byKey(const ValueKey("alex"));
+    final Finder row = find.byKey(const ValueKey("alex"));
     check(row).findsOne();
     check(
       t
@@ -39,7 +39,7 @@ void main() {
     ).isTrue();
 
     // Part way, the action shows as Unarchive.
-    final drag = await t.startGesture(t.getCenter(row));
+    final TestGesture drag = await t.startGesture(t.getCenter(row));
     await drag.moveBy(const Offset(-30, 0));
     await drag.moveBy(const Offset(-30, 0));
     await t.pump();

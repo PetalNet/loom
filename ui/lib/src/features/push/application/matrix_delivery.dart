@@ -19,7 +19,7 @@ import "push.dart";
 const _delivery = MethodChannel("dev.petalnet.loom/matrix_delivery");
 
 Future<bool> backgroundDeliveryEnabled() async {
-  final enabled = await _delivery.invokeMethod<bool>("globalEnabled");
+  final bool? enabled = await _delivery.invokeMethod<bool>("globalEnabled");
   if (enabled == null) throw StateError("No delivery preference");
   return enabled;
 }
@@ -31,7 +31,9 @@ Future<void> setBackgroundDelivery(
   LoomSession? session,
   WidgetRef ref,
 ) async {
-  final local = enabled ? ref.read(openBubblesProvider) : null;
+  final OpenBubblesNetwork? local = enabled
+      ? ref.read(openBubblesProvider)
+      : null;
   if (await _delivery.invokeMethod<bool>("setGlobalEnabled", enabled) != true) {
     throw StateError("Could not update background delivery");
   }
@@ -53,8 +55,11 @@ String matrixDeliveryScope(String user, String device) =>
 String? _supportDirPath;
 
 Future<({String scope, String user})?> _identity() async {
-  final dir = _supportDirPath ??= (await getApplicationSupportDirectory()).path;
-  final login = await readSavedIdentity("$dir/loom");
+  final String dir = _supportDirPath ??=
+      (await getApplicationSupportDirectory()).path;
+  final ({String device, String user})? login = await readSavedIdentity(
+    "$dir/loom",
+  );
   if (login == null) return null;
   return (
     scope: matrixDeliveryScope(login.user, login.device),
@@ -65,10 +70,11 @@ Future<({String scope, String user})?> _identity() async {
 typedef MatrixDeliveryStatus = ({bool enabled, bool running, bool ready});
 
 Future<MatrixDeliveryStatus> matrixDeliveryStatus() async {
-  final result = await _delivery.invokeMapMethod<String, Object?>("status");
+  final Map<String, Object?>? result = await _delivery
+      .invokeMapMethod<String, Object?>("status");
   if (result == null) throw StateError("No delivery status");
   final running = result["running"] == true;
-  final ready = running && result["ready"] == true;
+  final bool ready = running && result["ready"] == true;
   return (enabled: result["enabled"] == true, running: running, ready: ready);
 }
 
@@ -104,9 +110,9 @@ Future<bool> enableMatrixDelivery(
   bool Function()? current,
 }) async {
   if (!pushSupported || _signingOut[session] == true) return false;
-  final id = await _identity();
+  final ({String scope, String user})? id = await _identity();
   if (id == null || id.user != session.userId()) return false;
-  final device = session.restoringDeviceId;
+  final String? device = session.restoringDeviceId;
   if (device != null && id.scope != matrixDeliveryScope(id.user, device)) {
     return false;
   }
@@ -158,15 +164,15 @@ Future<void> runMatrixDelivery(
     return true;
   });
   try {
-    final scope = await _delivery.invokeMethod<String>("ready");
-    final id = await _identity();
+    final String? scope = await _delivery.invokeMethod<String>("ready");
+    final ({String scope, String user})? id = await _identity();
     if (id == null || id.scope != scope) {
       await report("signedOut");
       return;
     }
     await initPush(action, distributor: false);
     if (closed) return;
-    final session = await LiveSession.restore();
+    final LiveSession? session = await LiveSession.restore();
     if (closed) return;
     if (session == null ||
         session.userId() != id.user ||

@@ -9,13 +9,13 @@ void main() {
     registerLicenses();
     final packages = <String>{};
     final texts = <String, String>{};
-    await for (final l in LicenseRegistry.licenses) {
-      for (final p in l.packages) {
+    await for (final LicenseEntry l in LicenseRegistry.licenses) {
+      for (final String p in l.packages) {
         packages.add(p);
         texts[p] = l.paragraphs.map((p) => p.text).join("\n");
       }
     }
-    final sdk = packages.firstWhere((p) => p.startsWith("matrix-sdk "));
+    final String sdk = packages.firstWhere((p) => p.startsWith("matrix-sdk "));
     check(sdk).endsWith("(Rust)");
     // matrix-sdk ships no licence file; it gets Apache-2.0's full text.
     check(texts[sdk]).isNotNull().contains("Apache License");

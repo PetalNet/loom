@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
@@ -30,25 +31,21 @@ void main() {
     for (var ts = 1; ts <= stackLimit + 2; ts++) {
       shown = stack(shown, m(ts));
     }
-    check(shown.map((s) => s.ts)).deepEquals([
-      for (var ts = 3; ts <= stackLimit + 2; ts++) ts,
-    ]);
+    check(shown.map((s) => s.ts))
+        .deepEquals([for (var ts = 3; ts <= stackLimit + 2; ts++) ts]);
   });
 
   test("a redelivered push does not repeat its message", () {
-    final once = stack([m(1), m(2, sender: "@parker:x")], m(2));
-    check(once.map((s) => (s.ts, s.senderId))).deepEquals([
-      (1, "@eli:x"),
-      (2, "@parker:x"),
-      (2, "@eli:x"),
-    ]);
+    final List<Stacked> once = stack([m(1), m(2, sender: "@parker:x")], m(2));
+    check(once.map((s) => (s.ts, s.senderId)))
+        .deepEquals([(1, "@eli:x"), (2, "@parker:x"), (2, "@eli:x")]);
     check(stack(once, m(2)).length).equals(3);
   });
 
   // Eli got Loom notifications twice: an old endpoint's pusher, or a
   // redelivery, pushes the same event again.
   test("an event already notified is not notified again", () {
-    final seen = notified([], r"$a")!;
+    final List<String> seen = notified([], r"$a")!;
     check(notified(seen, r"$a")).isNull();
     check(notified(seen, r"$b")).isNotNull().deepEquals([r"$a", r"$b"]);
     var many = <String>[];
@@ -66,12 +63,11 @@ void main() {
   test("a notification takes the inbox's name for a bridged DM", () async {
     const id = "!dm:beeper.local";
     final session = _BridgedDm();
-    final c = ProviderContainer.test(
-      overrides: [...previewOverrides(session)],
-    );
-    final rooms = c.listen(roomListProvider(session), (_, _) {});
+    final c = ProviderContainer.test(overrides: [...previewOverrides(session)]);
+    final ProviderSubscription<AsyncValue<IList<rust.RoomSummary>>> rooms = c
+        .listen(roomListProvider(session), (_, _) {});
     await c.read(roomListProvider(session).future);
-    final name = c.read(roomNameProvider(session, id));
+    final String? name = c.read(roomNameProvider(session, id));
     check(name).equals("Parker");
     final m = rust.PushPreview_Message(
       room: "parker and 2 others",

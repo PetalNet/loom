@@ -1,3 +1,4 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -8,6 +9,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/settings_rows.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 
 /// Settings › Privacy & security › Ignored people (#252): everyone on the
@@ -47,10 +49,12 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final text = Theme.of(c).textTheme;
-    final list = ref.watch(ignoredUsersProvider(widget.session));
-    final profiles = ref.watch(profilesProvider(widget.session));
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final TextTheme text = Theme.of(c).textTheme;
+    final AsyncValue<IList<String>> list = ref.watch(
+      ignoredUsersProvider(widget.session),
+    );
+    final Profiles profiles = ref.watch(profilesProvider(widget.session));
     return Scaffold(
       appBar: AppBar(title: const Text("Ignored people")),
       body: SafeArea(

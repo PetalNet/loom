@@ -46,8 +46,8 @@ void main() {
       });
       check(roomForNotice("!x", 0)).equals("!x");
       await clearAccountPush();
-      final prefs = await SharedPreferences.getInstance();
-      final epoch = prefs.getInt("alerts.generation")!;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final int epoch = prefs.getInt("alerts.generation")!;
       check(roomForNotice("!x", epoch)).isNull();
       check(roomForNotice("0:!x", epoch)).isNull();
       check(roomForNotice("$epoch:!x", epoch)).equals("!x");
@@ -89,7 +89,7 @@ void main() {
     const id = "!new:example";
     check((await NoticePolicy.load(s, id)).preview).equals(NoticePreview.full);
     // Any account that might own the room can still hide it.
-    final p = await Control.load(s.userId());
+    final Control p = await Control.load(s.userId());
     addTearDown(p.dispose);
     await p.set("name", "Work", scope: "account:signal:a");
     check((await NoticePolicy.load(s, id)).preview).equals(NoticePreview.full);
@@ -108,10 +108,10 @@ void main() {
     () async {
       SharedPreferences.setMockInitialValues({});
       final s = _Session();
-      final room = (await s.rooms().first).first;
-      final p = await Control.load(s.userId());
+      final rust.RoomSummary room = (await s.rooms().first).first;
+      final Control p = await Control.load(s.userId());
       p.updateRooms([room]);
-      final account =
+      final String account =
           p.account(room.id) ?? "account:${p.service(room.id)}:test";
       if (p.account(room.id) == null) {
         await p.set("assignment", account, scope: roomScope(room.id));
@@ -121,12 +121,12 @@ void main() {
       await p.set("notificationPreview", "private", scope: account);
       await p.set("name", "Work", scope: account);
       await p.set("iconData", "emoji:🔥", scope: account);
-      final hidden = await NoticePolicy.load(s, room.id);
+      final NoticePolicy hidden = await NoticePolicy.load(s, room.id);
       check(hidden.preview).equals(NoticePreview.private);
       check(hidden.label).isNull();
       check(hidden.artwork).isNull();
       await p.set("notificationPreview", "sender", scope: account);
-      final visible = await NoticePolicy.load(s, room.id);
+      final NoticePolicy visible = await NoticePolicy.load(s, room.id);
       check(visible.label).equals("🔥 Work");
       await p.set("iconData", "image:AQID", scope: account);
       check((await NoticePolicy.load(s, room.id)).artwork!)
@@ -137,7 +137,7 @@ void main() {
       check((await NoticePolicy.load(s, room.id)).enabled).isTrue();
       // A ghosted chat refuses the notification's Mark as read. Saved from
       // the foreground, read back from disk like a background isolate.
-      final ghost = await GhostController.load(s.userId());
+      final GhostController ghost = await GhostController.load(s.userId());
       await ghost.setChat(room.id, ghostForever);
       Future<void> action(String id) => performNotificationAction(
         roomId: room.id,

@@ -17,7 +17,7 @@ import "../domain/transcript.dart";
 final Provider<Transcripts?> transcriptsProvider = Provider<Transcripts?>((
   ref,
 ) {
-  final platform = speechPlatform();
+  final SpeechPlatform? platform = speechPlatform();
   if (platform == null) return null;
   final transcripts = Transcripts(platform, ref.watch(deviceSettingsProvider));
   ref.onDispose(transcripts.dispose);
@@ -61,8 +61,8 @@ class NoteTranscript extends ChangeNotifier {
     // Resuming a note saved before levels were kept: the start is unknown,
     // and must not look like silence.
     if (_levels == null && heard.from > 0) return;
-    final before = _levels ?? Uint8List(0);
-    final end = heard.from + heard.values.length;
+    final Uint8List before = _levels ?? Uint8List(0);
+    final int end = heard.from + heard.values.length;
     // A resumed run hears a few seconds again.
     _levels = Uint8List(end > before.length ? end : before.length)
       ..setAll(0, before)
@@ -166,7 +166,7 @@ class Transcripts extends ChangeNotifier {
     _auto = auto;
     unawaited(_prefs?.setBool(_autoKey, auto));
     if (!auto && _current?._asked == false) _stop();
-    for (final note in _notes.values) {
+    for (final NoteTranscript note in _notes.values) {
       if (note._phase == NotePhase.idle || note._phase == NotePhase.queued) {
         note._set(_waiting(note));
       }
@@ -176,7 +176,7 @@ class Transcripts extends ChangeNotifier {
   }
 
   Future<void> _checkModel() async {
-    final ready = await _platform.model.present();
+    final bool ready = await _platform.model.present();
     if (_disposed || _model == ModelState.downloading) return;
     _model = ready ? ModelState.ready : ModelState.absent;
     notifyListeners();
@@ -229,7 +229,7 @@ class Transcripts extends ChangeNotifier {
   Future<void> clear() async {
     _stop();
     await _idle;
-    for (final note in _notes.values) {
+    for (final NoteTranscript note in _notes.values) {
       note
         .._words.clear()
         .._levels = null
@@ -247,8 +247,11 @@ class Transcripts extends ChangeNotifier {
     int? durationMs,
   }) {
     final key = "${sha256.convert(utf8.encode(id))}";
-    final note = (_notes[key] ??= NoteTranscript._(key, load, durationMs))
-      .._load = load;
+    final NoteTranscript note = (_notes[key] ??= NoteTranscript._(
+      key,
+      load,
+      durationMs,
+    )).._load = load;
     if (note._viewers++ == 0 && _ready && note._phase != NotePhase.done) {
       unawaited(_restore(note));
     }
@@ -268,7 +271,7 @@ class Transcripts extends ChangeNotifier {
     _notes.remove(note.key);
     if (note._phase != NotePhase.done) return;
     _notes[note.key] = note;
-    final spare = [
+    final List<String> spare = [
       for (final other in _notes.values)
         if (other._viewers == 0 && other._phase == NotePhase.done) other.key,
     ];
@@ -288,7 +291,7 @@ class Transcripts extends ChangeNotifier {
   bool get _ready => _on && _model == ModelState.ready;
 
   void _begin() {
-    for (final note in _notes.values) {
+    for (final NoteTranscript note in _notes.values) {
       if (note._phase != NotePhase.done) unawaited(_restore(note));
     }
   }
@@ -297,7 +300,7 @@ class Transcripts extends ChangeNotifier {
     if (note._phase == NotePhase.running) return;
     SavedTranscript? saved;
     try {
-      final json = await _platform.store.load(note.key);
+      final String? json = await _platform.store.load(note.key);
       if (json != null) saved = decodeTranscript(json);
     } on Object {
       // Worked out again instead.
@@ -326,13 +329,13 @@ class Transcripts extends ChangeNotifier {
   /// The note being worked on and how many times that was cut short without
   /// a word, so audio that crashes the decoder is not tried forever.
   (String, int)? get _risk {
-    final parts = _prefs?.getString(_riskKey)?.split(" ");
+    final List<String>? parts = _prefs?.getString(_riskKey)?.split(" ");
     return parts == null ? null : (parts.first, int.parse(parts.last));
   }
 
   NoteTranscript? _pick() {
     NoteTranscript? first;
-    for (final note in _notes.values) {
+    for (final NoteTranscript note in _notes.values) {
       if (note._phase != NotePhase.queued || note._viewers == 0) continue;
       if (note._asked) return note;
       first ??= note;
@@ -363,7 +366,7 @@ class Transcripts extends ChangeNotifier {
 
   Future<bool> _allowed(NoteTranscript note) async {
     try {
-      final device = await _platform.device();
+      final DeviceState device = await _platform.device();
       return note._asked ? device.cool : device.spare;
     } on Object {
       return note._asked;
@@ -371,22 +374,22 @@ class Transcripts extends ChangeNotifier {
   }
 
   Future<void> _start() async {
-    final note = _pick()!;
-    final allowed = await _allowed(note);
+    final NoteTranscript note = _pick()!;
+    final bool allowed = await _allowed(note);
     _choosing = false;
     if (_disposed || !_ready || _hidden) return;
     // It may have scrolled away, or another may have been asked for.
     if (_pick() != note) return _next();
     if (!allowed) {
       // Offer the button meanwhile, and look again soon.
-      for (final other in _notes.values) {
+      for (final NoteTranscript other in _notes.values) {
         if (other._phase == NotePhase.queued && !other._asked) {
           other._set(NotePhase.idle);
         }
       }
       _later?.cancel();
       _later = Timer(const Duration(minutes: 1), () {
-        for (final other in _notes.values) {
+        for (final NoteTranscript other in _notes.values) {
           if (other._phase == NotePhase.idle) other._set(_waiting(other));
         }
         _next();
@@ -417,17 +420,19 @@ class Transcripts extends ChangeNotifier {
 
   Future<void> _run(NoteTranscript note) async {
     // Completes true at the end of the note, false when told to stop.
-    final over = _cancel = Completer<bool>();
+    final Completer<bool> over = _cancel = Completer<bool>();
     note._set(NotePhase.running);
-    final before = _risk;
-    final tries = before != null && before.$1 == note.key ? before.$2 + 1 : 1;
+    final (String, int)? before = _risk;
+    final int tries = before != null && before.$1 == note.key
+        ? before.$2 + 1
+        : 1;
     await _prefs?.setString(_riskKey, "${note.key} $tries");
     StreamSubscription<SpeechPart>? parts;
     Timer? tell;
     final checks = Timer.periodic(const Duration(seconds: 10), (_) async {
       if (!await _allowed(note)) _stop();
     });
-    var saved = note._words.length;
+    int saved = note._words.length;
     final saves = Timer.periodic(const Duration(seconds: 2), (_) {
       if (note._words.length == saved) return;
       saved = note._words.length;
@@ -437,7 +442,7 @@ class Transcripts extends ChangeNotifier {
     var failed = false;
     var finished = false;
     try {
-      final audio = await Future.any([note._load(), over.future]);
+      final Object audio = await Future.any([note._load(), over.future]);
       if (audio is Uint8List && !over.isCompleted) {
         parts = _platform.engine
             .run(audio, fromMs: note._words.lastOrNull?.end ?? 0)
@@ -494,11 +499,7 @@ class Transcripts extends ChangeNotifier {
     try {
       await _platform.store.save(
         note.key,
-        encodeTranscript(
-          note._words,
-          complete: complete,
-          levels: note._levels,
-        ),
+        encodeTranscript(note._words, complete: complete, levels: note._levels),
       );
     } on Object {
       // Still on screen; worked out again next time.

@@ -30,13 +30,16 @@ class _ExpandableBodyState extends State<ExpandableBody> {
   bool _expanded = false;
 
   void toggle() {
-    final scrollable = Scrollable.maybeOf(context, axis: Axis.vertical);
+    final ScrollableState? scrollable = Scrollable.maybeOf(
+      context,
+      axis: Axis.vertical,
+    );
     final body = context.findRenderObject()! as RenderBox;
-    final top = body.localToGlobal(Offset.zero).dy;
+    final double top = body.localToGlobal(Offset.zero).dy;
     // When the first line has scrolled out of view, keep the tapped
     // collapse control in place instead of restoring an offscreen line.
-    final viewport = scrollable?.context.findRenderObject();
-    final anchorBottom =
+    final RenderObject? viewport = scrollable?.context.findRenderObject();
+    final bool anchorBottom =
         _expanded &&
         viewport is RenderBox &&
         top < viewport.localToGlobal(Offset.zero).dy;
@@ -45,16 +48,16 @@ class _ExpandableBodyState extends State<ExpandableBody> {
           anchorBottom ? box.size.bottomLeft(Offset.zero) : Offset.zero,
         )
         .dy;
-    final before = anchor(body);
+    final double before = anchor(body);
     setState(() => _expanded = !_expanded);
     if (scrollable == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scrollable.mounted) return;
-      final after = anchor(context.findRenderObject()! as RenderBox);
-      final p = scrollable.position;
+      final double after = anchor(context.findRenderObject()! as RenderBox);
+      final ScrollPosition p = scrollable.position;
       // The reversed chat lays out from the bottom. Keep the first line at
       // its original screen position as the rest unfolds below it.
-      final delta = p.axisDirection == AxisDirection.up
+      final double delta = p.axisDirection == AxisDirection.up
           ? before - after
           : after - before;
       if (delta.abs() > .5) {
@@ -68,10 +71,10 @@ class _ExpandableBodyState extends State<ExpandableBody> {
   @override
   Widget build(BuildContext c) => LayoutBuilder(
     builder: (c, constraints) {
-      final scaler = MediaQuery.textScalerOf(c);
+      final TextScaler scaler = MediaQuery.textScalerOf(c);
       final lines = <int>[];
       var total = 0;
-      for (final block in widget.blocks) {
+      for (final BodyBlock block in widget.blocks) {
         final measure =
             TextPainter(
                 text: TextSpan(
@@ -98,7 +101,7 @@ class _ExpandableBodyState extends State<ExpandableBody> {
         measure.dispose();
         total += block.gap + lines.last;
       }
-      final clipped = total > _limit + _allowedExtraLines;
+      final bool clipped = total > _limit + _allowedExtraLines;
       final text = BodyBlocks(
         widget.blocks,
         maxLines: clipped && !_expanded ? _limit : null,

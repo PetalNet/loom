@@ -14,13 +14,15 @@ class HistoryProgress extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final history = ref.watch(historyProgressProvider(session)).value;
+    final List<int>? history = ref
+        .watch(historyProgressProvider(session))
+        .value;
     if (history == null || history.length != 2) return const SizedBox.shrink();
-    final done = history[0];
-    final total = history[1];
+    final int done = history[0];
+    final int total = history[1];
     final label = "Decrypting history… $done of $total chats";
     if (total == 0 || done >= total) return const SizedBox.shrink();
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Column(

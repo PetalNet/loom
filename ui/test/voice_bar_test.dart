@@ -100,7 +100,7 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(bar());
-    final size = t.getSize(find.byType(VoiceBar));
+    final Size size = t.getSize(find.byType(VoiceBar));
     await t.pumpWidget(bar(recording: true));
     await t.pump(const Duration(milliseconds: 400));
     check(t.getSize(find.byType(VoiceBar))).equals(size);
@@ -122,9 +122,8 @@ void main() {
     check(calls).deepEquals(["stop"]);
 
     // The stop button is exactly where the record button is.
-    check(
-      t.getRect(find.byTooltip("Stop recording")),
-    ).equals(t.getRect(find.byTooltip("Record voice")));
+    check(t.getRect(find.byTooltip("Stop recording")))
+        .equals(t.getRect(find.byTooltip("Record voice")));
   });
 
   testWidgets("after stop the bar is the note, with discard and send", (
@@ -132,7 +131,7 @@ void main() {
   ) async {
     await t.pumpWidget(bar(recording: true));
     await t.pump(const Duration(seconds: 2));
-    final size = t.getSize(find.byType(VoiceBar));
+    final Size size = t.getSize(find.byType(VoiceBar));
     await t.pumpWidget(bar(draft: note));
     await t.pumpAndSettle();
     check(t.getSize(find.byType(VoiceBar))).equals(size);
@@ -143,9 +142,8 @@ void main() {
     await t.tap(find.byTooltip("Discard voice note"));
     await t.tap(find.byTooltip("Send voice note"));
     check(calls).deepEquals(["discard", "send"]);
-    check(
-      t.getRect(find.byTooltip("Send voice note")),
-    ).equals(t.getRect(find.byTooltip("Record voice")));
+    check(t.getRect(find.byTooltip("Send voice note")))
+        .equals(t.getRect(find.byTooltip("Record voice")));
   });
 
   testWidgets("discarding gives the field back", (t) async {
@@ -212,7 +210,7 @@ void main() {
         )
         .opacity
         .value;
-    final fills = find.descendant(
+    final Finder fills = find.descendant(
       of: find.byType(VoiceBar),
       matching: find.byType(ColoredBox),
     );

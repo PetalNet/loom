@@ -2,6 +2,7 @@ import "dart:typed_data";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
+import "package:loom_spike/src/rust/api/loom.dart";
 import "package:loom_ui_shell/src/features/media/data/media_thumbnail.dart";
 
 typedef _Call = ({String mime, bool video, String output, int w, int h});
@@ -32,7 +33,7 @@ void main() {
 
   // #258: a sent video had no poster, so other clients drew a black tile.
   test("a video gets a JPEG poster inside the preview box", () async {
-    final poster = await mediaThumbnail(
+    final MediaThumbnail? poster = await mediaThumbnail(
       file,
       "video/mp4",
       "clip.mp4",
@@ -55,7 +56,7 @@ void main() {
   });
 
   test("a video keeps its poster even when the clip is tiny", () async {
-    final poster = await mediaThumbnail(
+    final MediaThumbnail? poster = await mediaThumbnail(
       Uint8List(10),
       "video/webm",
       "blink.webm",
@@ -67,7 +68,7 @@ void main() {
   });
 
   test("a large photo gets a small copy, a small one does not", () async {
-    final large = await mediaThumbnail(
+    final MediaThumbnail? large = await mediaThumbnail(
       file,
       "image/jpeg",
       "beach.jpg",
@@ -76,7 +77,7 @@ void main() {
       render: renders((Uint8List(90), 800, 600)),
     );
     check(large).isNotNull().has((t) => t.width, "width").equals(800);
-    final small = await mediaThumbnail(
+    final MediaThumbnail? small = await mediaThumbnail(
       file,
       "image/jpeg",
       "icon.jpg",

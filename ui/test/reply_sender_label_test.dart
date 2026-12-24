@@ -53,9 +53,7 @@ void main() {
 
   test("eventSenderLabel preserves display names and cleans raw handles", () {
     check(
-      eventSenderLabel(
-        _event("a", roomId: "!r", sender: "tel:+15551234567"),
-      ),
+      eventSenderLabel(_event("a", roomId: "!r", sender: "tel:+15551234567")),
     ).equals("+15551234567");
     check(
       eventSenderLabel(
@@ -111,20 +109,10 @@ void main() {
 
       // 1:1 DM without a contact name falls back to the cleaned phone/email,
       // never "tel" or "mailto".
-      check(
-        replyQuoteSenderName(
-          telQuote,
-          me: me,
-          groupRoom: false,
-        ),
-      ).equals("+15551234567");
-      check(
-        replyQuoteSenderName(
-          mailtoQuote,
-          me: me,
-          groupRoom: false,
-        ),
-      ).equals("alex@example.org");
+      check(replyQuoteSenderName(telQuote, me: me, groupRoom: false))
+          .equals("+15551234567");
+      check(replyQuoteSenderName(mailtoQuote, me: me, groupRoom: false))
+          .equals("alex@example.org");
 
       // Own messages omit the sender header (aligned as yours).
       check(
@@ -223,11 +211,11 @@ void main() {
     "OpenBubbles localEvents populates reply senderName without tel:/mailto:",
     () {
       const me = "@me:example.org";
-      const phoneRoute = (
+      const ({String peer, String sender}) phoneRoute = (
         sender: "mailto:me@example.org",
         peer: "tel:+15551234567",
       );
-      const emailRoute = (
+      const ({String peer, String sender}) emailRoute = (
         sender: "mailto:me@example.org",
         peer: "mailto:alex@example.org",
       );
@@ -237,11 +225,7 @@ void main() {
           "time": 1,
           "text": "I'm doing cross stitch",
         },
-        "own-msg": {
-          "mine": true,
-          "time": 2,
-          "text": "Nice!",
-        },
+        "own-msg": {"mine": true, "time": 2, "text": "Nice!"},
         "reply-to-peer": {
           "mine": true,
           "time": 3,
@@ -256,7 +240,7 @@ void main() {
         },
       };
 
-      final phoneEvents = localEvents(
+      final List<Event> phoneEvents = localEvents(
         me,
         localRoomId(phoneRoute, null),
         phoneRoute,
@@ -267,7 +251,7 @@ void main() {
       check(phoneEvents[3].reply!.sender).equals(me);
       check(phoneEvents[3].reply!.senderName).isNull();
 
-      final emailEvents = localEvents(
+      final List<Event> emailEvents = localEvents(
         me,
         localRoomId(emailRoute, null),
         emailRoute,
@@ -286,9 +270,11 @@ void main() {
       (_) async => null,
     );
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
-    final events = [
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
+    final List<Event> events = [
       _event(
         "orig",
         roomId: room,
@@ -329,14 +315,13 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    final quote = find.byType(ReplyQuoteView);
+    final Finder quote = find.byType(ReplyQuoteView);
     check(quote).findsOne();
     check(
       find.descendant(of: quote, matching: find.text("I'm doing cross stitch")),
     ).findsOne();
-    check(
-      find.descendant(of: quote, matching: find.text(person.name)),
-    ).findsOne();
+    check(find.descendant(of: quote, matching: find.text(person.name)))
+        .findsOne();
     check(find.descendant(of: quote, matching: find.text("tel")))
         .findsNothing();
   });

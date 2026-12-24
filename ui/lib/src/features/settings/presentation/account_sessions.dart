@@ -138,22 +138,20 @@ class _Sessions extends State<AccountSessions> {
   String _name(AccountRow row) => row["name"] as String? ?? "Unnamed device";
 
   Future<void> _rename(AccountRow row) => _run(() async {
-    final current = row["name"] as String? ?? "";
-    final value = await askText(
+    final String current = row["name"] as String? ?? "";
+    final String? value = await askText(
       context,
       title: "Rename device",
       label: "Name",
       initial: current,
     );
     if (value == null || value == current) return;
-    await _work(
-      () => widget.service.renameDevice(row["id"]! as String, value),
-    );
+    await _work(() => widget.service.renameDevice(row["id"]! as String, value));
   });
 
   Future<void> _revoke(AccountRow row) => _run(() async {
     final id = row["id"]! as String;
-    final user = widget.session.userId();
+    final String user = widget.session.userId();
     if (row["current"] != false ||
         !await context.confirm(
           title: "Sign out ${_name(row)}?",
@@ -167,7 +165,7 @@ class _Sessions extends State<AccountSessions> {
     String? password;
     var dummy = false;
     for (var attempt = 0; attempt < 3; attempt++) {
-      final result = await _work(
+      final AccountRow result = await _work(
         () => widget.service.revoke(
           id,
           challenge: challenge,
@@ -207,7 +205,7 @@ class _Sessions extends State<AccountSessions> {
 
   Future<void> _open(AccountRow row) async {
     final current = row["current"] == true;
-    final choice = await showDialog<String>(
+    final String? choice = await showDialog<String>(
       context: context,
       builder: (c) => SimpleDialog(
         title: Text(_name(row)),
@@ -246,9 +244,13 @@ class _Sessions extends State<AccountSessions> {
 
   @override
   Widget build(BuildContext context) {
-    final devices = _devices ?? const <AccountRow>[];
-    final here = devices.where((d) => d["current"] == true).toList();
-    final others = devices.where((d) => d["current"] != true).toList();
+    final List<AccountRow> devices = _devices ?? const <AccountRow>[];
+    final List<AccountRow> here = devices
+        .where((d) => d["current"] == true)
+        .toList();
+    final List<AccountRow> others = devices
+        .where((d) => d["current"] != true)
+        .toList();
     return Scaffold(
       appBar: AppBar(title: const Text("Devices")),
       body: SafeArea(
@@ -272,9 +274,7 @@ class _Sessions extends State<AccountSessions> {
             if (here.isNotEmpty)
               SettingsGroup("This device", [for (final d in here) _row(d)]),
             if (others.isNotEmpty)
-              SettingsGroup("Other devices", [
-                for (final d in others) _row(d),
-              ]),
+              SettingsGroup("Other devices", [for (final d in others) _row(d)]),
           ],
         ),
       ),

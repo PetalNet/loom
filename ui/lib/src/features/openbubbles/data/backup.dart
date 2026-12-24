@@ -8,10 +8,8 @@ part "backup.freezed.dart";
 
 @Freezed(makeCollectionsUnmodifiable: false)
 abstract class Backup with _$Backup {
-  const factory({
-    required List<BackupChat> chats,
-    required int skipped,
-  }) = _Backup;
+  const factory({required List<BackupChat> chats, required int skipped}) =
+      _Backup;
 }
 
 @Freezed(makeCollectionsUnmodifiable: false)
@@ -44,14 +42,14 @@ const _tooLarge = FormatException("This backup is too large to preview.");
 Future<Backup> readBackup(Stream<List<int>> bytes) async {
   final reader = _Frames(StreamIterator(bytes));
   try {
-    final size = await reader.length();
+    final int size = await reader.length();
     if (size > 32 * 1024 * 1024) throw _tooLarge;
     final json = Uint8List(size);
     await reader.consume(size, into: json);
-    final (backup, attachments) = await compute(_project, json);
-    var total = size + 4;
+    final (Backup backup, int attachments) = await compute(_project, json);
+    int total = size + 4;
     for (var index = 0; index < attachments; index++) {
-      final length = await reader.length();
+      final int length = await reader.length();
       total += length + 4;
       if (length > 0xffffff || total > 8 * 1024 * 1024 * 1024) throw _tooLarge;
       await reader.consume(length);
@@ -89,7 +87,7 @@ class _Frames {
     var written = 0;
     while (written < size) {
       if (!await hasBytes()) throw _invalid;
-      final count = (_chunk.length - _offset).clamp(0, size - written);
+      final int count = (_chunk.length - _offset).clamp(0, size - written);
       into?.setRange(written, written + count, _chunk, _offset);
       written += count;
       _offset += count;
@@ -102,7 +100,7 @@ typedef _Row = Map<String, Object?>;
 Iterable<_Row> _rows(Object? section, int limit) sync* {
   if (section is! List<Object?>) throw _invalid;
   if (section.length > limit) throw _tooLarge;
-  for (final row in section) {
+  for (final Object? row in section) {
     if (row is! _Row) throw _invalid;
     yield row;
   }
@@ -121,20 +119,20 @@ String? _string(Object? value) =>
   }
   if (root is! _Row || root.length > 64) throw _invalid;
   final indices = <int>{};
-  for (final attachment in _rows(root["atts"], 250000)) {
+  for (final _Row attachment in _rows(root["atts"], 250000)) {
     if (!attachment.containsKey("bytes_id")) continue;
-    final id = attachment["bytes_id"];
+    final Object? id = attachment["bytes_id"];
     if (id is! int || id < 0 || !indices.add(id)) throw _invalid;
   }
   if (indices.any((i) => i >= indices.length)) throw _invalid;
 
   final titles = <String, String>{};
-  for (final chat in _rows(root["chats"], 100000)) {
-    final id = _string(chat["guid"]);
+  for (final _Row chat in _rows(root["chats"], 100000)) {
+    final String? id = _string(chat["guid"]);
     // 1.15 exports also use opaque conversation IDs. Keep the exact ID
     // for joins and require explicit iMessage participant metadata.
-    final members = chat["participants"];
-    final opaque =
+    final Object? members = chat["participants"];
+    final bool opaque =
         id != null &&
         !id.contains(";") &&
         chat["isRpSms"] == false &&
@@ -147,10 +145,10 @@ String? _string(Object? value) =>
       continue;
     }
     if (titles.containsKey(id)) throw _invalid;
-    final participants = chat["participants"];
+    final Object? participants = chat["participants"];
     final names = <String>[];
     if (participants is List<Object?>) {
-      for (final person in participants.whereType<_Row>()) {
+      for (final _Row person in participants.whereType<_Row>()) {
         if (_string(person["address"]) case final name?) names.add(name);
       }
     }
@@ -162,9 +160,9 @@ String? _string(Object? value) =>
   var skipped = 0;
   final messages = <String, List<BackupMessage>>{};
   final seen = <(String, String)>{};
-  for (final row in _rows(root["messages"], 2000000)) {
-    final chat = _string(row["chat"]);
-    final message = _message(row);
+  for (final _Row row in _rows(root["messages"], 2000000)) {
+    final String? chat = _string(row["chat"]);
+    final BackupMessage? message = _message(row);
     if (chat == null ||
         !titles.containsKey(chat) ||
         message == null ||
@@ -175,7 +173,7 @@ String? _string(Object? value) =>
     (messages[chat] ??= []).add(message);
   }
   final chats = <BackupChat>[];
-  for (final entry in messages.entries) {
+  for (final MapEntry<String, List<BackupMessage>> entry in messages.entries) {
     // Preserve export order for messages sharing a timestamp.
     mergeSort(entry.value, compare: (a, b) => a.time.compareTo(b.time));
     chats.add(
@@ -194,9 +192,9 @@ String? _string(Object? value) =>
 }
 
 BackupMessage? _message(_Row row) {
-  final id = _string(row["guid"]);
-  final mine = row["isFromMe"];
-  final ms = row["dateCreated"];
+  final String? id = _string(row["guid"]);
+  final Object? mine = row["isFromMe"];
+  final Object? ms = row["dateCreated"];
   if (id == null ||
       mine is! bool ||
       ms is! int ||
@@ -209,14 +207,14 @@ BackupMessage? _message(_Row row) {
           _string(row["associatedMessageGuid"]) != null)) {
     return null;
   }
-  final handle = row["handle"];
-  final address = handle is _Row ? _string(handle["address"]) : null;
-  final attachments = row["attachments"];
-  final media =
+  final Object? handle = row["handle"];
+  final String? address = handle is _Row ? _string(handle["address"]) : null;
+  final Object? attachments = row["attachments"];
+  final bool media =
       row["hasAttachments"] == true ||
       (attachments is List<Object?> && attachments.isNotEmpty);
-  final parts = row["attributedBody"];
-  var body = _string(row["text"]);
+  final Object? parts = row["attributedBody"];
+  String? body = _string(row["text"]);
   if (body == null && parts is List<Object?>) {
     body = _string(
       parts
@@ -226,7 +224,7 @@ BackupMessage? _message(_Row row) {
           .join(),
     );
   }
-  final text = [
+  final String text = [
     ?_string(row["subject"]),
     ?body,
   ].join("\n").replaceAll("\uFFFC", "");

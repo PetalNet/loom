@@ -38,12 +38,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   /// Initialize flutter_rust_bridge in mock mode.
   /// No libraries for FFI are loaded.
-  static void initMock({
-    required RustLibApi api,
-  }) {
-    instance.initMockImpl(
-      api: api,
-    );
+  static void initMock({required RustLibApi api}) {
+    instance.initMockImpl(api: api);
   }
 
   /// Dispose flutter_rust_bridge
@@ -2409,10 +2405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiLoomLoomSessionUserIdConstMeta =>
-      const TaskConstMeta(
-        debugName: "LoomSession_user_id",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "LoomSession_user_id", argNames: ["that"]);
 
   @override
   Future<UserTrust> crateApiLoomLoomSessionUserTrust({
@@ -2670,10 +2663,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiLoomMediaCancellationCreateConstMeta =>
-      const TaskConstMeta(
-        debugName: "MediaCancellation_create",
-        argNames: [],
-      );
+      const TaskConstMeta(debugName: "MediaCancellation_create", argNames: []);
 
   @override
   Future<void> crateApiLoomSubscriptionCancellationCancel({
@@ -2871,10 +2861,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiLoomInitAppConstMeta => const TaskConstMeta(
-    debugName: "init_app",
-    argNames: [],
-  );
+  TaskConstMeta get kCrateApiLoomInitAppConstMeta =>
+      const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
   Future<(LoomSession, String)> crateApiLoomPasswordLogin({
@@ -3531,10 +3519,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 2) {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_bridge_status(arr[1]),
-    );
+    return (dco_decode_String(arr[0]), dco_decode_bridge_status(arr[1]));
   }
 
   @protected
@@ -3544,10 +3529,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 2) {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_list_String(arr[1]),
-    );
+    return (dco_decode_String(arr[0]), dco_decode_list_String(arr[1]));
   }
 
   @protected
@@ -3557,10 +3539,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 2) {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_String(arr[1]),
-    );
+    return (dco_decode_String(arr[0]), dco_decode_String(arr[1]));
   }
 
   @protected
@@ -3570,10 +3549,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 2) {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_tapback(arr[1]),
-    );
+    return (dco_decode_String(arr[0]), dco_decode_tapback(arr[1]));
   }
 
   @protected
@@ -3688,37 +3664,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
       case 0:
-        return TimelineAction_Edit(
-          body: dco_decode_String(raw[1]),
-        );
+        return TimelineAction_Edit(body: dco_decode_String(raw[1]));
       case 1:
-        return TimelineAction_Reply(
-          body: dco_decode_String(raw[1]),
-        );
+        return TimelineAction_Reply(body: dco_decode_String(raw[1]));
       case 2:
-        return TimelineAction_Reaction(
-          key: dco_decode_String(raw[1]),
-        );
+        return TimelineAction_Reaction(key: dco_decode_String(raw[1]));
       case 3:
-        return TimelineAction_Read(
-          private: dco_decode_bool(raw[1]),
-        );
+        return TimelineAction_Read(private: dco_decode_bool(raw[1]));
       case 4:
         return TimelineAction_Retry();
       case 5:
         return TimelineAction_Cancel();
       case 6:
-        return TimelineAction_RetryReaction(
-          key: dco_decode_String(raw[1]),
-        );
+        return TimelineAction_RetryReaction(key: dco_decode_String(raw[1]));
       case 7:
         return TimelineAction_RetryEdit();
       case 8:
         return TimelineAction_RetryRedaction();
       case 9:
-        return TimelineAction_Redact(
-          reason: dco_decode_opt_String(raw[1]),
-        );
+        return TimelineAction_Redact(reason: dco_decode_opt_String(raw[1]));
       default:
         throw Exception("unreachable");
     }
@@ -5988,14 +5952,10 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   );
 
   Future<String> accountDevices() =>
-      RustLib.instance.api.crateApiLoomLoomSessionAccountDevices(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionAccountDevices(that: this);
 
   Future<String> accountProfile() =>
-      RustLib.instance.api.crateApiLoomLoomSessionAccountProfile(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionAccountProfile(that: this);
 
   Stream<BigInt> contactsUpdates({
     required SubscriptionCancellation cancellation,
@@ -6005,16 +5965,12 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   );
 
   Future<E2eeStatus> e2EeStatus() =>
-      RustLib.instance.api.crateApiLoomLoomSessionE2EeStatus(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionE2EeStatus(that: this);
 
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
   Future<void> fillPreviews() =>
-      RustLib.instance.api.crateApiLoomLoomSessionFillPreviews(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionFillPreviews(that: this);
 
   /// "Delete for me": hides a message on this account's devices only.
   Future<void> hideForMe({required String roomId, required String itemId}) =>
@@ -6026,9 +5982,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
 
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress() =>
-      RustLib.instance.api.crateApiLoomLoomSessionHistoryProgress(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionHistoryProgress(that: this);
 
   /// The Matrix user IDs this account ignores (`m.ignored_user_list`),
   /// sorted: now and on every change, from this device or another.
@@ -6041,15 +5995,11 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
 
   /// A pending request from another of this account's devices, or from
   /// someone else.
-  Future<String?> incomingVerification() =>
-      RustLib.instance.api.crateApiLoomLoomSessionIncomingVerification(
-        that: this,
-      );
+  Future<String?> incomingVerification() => RustLib.instance.api
+      .crateApiLoomLoomSessionIncomingVerification(that: this);
 
   Future<void> logoutHere() =>
-      RustLib.instance.api.crateApiLoomLoomSessionLogoutHere(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionLogoutHere(that: this);
 
   /// Fully-read marker and read receipt (private when `private`) on the
   /// event `up_to`, or the newest, plus clearing "marked unread".
@@ -6096,15 +6046,11 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   /// New messages the account's push rules say should notify, while the
   /// app is open (web notifications, #95). Subscribe once per session.
   Stream<InAppNotice> notifications() =>
-      RustLib.instance.api.crateApiLoomLoomSessionNotifications(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionNotifications(that: this);
 
   /// This account's avatar, a source for `media_bytes`.
   Future<String?> ownAvatar() =>
-      RustLib.instance.api.crateApiLoomLoomSessionOwnAvatar(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionOwnAvatar(that: this);
 
   Future<bool> paginateBack({required String roomId, required int count}) =>
       RustLib.instance.api.crateApiLoomLoomSessionPaginateBack(
@@ -6115,14 +6061,10 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
 
   /// Contacts combined or split by hand, as account-data JSON (#111).
   Future<String> peopleLinks() =>
-      RustLib.instance.api.crateApiLoomLoomSessionPeopleLinks(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionPeopleLinks(that: this);
 
   Future<String?> readContacts() =>
-      RustLib.instance.api.crateApiLoomLoomSessionReadContacts(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionReadContacts(that: this);
 
   /// The room's unsent draft as synced through the account (#413), as the
   /// app's JSON; `None` when there is none.
@@ -6140,10 +6082,8 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
       );
 
   /// Asks every other device of this account; the first to accept wins.
-  Future<String> requestSelfVerification() =>
-      RustLib.instance.api.crateApiLoomLoomSessionRequestSelfVerification(
-        that: this,
-      );
+  Future<String> requestSelfVerification() => RustLib.instance.api
+      .crateApiLoomLoomSessionRequestSelfVerification(that: this);
 
   /// Asks someone else to compare emoji, in the direct chat with them.
   Future<String> requestUserVerification({required String userId}) =>
@@ -6301,9 +6241,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
       .crateApiLoomLoomSessionSetupRecovery(that: this, password: password);
 
   Stream<String> startSync() =>
-      RustLib.instance.api.crateApiLoomLoomSessionStartSync(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomLoomSessionStartSync(that: this);
 
   Stream<TimelineEdit> timeline({
     required String roomId,
@@ -6341,9 +6279,8 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   Future<void> updateDisplayName({required String name}) => RustLib.instance.api
       .crateApiLoomLoomSessionUpdateDisplayName(that: this, name: name);
 
-  Future<String> userId() => RustLib.instance.api.crateApiLoomLoomSessionUserId(
-    that: this,
-  );
+  Future<String> userId() =>
+      RustLib.instance.api.crateApiLoomLoomSessionUserId(that: this);
 
   /// Whether someone else is verified, and whether this device can verify
   /// them.
@@ -6401,9 +6338,7 @@ class MediaCancellationImpl extends RustOpaque implements MediaCancellation {
   );
 
   Future<void> cancel() =>
-      RustLib.instance.api.crateApiLoomMediaCancellationCancel(
-        that: this,
-      );
+      RustLib.instance.api.crateApiLoomMediaCancellationCancel(that: this);
 }
 
 @sealed
@@ -6434,8 +6369,6 @@ class SubscriptionCancellationImpl extends RustOpaque
         .rust_arc_decrement_strong_count_SubscriptionCancellationPtr,
   );
 
-  Future<void> cancel() =>
-      RustLib.instance.api.crateApiLoomSubscriptionCancellationCancel(
-        that: this,
-      );
+  Future<void> cancel() => RustLib.instance.api
+      .crateApiLoomSubscriptionCancellationCancel(that: this);
 }

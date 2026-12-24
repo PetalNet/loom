@@ -241,13 +241,11 @@ void main() {
     check(find.text("Device verified")).findsOne();
   });
 
-  testWidgets("an account another app set up is asked for that key", (
-    t,
-  ) async {
+  testWidgets("an account another app set up is asked for that key", (t) async {
     await t.binding.setSurfaceSize(const Size(420, 900));
     addTearDown(() => t.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     final pages = <String, Widget>{
       "Unlock": VerifyGate(
         session: _Account(hasBackup: true),
@@ -286,7 +284,7 @@ void main() {
     t,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     await t.pumpWidget(
       ProviderScope(
         overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
@@ -498,7 +496,7 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (context, ref, _) {
-                final card = ref
+                final Contact? card = ref
                     .watch(addressBookProvider(session))
                     .cards
                     .where((c) => c.name == name)

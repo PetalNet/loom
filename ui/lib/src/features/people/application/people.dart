@@ -21,28 +21,28 @@ part "people.g.dart";
 
 extension PeopleBookOf on Ref {
   PeopleBook peopleBookOf(LoomSession session) {
-    final b = watch(peopleSourceProvider);
+    final PeopleBook b = watch(peopleSourceProvider);
     if (!watch(offlinePreviewProvider)) {
-      final book = watch(addressBookProvider(session));
+      final AddressBook book = watch(addressBookProvider(session));
       return PeopleBook(book.cards, book.pinIds.toSet(), {}, canonical: true);
     }
-    final remote = watch(manualPeopleProvider(session)).value ?? noLinks;
+    final PeopleLinks remote =
+        watch(manualPeopleProvider(session)).value ?? noLinks;
     // Only this one preference shapes the book. Other writes must not
     // rebuild every person and inbox row.
-    final saved = watch(
-      controlProvider(
-        session,
-      ).select((c) => c.local("deviceLinks", null) as String?),
+    final String? saved = watch(
+      controlProvider(session)
+          .select((c) => c.local("deviceLinks", null) as String?),
     );
-    final device = saved == null ? noLinks : parseLinks(saved);
+    final PeopleLinks device = saved == null ? noLinks : parseLinks(saved);
     var links = remote;
-    for (final link in device.links) {
+    for (final Set<String> link in device.links) {
       links = combineRooms(links, link);
     }
     if (device.apart.isNotEmpty) links = splitRooms(links, device.apart);
     // The preview's fixture people take the same hand-made moves between
     // Chats and Channels as the live address book's cards (#426).
-    final moves = watch(
+    final IMap<String, bool> moves = watch(
       addressBookProvider(session).select((book) => book.channelMoves),
     );
     return PeopleBook(
@@ -103,19 +103,21 @@ class ManualPeople extends _$ManualPeople {
   // A link involving a local bridge lives exclusively on this device.
   Future<void> _change(List<Contact> people, {required bool split}) {
     if (!ref.read(offlinePreviewProvider)) {
-      final book = ref.read(addressBookProvider(session));
+      final AddressBook book = ref.read(addressBookProvider(session));
       return split
           ? book.split(people.first)
           : book.link(people.first, people.last);
     }
-    final rooms = {
+    final Set<String> rooms = {
       for (final p in people)
         for (final r in p.routes) r.roomId,
     };
-    final change = split ? splitRooms : combineRooms;
-    final prefs = ref.read(controlProvider(session));
+    final PeopleLinks Function(PeopleLinks p, Set<String> rooms) change = split
+        ? splitRooms
+        : combineRooms;
+    final Control prefs = ref.read(controlProvider(session));
     final raw = prefs.local("deviceLinks", null) as String?;
-    final device = raw == null ? noLinks : parseLinks(raw);
+    final PeopleLinks device = raw == null ? noLinks : parseLinks(raw);
     if (rooms.any(
           (id) =>
               ref.read(networkRegistryProvider(session)).forRoom(id).deviceOnly,
@@ -128,7 +130,7 @@ class ManualPeople extends _$ManualPeople {
   }
 
   Future<void> _save(PeopleLinks next) async {
-    final before = state;
+    final AsyncValue<PeopleLinks> before = state;
     state = AsyncData(next);
     try {
       await session.setPeopleLinks(encodeLinks(next));

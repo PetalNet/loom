@@ -23,13 +23,13 @@ class _FakeCloud {
   }
 
   void notifyRemote() {
-    for (final c in _controllers) {
+    for (final StreamController<Object?> c in _controllers) {
       if (!c.isClosed) c.add(1);
     }
   }
 
   void close() {
-    for (final c in _controllers) {
+    for (final StreamController<Object?> c in _controllers) {
       unawaited(c.close());
     }
   }
@@ -50,7 +50,7 @@ class _FakePort implements ContactSyncPort {
   @override
   Future<String?> readContacts() async {
     cloud.reads++;
-    final gate = gateFirstRead;
+    final Completer<void>? gate = gateFirstRead;
     if (gate != null) {
       gateFirstRead = null;
       await gate.future;
@@ -119,7 +119,7 @@ void main() {
       ..pin("c", true);
     final offline = ContactStore()..importPins(["a", "b"]);
     check(offline.pins).deepEquals(["a", "b"]);
-    final before = offline.encode();
+    final String before = offline.encode();
     offline.merge(synced.encode());
     synced.merge(before);
     check(offline.pins).deepEquals(["b", "c"]);
@@ -157,8 +157,12 @@ void main() {
     () {
       final book = AddressBook(MockLoom(), null, noLinks, preview: false);
       addTearDown(book.dispose);
-      final local = _room("local:imessage:x", "Ana", "tel:+15550002");
-      final pinned = _room(
+      final RoomSummary local = _room(
+        "local:imessage:x",
+        "Ana",
+        "tel:+15550002",
+      );
+      final RoomSummary pinned = _room(
         "!fav:example.org",
         "Maya",
         "mailto:maya@example.org",
@@ -184,7 +188,7 @@ void main() {
     b
       ..move("b", 0)
       ..save("e");
-    final previous = a.encode();
+    final String previous = a.encode();
     a.merge(b.encode());
     b.merge(previous);
     check(a.encode()).equals(b.encode());
@@ -221,7 +225,11 @@ void main() {
       final book = AddressBook(MockLoom(), null, noLinks, preview: true);
       addTearDown(book.dispose);
       book.store.phone("primary", "Maya", ["tel:+15550001"]);
-      final chat = _room("local:imessage:private", "Maya", "tel:+15550001");
+      final RoomSummary chat = _room(
+        "local:imessage:private",
+        "Maya",
+        "tel:+15550001",
+      );
       book.update([chat]);
       check(book.cards.single.id).equals("primary");
       await book.pin("primary", true);
@@ -239,9 +247,13 @@ void main() {
     () async {
       final book = AddressBook(MockLoom(), null, noLinks, preview: true);
       addTearDown(book.dispose);
-      final first = _room("!old", "Maya", "mailto:maya@example.org");
+      final RoomSummary first = _room(
+        "!old",
+        "Maya",
+        "mailto:maya@example.org",
+      );
       book.update([first]);
-      final id = book.cards.single.id;
+      final String id = book.cards.single.id;
       await book.pin(id, true);
       book.store.put("name/$id", "Maya H");
       book.update([_room("!new", "Other", "mailto:MAYA@example.org"), first]);
@@ -259,8 +271,8 @@ void main() {
     deviceA.pin("child", true);
     deviceB.link("main", "child");
 
-    final snapA = deviceA.encode();
-    final snapB = deviceB.encode();
+    final String snapA = deviceA.encode();
+    final String snapB = deviceB.encode();
     deviceA.merge(snapB);
     deviceB.merge(snapA);
 
@@ -278,8 +290,12 @@ void main() {
     () async {
       final cloud = _FakeCloud();
       addTearDown(cloud.close);
-      final alice = _room("!alice:beeper.com", "Alice", "tel:+15550001");
-      final bob = _room("!bob:beeper.com", "Bob", "tel:+15550002");
+      final RoomSummary alice = _room(
+        "!alice:beeper.com",
+        "Alice",
+        "tel:+15550001",
+      );
+      final RoomSummary bob = _room("!bob:beeper.com", "Bob", "tel:+15550002");
 
       final deviceA = AddressBook(
         MockLoom(),
@@ -319,7 +335,7 @@ void main() {
 
       // Pin Alice on Device A and flush; Device B receives the remote update
       // stream event and refreshes immediately without waiting for the 2-min poll.
-      final aliceId = deviceA.sources[alice.id]!;
+      final String aliceId = deviceA.sources[alice.id]!;
       await deviceA.pin(aliceId, true);
       await deviceA.sync();
       // Let Device B's stream-triggered sync run to completion.
@@ -345,11 +361,15 @@ void main() {
     () async {
       final book = AddressBook(MockLoom(), null, noLinks, preview: true);
       addTearDown(book.dispose);
-      final maya = _room("!maya", "Maya", "mailto:maya@example.org");
-      final ana = _room("!ana", "Ana", "mailto:ana@example.org");
+      final RoomSummary maya = _room(
+        "!maya",
+        "Maya",
+        "mailto:maya@example.org",
+      );
+      final RoomSummary ana = _room("!ana", "Ana", "mailto:ana@example.org");
       book.update([maya, ana]);
-      final id = book.sources[maya.id]!;
-      final other = book.sources[ana.id]!;
+      final String id = book.sources[maya.id]!;
+      final String other = book.sources[ana.id]!;
       Kind kind(String id) => book.cards.firstWhere((c) => c.id == id).kind;
       check(kind(id)).equals(Kind.chats);
       check(book.channelMoves.unlock).isEmpty();
@@ -377,10 +397,10 @@ void main() {
   test("a server's own channel is in Channels with nothing stored", () async {
     final book = AddressBook(MockLoom(), null, noLinks, preview: true);
     addTearDown(book.dispose);
-    final channel = _room("!general", "general", "", channel: true);
-    final chat = _room("!maya", "Maya", "mailto:maya@example.org");
+    final RoomSummary channel = _room("!general", "general", "", channel: true);
+    final RoomSummary chat = _room("!maya", "Maya", "mailto:maya@example.org");
     book.update([channel, chat]);
-    final id = book.sources[channel.id]!;
+    final String id = book.sources[channel.id]!;
     Kind kind(String id) => book.cards.firstWhere((c) => c.id == id).kind;
     check(kind(id)).equals(Kind.channels);
     check(kind(book.sources[chat.id]!)).equals(Kind.chats);
@@ -393,11 +413,11 @@ void main() {
   test("a pin stays on a chat moved to Channels and back", () async {
     final book = AddressBook(MockLoom(), null, noLinks, preview: true);
     addTearDown(book.dispose);
-    final maya = _room("!maya", "Maya", "mailto:maya@example.org");
-    final ana = _room("!ana", "Ana", "mailto:ana@example.org");
+    final RoomSummary maya = _room("!maya", "Maya", "mailto:maya@example.org");
+    final RoomSummary ana = _room("!ana", "Ana", "mailto:ana@example.org");
     book.update([maya, ana]);
-    final id = book.sources[maya.id]!;
-    final other = book.sources[ana.id]!;
+    final String id = book.sources[maya.id]!;
+    final String other = book.sources[ana.id]!;
     await book.pin(other, true);
     await book.pin(id, true);
     check(book.pinIds).deepEquals([other, id]);
@@ -410,8 +430,12 @@ void main() {
   test("a move to Channels reaches a second device and a restart", () async {
     final cloud = _FakeCloud();
     addTearDown(cloud.close);
-    final alice = _room("!alice:beeper.com", "Alice", "tel:+15550001");
-    final bob = _room("!bob:beeper.com", "Bob", "tel:+15550002");
+    final RoomSummary alice = _room(
+      "!alice:beeper.com",
+      "Alice",
+      "tel:+15550001",
+    );
+    final RoomSummary bob = _room("!bob:beeper.com", "Bob", "tel:+15550002");
     AddressBook device() {
       final book = AddressBook(
         MockLoom(),
@@ -431,13 +455,13 @@ void main() {
     Kind kind(AddressBook book, RoomSummary room) =>
         book.cards.firstWhere((c) => c.id == book.sources[room.id]).kind;
 
-    final deviceA = device();
-    final deviceB = device();
+    final AddressBook deviceA = device();
+    final AddressBook deviceB = device();
     await deviceA.sync();
     await deviceB.sync();
     check(kind(deviceB, alice)).equals(Kind.chats);
 
-    final id = deviceA.sources[alice.id]!;
+    final String id = deviceA.sources[alice.id]!;
     await deviceA.pin(id, true);
     await deviceA.setChannel(id, on: true);
     await deviceA.sync();
@@ -449,7 +473,7 @@ void main() {
     check(deviceB.pinIds).deepEquals([id]);
 
     // A device set up afterwards has nothing but the synced book.
-    final restarted = device();
+    final AddressBook restarted = device();
     await restarted.sync();
     check(kind(restarted, alice)).equals(Kind.channels);
     check(restarted.pinIds).deepEquals([id]);
@@ -469,7 +493,11 @@ void main() {
         ..readError = "Unlock contact sync with recovery";
       addTearDown(cloud.close);
       final gate = Completer<void>();
-      final room = _room("!chat:beeper.com", "Chat", "tel:+15551111");
+      final RoomSummary room = _room(
+        "!chat:beeper.com",
+        "Chat",
+        "tel:+15551111",
+      );
       final book = AddressBook(
         MockLoom(),
         null,
@@ -483,9 +511,9 @@ void main() {
         ..legacy = noLinks
         ..update([room]);
 
-      final first = book.sync();
+      final Future<void> first = book.sync();
       // Second call arrives while first is still awaiting readContacts().
-      final second = book.sync(recoveryKey: "TEST-RECOVERY-KEY");
+      final Future<void> second = book.sync(recoveryKey: "TEST-RECOVERY-KEY");
       gate.complete();
       await Future.wait([first, second]);
 

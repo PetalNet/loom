@@ -24,29 +24,29 @@ void main() {
         "privacy.sendTyping": false,
         "notify.web": true,
       });
-      final prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       ProviderContainer open(String user) => ProviderContainer.test(
         overrides: [
           deviceSettingsProvider.overrideWithValue(prefs),
           ...previewOverrides(_Login(user)),
         ],
       );
-      final a = open("@a:test");
+      final ProviderContainer a = open("@a:test");
       check(a.read(typingPreferenceProvider)).isFalse();
       check(a.read(webNotificationsProvider)).isTrue();
       await pumpEventQueue();
       check(prefs.containsKey("notify.web")).isFalse();
       check(prefs.containsKey("privacy.sendTyping")).isFalse();
-      final b = open("@b:test");
+      final ProviderContainer b = open("@b:test");
       check(b.read(typingPreferenceProvider)).isTrue();
       check(b.read(webNotificationsProvider)).isFalse();
       await b.read(typingPreferenceProvider.notifier).change(enabled: false);
       await b.read(webNotificationsProvider.notifier).change(enabled: true);
       await purgeSettings("@a:test");
-      final reopened = open("@a:test");
+      final ProviderContainer reopened = open("@a:test");
       check(reopened.read(typingPreferenceProvider)).isTrue();
       check(reopened.read(webNotificationsProvider)).isFalse();
-      final other = open("@b:test");
+      final ProviderContainer other = open("@b:test");
       check(other.read(typingPreferenceProvider)).isFalse();
       check(other.read(webNotificationsProvider)).isTrue();
     },
@@ -56,7 +56,7 @@ void main() {
       "network.@a:test.discord.icon": false,
       "network.@a:test.discord.notifications": false,
     });
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     final control = Control("@a:test", prefs);
     const scope = "account:discord:work";
     check(control.value("icon", true, scope: scope)).isFalse();

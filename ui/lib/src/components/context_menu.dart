@@ -64,12 +64,12 @@ class _ContextMenuRoute<T> extends PopupRoute<T> {
 
   /// Repeats the right-click [p] on the page, once this menu is off it.
   void _rightClickAfterClose(PointerDownEvent p) {
-    final binding = WidgetsBinding.instance;
+    final WidgetsBinding binding = WidgetsBinding.instance;
     binding
       ..addPostFrameCallback((_) {
         if (isActive) return;
         // Its own pointer: the real one is still down.
-        final pointer = -1 - p.pointer;
+        final int pointer = -1 - p.pointer;
         binding
           ..handlePointerEvent(
             PointerDownEvent(
@@ -144,7 +144,7 @@ class _ContextMenuState<T extends Object> extends State<_ContextMenu<T>> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     final surface = MenuStyle(
       backgroundColor: WidgetStatePropertyAll(s.surfaceContainerHigh),
       surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),

@@ -31,7 +31,7 @@ TimelineGap? gapAbove(
   required bool merged,
   HistoryStart? start,
 }) {
-  final gap = (
+  final ({bool day, bool network, HistoryStart? start}) gap = (
     start: prev == null ? start : null,
     network: merged && prev?.roomId != e.roomId,
     day: prev == null || !DateUtils.isSameDay(prev.time, e.time),
@@ -68,16 +68,16 @@ class TimelineDivider extends StatelessWidget {
     final line = Expanded(
       child: Divider(height: 1, color: Theme.of(c).colorScheme.outlineVariant),
     );
-    final style = type(12, FontWeight.w500, c.muted);
+    final TextStyle style = type(12, FontWeight.w500, c.muted);
     return Padding(
       padding: const EdgeInsets.fromLTRB(_inset, 16, _inset, 12),
       child: LayoutBuilder(
         builder: (c, box) {
-          final max = math.max<double>(
+          final double max = math.max<double>(
             0,
             box.maxWidth - 2 * (_gap + _minLine),
           );
-          final rows = _rows(c, style, max);
+          final List<_Parts> rows = _rows(c, style, max);
           return Row(
             spacing: _gap,
             children: [
@@ -114,22 +114,22 @@ class TimelineDivider extends StatelessWidget {
         textScaler: MediaQuery.textScalerOf(c),
         maxLines: 1,
       )..layout();
-      final w = painter.width;
+      final double w = painter.width;
       painter.dispose();
       return w;
     }
 
     // A cut network name still shows a few letters.
-    final least = width("Mmmm…");
+    final double least = width("Mmmm…");
     bool fits(_Parts r, {bool cut = false}) {
-      final label = r.network ? width(network!.label) : 0.0;
-      final parts = [
+      final double label = r.network ? width(network!.label) : 0.0;
+      final List<double> parts = [
         if (r.start case final s?) width(s),
         if (r.network)
           _mark + _markGap + (cut ? math.min(label, least) : label),
         if (r.day) width(day!),
       ];
-      final dots =
+      final double dots =
           (parts.length - 1) * width(_dot) +
           (r.start != null && r.network ? _dotGap : 0);
       // Rounding must not cut what was measured to fit.
@@ -138,14 +138,26 @@ class TimelineDivider extends StatelessWidget {
 
     final hasNetwork = network != null;
     final hasDay = day != null;
-    final full = (start: start?.text, network: hasNetwork, day: hasDay);
+    final ({bool day, bool network, String? start}) full = (
+      start: start?.text,
+      network: hasNetwork,
+      day: hasDay,
+    );
     if (fits(full)) return [full];
     // Without a short form, the start goes on its own row instead.
     if (start == null || start!.short != null) {
-      final short = (start: start?.short, network: hasNetwork, day: hasDay);
+      final ({bool day, bool network, String? start}) short = (
+        start: start?.short,
+        network: hasNetwork,
+        day: hasDay,
+      );
       if (fits(short, cut: true)) return [short];
     }
-    final rest = (start: null, network: hasNetwork, day: hasDay);
+    final ({bool day, bool network, Null start}) rest = (
+      start: null,
+      network: hasNetwork,
+      day: hasDay,
+    );
     return [
       if (start case final s?)
         (start: s.short ?? s.text, network: false, day: false),

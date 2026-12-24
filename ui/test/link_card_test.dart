@@ -19,11 +19,14 @@ import "package:material_ui/material_ui.dart";
 
 void main() {
   test("web links, and whether one is the whole message", () {
-    final only = webLinks("  https://www.androidauthority.com/a-b-123/ ").first;
+    final ({String? shown, Uri uri, bool whole}) only = webLinks(
+      "  https://www.androidauthority.com/a-b-123/ ",
+    ).first;
     check(only.uri.host).equals("www.androidauthority.com");
     check(only.whole).isTrue();
-    final inText = webLinks("see (https://x.org/a), then [b](https://y.org)")
-        .first;
+    final ({String? shown, Uri uri, bool whole}) inText = webLinks(
+      "see (https://x.org/a), then [b](https://y.org)",
+    ).first;
     check(inText.uri.toString()).equals("https://x.org/a");
     check(inText.whole).isFalse();
     check(
@@ -45,7 +48,8 @@ void main() {
   test("tracked links: only trackers go, other parameters stay as written", () {
     String clean(String text, {Set<String> keep = const {}}) {
       var out = text;
-      for (final f in trackedLinks(text, keep: keep).reversed) {
+      for (final ({String clean, int end, List<String> removed, int start}) f
+          in trackedLinks(text, keep: keep).reversed) {
         out = out.replaceRange(f.start, f.end, f.clean);
       }
       return out;
@@ -147,8 +151,8 @@ void main() {
       session.first.complete();
       await settle();
     });
-    final first = t.getSize(find.byType(Image).first);
-    final last = t.getSize(find.byType(Image).last);
+    final Size first = t.getSize(find.byType(Image).first);
+    final Size last = t.getSize(find.byType(Image).last);
     check(find.byType(Image)).findsExactly(2);
     check(first.width).equals(LinkCard.width);
     check(last.width).isLessThan(100);
@@ -262,7 +266,7 @@ void main() {
   });
 
   group("the preview service", () {
-    final base = Uri.parse("https://app.example/_preview/");
+    final Uri base = Uri.parse("https://app.example/_preview/");
     final asked = <Uri>[];
     MockClient service(int status, Map<String, Object?> body) =>
         MockClient((r) async {
@@ -280,7 +284,7 @@ void main() {
     test(
       "a preview opens its final link and its image comes from the service",
       () async {
-        final p = (await fetchLinkPreview(
+        final LinkPreview p = (await fetchLinkPreview(
           service(200, {
             "final_url": "https://news.example/story",
             "removed": ["utm_source"],
@@ -307,7 +311,7 @@ void main() {
     test(
       "a lookalike comes back with no preview, and the shown domain is sent",
       () async {
-        final p = (await fetchLinkPreview(
+        final LinkPreview p = (await fetchLinkPreview(
           service(200, {
             "final_url": "https://androidauth0rity-login.com/",
             "lookalike": "androidauthority.com",
@@ -369,7 +373,7 @@ class _Slow extends MockLoom {
     required String url,
     String? shown,
   }) async {
-    final uri = Uri.parse(url);
+    final Uri uri = Uri.parse(url);
     if (uri.host == "none.example") return null;
     if (uri.host == "first.example") await first.future;
     return LinkPreview(

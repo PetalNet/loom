@@ -45,7 +45,7 @@ class ChatControls {
 
   /// Shows [route] in the address bar.
   void go(Endpoint route) {
-    final context = page.currentContext;
+    final BuildContext? context = page.currentContext;
     if (context == null) return;
     GoRouter.maybeOf(context)
         ?.go(Uri(pathSegments: ["", "room", route.roomId]).toString());
@@ -53,7 +53,7 @@ class ChatControls {
 
   void toBottom(Duration duration) {
     if (!scroll.hasClients) return;
-    final bottom = scroll.position.minScrollExtent;
+    final double bottom = scroll.position.minScrollExtent;
     if (MediaQuery.disableAnimationsOf(
       scroll.position.context.storageContext,
     )) {
@@ -77,22 +77,22 @@ class ChatControls {
   /// emoji button that anchors it: the side of [at] with room, top-aligned
   /// with it, or bottom-aligned when that would run off the bottom.
   Offset? _besides(Rect at) {
-    final context = emojiButton.currentContext;
+    final BuildContext? context = emojiButton.currentContext;
     if (context == null) return null;
-    final anchor = context.findRenderObject();
-    final screen = Overlay.of(context).context.findRenderObject();
+    final RenderObject? anchor = context.findRenderObject();
+    final RenderObject? screen = Overlay.of(context).context.findRenderObject();
     if (anchor is! RenderBox || screen is! RenderBox) return null;
     const edge = 12.0;
     const gap = 4.0;
-    const s = emojiPopoverSize;
-    final area = (Offset.zero & screen.size).deflate(edge);
+    const Size s = emojiPopoverSize;
+    final Rect area = (Offset.zero & screen.size).deflate(edge);
     final rect = Rect.fromPoints(
       screen.globalToLocal(at.topLeft),
       screen.globalToLocal(at.bottomRight),
     );
-    var x = rect.right + gap;
+    double x = rect.right + gap;
     if (x + s.width > area.right) x = rect.left - gap - s.width;
-    var y = rect.top;
+    double y = rect.top;
     if (y + s.height > area.bottom) y = rect.bottom - s.height;
     final topLeft = Offset(
       x.clamp(area.left, math.max(area.left, area.right - s.width)),
@@ -112,7 +112,9 @@ class ChatControls {
 
 @Riverpod(dependencies: [currentChat, chatAdapter])
 ChatControls chatControls(Ref ref) {
-  final session = ref.watch(currentChatProvider.select((c) => c.session));
+  final LoomSession session = ref.watch(
+    currentChatProvider.select((c) => c.session),
+  );
   final controls = ChatControls(
     ComposerText(
       pill: (m) => MentionPill(session: session, mention: m),

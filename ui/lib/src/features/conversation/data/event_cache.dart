@@ -7,7 +7,7 @@ import "../domain/room_events.dart" show isRoomChange;
 
 /// A timeline's newest 60 events, as the offline cache keeps them.
 String timelineToCache(Iterable<Event> events) {
-  final all = events.toList();
+  final List<Event> all = events.toList();
   return jsonEncode([
     for (final e in all.skip(all.length > 60 ? all.length - 60 : 0))
       eventToJson(e),

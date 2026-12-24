@@ -17,28 +17,28 @@ List<Event> byTime(List<List<Event>> rooms) {
     final dated = <(DateTime, Event)>[];
     var sorted = true;
     for (final e in room) {
-      final last = dated.lastOrNull?.$1;
-      final early = last != null && e.time.isBefore(last);
-      final unsent =
+      final DateTime? last = dated.lastOrNull?.$1;
+      final bool early = last != null && e.time.isBefore(last);
+      final bool unsent =
           e.eventId == null &&
           (e.delivery == Delivery.queued || e.delivery == Delivery.failed);
       dated.add((early && unsent ? last : e.time, e));
       if (early && !unsent) sorted = false;
     }
     if (sorted) return dated;
-    final at = [...dated.indexed]
+    final List<(int, (DateTime, Event))> at = [...dated.indexed]
       ..sort((a, b) {
-        final c = a.$2.$1.compareTo(b.$2.$1);
+        final int c = a.$2.$1.compareTo(b.$2.$1);
         return c != 0 ? c : a.$1 - b.$1;
       });
     return [for (final (_, e) in at) e];
   }
 
-  final runs = [
+  final List<List<(DateTime, Event)>> runs = [
     for (final r in rooms)
       if (r.isNotEmpty) ordered(r),
   ];
-  final at = List.filled(runs.length, 0);
+  final List<int> at = List.filled(runs.length, 0);
   return [
     for (var n = runs.fold(0, (n, r) => n + r.length); n > 0; n--)
       () {
@@ -72,11 +72,13 @@ Map<(String, String), List<ReadReceipt>> seenAt(
   for (final e in list) {
     if (groupRooms.contains(e.roomId)) {
       if (e.delivery == Delivery.system || e.readers.isEmpty) continue;
-      final roomReaders = groupLatest[e.roomId] ??= {};
-      final key = (e.roomId, e.id);
-      for (final r in e.readers) {
+      final Map<String, ({(String, String) key, ReadReceipt receipt})>
+      roomReaders = groupLatest[e.roomId] ??= {};
+      final (String, String) key = (e.roomId, e.id);
+      for (final ReadReceipt r in e.readers) {
         if (r.userId == self || r.userId == e.sender) continue;
-        final was = roomReaders[r.userId];
+        final ({(String, String) key, ReadReceipt receipt})? was =
+            roomReaders[r.userId];
         if (was == null ||
             (r.ts ?? BigInt.zero) >= (was.receipt.ts ?? BigInt.zero)) {
           roomReaders[r.userId] = (key: key, receipt: r);
@@ -87,19 +89,22 @@ Map<(String, String), List<ReadReceipt>> seenAt(
     if (e.delivery != Delivery.received && e.delivery != Delivery.system) {
       lastOwnIn[e.roomId] = e;
     }
-    final own = lastOwnIn[e.roomId];
+    final Event? own = lastOwnIn[e.roomId];
     if (own == null || e.readers.isEmpty) continue;
-    final readers = at[(own.roomId, own.id)] ??= {};
-    for (final r in e.readers) {
-      final was = readers[r.userId];
+    final Map<String, ReadReceipt> readers = at[(own.roomId, own.id)] ??= {};
+    for (final ReadReceipt r in e.readers) {
+      final ReadReceipt? was = readers[r.userId];
       if (was == null || (r.ts ?? BigInt.zero) > (was.ts ?? BigInt.zero)) {
         readers[r.userId] = r;
       }
     }
   }
-  for (final roomReaders in groupLatest.values) {
-    for (final entry in roomReaders.values) {
-      final readers = at[entry.key] ??= {};
+  for (final Map<String, ({(String, String) key, ReadReceipt receipt})>
+      roomReaders
+      in groupLatest.values) {
+    for (final ({(String, String) key, ReadReceipt receipt}) entry
+        in roomReaders.values) {
+      final Map<String, ReadReceipt> readers = at[entry.key] ??= {};
       readers[entry.receipt.userId] = entry.receipt;
     }
   }
@@ -166,7 +171,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     _sameIn(a.readReceipts, b.readReceipts);
 
 DateTime? _writtenAt(TimelineEntry e) => switch (e.written) {
-  final ts? => DateTime.fromMillisecondsSinceEpoch(ts.toInt()),
+  final BigInt ts? => DateTime.fromMillisecondsSinceEpoch(ts.toInt()),
   null => null,
 };
 
@@ -174,10 +179,10 @@ DateTime? _writtenAt(TimelineEntry e) => switch (e.written) {
 // disk cache only know "sending", which remains a valid indeterminate state.
 int? _uploadPercent(TimelineEntry entry) {
   const prefix = "sending:";
-  final state = entry.sendState;
+  final String? state = entry.sendState;
   if (!entry.isOwn || state == null || !state.startsWith(prefix)) return null;
   if (entry.delivery != null && entry.delivery != "sending") return null;
-  final value = int.tryParse(state.substring(prefix.length), radix: 10);
+  final int? value = int.tryParse(state.substring(prefix.length), radix: 10);
   return value != null && value >= 0 && value <= 100 ? value : null;
 }
 
@@ -204,7 +209,7 @@ class RoomEvents {
   var _last = <String, (TimelineEntry, Event)>{};
 
   List<Event> call(List<TimelineEntry> entries) {
-    final last = _last;
+    final Map<String, (TimelineEntry, Event)> last = _last;
     final next = <String, (TimelineEntry, Event)>{};
     final events = <Event>[];
     for (final e in entries) {
@@ -212,8 +217,8 @@ class RoomEvents {
       if (isRoomChange(e.kind) && (!roomChanges || e.body.trim().isEmpty)) {
         continue;
       }
-      final was = last[e.id];
-      final event =
+      final (TimelineEntry, Event)? was = last[e.id];
+      final Event event =
           was != null && (identical(was.$1, e) || _sameEntry(was.$1, e))
           ? was.$2
           : _event(e, was?.$2);
@@ -227,7 +232,7 @@ class RoomEvents {
   Event _event(TimelineEntry e, Event? was) {
     // An emote reads as one line with its sender, wherever it is shown or
     // copied (#233).
-    final emote = e.kind == "emote"
+    final String? emote = e.kind == "emote"
         ? senderLabel(e.senderName, e.sender)
         : null;
     final now = Event(

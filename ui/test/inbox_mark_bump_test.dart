@@ -26,7 +26,7 @@ void main() {
     await t.pumpAndSettle();
 
     // The list's rows, top to bottom, that are read and wear a mark.
-    final list = find.byType(SliverList);
+    final Finder list = find.byType(SliverList);
     String idOf(Element row) => (row.widget as GhostRowEffect).contact.id;
     List<Element> rows() =>
         find
@@ -43,18 +43,18 @@ void main() {
       of: find.byWidget(row.widget),
       matching: find.byType(MarkBump),
     );
-    final before = rows();
+    final List<Element> before = rows();
     check(before.length).isGreaterThan(3);
-    final row = before
+    final Element row = before
         .skip(2)
         .firstWhere(
           (r) =>
               bumpIn(r).evaluate().isNotEmpty &&
               t.widget<MarkBump>(bumpIn(r)).count == 0,
         );
-    final id = idOf(row);
-    final state = t.state(bumpIn(row));
-    final room = session.book.contacts
+    final String id = idOf(row);
+    final State<StatefulWidget> state = t.state(bumpIn(row));
+    final String room = session.book.contacts
         .firstWhere((p) => p.id == id)
         .routes
         .first
@@ -68,13 +68,13 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
 
-    final after = rows();
+    final List<Element> after = rows();
     check(idOf(after.first)).equals(id);
-    final bump = bumpIn(after.first);
+    final Finder bump = bumpIn(after.first);
     check(t.widget<MarkBump>(bump).count).equals(1);
     // The same row, moved: not a new one that starts with the count it has.
     check(identical(t.state(bump), state)).isTrue();
-    final scale = t.widget<ScaleTransition>(
+    final ScaleTransition scale = t.widget<ScaleTransition>(
       find.descendant(of: bump, matching: find.byType(ScaleTransition)).first,
     );
     check(scale.scale.value).isGreaterThan(1.05);

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:loom_openbubbles_frb/flutter_rust_bridge_for_generated_io.dart' show ExternalLibrary;
+import 'package:loom_openbubbles_frb/flutter_rust_bridge_for_generated_io.dart'
+    show ExternalLibrary;
 
 import 'src/upstream/frb_generated.dart';
 import 'src/upstream/api/api.dart' as upstream;

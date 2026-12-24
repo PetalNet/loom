@@ -160,8 +160,8 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
   }
 
   Endpoint? _next(Endpoint from, double dir) {
-    final i = widget.routes.indexWhere((r) => r.roomId == from.roomId);
-    final j = dir < 0 ? i + 1 : i - 1;
+    final int i = widget.routes.indexWhere((r) => r.roomId == from.roomId);
+    final int j = dir < 0 ? i + 1 : i - 1;
     return i < 0 || dir == 0 || j < 0 || j >= widget.routes.length
         ? null
         : widget.routes[j];
@@ -184,8 +184,8 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
         p: lerpDouble(_p0, _goal, swift.transform(_settle.value))!,
       );
     }
-    final dir = _dx.value.sign;
-    final to = _next(from, dir);
+    final double dir = _dx.value.sign;
+    final Endpoint? to = _next(from, dir);
     return (
       dir: dir,
       to: to,
@@ -197,7 +197,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
     if (widget.locked || widget.routes.length < 2) return;
     if (_from case final from?) {
       // Caught while settling: carry on from where the labels are.
-      final at = _pose(from);
+      final ({double dir, double p, Endpoint? to}) at = _pose(from);
       _settle.stop();
       if (_picked && at.to != null) {
         // The switch already happened, so the swipe now starts from the new
@@ -217,11 +217,11 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
   }
 
   void _update(double delta) {
-    final from = _from;
+    final Endpoint? from = _from;
     if (!_dragging || from == null) return;
     _dx.value += delta;
-    final at = _pose(from);
-    final armed = at.to != null && at.p >= _commit;
+    final ({double dir, double p, Endpoint? to}) at = _pose(from);
+    final bool armed = at.to != null && at.p >= _commit;
     if (armed != _armed) {
       _armed = armed;
       ref.read(preferencesProvider.notifier).tick();
@@ -229,12 +229,12 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
   }
 
   void _end(double velocity, {bool cancelled = false}) {
-    final from = _from;
+    final Endpoint? from = _from;
     if (!_dragging || from == null) return;
-    final at = _pose(from);
-    final flick = velocity.abs() > _flick;
+    final ({double dir, double p, Endpoint? to}) at = _pose(from);
+    final bool flick = velocity.abs() > _flick;
     final along = velocity.sign == at.dir;
-    final go =
+    final bool go =
         !cancelled &&
         !widget.locked &&
         at.to != null &&
@@ -247,7 +247,10 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
     _settle.value = 0;
     setState(() => _dragging = false);
     if (go) widget.onPick(at.to!);
-    final run = _settle.animateTo(1, duration: context.motion * 1.5);
+    final TickerFuture run = _settle.animateTo(
+      1,
+      duration: context.motion * 1.5,
+    );
     unawaited(
       run.whenComplete(() {
         if (!mounted || _dragging) return;
@@ -269,19 +272,21 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
 
   @override
   Widget build(BuildContext c) {
-    final from = _from ?? widget.current;
-    final still = MediaQuery.disableAnimationsOf(c);
+    final Endpoint from = _from ?? widget.current;
+    final bool still = MediaQuery.disableAnimationsOf(c);
     final room = BoxConstraints(maxWidth: MediaQuery.sizeOf(c).width);
     return AnimatedBuilder(
       animation: Listenable.merge([_dx, _settle]),
       builder: (c, _) {
-        final at = _from == null ? (dir: 0.0, to: null, p: 0.0) : _pose(from);
+        final ({double dir, double p, Endpoint? to}) at = _from == null
+            ? (dir: 0.0, to: null, p: 0.0)
+            : _pose(from);
         // Reduced motion: no slide. The label swaps when letting go would
         // switch, and swaps back if the finger returns.
-        final p = still ? (at.p >= _commit ? 1.0 : 0.0) : at.p;
-        final to = at.to;
-        final width = _width(from) ?? 0;
-        final x =
+        final double p = still ? (at.p >= _commit ? 1.0 : 0.0) : at.p;
+        final Endpoint? to = at.to;
+        final double width = _width(from) ?? 0;
+        final double x =
             at.dir *
             p *
             (to == null ? (still ? 0 : _lean) : _travel(from, to, at.dir));
@@ -391,7 +396,7 @@ class NetworkSwipeArea extends StatelessWidget {
       child,
       Positioned.fill(
         child: switch (swipe) {
-          final swipe? when enabled => ValueListenableBuilder(
+          final NetworkSwipe swipe? when enabled => ValueListenableBuilder(
             valueListenable: swipe.idle,
             builder: (c, idle, _) =>
                 idle ? _Catcher(swipe) : const SizedBox.shrink(),
@@ -433,7 +438,7 @@ class _CatcherState extends State<_Catcher> {
     // Typing began mid-swipe: let the label spring back, once this frame's
     // build is over.
     if (_dragging) {
-      final swipe = widget.swipe;
+      final NetworkSwipe swipe = widget.swipe;
       WidgetsBinding.instance.addPostFrameCallback((_) => swipe.cancel());
     }
     super.dispose();

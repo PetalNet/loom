@@ -28,7 +28,10 @@ typedef TapbackEntry = ({
 List<TapbackEntry> tapbacksOf(Event e) => [
   for (final MapEntry(:key, :value) in e.reactions.entries)
     () {
-      final unique = value.where((s) => s.trim().isNotEmpty).toSet().toIList();
+      final IList<String> unique = value
+          .where((s) => s.trim().isNotEmpty)
+          .toSet()
+          .toIList();
       return (
         key: key,
         count: unique.isEmpty ? value.length : unique.length,
@@ -39,11 +42,9 @@ List<TapbackEntry> tapbacksOf(Event e) => [
             e.tapbacks[key] ??
             switch (e.myReactions[key]) {
               null => null,
-              "failed" || "failed_permanent" => const Tapback(
-                step: "failed",
-                retry: false,
-              ),
-              final s => Tapback(step: s, retry: false),
+              "failed" ||
+              "failed_permanent" => const Tapback(step: "failed", retry: false),
+              final String s => Tapback(step: s, retry: false),
             },
       );
     }(),
@@ -55,7 +56,7 @@ List<TapbackEntry> tapbacksOf(Event e) => [
 Color tapbackFill(ColorScheme cs, TapbackEntry t) {
   if (!t.mine) return cs.surfaceContainerHigh;
   // Retriable bridge failures stay at Sent until the explicit Retry.
-  final failed = t.step?.step == "failed" && !(t.step?.retry ?? false);
+  final bool failed = t.step?.step == "failed" && !(t.step?.retry ?? false);
   return failed ? cs.errorContainer : cs.primaryContainer;
 }
 
@@ -141,14 +142,14 @@ class _ReactionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final s = entry.step?.step;
-    final mine = entry.mine;
-    final failed = mine && s == "failed" && !(entry.step?.retry ?? false);
-    final sending = mine && s == "sending";
-    final fill = tapbackFill(cs, entry);
-    final faces = entry.senders.take(3).toList();
-    final ink = failed
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final String? s = entry.step?.step;
+    final bool mine = entry.mine;
+    final bool failed = mine && s == "failed" && !(entry.step?.retry ?? false);
+    final bool sending = mine && s == "sending";
+    final Color fill = tapbackFill(cs, entry);
+    final List<String> faces = entry.senders.take(3).toList();
+    final Color ink = failed
         ? cs.onErrorContainer
         : mine
         ? cs.onPrimaryContainer
@@ -279,8 +280,8 @@ class _MiniInitial extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final clean = id.replaceFirst("@", "");
-    final letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
+    final String clean = id.replaceFirst("@", "");
+    final String letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
     return Container(
       width: size,
       height: size,
@@ -317,8 +318,8 @@ class TapbackRetry extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final retry = bad.step?.retry ?? false;
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final bool retry = bad.step?.retry ?? false;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(

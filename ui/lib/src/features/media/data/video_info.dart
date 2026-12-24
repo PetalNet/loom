@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart";
+import "package:video_player/video_player.dart";
 
 import "video_source.dart";
 
@@ -12,11 +13,15 @@ Future<(int?, int?, int?)> videoInfo(
   String mimetype,
   String name,
 ) async {
-  final (ctrl, release) = videoFromBytes(bytes, mimetype, name);
+  final (VideoPlayerController ctrl, void Function() release) = videoFromBytes(
+    bytes,
+    mimetype,
+    name,
+  );
   try {
     await ctrl.initialize().timeout(const Duration(seconds: 5));
-    final v = ctrl.value;
-    final ms = v.duration.inMilliseconds;
+    final VideoPlayerValue v = ctrl.value;
+    final int ms = v.duration.inMilliseconds;
     return (
       v.size.width > 0 ? v.size.width.round() : null,
       v.size.height > 0 ? v.size.height.round() : null,

@@ -17,16 +17,16 @@ void main() {
       const channel = MethodChannel("dev.petalnet.loom/local_imessage");
       final network = OpenBubblesNetwork();
       const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
-      final messenger = t.binding.defaultBinaryMessenger
-        ..setMockMethodCallHandler(
-          alerts,
-          (_) async => {
-            "background": false,
-            "enabled": true,
-            "permission": false,
-            "preview": "private",
-          },
-        );
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger..setMockMethodCallHandler(
+            alerts,
+            (_) async => {
+              "background": false,
+              "enabled": true,
+              "permission": false,
+              "preview": "private",
+            },
+          );
       addTearDown(() => messenger.setMockMethodCallHandler(alerts, null));
       addTearDown(() {
         network.dispose();

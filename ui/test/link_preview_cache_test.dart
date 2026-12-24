@@ -66,7 +66,7 @@ void main() {
       overrides: [cacheStorageProvider.overrideWithValue(PrefsStorage(prefs))],
     );
     try {
-      final found = await container.read(
+      final LinkPreview? found = await container.read(
         linkPreviewProvider(service, link).future,
       );
       // It is kept after it is shown.
@@ -86,7 +86,7 @@ void main() {
     await show();
     service.offline = true;
     for (final days in [0, 2]) {
-      final found = await withClock(
+      final LinkPreview? found = await withClock(
         Clock(() => DateTime.now().add(Duration(days: days))),
         show,
       );
@@ -116,7 +116,7 @@ void main() {
     final later = Clock(() => DateTime.now().add(const Duration(hours: 25)));
     check((await withClock(later, show))?.lookalike).equals("example.com");
     service.offline = true;
-    final kept = await show();
+    final LinkPreview? kept = await show();
     check(kept?.lookalike).equals("example.com");
     check(kept?.title).isNull();
     service
@@ -136,7 +136,7 @@ void main() {
     () async {
       final storage = PrefsStorage(prefs);
       LinkPreviewCache open() => LinkPreviewCache(storage, "@a:x", limit: 2500);
-      final cache = open();
+      final LinkPreviewCache cache = open();
       Future<void> keep(int n) => cache.write(
         "https://site$n.example",
         null,
@@ -145,7 +145,7 @@ void main() {
       // At once, as in a chat full of links.
       await [for (var n = 0; n < 5; n++) keep(n)].wait;
       Future<List<int>> kept() async {
-        final again = open();
+        final LinkPreviewCache again = open();
         return [
           for (var n = 0; n < 5; n++)
             if (await again.read("https://site$n.example", null) != null) n,
@@ -181,7 +181,7 @@ void main() {
         }) async => scaled == null ? null : (Uint8List(scaled), 688, 360),
       );
       await cache.write(link, null, _preview(link, image: large));
-      final kept = (await cache.read(link, null))!.preview;
+      final LinkPreview kept = (await cache.read(link, null))!.preview;
       check(kept.image?.length).equals(expected);
       check(kept.title).equals("A title");
     }

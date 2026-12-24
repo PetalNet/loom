@@ -104,7 +104,7 @@ Future<bool> startPush() async {
       >()
       ?.requestNotificationsPermission();
   if (!await UnifiedPush.tryUseCurrentOrDefaultDistributor()) {
-    final all = await UnifiedPush.getDistributors();
+    final List<String> all = await UnifiedPush.getDistributors();
     if (all.isEmpty) {
       await _registration("No UnifiedPush distributor installed");
       return false;
@@ -123,7 +123,7 @@ const _endpointKey = "push.endpoint";
 const _generationKey = "alerts.generation";
 
 Future<int> _generation({bool reload = true}) async {
-  final prefs = await SharedPreferences.getInstance();
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   if (reload) await prefs.reload();
   return prefs.getInt(_generationKey) ?? 0;
 }
@@ -134,7 +134,7 @@ String? roomForNotice(String? payload, int generation) {
   if (payload.startsWith("!")) return generation == 0 ? payload : null;
   final prefix = "$generation:";
   if (!payload.startsWith(prefix)) return null;
-  final room = payload.substring(prefix.length);
+  final String room = payload.substring(prefix.length);
   return room.isEmpty ? null : room;
 }
 
@@ -142,7 +142,7 @@ String? roomForNotice(String? payload, int generation) {
 /// (ntfy: `/_matrix/push/v1/notify`). A new endpoint replaces the old one's
 /// pusher: left on the homeserver, it pushed every message a second time.
 Future<void> _register(String endpoint) async {
-  final session = await LiveSession.restore();
+  final LiveSession? session = await LiveSession.restore();
   if (session == null) return;
   if (await _recall() case final old? when old != endpoint) {
     try {
@@ -166,8 +166,8 @@ Future<void> _register(String endpoint) async {
 
 Future<void> _unregister() async {
   await _registration("Unregistered");
-  final session = await LiveSession.restore();
-  final endpoint = await _recall();
+  final LiveSession? session = await LiveSession.restore();
+  final String? endpoint = await _recall();
   if (session == null || endpoint == null) return;
   await session.setPusher(pushkey: endpoint);
   await (await SharedPreferences.getInstance()).remove(_endpointKey);
@@ -177,7 +177,7 @@ Future<void> _onMessage(Uint8List content) async {
   try {
     if (content.length > 65536) return;
     final body = jsonDecode(utf8.decode(content)) as Map<String, Object?>;
-    final notification = body["notification"] ?? body;
+    final Object notification = body["notification"] ?? body;
     if (notification case {
       "room_id": final String room,
       "event_id": final String event,
@@ -216,7 +216,7 @@ StreamSubscription<rust.InAppNotice> listenAndroidNotices(
   LiveSession session, {
   required FutureOr<bool> Function() active,
 }) {
-  final generation = _generation();
+  final Future<int> generation = _generation();
   return session.notices.listen((notice) async {
     try {
       if (!_ready ||
@@ -246,15 +246,15 @@ const _retention = Duration(minutes: 2);
 /// inline reply) must never enter the queue. Never persist preview contents.
 Future<void> _resumePending() async {
   try {
-    final prefs = await SharedPreferences.getInstance();
-    final generation = await _generation();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final key in prefs.getKeys().where(
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final int generation = await _generation();
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    for (final String key in prefs.getKeys().where(
       (k) => k.startsWith(_pendingPrefix),
     )) {
-      final saved = prefs.getStringList(key);
+      final List<String>? saved = prefs.getStringList(key);
       if (saved case [final stamp, final room, final event]) {
-        final age = now - (int.tryParse(stamp) ?? 0);
+        final int age = now - (int.tryParse(stamp) ?? 0);
         if (key == "$_pendingPrefix$generation:$event" &&
             age >= 0 &&
             age < _retention.inMilliseconds) {
@@ -291,20 +291,20 @@ Future<void> _deliver(
   // delivery gate, but do not restore the same event twice in one isolate.
   if (live == null && !_fetching.add(key)) return;
   try {
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     if (await _generation() != generation ||
         (prefs.getStringList(_seenKey) ?? []).contains(event)) {
       return;
     }
     if (live == null && !resuming) {
-      final keys =
+      final List<String> keys =
           prefs.getKeys().where((k) => k.startsWith(_pendingPrefix)).toList()
             ..sort(
               (a, b) => (prefs.getStringList(a)?.firstOrNull ?? "").compareTo(
                 prefs.getStringList(b)?.firstOrNull ?? "",
               ),
             );
-      for (final old in keys.take(
+      for (final String old in keys.take(
         keys.length >= _maxPending ? keys.length - _maxPending + 1 : 0,
       )) {
         await prefs.remove(old);
@@ -315,9 +315,9 @@ Future<void> _deliver(
         event,
       ]);
     }
-    LiveSession? session = live;
+    var session = live;
     var firstTry = preview;
-    final handled = await retryPush(
+    final bool handled = await retryPush(
       current: () async =>
           await _generation() == generation && (await active?.call() ?? true),
       resolve: () async {
@@ -371,7 +371,7 @@ Future<bool> retryPush({
   for (final (i, delay) in waits.indexed) {
     if (delay != Duration.zero) await Future<void>.delayed(delay);
     if (!await current()) return false;
-    rust.PushPreview result = const rust.PushPreview.notFound();
+    var result = const rust.PushPreview.notFound();
     try {
       result = await resolve().timeout(const Duration(seconds: 10));
     } on Object {
@@ -411,12 +411,12 @@ Future<void> postPushOnce(
   Directory? cache,
 }) {
   final done = Completer<void>();
-  final previous = _inProcessGate;
+  final Future<void> previous = _inProcessGate;
   _inProcessGate = done.future.catchError((Object _) {});
   return () async {
     try {
       await previous;
-      final directory = cache ?? await getTemporaryDirectory();
+      final Directory directory = cache ?? await getTemporaryDirectory();
       final lock = File("${directory.path}/push-$generation.lock");
       for (var i = 0; ; i++) {
         try {
@@ -449,10 +449,13 @@ Future<void> commitPush(
   int generation,
   Future<void> Function() post,
 ) async {
-  final prefs = await SharedPreferences.getInstance();
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   if ((prefs.getInt(_generationKey) ?? 0) != generation) return;
-  final seen = notified(prefs.getStringList(_seenKey) ?? [], event);
+  final List<String>? seen = notified(
+    prefs.getStringList(_seenKey) ?? [],
+    event,
+  );
   if (seen == null) return;
   await post();
   if (await _generation() != generation) return;
@@ -483,7 +486,7 @@ List<String>? notified(List<String> seen, String eventId) =>
 }) {
   if (preview == NoticePreview.private) return ("Loom", "New message");
   if (preview == NoticePreview.sender) return (m.sender, "New message");
-  final body = m.body ?? "New message";
+  final String body = m.body ?? "New message";
   if (direct ?? m.isDirect) return (room ?? m.sender, body);
   return (room ?? m.room, "${m.sender}: $body");
 }
@@ -491,8 +494,8 @@ List<String>? notified(List<String> seen, String eventId) =>
 // The same room must resolve to the same tray entry after a restart or
 // in a background isolate. Reserve the test notification's 0x7fffffff.
 int notificationId(String roomId) {
-  final bytes = sha256.convert(utf8.encode(roomId)).bytes;
-  final id =
+  final List<int> bytes = sha256.convert(utf8.encode(roomId)).bytes;
+  final int id =
       ((bytes[0] & 0x7f) << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
   return id == 0x7fffffff ? 0x7ffffffe : id;
 }
@@ -528,7 +531,7 @@ rust.PushPreview_Message asContact(
   rust.PushPreview_Message m,
   Profiles profiles,
 ) {
-  final p = profiles[m.senderId];
+  final AppProfile? p = profiles[m.senderId];
   if (p == null) return m;
   return rust.PushPreview_Message(
     room: m.room,
@@ -546,7 +549,7 @@ rust.PushPreview_Message asContact(
 /// The profiles the app last saved: a push can arrive while it isn't running.
 Profiles savedProfiles(SharedPreferences prefs, String user) {
   try {
-    final raw = PrefsStorage(prefs).read(profilesKey(user))?.data;
+    final String? raw = PrefsStorage(prefs).read(profilesKey(user))?.data;
     return raw == null ? Profiles.none : Profiles(decodeProfiles(raw));
   } on Object {
     return Profiles.none;
@@ -556,11 +559,11 @@ Profiles savedProfiles(SharedPreferences prefs, String user) {
 /// The photo saved in the address book under [field] ([contactPhoto]).
 Uint8List? savedPhoto(SharedPreferences prefs, String user, String field) {
   try {
-    final raw = PrefsStorage(prefs).read(addressKey(user))?.data;
+    final String? raw = PrefsStorage(prefs).read(addressKey(user))?.data;
     if (raw == null) return null;
     final store = ContactStore()
       ..merge((jsonDecode(raw) as Map<String, dynamic>)["store"] as String);
-    final photo = store.get(field);
+    final Object? photo = store.get(field);
     return photo is String && photo.isNotEmpty ? base64Decode(photo) : null;
   } on Object {
     return null;
@@ -596,7 +599,7 @@ List<Stacked> stack(List<Stacked> before, Stacked next) =>
 String _stackKey(String roomId) => "push.stack.$roomId";
 
 Future<List<Stacked>> _recallStack(String roomId) async {
-  final raw = (await SharedPreferences.getInstance()).getString(
+  final String? raw = (await SharedPreferences.getInstance()).getString(
     _stackKey(roomId),
   );
   if (raw == null) return [];
@@ -620,12 +623,12 @@ Future<List<Stacked>> _recallStack(String roomId) async {
 }
 
 Future<void> _saveStack(String roomId, List<Stacked> messages) async {
-  final prefs = await SharedPreferences.getInstance();
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   if (messages.isEmpty) {
     await prefs.remove(_stackKey(roomId));
     return;
   }
-  final postedAt = DateTime.now().millisecondsSinceEpoch;
+  final int postedAt = DateTime.now().millisecondsSinceEpoch;
   await prefs.setString(
     _stackKey(roomId),
     jsonEncode([
@@ -661,19 +664,15 @@ Future<({String? path, bool fetched})> _cache(
     final file = File("${dir.path}/$name");
     var fetched = false;
     if (!file.existsSync()) {
-      final field = contactPhotoField(source);
-      final bytes = field != null
+      final String? field = contactPhotoField(source);
+      final List<int>? bytes = field != null
           ? savedPhoto(
               await SharedPreferences.getInstance(),
               session.userId(),
               field,
             )
           : await session
-                .resolveMediaBytes(
-                  source: source,
-                  width: size,
-                  height: size,
-                )
+                .resolveMediaBytes(source: source, width: size, height: size)
                 .timeout(const Duration(seconds: 2));
       if (bytes == null) return (path: null, fetched: false);
       await file.writeAsBytes(bytes);
@@ -695,23 +694,22 @@ Future<({String? path, bool fetched})> _face(
   required String id,
   required String name,
 }) async {
-  final photo = await _cache(session, source, size: 96);
+  final ({bool fetched, String? path}) photo = await _cache(
+    session,
+    source,
+    size: 96,
+  );
   try {
-    final color = nameHue(id).toARGB32();
-    final letters = initials(name, 2);
-    final key =
+    final int color = nameHue(id).toARGB32();
+    final String? letters = initials(name, 2);
+    final String key =
         photo.path?.split("/").last ??
         "${sha256.convert(utf8.encode("$color|$letters"))}";
     final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
     if (!dir.existsSync()) await dir.create(recursive: true);
     final path = "${dir.path}/${key}_face.png";
     if (!File(path).existsSync()) {
-      await drawFace(
-        path,
-        color: color,
-        photo: photo.path,
-        initials: letters,
-      );
+      await drawFace(path, color: color, photo: photo.path, initials: letters);
     }
     return (path: path, fetched: photo.fetched);
   } on Object catch (e) {
@@ -744,12 +742,12 @@ Future<void> _showMessage(
   // discovered room metadata across media fetches, never the privacy policy.
   RoomSummary? observed;
   Future<NoticePolicy?> currentPolicy({bool reload = true}) async {
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     if (reload) await prefs.reload();
     if ((prefs.getInt(_generationKey) ?? 0) != generation) return null;
     final snapshot = Control(session.userId(), prefs);
-    final unknown = !snapshot.knows(roomId) && observed == null;
-    final policy = await NoticePolicy.load(
+    final bool unknown = !snapshot.knows(roomId) && observed == null;
+    final NoticePolicy policy = await NoticePolicy.load(
       session,
       roomId,
       snapshot: snapshot,
@@ -761,12 +759,12 @@ Future<void> _showMessage(
     return policy;
   }
 
-  final m = asContact(
+  final rust.PushPreview_Message m = asContact(
     message,
     savedProfiles(await SharedPreferences.getInstance(), session.userId()),
   );
   // commitPush already reloaded SharedPreferences right before calling us.
-  final policy = await currentPolicy(reload: false);
+  final NoticePolicy? policy = await currentPolicy(reload: false);
   if (policy == null) return;
   if (!policy.enabled) {
     await dismissRoom(roomId);
@@ -779,10 +777,10 @@ Future<void> _showMessage(
   }
   // Stack onto the room's notification only while it is still showing: one
   // dismissed or opened is read.
-  final showing = (await _notes.getActiveNotifications()).any(
+  final bool showing = (await _notes.getActiveNotifications()).any(
     (n) => n.id == notificationId(roomId),
   );
-  final senderFace = _face(
+  final Future<({bool fetched, String? path})> senderFace = _face(
     session,
     m.senderAvatar,
     id: m.senderId,
@@ -790,8 +788,13 @@ Future<void> _showMessage(
   );
   // Some bridges give a DM's photo to the room, not the person. When both
   // have the same one, fetch it once: two writers could cut its file short.
-  final roomPhoto = m.roomAvatar ?? (m.isDirect ? m.senderAvatar : null);
-  final (avatarRes, imageRes, roomAvatarRes) = await (
+  final String? roomPhoto =
+      m.roomAvatar ?? (m.isDirect ? m.senderAvatar : null);
+  final (
+    ({bool fetched, String? path}) avatarRes,
+    ({bool fetched, String? path}) imageRes,
+    ({bool fetched, String? path}) roomAvatarRes,
+  ) = await (
     senderFace,
     // Downscale notification image previews so SystemUI never decodes raw
     // multi-megabyte originals on the main thread.
@@ -805,23 +808,26 @@ Future<void> _showMessage(
             name: noticeText(m).$1,
           ),
   ).wait;
-  final avatar = avatarRes.path;
-  final image = imageRes.path;
-  final roomAvatar = roomAvatarRes.path;
-  final fetchedMedia =
+  final String? avatar = avatarRes.path;
+  final String? image = imageRes.path;
+  final String? roomAvatar = roomAvatarRes.path;
+  final bool fetchedMedia =
       avatarRes.fetched || imageRes.fetched || roomAvatarRes.fetched;
-  final messages = stack(showing ? await _recallStack(roomId) : [], (
-    sender: m.sender,
-    senderId: m.senderId,
-    avatar: avatar,
-    text: m.body ?? "New message",
-    ts: m.ts.toInt(),
-    image: image,
-  ));
+  final List<Stacked> messages = stack(
+    showing ? await _recallStack(roomId) : [],
+    (
+      sender: m.sender,
+      senderId: m.senderId,
+      avatar: avatar,
+      text: m.body ?? "New message",
+      ts: m.ts.toInt(),
+      image: image,
+    ),
+  );
 
   // Media downloads over the network can outlive a change to privacy/Ghost.
   // Skip re-reading SharedPreferences when every asset was already cached.
-  final latest = fetchedMedia ? await currentPolicy() : policy;
+  final NoticePolicy? latest = fetchedMedia ? await currentPolicy() : policy;
   if (latest == null) return;
   if (fetchedMedia) {
     if (!latest.enabled) {
@@ -838,7 +844,7 @@ Future<void> _showMessage(
   // A conversation shortcut puts the room in the Conversations section and
   // lets it bubble; skip redundant ShortcutManager IPC when unchanged.
   var conversation = true;
-  final title = noticeText(m).$1;
+  final String title = noticeText(m).$1;
   final shortcutStamp = "$title|${roomAvatar ?? ""}|${!m.isDirect}";
   if (_publishedShortcuts[roomId] != shortcutStamp) {
     try {
@@ -859,8 +865,8 @@ Future<void> _showMessage(
   if (fetchedMedia && !(await active?.call() ?? true)) {
     throw StateError("Listener closed");
   }
-  final nowMs = DateTime.now().millisecondsSinceEpoch;
-  final rapidBurst =
+  final int nowMs = DateTime.now().millisecondsSinceEpoch;
+  final bool rapidBurst =
       showing &&
       _lastRoomAlertMs[roomId] != null &&
       nowMs - _lastRoomAlertMs[roomId]! < _burstQuietMs;
@@ -922,8 +928,9 @@ var _ready = false;
 /// Sets [tappedRoom] when a notification tap started the app.
 Future<void> openLaunchNotification() async {
   if (!_ready) return;
-  final launch = await _notes.getNotificationAppLaunchDetails();
-  final r = launch?.notificationResponse;
+  final NotificationAppLaunchDetails? launch = await _notes
+      .getNotificationAppLaunchDetails();
+  final NotificationResponse? r = launch?.notificationResponse;
   if (launch?.didNotificationLaunchApp ?? false) {
     if (r != null && r.actionId == null) {
       tappedRoom.value = roomForNotice(r.payload, await _generation());
@@ -936,20 +943,20 @@ Future<void> openLaunchNotification() async {
 /// main.dart.
 Future<void> notificationAction(NotificationResponse r) async {
   if (r.actionId != null) DartPluginRegistrant.ensureInitialized();
-  final generation = await _generation();
-  final roomId = roomForNotice(r.payload, generation);
+  final int generation = await _generation();
+  final String? roomId = roomForNotice(r.payload, generation);
   if (roomId == null) return;
   if (r.actionId == null) {
     tappedRoom.value = roomId;
     return;
   }
-  final startedAtMs = DateTime.now().millisecondsSinceEpoch;
+  final int startedAtMs = DateTime.now().millisecondsSinceEpoch;
   await performNotificationAction(
     roomId: roomId,
     action: r.actionId!,
     input: r.input,
     restore: () async {
-      final session = await LiveSession.restore();
+      final LiveSession? session = await LiveSession.restore();
       return await _generation() == generation ? session : null;
     },
     dismiss: () => dismissRoom(roomId, startedAtMs: startedAtMs),
@@ -970,10 +977,10 @@ Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
       return;
     }
     if (!pushSupported) return;
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.reload();
-    final key = _stackKey(roomId);
-    final before = prefs.getString(key);
+    final String key = _stackKey(roomId);
+    final String? before = prefs.getString(key);
     if (startedAtMs != null && before != null) {
       try {
         if (jsonDecode(before) case [..., {"postedAt": final int postedAt}]
@@ -1009,13 +1016,13 @@ Future<void> performNotificationAction({
   if (roomId.isEmpty || !const {"reply", "read", "mute"}.contains(action)) {
     return;
   }
-  final text = input?.trim() ?? "";
+  final String text = input?.trim() ?? "";
   if (action == "reply" && text.isEmpty) return;
   try {
-    final session = await restore();
+    final LoomSession? session = await restore();
     if (session == null) return;
     Future<bool> read() async {
-      final current = await policy?.call(session);
+      final NoticePolicy? current = await policy?.call(session);
       if (current != null && !current.allowRead) return false;
       await session.markRead(
         roomId: roomId,
@@ -1068,8 +1075,11 @@ Future<void> _showRestricted(
   NoticePolicy policy,
   int generation,
 ) async {
-  final (title, body) = noticeText(message, preview: policy.preview);
-  final prefs = await SharedPreferences.getInstance();
+  final (String title, String body) = noticeText(
+    message,
+    preview: policy.preview,
+  );
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   // Replace the rich stack with just a timestamp so concurrent dismissals
   // can still distinguish this notification from an older one.
   await prefs.setString(
@@ -1097,7 +1107,7 @@ Future<void> _showRestricted(
 }
 
 Future<void> _registration(String status) async {
-  final prefs = await SharedPreferences.getInstance();
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   await prefs.setString("push.registration", status);
 }
 
@@ -1112,8 +1122,8 @@ Future<void> sendLocalTest() async {
 }
 
 Future<void> clearAccountPush() async {
-  final prefs = await SharedPreferences.getInstance();
-  final next = await _generation() + 1;
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final int next = await _generation() + 1;
   if (!await prefs.setInt(_generationKey, next)) {
     throw StateError("Could not reset notification actions");
   }
@@ -1135,7 +1145,7 @@ Future<void> clearAccountPush() async {
     }
   }
   await prefs.reload();
-  for (final key
+  for (final String key
       in prefs.getKeys().where((k) => k.startsWith("push.")).toList()) {
     await prefs.remove(key);
   }

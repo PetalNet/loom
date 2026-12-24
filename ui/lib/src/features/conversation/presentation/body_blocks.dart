@@ -75,10 +75,10 @@ class BodyBlocks extends StatelessWidget {
     if (blocks.length == 1 && blocks.single.frames.isEmpty) {
       return Text.rich(blocks.single.span, maxLines: maxLines);
     }
-    final scaler = MediaQuery.textScalerOf(c);
+    final TextScaler scaler = MediaQuery.textScalerOf(c);
     final children = <Widget>[];
     var above = const <BodyFrame>[];
-    var left = maxLines;
+    int? left = maxLines;
     for (final (i, block) in blocks.indexed) {
       if (left != null && (left -= block.gap) <= 0) break;
       children.add(_block(block, above, scaler, left));
@@ -101,15 +101,15 @@ class BodyBlocks extends StatelessWidget {
     TextScaler scaler,
     int? maxLines,
   ) {
-    final frames = block.frames;
-    final em = block._em(scaler);
+    final List<BodyFrame> frames = block.frames;
+    final double em = block._em(scaler);
     var shared = 0;
     while (shared < math.min(above.length, frames.length) &&
         identical(above[shared], frames[shared])) {
       shared++;
     }
     Widget child = Text.rich(block.span, maxLines: maxLines);
-    for (var i = frames.length - 1; i >= shared; i--) {
+    for (int i = frames.length - 1; i >= shared; i--) {
       child = _frame(frames[i], em, child, first: true);
     }
     if (block.gap > 0) {
@@ -120,7 +120,7 @@ class BodyBlocks extends StatelessWidget {
         child: child,
       );
     }
-    for (var i = shared - 1; i >= 0; i--) {
+    for (int i = shared - 1; i >= 0; i--) {
       child = _frame(frames[i], em, child, first: false);
     }
     return child;
@@ -205,7 +205,7 @@ class _JoinDelegate extends StaticSelectionContainerDelegate {
 
   @override
   SelectedContent? getSelectedContent() {
-    final parts = [
+    final List<String> parts = [
       for (final s in selectables) ?s.getSelectedContent()?.plainText,
     ];
     return parts.isEmpty

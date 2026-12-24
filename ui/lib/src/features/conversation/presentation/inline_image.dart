@@ -17,7 +17,7 @@ const _largest = Size(240, 120);
 /// The `mediaBytes` source for an `<img src>`, or null unless it is a
 /// complete `mxc://server/id` address: nothing else is ever fetched.
 String? inlineImageSource(String? src) {
-  final uri = Uri.tryParse(src?.trim() ?? "");
+  final Uri? uri = Uri.tryParse(src?.trim() ?? "");
   if (uri == null ||
       uri.scheme != "mxc" ||
       uri.host.isEmpty ||
@@ -38,15 +38,15 @@ Size inlineImageSize({
   double? width,
   double? height,
 }) {
-  final sized = width != null && height != null && width > 0 && height > 0;
+  final bool sized = width != null && height != null && width > 0 && height > 0;
   if (!sized) return Size.square(line);
-  final shape = width / height;
+  final double shape = width / height;
   if (emoticon) return Size(line * shape.clamp(.5, 3), line);
-  final scale = math.min<double>(
+  final double scale = math.min<double>(
     1,
     math.min(_largest.width / width, _largest.height / height),
   );
-  final h = math.max(line, height * scale);
+  final double h = math.max(line, height * scale);
   return Size(math.min(_largest.width, h * shape), h);
 }
 
@@ -128,8 +128,10 @@ class InlineImage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bytes = ref.watch(mediaBytesProvider(session, source));
-    final ink = DefaultTextStyle.of(c).style.color;
+    final AsyncValue<Uint8List> bytes = ref.watch(
+      mediaBytesProvider(session, source),
+    );
+    final Color? ink = DefaultTextStyle.of(c).style.color;
     final missing = DecoratedBox(
       decoration: BoxDecoration(
         color: (ink ?? Theme.of(c).colorScheme.onSurface).withValues(
@@ -138,7 +140,7 @@ class InlineImage extends ConsumerWidget {
         borderRadius: BorderRadius.circular(4),
       ),
     );
-    final still = MediaQuery.disableAnimationsOf(c);
+    final bool still = MediaQuery.disableAnimationsOf(c);
     return Semantics(
       image: true,
       label: alt.isEmpty ? null : alt,

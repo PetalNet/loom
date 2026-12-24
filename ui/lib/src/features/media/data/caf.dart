@@ -27,14 +27,14 @@ Uint8List? _remux(Uint8List bytes) {
   var sizes = const <int>[];
   Uint8List? audio;
   for (var at = 8; at + 12 <= bytes.length;) {
-    final type = tag(at);
-    final start = at + 12;
+    final String type = tag(at);
+    final int start = at + 12;
     // Sizes are 64-bit; -1 means that the audio runs to the end of the file.
-    final high = data.getUint32(at + 4);
-    final low = data.getUint32(at + 8);
-    final open = high == 0xffffffff && low == 0xffffffff;
+    final int high = data.getUint32(at + 4);
+    final int low = data.getUint32(at + 8);
+    final bool open = high == 0xffffffff && low == 0xffffffff;
     if (!open && high != 0) return null;
-    final end = open ? bytes.length : start + low;
+    final int end = open ? bytes.length : start + low;
     if (end > bytes.length) return null;
     switch (type) {
       case "desc":
@@ -43,12 +43,12 @@ Uint8List? _remux(Uint8List bytes) {
         packetSize = data.getUint32(start + 16);
         channels = data.getUint32(start + 24);
       case "pakt":
-        final count = data.getUint32(start + 4);
+        final int count = data.getUint32(start + 4);
         validFrames = data.getUint32(start + 12);
         priming = data.getUint32(start + 16);
         if (packetSize == 0) {
           if (count > end - start) return null;
-          var p = start + 24;
+          int p = start + 24;
           sizes = List.generate(count, (_) {
             var n = 0;
             int byte;
@@ -74,13 +74,13 @@ Uint8List? _remux(Uint8List bytes) {
 
   // Ogg Opus always counts time at 48 kHz.
   int at48k(int frames) => (frames * 48000 / rate!).round();
-  final skip = math.min(at48k(priming), 0xffff);
+  final int skip = math.min(at48k(priming), 0xffff);
   final head = ByteData(19)
     ..setUint8(8, 1)
     ..setUint8(9, channels)
     ..setUint16(10, skip, Endian.little)
     ..setUint32(12, rate.round(), Endian.little);
-  final headBytes = head.buffer.asUint8List()
+  final Uint8List headBytes = head.buffer.asUint8List()
     ..setAll(0, ascii.encode("OpusHead"));
   final tags = Uint8List(20)
     ..setAll(0, ascii.encode("OpusTags"))
@@ -99,14 +99,14 @@ Uint8List? _remux(Uint8List bytes) {
   var written = 0;
   var segments = 0;
   var pending = <Uint8List>[];
-  final total = validFrames == null || validFrames == 0
+  final int? total = validFrames == null || validFrames == 0
       ? null
       : skip + at48k(validFrames);
   for (final (i, size) in sizes.indexed) {
     final packet = Uint8List.sublistView(audio, offset, offset + size);
     offset += size;
-    final samples = _samples(packet);
-    final lacing = size ~/ 255 + 1;
+    final int? samples = _samples(packet);
+    final int lacing = size ~/ 255 + 1;
     if (samples == null || lacing > 255) return null;
     if (segments + lacing > 255) {
       write(pending, written = time);
@@ -118,7 +118,7 @@ Uint8List? _remux(Uint8List bytes) {
     time += samples;
     if (i == sizes.length - 1) {
       // Ending early trims the encoder's padding.
-      final ends = total == null ? time : math.min(total, time);
+      final int ends = total == null ? time : math.min(total, time);
       write(pending, math.max(written, ends), last: true);
     }
   }
@@ -128,13 +128,13 @@ Uint8List? _remux(Uint8List bytes) {
 /// Samples at 48 kHz in an Opus packet, from its first bytes (RFC 6716, 3.1).
 int? _samples(Uint8List packet) {
   if (packet.isEmpty) return null;
-  final config = packet[0] >> 3;
-  final frame = switch (config) {
+  final int config = packet[0] >> 3;
+  final int frame = switch (config) {
     < 12 => const [480, 960, 1920, 2880][config & 3],
     < 16 => const [480, 960][config & 1],
     _ => const [120, 240, 480, 960][config & 3],
   };
-  final frames = switch (packet[0] & 3) {
+  final int frames = switch (packet[0] & 3) {
     0 => 1,
     1 || 2 => 2,
     _ => packet.length < 2 ? 0 : packet[1] & 0x3f,
@@ -148,7 +148,7 @@ Uint8List _page(
   int number, {
   required bool last,
 }) {
-  final lacing = [
+  final List<int> lacing = [
     for (final p in packets) ...[
       ...List.filled(p.length ~/ 255, 255),
       p.length % 255,
@@ -168,7 +168,7 @@ Uint8List _page(
     )
     ..add([lacing.length, ...lacing]);
   packets.forEach(page.add);
-  final bytes = page.takeBytes();
+  final Uint8List bytes = page.takeBytes();
   var crc = 0;
   for (final byte in bytes) {
     crc ^= byte << 24;

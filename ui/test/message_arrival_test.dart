@@ -5,6 +5,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/message_arrival.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 /// #25: a message that comes in while the chat is open eases in, and what
@@ -13,10 +14,8 @@ void main() {
   group("arrivedKeys", () {
     test("names what was added at the newest end", () {
       check(arrivedKeys(["a", "b"], ["a", "b", "c"])).deepEquals({"c"});
-      check(arrivedKeys(["a", "b"], ["a", "b", "c", "d"])).deepEquals({
-        "c",
-        "d",
-      });
+      check(arrivedKeys(["a", "b"], ["a", "b", "c", "d"]))
+          .deepEquals({"c", "d"});
     });
     test("ignores the first load, older pages and unchanged lists", () {
       check(arrivedKeys(<String>[], ["a", "b"])).isEmpty();
@@ -39,8 +38,10 @@ void main() {
     await t.binding.setSurfaceSize(const Size(440, 700));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -62,7 +63,7 @@ void main() {
   }
 
   // The rows that are easing in: only those build the clip.
-  final easing = find.descendant(
+  final Finder easing = find.descendant(
     of: find.byType(MessageArrival),
     matching: find.byType(ClipRect),
   );
@@ -77,10 +78,12 @@ void main() {
   testWidgets("a new message opens gradually and takes the rest with it", (
     t,
   ) async {
-    final (session, room) = await open(t);
+    final (MockLoom session, String room) = await open(t);
     // The newest message before the new one: it must glide up, not jump.
-    final list = find.byWidgetPredicate((w) => w is ScrollView && w.reverse);
-    final rows = find.descendant(
+    final Finder list = find.byWidgetPredicate(
+      (w) => w is ScrollView && w.reverse,
+    );
+    final Finder rows = find.descendant(
       of: list,
       matching: find.byType(MessageArrival),
     );
@@ -96,10 +99,10 @@ void main() {
               ? a
               : b,
         );
-    final anchor = newestBefore();
+    final Element anchor = newestBefore();
     double anchorTop() =>
         t.getTopLeft(find.byElementPredicate((x) => x == anchor)).dy;
-    final restingTop = anchorTop();
+    final double restingTop = anchorTop();
 
     await session.sendText(roomId: room, body: "Meet at the fountain");
     await t.pump();
@@ -118,8 +121,8 @@ void main() {
       tops.add(anchorTop());
     }
     await t.pumpAndSettle();
-    final full = heightOf(t, easing);
-    final settledTop = anchorTop();
+    final double full = heightOf(t, easing);
+    final double settledTop = anchorTop();
     check(full).isGreaterThan(30);
     check(heights.first).isLessThan(full * .5);
     check(heights.last).equals(full);
@@ -144,7 +147,7 @@ void main() {
   });
 
   testWidgets("a message that arrives sits on its own side", (t) async {
-    final (session, room) = await open(t);
+    final (MockLoom session, String room) = await open(t);
     await session.sendText(roomId: room, body: "Meet at the fountain");
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
@@ -157,10 +160,10 @@ void main() {
   });
 
   testWidgets("reduced motion shows a new message at once", (t) async {
-    final (session, room) = await open(t, still: true);
+    final (MockLoom session, String room) = await open(t, still: true);
     await session.sendText(roomId: room, body: "Meet at the fountain");
     await t.pump();
-    final first = heightOf(t, easing);
+    final double first = heightOf(t, easing);
     await t.pumpAndSettle();
     check(first).isGreaterThan(30);
     check(heightOf(t, easing)).equals(first);
@@ -188,7 +191,7 @@ void main() {
         ),
       ),
     );
-    final chat = find.byKey(const Key("chat"));
+    final Finder chat = find.byKey(const Key("chat"));
     await t.pumpWidget(page(typing: true));
     // There when the chat opened: shown at once.
     check(t.getSize(chat).height).equals(88);

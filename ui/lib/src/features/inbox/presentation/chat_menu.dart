@@ -83,11 +83,7 @@ extension ChatMenu on BuildContext {
           ChatAction.combine,
         ),
       if (canCombine && row.contact.routes.length > 1)
-        const MenuEntry(
-          Symbols.call_split_rounded,
-          "Split",
-          ChatAction.split,
-        ),
+        const MenuEntry(Symbols.call_split_rounded, "Split", ChatAction.split),
     ];
     if (pointer != null) {
       return showContextMenu(

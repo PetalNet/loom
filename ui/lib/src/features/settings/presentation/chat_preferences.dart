@@ -56,12 +56,12 @@ class SwipeSettings extends ConsumerWidget {
   final LoomSession session;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final prefs = ref.watch(controlProvider(session));
-    final theme = Theme.of(c);
-    final colors = theme.colorScheme;
+    final Control prefs = ref.watch(controlProvider(session));
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme colors = theme.colorScheme;
     Widget direction(String side, IconData arrow) {
       final key = "swipe.$side";
-      final choice = swipeChoice(prefs.value<String>(key, ""));
+      final SwipeChoice choice = swipeChoice(prefs.value<String>(key, ""));
       return ListTile(
         leading: CircleAvatar(
           radius: 19,
@@ -89,7 +89,7 @@ class SwipeSettings extends ConsumerWidget {
                 onPressed: () => prefs.set(key, null),
               ),
         onTap: () async {
-          final result = await showDialog<SwipeChoice>(
+          final SwipeChoice? result = await showDialog<SwipeChoice>(
             context: c,
             builder: (context) => SimpleDialog(
               title: Text("Swipe $side"),
@@ -165,10 +165,10 @@ const _favorite = "reaction.favorite";
 const _quick = "reaction.quick";
 
 List<String> decodeShortcuts(String value, {Network? service}) {
-  final supported = reactionCatalog(service);
-  final defaults = supported?.values.toList() ?? quickReactions;
+  final Map<String, String>? supported = reactionCatalog(service);
+  final List<String> defaults = supported?.values.toList() ?? quickReactions;
   try {
-    final result = (jsonDecode(value) as List<Object?>)
+    final Set<String> result = (jsonDecode(value) as List<Object?>)
         .whereType<String>()
         .toSet();
     if (result.length == 6 &&
@@ -201,12 +201,15 @@ class ReactionSettings extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final prefs = ref.watch(controlProvider(session));
-    final service = prefs.scopeNetwork(scope);
-    final choices = reactionCatalog(service);
-    final values = reactionsFor(prefs, scope);
-    final quick = values.quick;
-    final favorite = values.favorite;
+    final Control prefs = ref.watch(controlProvider(session));
+    final Network? service = prefs.scopeNetwork(scope);
+    final Map<String, String>? choices = reactionCatalog(service);
+    final ({String favorite, List<String> quick}) values = reactionsFor(
+      prefs,
+      scope,
+    );
+    final List<String> quick = values.quick;
+    final String favorite = values.favorite;
     Future<void> save(List<String> items) async {
       await prefs.set(_quick, jsonEncode(items), scope: scope);
     }
@@ -218,24 +221,24 @@ class ReactionSettings extends ConsumerWidget {
       child: SettingsRow(
         switch (scope) {
           null => "Reset $label",
-          final target => inherited(prefs, key, target).reset,
+          final String target => inherited(prefs, key, target).reset,
         },
         leading: const Icon(Symbols.restore_rounded),
         onTap: () => prefs.set(key, null, scope: scope),
       ),
     );
     String source(String key) {
-      final target = scope;
+      final String? target = scope;
       if (target == null) {
         return prefs.local(key, null) == null ? "Default" : "App default";
       }
-      final from = inherited(prefs, key, target);
+      final Inherited from = inherited(prefs, key, target);
       // A network with its own fixed set can't follow a list it can't send.
       if (!from.own &&
           prefs.source(key, target) == SettingSource.app &&
           choices != null &&
           key == _quick) {
-        final app = prefs.local(key, null);
+        final Object? app = prefs.local(key, null);
         if (app is! String || !choices.values.every(app.contains)) {
           return "${service!.label} defaults";
         }
@@ -290,22 +293,22 @@ class ReactionSettings extends ConsumerWidget {
             ),
           );
     Future<void> choose(int? index) async {
-      final emoji = await pick();
+      final String? emoji = await pick();
       if (emoji == null || !c.mounted) return;
       if (index == null) {
         await prefs.set(_favorite, emoji, scope: scope);
       } else {
         final result = [...quick];
-        final existing = result.indexOf(emoji);
+        final int existing = result.indexOf(emoji);
         if (existing >= 0) result[existing] = result[index];
         result[index] = emoji;
         await save(result);
       }
     }
 
-    final theme = Theme.of(c);
-    final colors = theme.colorScheme;
-    final unsupported =
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme colors = theme.colorScheme;
+    final bool unsupported =
         choices != null &&
         favorite.isNotEmpty &&
         !choices.containsValue(favorite);
@@ -398,7 +401,7 @@ class ReactionSettings extends ConsumerWidget {
         ]),
         ?switch (scope) {
           null => null,
-          final target => followNote(target),
+          final String target => followNote(target),
         },
         _note(
           c,

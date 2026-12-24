@@ -8,7 +8,7 @@ import "../../media/data/media_drafts.dart";
 const _user = "local:imessage:text";
 
 Future<({String text, String? reply})> loadAppleDraft(String room) async {
-  final item = (await MediaDrafts.load(_user, room)).firstOrNull;
+  final DraftItem? item = (await MediaDrafts.load(_user, room)).firstOrNull;
   return (
     text: item?.caption ?? "",
     reply: item == null || item.name.isEmpty ? null : item.name,

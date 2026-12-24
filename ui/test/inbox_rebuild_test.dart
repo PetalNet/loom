@@ -8,6 +8,7 @@ import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 
 void main() {
@@ -23,7 +24,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final elements = t.allElements.length;
+    final int elements = t.allElements.length;
 
     var rebuilt = 0;
     var inbox = 0;
@@ -32,7 +33,7 @@ void main() {
       if ("${e.widget.runtimeType}" == "_InboxPage") inbox++;
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
-    final press = await t.startGesture(
+    final TestGesture press = await t.startGesture(
       t.getCenter(find.text("Here’s the track I meant.", findRichText: true)),
     );
     await t.pump();
@@ -54,9 +55,7 @@ void main() {
   // preference saved from a chat or settings page rebuilt the window.
   testWidgets(
     "an unrelated preference write rebuilds neither inbox nor shell",
-    (
-      t,
-    ) async {
+    (t) async {
       await t.pumpWidget(
         ProviderScope(
           overrides: [...previewOverrides(MockLoom())],
@@ -64,11 +63,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final container = ProviderScope.containerOf(
+      final ProviderContainer container = ProviderScope.containerOf(
         t.element(find.byType(Inbox)),
       );
-      final session = container.read(accountProvider).requireValue!;
-      final control = container.read(controlProvider(session));
+      final LoomSession session = container.read(accountProvider).requireValue!;
+      final Control control = container.read(controlProvider(session));
 
       var inbox = 0;
       var pins = 0;

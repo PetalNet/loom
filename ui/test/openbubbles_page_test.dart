@@ -15,8 +15,8 @@ import "package:material_ui/material_ui.dart";
 void main() {
   const picker = MethodChannel("dev.petalnet.loom/engine_file");
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
-  final connect = find.text("Set up or reconnect iMessage");
-  final pick = find.text("Import OpenBubbles engine");
+  final Finder connect = find.text("Set up or reconnect iMessage");
+  final Finder pick = find.text("Import OpenBubbles engine");
 
   testWidgets(
     "signed-out users cannot access local settings or start the engine",
@@ -43,7 +43,8 @@ void main() {
     WidgetTester t,
     Future<Object?> Function(MethodCall) engine,
   ) async {
-    final messenger = t.binding.defaultBinaryMessenger;
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
     addTearDown(() {
       messenger
         ..setMockMethodCallHandler(channel, null)
@@ -177,7 +178,7 @@ void main() {
       await t.tap(find.text("Use this Mac"));
       await t.pumpAndSettle();
       check(calls).deepEquals(["restore"]);
-      final synthetic = base64Encode([
+      final String synthetic = base64Encode([
         ...ascii.encode("OABS"),
         0,
         10,

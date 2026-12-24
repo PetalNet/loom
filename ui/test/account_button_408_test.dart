@@ -20,21 +20,21 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    final button = find.byType(AccountButton);
+    final Finder button = find.byType(AccountButton);
     check(button.evaluate()).length.equals(1);
     check(find.byTooltip("Account and Settings").evaluate()).length.equals(1);
 
     // A full circle in the theme's primary colour, clear of the photo.
-    final ring = find
+    final Finder ring = find
         .descendant(of: button, matching: find.byType(Container))
         .first;
     final box = t.widget<Container>(ring).decoration! as BoxDecoration;
-    final theme = Theme.of(t.element(button));
+    final ThemeData theme = Theme.of(t.element(button));
     check(box.shape).equals(BoxShape.circle);
     check((box.border! as Border).top.color).equals(theme.colorScheme.primary);
     check((box.border! as Border).top.width).equals(2);
-    final outer = t.getRect(ring);
-    final photo = t.getRect(
+    final Rect outer = t.getRect(ring);
+    final Rect photo = t.getRect(
       find.descendant(of: button, matching: find.byType(AccountPhoto)),
     );
     check(outer.size).equals(const Size.square(AccountButton.extent));

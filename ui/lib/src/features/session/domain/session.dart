@@ -420,7 +420,7 @@ abstract class ThreadRow with _$ThreadRow {
 /// listed is tried again by its last path segment without the bridge
 /// project's affixes ("github.com/duo/matrix-qq" is QQ).
 Network networkOf(String protocol) {
-  final id = protocol.trim().toLowerCase();
+  final String id = protocol.trim().toLowerCase();
   return _network(id) ?? _network(_bare(id)) ?? Network.bridge;
 }
 
@@ -429,7 +429,7 @@ final _affix = RegExp(
 );
 
 String _bare(String id) {
-  var name = id.substring(id.lastIndexOf("/") + 1);
+  String name = id.substring(id.lastIndexOf("/") + 1);
   for (var next = name; ; name = next) {
     next = name.replaceFirst(_affix, "");
     if (next == name) return name;
@@ -499,7 +499,7 @@ String? hostLabel(String? host) => switch (host) {
 /// [label] with who runs the bridge, for a network this account reaches
 /// through more than one bridge (#43).
 String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
-  final by? => "$label · $by",
+  final String by? => "$label · $by",
   null => label,
 };
 
@@ -513,7 +513,7 @@ bool ownBridgeBot(RoomSummary r) => r.isBridgeBot && r.bridgeHost != null;
 /// The name of a bridge bot's management chat: the network it bridges,
 /// not the bot's own name. A bridge Loom can't name keeps the bot's own name.
 String bridgeChatName(RoomSummary r, {bool hosted = false}) {
-  final net = networkOf(r.network);
+  final Network net = networkOf(r.network);
   if (net == Network.matrix || net == Network.bridge) return r.name;
   final name = "${net.label} bridge";
   return hosted ? hostedLabel(name, r.bridgeHost) : name;

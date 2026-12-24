@@ -92,13 +92,7 @@ abstract class ComposerState with _$ComposerState {
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.
 @Riverpod(
-  dependencies: [
-    currentChat,
-    PickedRoute,
-    chatRoute,
-    shownRoom,
-    chatControls,
-  ],
+  dependencies: [currentChat, PickedRoute, chatRoute, shownRoom, chatControls],
 )
 class Composer extends _$Composer {
   late LoomSession _session;
@@ -115,7 +109,7 @@ class Composer extends _$Composer {
 
   @override
   ComposerState build() {
-    final chat = ref.read(currentChatProvider);
+    final ChatEntry chat = ref.read(currentChatProvider);
     _session = chat.session;
     _controls = ref.watch(chatControlsProvider);
     ref
@@ -132,7 +126,7 @@ class Composer extends _$Composer {
     // Opened again on another room, or the person's routes changed. Providers
     // can't change while widgets build.
     ref.listen(currentChatProvider, (was, next) {
-      final room = next.room == was?.room ? null : next.room;
+      final String? room = next.room == was?.room ? null : next.room;
       scheduleMicrotask(() {
         if (ref.mounted) _follow(room);
       });
@@ -153,7 +147,7 @@ class Composer extends _$Composer {
       ..listen(typingPreferenceProvider, (_, enabled) {
         if (!enabled) _typing.stop();
       });
-    final reply = _loadDraft();
+    final Event? reply = _loadDraft();
     _controls.text.follow();
     _draft.addListener(queueDraft);
     _controls.text.field.addListener(_stopTypingOffField);
@@ -165,7 +159,7 @@ class Composer extends _$Composer {
         _syncDrafts();
       },
     );
-    final stopPageListener = onPageExit(() {
+    final void Function() stopPageListener = onPageExit(() {
       _typing.stop();
       saveDraft();
     });
@@ -256,14 +250,14 @@ class Composer extends _$Composer {
   // Probe existing route-scoped drafts only on first opening a combined
   // contact. A user interaction always wins over a delayed storage read.
   Future<void> _preferDraft() async {
-    final routes = ref.read(currentChatProvider).person.routes;
+    final List<Endpoint> routes = ref.read(currentChatProvider).person.routes;
     if (ref.read(shownRoomProvider) != null ||
         routes.length < 2 ||
         _now.reply != null ||
         _draft.text.isNotEmpty) {
       return;
     }
-    final touched = _touched;
+    final int touched = _touched;
     @Dependencies([shownRoom])
     bool untouched() =>
         ref.mounted &&
@@ -277,16 +271,16 @@ class Composer extends _$Composer {
         !_now.busy &&
         !_now.attaching &&
         !_now.panel;
-    for (final candidate in [
+    for (final Endpoint candidate in [
       _route,
       ...routes.where((r) => r.roomId != _route.roomId),
     ]) {
       if (!untouched()) return;
-      final room = candidate.roomId;
-      final adapter = _chat(room);
+      final String room = candidate.roomId;
+      final ChatAdapter adapter = _chat(room);
       if (adapter.readOnly) continue;
       try {
-        final saved = await adapter.load(_drafts, room);
+        final ChatDraft saved = await adapter.load(_drafts, room);
         if (!untouched()) return;
         if (saved.text.isEmpty &&
             saved.reply == null &&
@@ -317,7 +311,7 @@ class Composer extends _$Composer {
   void saveDraft() {
     _draftTimer?.cancel();
     if (_now.editing != null || _now.uploading) return;
-    final room = _route.roomId;
+    final String room = _route.roomId;
     if (_chat(room).readOnly) return;
     if (!_loadingDraft || _draft.text.isNotEmpty || _now.reply != null) {
       _loadingDraft = false;
@@ -331,11 +325,9 @@ class Composer extends _$Composer {
 
   void _syncDrafts() {
     _syncTimer?.cancel();
-    for (final room in _unsynced) {
+    for (final String room in _unsynced) {
       // A draft that can't sync now stays on this device and is retried.
-      unawaited(
-        _chat(room).syncDraft(_drafts, room).catchError((Object _) {}),
-      );
+      unawaited(_chat(room).syncDraft(_drafts, room).catchError((Object _) {}));
     }
     _unsynced.clear();
   }
@@ -361,7 +353,7 @@ class Composer extends _$Composer {
     Object ticket,
   ) async {
     try {
-      final saved = await loading;
+      final ChatDraft saved = await loading;
       if (!ref.mounted ||
           _route.roomId != room ||
           _draftTickets[room] != ticket ||
@@ -389,16 +381,16 @@ class Composer extends _$Composer {
   /// Puts this room's saved draft in the field and returns its reply. What
   /// takes longer to read follows.
   Event? _loadDraft() {
-    final room = _route.roomId;
+    final String room = _route.roomId;
     _loadingDraft = false;
-    final pending = ref.read(pendingRepliesProvider).remove(room);
-    final adapter = _chat(room);
+    final Event? pending = ref.read(pendingRepliesProvider).remove(room);
+    final ChatAdapter adapter = _chat(room);
     if (adapter.readOnly) {
       _draft.clear();
       return pending;
     }
-    final saved = adapter.load(_drafts, room);
-    final ticket = _draftTickets[room] = Object();
+    final FutureOr<ChatDraft> saved = adapter.load(_drafts, room);
+    final Object ticket = _draftTickets[room] = Object();
     if (saved is Future<ChatDraft>) {
       _draft.clear();
       _loadingDraft = true;
@@ -406,7 +398,7 @@ class Composer extends _$Composer {
       return pending;
     }
     _draft.text = saved.text;
-    final reply = pending ?? saved.reply;
+    final Event? reply = pending ?? saved.reply;
     unawaited(_takeNewer(room, adapter, saved.text, reply, ticket));
     return reply;
   }
@@ -457,11 +449,11 @@ class Composer extends _$Composer {
 
   Future<void> _restoreMedia() async {
     if (!_persistMedia || _readOnly) return;
-    final version = ++_generation;
-    final room = _route.roomId;
-    final text = _draft.text;
+    final int version = ++_generation;
+    final String room = _route.roomId;
+    final String text = _draft.text;
     try {
-      final saved = await StagedDrafts.load(_draftOwner, room);
+      final StagedMedia saved = await StagedDrafts.load(_draftOwner, room);
       if (!ref.mounted ||
           version != _generation ||
           saved.items.isEmpty ||
@@ -492,7 +484,7 @@ class Composer extends _$Composer {
 
   Future<void> _storeMedia() async {
     if (!_persistMedia || (!_storedMedia && !_now.hasMedia)) return;
-    final version = ++_generation;
+    final int version = ++_generation;
     _storedMedia = _now.hasMedia;
     try {
       await StagedDrafts.save(
@@ -525,8 +517,8 @@ class Composer extends _$Composer {
 
   void togglePick(XFile x) {
     if (!_canPick) return;
-    final picks = _now.picks;
-    final i = picks.contains(x)
+    final IList<XFile> picks = _now.picks;
+    final int i = picks.contains(x)
         ? picks.indexOf(x)
         : picks.indexWhere((p) => p.path == x.path);
     if (i >= 0) {
@@ -552,7 +544,7 @@ class Composer extends _$Composer {
   Future<void> browse() async {
     if (_readOnly) return;
     try {
-      final files = await ImagePicker().pickMultipleMedia();
+      final List<XFile> files = await ImagePicker().pickMultipleMedia();
       if (ref.mounted && files.isNotEmpty) addPhotos(files);
     } on Object {
       if (ref.mounted) report("Could not open these photos.");
@@ -562,7 +554,9 @@ class Composer extends _$Composer {
   Future<void> takePhoto() async {
     if (_readOnly) return;
     try {
-      final f = await ImagePicker().pickImage(source: ImageSource.camera);
+      final XFile? f = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+      );
       if (ref.mounted && f != null) addPhotos([f]);
     } on Object {
       if (ref.mounted) report("Could not open the camera.");
@@ -572,11 +566,9 @@ class Composer extends _$Composer {
   Future<void> pickFiles() async {
     if (_readOnly) return;
     try {
-      final picked = await openFiles();
+      final List<XFile> picked = await openFiles();
       if (ref.mounted && picked.isNotEmpty && _canPick) {
-        _set(
-          _now.copyWith(picks: _now.picks.addAll(picked), attaching: false),
-        );
+        _set(_now.copyWith(picks: _now.picks.addAll(picked), attaching: false));
         saveDraft();
       }
     } on Object {
@@ -598,15 +590,13 @@ class Composer extends _$Composer {
     if (_now.capturing) return;
     _set(_now.copyWith(capturing: true, error: null));
     try {
-      final point = await currentLocation();
+      final GeoPoint point = await currentLocation();
       if (!ref.mounted) return;
       if (!await confirm(point, _route.network) || !ref.mounted) return;
-      final issue = await _chat(_route.roomId)
+      final String? issue = await _chat(_route.roomId)
           .location(_route.roomId, "Location: ${coords(point)}", geoUri(point));
       if (!ref.mounted) return;
-      _set(
-        _now.copyWith(error: issue ?? _now.error, attaching: false),
-      );
+      _set(_now.copyWith(error: issue ?? _now.error, attaching: false));
     } on LocationUnavailable catch (e) {
       if (ref.mounted) report(e.reason);
     } on Object {
@@ -634,7 +624,7 @@ class Composer extends _$Composer {
         _set(_now.copyWith(voice: null, recording: false));
         _draft.clear();
       } else if (_now.recording) {
-        final voice = await _controls.recorder.stop();
+        final VoiceDraft voice = await _controls.recorder.stop();
         if (!ref.mounted) return;
         _set(_now.copyWith(voice: voice, recording: false));
       } else if (await _controls.recorder.start()) {
@@ -722,7 +712,7 @@ class Composer extends _$Composer {
 
   /// Types [emoji], or returns the message it reacts to.
   Event? pickEmoji(String emoji) {
-    final target = _now.reactTo;
+    final Event? target = _now.reactTo;
     if (_controls.emojiMenu.isOpen) {
       _controls.emojiMenu.close();
       if (target == null) _field.requestFocus();
@@ -739,9 +729,9 @@ class Composer extends _$Composer {
 
   /// Follows the chat's routes, or the [room] it was opened on again with.
   void _follow(String? room) {
-    final routes = ref.read(currentChatProvider).person.routes;
+    final List<Endpoint> routes = ref.read(currentChatProvider).person.routes;
     Endpoint? at(String? id) => routes.where((r) => r.roomId == id).firstOrNull;
-    final next = at(room) ?? at(_route.roomId);
+    final Endpoint? next = at(room) ?? at(_route.roomId);
     if (next?.roomId == _route.roomId) return;
     if (routes.isEmpty || _now.busy) return;
     if (_now.editing != null) cancelEdit();
@@ -806,7 +796,7 @@ class Composer extends _$Composer {
   void edit(Event e) {
     if (_now.hasMedia || _now.busy || _chat(e.roomId).readOnly) return;
     if (_route.roomId != e.roomId) {
-      final next = ref
+      final Endpoint? next = ref
           .read(currentChatProvider)
           .person
           .routes
@@ -848,13 +838,13 @@ class Composer extends _$Composer {
 
   Future<void> send() async {
     if (_readOnly || _now.busy) return;
-    final raw = _draft.text.trim();
+    final String raw = _draft.text.trim();
     if (raw.isEmpty) return;
     _tick();
     report(null);
-    final target = _route;
-    final quoted = _now.reply;
-    final text = _controls.text.draft.toMarkdown(raw);
+    final Endpoint target = _route;
+    final Event? quoted = _now.reply;
+    final String text = _controls.text.draft.toMarkdown(raw);
     if (_now.editing case final e?) {
       if (raw == e.body) return cancelEdit();
       if (await _chat(e.roomId).edit(ref, e, raw, text)) {
@@ -873,7 +863,7 @@ class Composer extends _$Composer {
     _typing.stop();
     _draft.clear();
     saveDraft();
-    final issue = await _chat(target.roomId)
+    final String? issue = await _chat(target.roomId)
         .send(ref, target.roomId, raw, text, quoted);
     if (issue != null) {
       _putBack(target, raw, quoted);
@@ -898,7 +888,7 @@ class Composer extends _$Composer {
 
   Future<void> _restoreFailed(String room, String text, Event? reply) async {
     try {
-      final existing = await _chat(room).load(_drafts, room);
+      final ChatDraft existing = await _chat(room).load(_drafts, room);
       if (existing.text.trim().isEmpty && existing.reply == null) {
         await _saveText(room, text, reply);
       }
@@ -915,12 +905,12 @@ class Composer extends _$Composer {
     Future<bool> Function(Network network) confirmAudio,
   ) async {
     if (_readOnly || !_now.hasMedia || _now.busy) return;
-    final target = _route;
-    final audio = _now.voice;
-    final adapter = _chat(target.roomId);
-    final issue = adapter.mediaIssue(target.roomId, _now.reply);
+    final Endpoint target = _route;
+    final VoiceDraft? audio = _now.voice;
+    final ChatAdapter adapter = _chat(target.roomId);
+    final String? issue = adapter.mediaIssue(target.roomId, _now.reply);
     if (issue != null) return report(issue);
-    final native = adapter.nativeVoice(target.network);
+    final bool native = adapter.nativeVoice(target.network);
     if (audio != null && !native) {
       if (!await confirmAudio(target.network) ||
           !ref.mounted ||
@@ -932,7 +922,7 @@ class Composer extends _$Composer {
     }
     _tick();
     _typing.stop();
-    final batch = staged();
+    final List<ReviewPick> batch = staged();
     final remaining = [...batch];
     saveDraft();
     _set(
@@ -947,19 +937,19 @@ class Composer extends _$Composer {
     );
     // Every file is read and measured at once, so none waits on another's
     // upload; they still go out in pick order.
-    final loads = [
+    final List<Future<ChatAttachment>> loads = [
       for (final item in batch)
         // A failed read is reported at its turn below.
         loadAttachment(item, voiceMs: native ? audio?.durationMs : null)
           ..ignore(),
     ];
     for (final (i, item) in batch.indexed) {
-      final x = item.file;
+      final XFile x = item.file;
       var reading = true;
       try {
-        final file = await loads[i];
+        final ChatAttachment file = await loads[i];
         reading = false;
-        final problem = await adapter.media(target.roomId, file);
+        final String? problem = await adapter.media(target.roomId, file);
         if (problem != null) {
           report(problem);
           break;
@@ -985,7 +975,7 @@ class Composer extends _$Composer {
       }
     }
     if (!ref.mounted) return;
-    final retry = remaining.isNotEmpty && _now.error == null;
+    final bool retry = remaining.isNotEmpty && _now.error == null;
     _set(
       _now.copyWith(
         uploading: false,

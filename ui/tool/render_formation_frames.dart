@@ -13,6 +13,7 @@
 // Frame i is formation_NNNN.png at i / fps seconds.
 import "dart:io";
 import "dart:math" as math;
+import "dart:typed_data";
 import "dart:ui" as ui;
 
 import "package:flutter/rendering.dart" show CustomPainter, RadialGradient;
@@ -22,12 +23,14 @@ import "package:loom_ui_shell/src/components/knot/formation.dart";
 const ground = ui.Color(0xff0a0a0a);
 
 void main() {
-  final env = Platform.environment;
-  final out = env["LOOM_FORMATION_FRAMES"];
-  final width = int.parse(env["LOOM_FORMATION_WIDTH"] ?? "960");
-  final height = int.parse(env["LOOM_FORMATION_HEIGHT"] ?? "540");
-  final fps = int.parse(env["LOOM_FORMATION_FPS"] ?? "30");
-  final until = double.parse(env["LOOM_FORMATION_UNTIL"] ?? "$formationEnd");
+  final Map<String, String> env = Platform.environment;
+  final String? out = env["LOOM_FORMATION_FRAMES"];
+  final int width = int.parse(env["LOOM_FORMATION_WIDTH"] ?? "960");
+  final int height = int.parse(env["LOOM_FORMATION_HEIGHT"] ?? "540");
+  final int fps = int.parse(env["LOOM_FORMATION_FPS"] ?? "30");
+  final double until = double.parse(
+    env["LOOM_FORMATION_UNTIL"] ?? "$formationEnd",
+  );
 
   testWidgets(
     "render formation frames",
@@ -36,7 +39,7 @@ void main() {
     (tester) async {
       await tester.runAsync(() async {
         final dir = Directory(out!)..createSync(recursive: true);
-        final scale = math.min(
+        final double scale = math.min(
           width / formationSize.width,
           height / formationSize.height,
         );
@@ -62,20 +65,21 @@ void main() {
               ).createShader(ui.Rect.fromCircle(center: glow, radius: 150)),
           );
           painter.paint(canvas, formationSize);
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(width, height);
+          final ui.Picture picture = recorder.endRecording();
+          final ui.Image image = await picture.toImage(width, height);
           picture.dispose();
           try {
-            final png = await image.toByteData(format: ui.ImageByteFormat.png);
-            await File(
-              "${dir.path}/$name",
-            ).writeAsBytes(png!.buffer.asUint8List());
+            final ByteData? png = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await File("${dir.path}/$name")
+                .writeAsBytes(png!.buffer.asUint8List());
           } finally {
             image.dispose();
           }
         }
 
-        final frames = (until * fps).round() + 1;
+        final int frames = (until * fps).round() + 1;
         for (var i = 0; i < frames; i++) {
           await write(
             "formation_${i.toString().padLeft(4, "0")}.png",

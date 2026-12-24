@@ -22,7 +22,7 @@ typedef Mention = ({String userId, String label, String? avatar});
 /// The name a pill shows: the display name up to " | ", where bots put a
 /// status ("Janet | 🟢 87% weekly left"), else the user ID's localpart.
 String mentionLabel(String name, String userId) {
-  final short = name.split(" | ").first.trim();
+  final String short = name.split(" | ").first.trim();
   return short.isNotEmpty ? short : formatSenderId(userId);
 }
 
@@ -43,7 +43,7 @@ class MentionController extends TextEditingController {
   String add(Mention m) {
     // A restored draft can contain tokens from another controller. Reusing
     // one would silently turn an old mention into the newly picked person.
-    final start = _next;
+    final int start = _next;
     do {
       final ch = String.fromCharCode(_next);
       _next = _next == _lastPill ? _firstPill : _next + 1;
@@ -56,7 +56,7 @@ class MentionController extends TextEditingController {
   }
 
   static String _link(Mention p) {
-    final label = p.label.replaceAll(RegExp(r"[\[\]]"), "");
+    final String label = p.label.replaceAll(RegExp(r"[\[\]]"), "");
     return "[$label](https://matrix.to/#/${p.userId})";
   }
 
@@ -64,7 +64,7 @@ class MentionController extends TextEditingController {
   /// A pill this controller doesn't know, as from a draft saved before a
   /// reload, is dropped rather than sent as an unreadable character.
   String toMarkdown(String text) => text.replaceAllMapped(_pills, (m) {
-    final p = _mentions[m[0]];
+    final Mention? p = _mentions[m[0]];
     return p == null ? "" : _link(p);
   });
 
@@ -87,7 +87,7 @@ class MentionController extends TextEditingController {
     text.splitMapJoin(
       _pills,
       onMatch: (m) {
-        final p = _mentions[m[0]];
+        final Mention? p = _mentions[m[0]];
         spans.add(
           p == null
               ? const TextSpan(text: "\uFFFD")

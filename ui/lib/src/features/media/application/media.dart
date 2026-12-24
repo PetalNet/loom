@@ -4,6 +4,9 @@ import "dart:typed_data";
 
 import "package:clock/clock.dart";
 import "package:flutter/painting.dart";
+import "package:hooks_riverpod/experimental/persist.dart" show Storage;
+import "package:hooks_riverpod/hooks_riverpod.dart" show ProviderSubscription;
+import "package:http/http.dart" show Client;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/http.dart";
@@ -45,7 +48,7 @@ Future<Uint8List> mediaBytes(
   int? width,
   int? height,
 }) async {
-  final pool = ref.read(_mediaPoolProvider);
+  final _Pool pool = ref.read(_mediaPoolProvider);
   if (pool.running >= _loadsAtOnce) {
     final turn = Completer<void>();
     pool.waiting.add(turn);
@@ -93,7 +96,7 @@ Future<Size> mediaPixels(
   int? height,
 }) async {
   // Closed after the load, so keeping the size does not keep the bytes.
-  final load = ref.listen(
+  final ProviderSubscription<Future<Uint8List>> load = ref.listen(
     mediaBytesProvider(session, source, width: width, height: height).future,
     (_, _) {},
   );
@@ -104,7 +107,8 @@ Future<Size> mediaPixels(
     load.close();
   }
   // The same key as Image.memory's, so the photo is decoded once for both.
-  final stream = MemoryImage(bytes).resolve(ImageConfiguration.empty);
+  final ImageStream stream = MemoryImage(bytes)
+      .resolve(ImageConfiguration.empty);
   final size = Completer<Size>();
   final listener = ImageStreamListener(
     (image, _) {
@@ -121,7 +125,7 @@ Future<Size> mediaPixels(
   );
   stream.addListener(listener);
   try {
-    final pixels = await size.future;
+    final Size pixels = await size.future;
     if (ref.mounted) ref.keepAlive();
     return pixels;
   } finally {
@@ -134,7 +138,10 @@ Future<Size> mediaPixels(
 LinkPreviewCache? linkPreviewCache(Ref ref, LoomSession session) {
   ref.retainSession(session);
   return switch (ref.watch(cacheStorageProvider)) {
-    final storage? => LinkPreviewCache(storage, session.userId()),
+    final Storage<String, String> storage? => LinkPreviewCache(
+      storage,
+      session.userId(),
+    ),
     null => null,
   };
 }
@@ -151,14 +158,21 @@ Future<LinkPreview?> linkPreview(
   String url, {
   String? shown,
 }) async {
-  final cache = ref.watch(linkPreviewCacheProvider(session));
-  final client = ref.read(httpClientProvider);
-  final kept = await cache?.read(url, shown);
+  final LinkPreviewCache? cache = ref.watch(linkPreviewCacheProvider(session));
+  final Client client = ref.read(httpClientProvider);
+  final ({DateTime at, LinkPreview preview})? kept = await cache?.read(
+    url,
+    shown,
+  );
   final LinkPreview? preview;
   if (kept != null && clock.now().difference(kept.at) < _freshPreview) {
     preview = kept.preview;
   } else {
-    final fetch = session.linkPreview(client: client, url: url, shown: shown);
+    final Future<LinkPreview?> fetch = session.linkPreview(
+      client: client,
+      url: url,
+      shown: shown,
+    );
     if (kept == null) {
       preview = await fetch;
       if (ref.mounted) unawaited(cache?.write(url, shown, preview));

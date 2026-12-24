@@ -36,8 +36,10 @@ final _feed = NotifierProvider<_Feed, IList<Event>>(
 /// sent apart stay separate messages.
 void main() {
   final session = MockLoom();
-  final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-  final room = person.routes.first.roomId;
+  final Contact person = session.book.contacts.firstWhere(
+    (p) => p.id == "ines",
+  );
+  final String room = person.routes.first.roomId;
   final start = DateTime(2026, 3, 4, 10);
   Event event(
     String id,
@@ -149,7 +151,14 @@ void main() {
     });
 
     test("photos either side of midnight do not stack", () {
-      final late = DateTime(2026, 3, 4, 23, 59, 50).difference(start).inSeconds;
+      final int late = DateTime(
+        2026,
+        3,
+        4,
+        23,
+        59,
+        50,
+      ).difference(start).inSeconds;
       check(photoStacks([event("a", late), event("b", late + 20)])).isEmpty();
     });
   });
@@ -157,12 +166,12 @@ void main() {
   group("layout", () {
     test("every count fills the width with no overlap", () {
       for (final count in [2, 3, 4, 5, 9]) {
-        final cells = stackLayout(count, 300);
+        final List<Rect> cells = stackLayout(count, 300);
         check(cells.length).equals(count > stackShown ? stackShown : count);
         for (final (i, a) in cells.indexed) {
           check(a.left).isGreaterOrEqual(0);
           check(a.right).isLessOrEqual(300.001);
-          for (final b in cells.skip(i + 1)) {
+          for (final Rect b in cells.skip(i + 1)) {
             check(a.overlaps(b)).isFalse();
           }
         }
@@ -206,11 +215,12 @@ void main() {
   }
 
   /// More messages come in to the open chat.
-  void arrive(WidgetTester t, List<Event> events) => ProviderScope.containerOf(
-    t.element(find.byType(Conversation)),
-  ).read(_feed.notifier).show(events);
+  void arrive(WidgetTester t, List<Event> events) =>
+      ProviderScope.containerOf(t.element(find.byType(Conversation)))
+          .read(_feed.notifier)
+          .show(events);
 
-  final cells = find.descendant(
+  final Finder cells = find.descendant(
     of: find.byType(PhotoStack),
     matching: find.byType(MediaView),
   );
@@ -234,7 +244,7 @@ void main() {
     // No photo is also drawn on its own.
     check(find.byType(MediaView).evaluate()).length.equals(3);
     // Less room than three tiles: the stack is no taller than it is wide.
-    final size = t.getSize(find.byType(PhotoStack));
+    final Size size = t.getSize(find.byType(PhotoStack));
     check(size.height).isLessOrEqual(size.width);
   });
 
@@ -264,8 +274,8 @@ void main() {
       event("a", 100),
       event("b", 103),
     ], size: const Size(900, 800));
-    final before = t.getRect(find.byType(PhotoStack));
-    final first = find
+    final Rect before = t.getRect(find.byType(PhotoStack));
+    final Finder first = find
         .descendant(
           of: find.byType(PhotoStack),
           matching: find.byType(MediaView),
@@ -274,7 +284,7 @@ void main() {
     await t.tap(first);
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
-    final box = t.widget<Lightbox>(find.byType(Lightbox));
+    final Lightbox box = t.widget<Lightbox>(find.byType(Lightbox));
     check(box.items[box.initial].id).equals("a");
     check(t.getRect(find.byType(PhotoStack, skipOffstage: false)))
         .equals(before);
@@ -306,9 +316,9 @@ void main() {
       await show(t, [
         for (var i = 0; i < count; i++) event("p$i", i * 2),
       ], size: const Size(412, 900));
-      final block = t.getRect(find.byType(PhotoStack));
+      final Rect block = t.getRect(find.byType(PhotoStack));
       check(block.width).isLessOrEqual(412 * .70 + .01);
-      final boxes = [
+      final List<Rect> boxes = [
         for (final e in cells.evaluate()) t.getRect(find.byWidget(e.widget)),
       ];
       for (final box in boxes) {
@@ -323,11 +333,14 @@ void main() {
   }
 
   testWidgets("a photo joins a stack in one motion", (t) async {
-    final first = [event("hello", 0, photo: false), event("a", 100)];
+    final List<Event> first = [
+      event("hello", 0, photo: false),
+      event("a", 100),
+    ];
     await show(t, first);
-    final tile = t.getRect(find.byType(MediaView));
+    final Rect tile = t.getRect(find.byType(MediaView));
     double above() => t.getRect(find.text("hello")).top;
-    final rest = above();
+    final double rest = above();
 
     // The second photo comes in: the lone tile's row folds away and a new
     // row draws both. It starts as exactly the tile that was there.
@@ -353,18 +366,18 @@ void main() {
       tops.add(above());
     }
     await t.pumpAndSettle();
-    final block = t.getRect(find.byType(PhotoStack));
+    final Rect block = t.getRect(find.byType(PhotoStack));
     check(block.height).isLessThan(tile.height);
     check(heights.last).equals(block.height);
     // The block only ever shrinks towards its new size, a little a frame,
     // and what is above follows it.
-    final step = (tile.height - block.height) * .34;
+    final double step = (tile.height - block.height) * .34;
     for (var i = 1; i < heights.length; i++) {
       check(heights[i]).isLessOrEqual(heights[i - 1] + .01);
       check(heights[i - 1] - heights[i]).isLessThan(step);
       check((tops[i] - tops[i - 1]).abs()).isLessThan(step);
     }
-    final boxes = [
+    final List<Rect> boxes = [
       for (final e in cells.evaluate()) t.getRect(find.byWidget(e.widget)),
     ];
     check(boxes).length.equals(2);
@@ -394,19 +407,19 @@ void main() {
   testWidgets("a photo sent without a size eases to its shape, and a stack "
       "starts from there", (t) async {
     // 640 by 360, so its placeholder's 4:3 is too tall.
-    final first = [
+    final List<Event> first = [
       event("hello", 0, photo: false),
       event("a", 100, unsized: "launch"),
     ];
     await show(t, first);
     Rect tile() => t.getRect(find.byType(MediaView));
     double above() => t.getRect(find.text("hello")).bottom;
-    final before = tile();
-    final gap = before.top - above();
+    final Rect before = tile();
+    final double gap = before.top - above();
     check(before.width / before.height).isCloseTo(4 / 3, .02);
 
     await load(t);
-    final heights = [before.height];
+    final List<double> heights = [before.height];
     for (var i = 0; i < 30; i++) {
       await t.pump(const Duration(milliseconds: 16));
       heights.add(tile().height);
@@ -414,9 +427,9 @@ void main() {
       check(tile().bottom).isCloseTo(before.bottom, .01);
       check(tile().top - above()).isCloseTo(gap, .01);
     }
-    final after = tile();
+    final Rect after = tile();
     check(after.width / after.height).isCloseTo(16 / 9, .02);
-    final step = (before.height - after.height) * .34;
+    final double step = (before.height - after.height) * .34;
     for (var i = 1; i < heights.length; i++) {
       check(heights[i]).isLessOrEqual(heights[i - 1] + .01);
       check(heights[i - 1] - heights[i]).isLessThan(step);
@@ -429,7 +442,7 @@ void main() {
 
   testWidgets("a photo crossfades in from its placeholder", (t) async {
     await show(t, [event("a", 100)]);
-    final picture = find.descendant(
+    final Finder picture = find.descendant(
       of: find.byType(MediaView),
       matching: find.byType(Opacity),
     );
@@ -448,7 +461,7 @@ void main() {
     addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await show(t, [event("a", 100, unsized: "launch")]);
     await load(t);
-    final size = t.getSize(find.byType(MediaView));
+    final Size size = t.getSize(find.byType(MediaView));
     check(size.width / size.height).isCloseTo(16 / 9, .02);
   });
 
@@ -456,11 +469,14 @@ void main() {
     t.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    final first = [event("hello", 0, photo: false), event("a", 100)];
+    final List<Event> first = [
+      event("hello", 0, photo: false),
+      event("a", 100),
+    ];
     await show(t, first);
     arrive(t, [...first, event("b", 103)]);
     await t.pump();
-    final size = t.getSize(find.byType(PhotoStack));
+    final Size size = t.getSize(find.byType(PhotoStack));
     await t.pumpAndSettle();
     check(t.getSize(find.byType(PhotoStack))).equals(size);
     check(size.height).isCloseTo((size.width - stackGap) / 2, .01);
@@ -489,12 +505,12 @@ void main() {
       event("c", 150),
     ]);
     check(find.byType(PhotoStack).evaluate()).length.equals(1);
-    final width = t.getSize(find.byType(Conversation)).width;
+    final double width = t.getSize(find.byType(Conversation)).width;
     // One time for the text and one for the stack: the photos folded into
     // it have none of their own.
-    final times = find.byKey(TimeSlot.label, skipOffstage: false);
+    final Finder times = find.byKey(TimeSlot.label, skipOffstage: false);
     check(times.evaluate()).length.equals(2);
-    final stamp = find.descendant(
+    final Finder stamp = find.descendant(
       of: find.ancestor(
         of: find.byType(PhotoStack),
         matching: find.byType(TimeSlot),
@@ -502,7 +518,7 @@ void main() {
       matching: times,
     );
     check(t.widget<Text>(stamp).data).equals("10:02");
-    final rest = (
+    final ({Rect hello, Rect stack, Rect stamp}) rest = (
       stack: t.getRect(find.byType(PhotoStack)),
       stamp: t.getRect(stamp),
       hello: t.getRect(find.text("hello")),
@@ -511,7 +527,9 @@ void main() {
     check(rest.stamp.left).isGreaterOrEqual(width);
 
     // The swipe starts on the stack itself.
-    final drag = await t.startGesture(t.getCenter(find.byType(PhotoStack)));
+    final TestGesture drag = await t.startGesture(
+      t.getCenter(find.byType(PhotoStack)),
+    );
     for (var i = 0; i < 6; i++) {
       await drag.moveBy(const Offset(-30, 0));
       await t.pump();
@@ -519,7 +537,7 @@ void main() {
     const over = Offset(-TimeReveal.width, 0);
     check(t.getRect(find.byType(PhotoStack))).equals(rest.stack.shift(over));
     check(t.getRect(find.text("hello"))).equals(rest.hello.shift(over));
-    final open = t.getRect(stamp);
+    final Rect open = t.getRect(stamp);
     check(open).equals(rest.stamp.shift(over));
     check(open.left).isGreaterOrEqual(width - TimeReveal.width);
     check(open.right).isLessOrEqual(width);
@@ -593,14 +611,16 @@ void main() {
         return copied;
       }
 
-      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      final TestGesture mouse = await t.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: Offset.zero);
       await mouse.moveTo(t.getCenter(cells.first));
       await t.pumpAndSettle();
       // More is beside the stack: the pointer leaves the photo for it.
-      final block = t.getRect(find.byType(PhotoStack));
-      final more = find.byElementPredicate(
+      final Rect block = t.getRect(find.byType(PhotoStack));
+      final Finder more = find.byElementPredicate(
         (e) =>
             e.widget is IconButton &&
             (e.widget as IconButton).tooltip == "More" &&
@@ -631,7 +651,7 @@ void main() {
   testWidgets("the aim follows the mouse, and a finger, and lets go", (
     t,
   ) async {
-    final photos = [event("a", 100), event("b", 103)];
+    final List<Event> photos = [event("a", 100), event("b", 103)];
     final aim = StackAim();
     addTearDown(aim.dispose);
     await t.pumpWidget(
@@ -654,7 +674,9 @@ void main() {
     );
     await t.pumpAndSettle();
     check(aim.photo).isNull();
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: const Offset(700, 500));
     await mouse.moveTo(t.getCenter(cells.at(1)));
@@ -671,14 +693,14 @@ void main() {
 
     // A finger means the photo it came down on, which is not marked, and a
     // touch anywhere else forgets it.
-    final finger = await t.startGesture(t.getCenter(cells.first));
+    final TestGesture finger = await t.startGesture(t.getCenter(cells.first));
     await finger.moveBy(const Offset(40, 0));
     check(aim.photo?.id).equals("a");
     check(aim.hovered).isNull();
     await finger.up();
     await t.pumpAndSettle();
     check(aim.photo?.id).equals("a");
-    final away = await t.startGesture(const Offset(700, 500));
+    final TestGesture away = await t.startGesture(const Offset(700, 500));
     check(aim.photo).isNull();
     await away.up();
     await t.pumpAndSettle();

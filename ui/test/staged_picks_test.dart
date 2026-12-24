@@ -13,7 +13,7 @@ void main() {
   testWidgets(
     "restored memory picks preview their own bytes and review independently of remove",
     (t) async {
-      final png = base64Decode(
+      final Uint8List png = base64Decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
       );
       final restored = XFile.fromData(

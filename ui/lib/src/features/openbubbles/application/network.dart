@@ -45,7 +45,7 @@ typedef Wire = Map<String, Object?>;
 typedef Direct = ({String sender, String peer});
 
 String? address(String input) {
-  final raw = input.trim();
+  final String raw = input.trim();
   final value = raw.startsWith("mailto:") || raw.startsWith("tel:")
       ? raw
       : raw.contains("@")
@@ -64,10 +64,12 @@ String appleHandleLabel(String handle) =>
 
 String _uuid() {
   final random = Random.secure();
-  final bytes = List.generate(16, (_) => random.nextInt(256));
+  final List<int> bytes = List.generate(16, (_) => random.nextInt(256));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
-  final hex = bytes.map((x) => x.toRadixString(16).padLeft(2, "0")).join();
+  final String hex = bytes
+      .map((x) => x.toRadixString(16).padLeft(2, "0"))
+      .join();
   return [
     hex.substring(0, 8),
     hex.substring(8, 12),
@@ -93,7 +95,8 @@ bool canChange(Wire row, {required bool unsend}) {
       row["time"] is! int) {
     return false;
   }
-  final elapsed = DateTime.now().millisecondsSinceEpoch - (row["time"]! as int);
+  final int elapsed =
+      DateTime.now().millisecondsSinceEpoch - (row["time"]! as int);
   return elapsed >= 0 &&
       elapsed < Duration(minutes: unsend ? 2 : 15).inMilliseconds;
 }
@@ -202,9 +205,9 @@ class OpenBubblesNetwork extends ChangeNotifier {
   final Map<Direct, Map<String, Wire>> chats = {};
 
   Future<void> loadHistory() async {
-    final revision = _revision;
+    final int revision = _revision;
     try {
-      final value = await _store.load();
+      final Backup? value = await _store.load();
       if (_closed || revision != _revision) return;
       backup = value;
       historyFailed = false;
@@ -218,7 +221,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }
 
   Future<void> replaceBackup(Backup? value) async {
-    final revision = ++_revision;
+    final int revision = ++_revision;
     await _store.save(value);
     if (_closed || revision != _revision) return;
     backup = value;
@@ -268,7 +271,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return;
     }
     if (read != null) {
-      final row = chats[route]?[read];
+      final Wire? row = chats[route]?[read];
       if (row == null || row["mine"] != false || !canRespond(row)) return;
     }
     try {
@@ -292,7 +295,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   static const int _limit = 16 * 1024 * 1024;
 
   static Future<Wire> _blob(Wire fields) async {
-    final result = await _channel.invokeMethod<String>(
+    final String? result = await _channel.invokeMethod<String>(
       "request",
       jsonEncode({"type": "blob", ...fields}),
     );
@@ -306,14 +309,14 @@ class OpenBubblesNetwork extends ChangeNotifier {
     if (!RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$").hasMatch(source)) {
       throw StateError("Invalid local attachment");
     }
-    final ticket = _uuid();
+    final String ticket = _uuid();
     final clock = Stopwatch()..start();
     Future<Wire> request(String op, [int? offset]) async {
       if ((cancellation?.isCompleted ?? false) ||
           clock.elapsed > const Duration(minutes: 3)) {
         throw StateError("Attachment request cancelled");
       }
-      final result = await _blob({
+      final Wire result = await _blob({
         "ticket": ticket,
         "source": source,
         "op": op,
@@ -326,7 +329,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     }
 
     try {
-      var result = await request("media_start");
+      Wire result = await request("media_start");
       while (result["state"] == "pending") {
         await Future<void>.delayed(const Duration(milliseconds: 200));
         result = await request("media_status");
@@ -340,17 +343,17 @@ class OpenBubblesNetwork extends ChangeNotifier {
       }
       final bytes = BytesBuilder(copy: false);
       while (bytes.length < length) {
-        final chunk = await request("media_chunk", bytes.length);
+        final Wire chunk = await request("media_chunk", bytes.length);
         if (chunk["offset"] != bytes.length || chunk["state"] != "chunk") {
           throw StateError("Invalid chunk");
         }
-        final part = base64Decode(chunk["data"]! as String);
+        final Uint8List part = base64Decode(chunk["data"]! as String);
         if (part.isEmpty || part.length + bytes.length > length) {
           throw StateError("Invalid length");
         }
         bytes.add(part);
       }
-      final data = bytes.takeBytes();
+      final Uint8List data = bytes.takeBytes();
       if (sha256.convert(data).toString() != result["sha256"]) {
         throw StateError("Invalid attachment");
       }
@@ -376,19 +379,19 @@ class OpenBubblesNetwork extends ChangeNotifier {
     String caption = "",
     bool voice = false,
   }) async {
-    final scope = _scope;
+    final String? scope = _scope;
     if (!_validRoute(route) || scope == null || _closed) return false;
     if (bytes.isEmpty || bytes.length > _limit || caption.length > 16384) {
       error = "Choose a nonempty attachment up to 16 MB and a shorter caption.";
       return false;
     }
-    final id = _uuid();
-    const chunk = 36 * 1024;
+    final String id = _uuid();
+    const int chunk = 36 * 1024;
     try {
       for (var offset = 0; offset < bytes.length; offset += chunk) {
         if (_closed || _scope != scope || !_validRoute(route)) return false;
-        final end = min(offset + chunk, bytes.length);
-        final result = await _blob({
+        final int end = min(offset + chunk, bytes.length);
+        final Wire result = await _blob({
           "op": "stage",
           "scope": scope,
           "ticket": id,
@@ -439,7 +442,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     String? text,
     String? reaction,
   }) async {
-    final row = chats[route]?[targetId];
+    final Wire? row = chats[route]?[targetId];
     if (!_validRoute(route) || row == null || !canRespond(row)) return false;
     final fields = <String, Object?>{
       "id": _uuid(),
@@ -483,7 +486,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     } else if (type == "restore" || type == "configure") {
       _stoppedByUser = false;
     }
-    final mutation = const {
+    final bool mutation = const {
       "send",
       "sendMedia",
       "edit",
@@ -499,7 +502,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final value = await _channel.invokeMethod<String>(
+      final String? value = await _channel.invokeMethod<String>(
         "request",
         jsonEncode({
           "type": type,
@@ -511,7 +514,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       final next = jsonDecode(value!) as Wire;
       publish = !poll || value != _lastResponse;
       _lastResponse = value;
-      final code = next["errorCode"];
+      final Object? code = next["errorCode"];
       final scope = next["historyScope"] as String?;
       if (next["lifecycle"] == "connecting" &&
           next["stage"] == "registered" &&
@@ -536,7 +539,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           next["historyUnavailable"] == true) {
         chats.clear();
       }
-      final newlyConnected = !connected || scope != _scope;
+      final bool newlyConnected = !connected || scope != _scope;
       _scope = scope;
       state = next;
       if (code != null) {
@@ -567,18 +570,18 @@ class OpenBubblesNetwork extends ChangeNotifier {
       // A persisted message remains visible when it leaves the worker’s
       // live window, but actions require a currently verified native target.
       if (publish && next["messages"] is List) {
-        for (final chat in chats.values) {
+        for (final Map<String, Wire> chat in chats.values) {
           chat.updateAll(
             (_, row) =>
                 row["actionable"] == true ? {...row, "actionable": false} : row,
           );
         }
       }
-      for (final row
+      for (final Wire row
           in (next["messages"] as List<Object?>? ?? const [])
               .whereType<Wire>()) {
         final mine = row["mine"] == true;
-        final route = (
+        final ({String peer, String sender}) route = (
           sender: row[mine ? "sender" : "recipient"]! as String,
           peer: row[mine ? "recipient" : "sender"]! as String,
         );

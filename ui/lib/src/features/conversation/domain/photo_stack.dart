@@ -9,9 +9,9 @@ const stackWindow = Duration(seconds: 60);
 /// beside the picture, so no caption, no reply and no failed send. A sticker
 /// is a cut-out drawn on its own (#238), never a photo of a stack.
 bool _stackable(Event e) {
-  final media = e.media;
+  final MediaInfo? media = e.media;
   if (media == null || e.kind == "sticker") return false;
-  final mime = media.mimetype ?? "";
+  final String mime = media.mimetype ?? "";
   return (mime.startsWith("image/") || mime.startsWith("video/")) &&
       e.kind != "audio" &&
       e.delivery != Delivery.failed &&
@@ -39,7 +39,7 @@ Map<int, int> photoStacks(List<Event> list) {
   final stacks = <int, int>{};
   var i = 0;
   while (i < list.length) {
-    var end = i + 1;
+    int end = i + 1;
     while (end < list.length && stacksWith(list[end - 1], list[end])) {
       end++;
     }

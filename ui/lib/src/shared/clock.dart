@@ -26,7 +26,7 @@ DateTime now(Ref ref, Tick tick) {
   final now = DateTime.now();
   final DateTime next;
   if (tick.period case final p?) {
-    final us = p.inMicroseconds;
+    final int us = p.inMicroseconds;
     next = DateTime.fromMicrosecondsSinceEpoch(
       (now.microsecondsSinceEpoch ~/ us + 1) * us,
     );

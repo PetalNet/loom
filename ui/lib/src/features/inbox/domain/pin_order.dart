@@ -14,10 +14,10 @@ List<ThreadRow> byPinOrder(
       .map((route) => rooms[route.roomId]?.pinOrder)
       .nonNulls
       .fold(double.infinity, math.min);
-  final keyed = [for (final (i, r) in pins.indexed) (at(r), i, r)]
-    ..sort((a, b) {
-      final c = a.$1.compareTo(b.$1);
-      return c != 0 ? c : a.$2 - b.$2;
-    });
+  final List<(double, int, ThreadRow)> keyed =
+      [for (final (i, r) in pins.indexed) (at(r), i, r)]..sort((a, b) {
+        final int c = a.$1.compareTo(b.$1);
+        return c != 0 ? c : a.$2 - b.$2;
+      });
   return [for (final (_, _, r) in keyed) r];
 }

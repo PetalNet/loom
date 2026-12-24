@@ -37,7 +37,9 @@ The root `analysis_options.yaml` covers all three; a workspace loads analyzer pl
 - Replaced `plugins: [custom_lint]` with `plugins: riverpod_lint: ^3.2.0`.
 - Added `strict-casts`, `strict-inference` and `strict-raw-types`.
 - Turned off `public_member_api_docs`: this is an app, not a package.
-- Kept his double quotes, relative imports, trailing commas and the other extra rules.
+- Local types are written where the right side doesn't show them: `omit_obvious_local_variable_types` with `specify_nonobvious_local_variable_types`. `omit_local_variable_types` stays off, since it conflicts with the pair. `dart fix` can write a type wrong when it is part of a record (`List<dynamic>`) and can import a package's `src/`, so read what it adds.
+- The formatter adds and removes trailing commas (Dart's tall style), so `require_trailing_commas` is off.
+- Kept his double quotes, relative imports and the other extra rules.
 
 ## Interface for the core
 

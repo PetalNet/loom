@@ -80,8 +80,8 @@ class Splash extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final page = useMemoized(hasPageSplash);
-    final visible = TickerMode.valuesOf(context).enabled;
+    final bool page = useMemoized(hasPageSplash);
+    final bool visible = TickerMode.valuesOf(context).enabled;
     useEffect(() {
       if (!visible) return null;
       _shown++;
@@ -95,8 +95,8 @@ class Splash extends HookWidget {
       if (page) pageSplashStatus(status);
       return null;
     }, [status]);
-    final still = MediaQuery.disableAnimationsOf(context);
-    final clock = useAnimationController(
+    final bool still = MediaQuery.disableAnimationsOf(context);
+    final AnimationController clock = useAnimationController(
       duration: const Duration(milliseconds: _cycleMs),
     );
     useEffect(() {
@@ -162,12 +162,8 @@ class Splash extends HookWidget {
                         : .4 + .6 * math.sin(phase(pulseMs) * math.pi),
                     child: Text(
                       status,
-                      style:
-                          type(
-                            13,
-                            FontWeight.w400,
-                            const Color(0xff6b6b6b),
-                          ).copyWith(
+                      style: type(13, FontWeight.w400, const Color(0xff6b6b6b))
+                          .copyWith(
                             height: 16 / 13,
                             leadingDistribution: TextLeadingDistribution.even,
                           ),

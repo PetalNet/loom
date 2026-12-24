@@ -94,15 +94,15 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   bool get _still => context.motion == Duration.zero;
 
   void _tick(Duration elapsed) {
-    final step = (elapsed - _last).inMicroseconds / 1000;
+    final double step = (elapsed - _last).inMicroseconds / 1000;
     _last = elapsed;
-    final heard = widget.levels.values.length.toDouble();
+    final double heard = widget.levels.values.length.toDouble();
     if (_still) {
       _head = heard;
     } else {
       // A level that arrives early or late changes the pace a little, never
       // the place.
-      final pace = 1 + .6 * (heard - _head - .5);
+      final double pace = 1 + .6 * (heard - _head - .5);
       _head =
           (_head +
                   step /
@@ -116,7 +116,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
 
   void _sync() {
     if (widget.recording) {
-      final ticker = _ticker ??= createTicker(_tick);
+      final Ticker ticker = _ticker ??= createTicker(_tick);
       if (!ticker.isActive) {
         _last = Duration.zero;
         _head = 0;
@@ -161,7 +161,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   }
 
   Widget _recording(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Semantics(
       key: const ValueKey("recording"),
       container: true,
@@ -188,9 +188,11 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
             valueListenable: _seconds,
             builder: (_, s, _) => Text(
               "${s ~/ 60}:${(s % 60).toString().padLeft(2, "0")}",
-              style: type(15, FontWeight.w600, cs.onSurface).copyWith(
-                fontFeatures: figures.fontFeatures,
-              ),
+              style: type(
+                15,
+                FontWeight.w600,
+                cs.onSurface,
+              ).copyWith(fontFeatures: figures.fontFeatures),
             ),
           ),
           const SizedBox(width: 12),
@@ -255,12 +257,12 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final on = _on;
-    final draft = _draft;
+    final bool on = _on;
+    final VoiceDraft? draft = _draft;
     // A recording that came to nothing fades out as it was, under its stop
     // button, rather than turning into a note's send button on the way.
-    final stop = widget.recording || (!on && draft == null);
-    final showing = widget.recording
+    final bool stop = widget.recording || (!on && draft == null);
+    final Widget showing = widget.recording
         ? _recording(context)
         : draft != null
         ? _review(context, draft)
@@ -361,22 +363,22 @@ class _LivePainter extends CustomPainter {
         ..translate(size.width, 0)
         ..scale(-1, 1);
     }
-    final at = head();
-    final heard = levels.values;
+    final double at = head();
+    final List<double> heard = levels.values;
     final paint = Paint();
-    for (var i = at.floor(); ; i--) {
-      final left = size.width - (at - i) * _step;
+    for (int i = at.floor(); ; i--) {
+      final double left = size.width - (at - i) * _step;
       if (left + _bar <= 0) break;
-      var height = _bar;
-      final real = i >= 0 && i < heard.length;
+      double height = _bar;
+      final bool real = i >= 0 && i < heard.length;
       if (real) {
         // Each bar grows as it comes in, a little past its height and back.
-        final grown = springy.transform((at - i).clamp(0.0, 1.0));
+        final double grown = springy.transform((at - i).clamp(0.0, 1.0));
         height += (_tall - _bar) * heard[i] * grown;
       }
       // Gone by the time it reaches the far edge.
-      final seen = (left / _fade).clamp(0.0, 1.0);
-      final color = real ? wave : rest;
+      final double seen = (left / _fade).clamp(0.0, 1.0);
+      final Color color = real ? wave : rest;
       paint.color = color.withValues(alpha: color.a * seen);
       canvas.drawRRect(
         RRect.fromRectAndRadius(

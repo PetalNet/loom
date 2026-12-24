@@ -67,10 +67,10 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
 
   void _settle(double at) {
     if (at <= 0 || at >= CollapsingTitleScrollView.travel) return;
-    final to = at < CollapsingTitleScrollView.travel / 2
+    final double to = at < CollapsingTitleScrollView.travel / 2
         ? 0.0
         : CollapsingTitleScrollView.travel;
-    final still = MediaQuery.disableAnimationsOf(context);
+    final bool still = MediaQuery.disableAnimationsOf(context);
     // The scroll that just ended is still being dispatched.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || _scroll.offset != at) return;
@@ -89,8 +89,8 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ink = AppBarTheme.of(context).foregroundColor;
+    final ThemeData theme = Theme.of(context);
+    final Color? ink = AppBarTheme.of(context).foregroundColor;
     // Material 3's emphasized headline and title: the regular weight reads
     // thin beside the medium-weight rows below it.
     TextStyle? style(TextStyle? base) => base?.copyWith(
@@ -114,9 +114,8 @@ class _CollapsingTitleState extends State<CollapsingTitleScrollView> {
                   AppBarTheme.of(context).backgroundColor ??
                   theme.colorScheme.surface,
               // As the stock bars do, so a large font keeps the bar's shape.
-              scaler: MediaQuery.textScalerOf(
-                context,
-              ).clamp(maxScaleFactor: 1.34),
+              scaler: MediaQuery.textScalerOf(context)
+                  .clamp(maxScaleFactor: 1.34),
               direction: Directionality.of(context),
             ),
           ),
@@ -169,12 +168,15 @@ class _Bar extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
-    final t = (shrinkOffset / CollapsingTitleScrollView.travel).clamp(0.0, 1.0);
+    final double t = (shrinkOffset / CollapsingTitleScrollView.travel).clamp(
+      0.0,
+      1.0,
+    );
     // Open: on the bar's bottom edge at the page margin. Collapsed: where a
     // plain top bar puts its title, so it lines up with the pages inside.
-    final start = lerpDouble(16, leading == null ? 16 : 72, t)!;
+    final double start = lerpDouble(16, leading == null ? 16 : 72, t)!;
     // Clear of the actions once it is level with them.
-    final end = lerpDouble(16, actions.isEmpty ? 16 : 72, t)!;
+    final double end = lerpDouble(16, actions.isEmpty ? 16 : 72, t)!;
     return Material(
       color: color,
       child: Stack(

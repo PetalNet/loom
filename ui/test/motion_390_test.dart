@@ -30,9 +30,8 @@ void main() {
         child: still
             ? Builder(
                 builder: (c) => MediaQuery(
-                  data: MediaQueryData.fromView(
-                    View.of(c),
-                  ).copyWith(disableAnimations: true),
+                  data: MediaQueryData.fromView(View.of(c))
+                      .copyWith(disableAnimations: true),
                   child: const LoomApp(),
                 ),
               )
@@ -58,10 +57,7 @@ void main() {
             children: [
               Unfold(
                 open: open,
-                child: const SizedBox(
-                  key: ValueKey("content"),
-                  height: 100,
-                ),
+                child: const SizedBox(key: ValueKey("content"), height: 100),
               ),
               const SizedBox(key: ValueKey("after"), height: 10),
             ],
@@ -124,11 +120,11 @@ void main() {
     await app(t, size: const Size(420, 2400));
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
-    final header = find.descendant(
+    final Finder header = find.descendant(
       of: key("server Cutting Room"),
       matching: find.text("Cutting Room"),
     );
-    final open = t.getSize(key("server Cutting Room")).height;
+    final double open = t.getSize(key("server Cutting Room")).height;
     await t.tap(header);
     await t.pump();
     await t.pump(part);
@@ -142,17 +138,17 @@ void main() {
     await app(t, size: const Size(420, 1000));
     await t.longPress(find.text("Remy Diaz"));
     await t.pumpAndSettle();
-    final menu = find
+    final Finder menu = find
         .ancestor(of: find.text("More"), matching: find.byType(Container))
         .first;
-    final closed = t.getSize(menu).height;
+    final double closed = t.getSize(menu).height;
     await t.tap(find.text("More"));
     await t.pump();
     await t.pump(part);
-    final partly = t.getSize(menu).height;
+    final double partly = t.getSize(menu).height;
     check(find.text("Move to Low")).findsOne();
     await t.pumpAndSettle();
-    final open = t.getSize(menu).height;
+    final double open = t.getSize(menu).height;
     check(partly)
       ..isGreaterThan(closed)
       ..isLessThan(open);
@@ -174,11 +170,13 @@ void main() {
     final session = MockLoom();
     await app(t, size: const Size(1280, 800), session: session);
     // The swipe actions are what a row offers a mouse.
-    await ProviderScope.containerOf(
-      t.element(find.byType(LoomApp)),
-    ).read(controlProvider(session)).set("swipe.left", "archive");
+    await ProviderScope.containerOf(t.element(find.byType(LoomApp)))
+        .read(controlProvider(session))
+        .set("swipe.left", "archive");
     await t.pumpAndSettle();
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(find.text("Remy Diaz")));
     await t.pump();
@@ -212,8 +210,8 @@ void main() {
 
   group("the tab you are on", () {
     Future<ScrollPosition> scrolled(WidgetTester t) async {
-      final list = find.byType(CustomScrollView);
-      final at = t
+      final Finder list = find.byType(CustomScrollView);
+      final ScrollPosition at = t
           .state<ScrollableState>(
             find.descendant(of: list, matching: find.byType(Scrollable)).first,
           )
@@ -226,8 +224,8 @@ void main() {
 
     testWidgets("rolls back to the top", (t) async {
       await app(t, size: const Size(420, 500));
-      final at = await scrolled(t);
-      final from = at.pixels;
+      final ScrollPosition at = await scrolled(t);
+      final double from = at.pixels;
       await t.tap(find.byTooltip("Chats"));
       await t.pump();
       await t.pump(part);
@@ -240,7 +238,7 @@ void main() {
 
     testWidgets("goes to the top at once with reduced motion", (t) async {
       await app(t, size: const Size(420, 500), still: true);
-      final at = await scrolled(t);
+      final ScrollPosition at = await scrolled(t);
       await t.tap(find.byTooltip("Chats"));
       await t.pump();
       check(at.pixels).equals(0);

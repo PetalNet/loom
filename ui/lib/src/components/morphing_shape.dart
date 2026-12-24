@@ -83,22 +83,22 @@ class _ShapePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final at = turn.value * _shapes.length;
-    final from = _shapes[at.floor() % _shapes.length];
-    final to = _shapes[(at.floor() + 1) % _shapes.length];
+    final double at = turn.value * _shapes.length;
+    final (int, double) from = _shapes[at.floor() % _shapes.length];
+    final (int, double) to = _shapes[(at.floor() + 1) % _shapes.length];
     // Rests on each shape, then hurries to the next.
-    final t = Curves.easeInOutCubicEmphasized.transform(at - at.floor());
+    final double t = Curves.easeInOutCubicEmphasized.transform(at - at.floor());
     final path = Path();
     const points = 72;
     for (var i = 0; i < points; i++) {
-      final angle = i * 2 * math.pi / points;
-      final wave =
+      final double angle = i * 2 * math.pi / points;
+      final double wave =
           from.$2 * (1 - t) * math.cos(from.$1 * angle) +
           to.$2 * t * math.cos(to.$1 * angle);
-      final r = size.shortestSide / 2 * .86 * (1 + wave);
-      final spin = angle + turn.value * 2 * math.pi;
-      final x = size.width / 2 + r * math.cos(spin);
-      final y = size.height / 2 + r * math.sin(spin);
+      final double r = size.shortestSide / 2 * .86 * (1 + wave);
+      final double spin = angle + turn.value * 2 * math.pi;
+      final double x = size.width / 2 + r * math.cos(spin);
+      final double y = size.height / 2 + r * math.sin(spin);
       i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
     }
     canvas.drawPath(path..close(), Paint()..color = color);

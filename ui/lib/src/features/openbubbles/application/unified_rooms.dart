@@ -22,9 +22,9 @@ List<RoomSummary> archiveSummaries(
 ];
 
 RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
-  final id = archiveRoomId(chat);
-  final last = chat.messages.last;
-  final scope = roomScope(id);
+  final String id = archiveRoomId(chat);
+  final BackupMessage last = chat.messages.last;
+  final String scope = roomScope(id);
   return RoomSummary(
     id: id,
     name: chat.title,
@@ -55,7 +55,7 @@ RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
 }
 
 List<Event> archiveEvents(OpenBubblesNetwork network, String me, String id) {
-  final chat = network.backup?.chats
+  final BackupChat? chat = network.backup?.chats
       .where((c) => archiveRoomId(c) == id)
       .firstOrNull;
   if (chat == null) return const [];
@@ -80,18 +80,19 @@ List<RoomSummary> localSummaries(
   String me,
   Control prefs,
 ) {
-  final ids = indexedRoomIds(network);
+  final Map<Direct, String> ids = indexedRoomIds(network);
   final results = <RoomSummary>[];
-  for (final entry in network.chats.entries) {
-    final d = entry.key;
-    final id = ids[d]!;
-    final scope = roomScope(id);
-    final read = prefs.local("readThrough", scope) as int? ?? 0;
+  for (final MapEntry<Direct, Map<String, Wire>> entry
+      in network.chats.entries) {
+    final Direct d = entry.key;
+    final String id = ids[d]!;
+    final String scope = roomScope(id);
+    final int read = prefs.local("readThrough", scope) as int? ?? 0;
     var unread = 0;
     Wire? last;
-    for (final item in entry.value.entries) {
+    for (final MapEntry<String, Wire> item in entry.value.entries) {
       if (prefs.local("hidden.${item.key}", scope) == true) continue;
-      final row = item.value;
+      final Wire row = item.value;
       final t = row["time"]! as int;
       if (last == null || t >= (last["time"]! as int)) last = row;
       if (row["mine"] == false &&
@@ -102,7 +103,7 @@ List<RoomSummary> localSummaries(
       }
     }
     // An explicitly chosen recipient can have an empty history.
-    final time = last?["time"] as int? ?? 0;
+    final int time = last?["time"] as int? ?? 0;
     results.add(
       RoomSummary(
         id: id,

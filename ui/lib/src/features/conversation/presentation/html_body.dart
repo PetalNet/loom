@@ -39,7 +39,7 @@ List<BodyBlock>? htmlBlocks(
   GestureRecognizer? onSpoiler,
   LoomSession? session,
 }) {
-  final fragment = parseFragment(html);
+  final dom.DocumentFragment fragment = parseFragment(html);
   _resolveMarkdown(fragment);
   final w = _Writer(
     style,
@@ -72,7 +72,7 @@ void _resolveMarkdown(dom.Node parent) {
     line.clear();
   }
 
-  for (final n in parent.nodes.toList()) {
+  for (final dom.Node n in parent.nodes.toList()) {
     if (n is dom.Text) {
       n.text.splitMapJoin(
         _mark,
@@ -115,14 +115,16 @@ List<dom.Node> _links(List<dom.Node> line) {
     if (_isMark(line[i], "](") &&
         i + 2 < line.length &&
         _isMark(line[i + 2], ")")) {
-      final target = line[i + 1];
-      final href = switch (target) {
+      final dom.Node target = line[i + 1];
+      final String? href = switch (target) {
         dom.Element(localName: "a") => target.attributes["href"],
         dom.Text(:final data) when _webAddress.hasMatch(data) => data,
         _ => null,
       };
-      final open = out.lastIndexWhere((n) => _isMark(n, "["));
-      final label = open < 0 ? const <dom.Node>[] : out.sublist(open + 1);
+      final int open = out.lastIndexWhere((n) => _isMark(n, "["));
+      final List<dom.Node> label = open < 0
+          ? const <dom.Node>[]
+          : out.sublist(open + 1);
       if (href != null &&
           label.isNotEmpty &&
           !label.any((n) => n is dom.Element && n.localName == "a")) {
@@ -147,12 +149,14 @@ List<dom.Node> _bold(List<dom.Node> line) {
   int? open;
   for (final (i, n) in line.indexed) {
     if (_isMark(n, "**")) {
-      final before = i == 0 ? "" : line[i - 1].text ?? "";
-      final after = i + 1 == line.length ? "" : line[i + 1].text ?? "";
-      final last = before.isEmpty ? " " : before.substring(before.length - 1);
-      final next = after.isEmpty ? " " : after.substring(0, 1);
+      final String before = i == 0 ? "" : line[i - 1].text ?? "";
+      final String after = i + 1 == line.length ? "" : line[i + 1].text ?? "";
+      final String last = before.isEmpty
+          ? " "
+          : before.substring(before.length - 1);
+      final String next = after.isEmpty ? " " : after.substring(0, 1);
       if (open != null && last.trim().isNotEmpty && !_inWord(next)) {
-        final words = out.sublist(open + 1);
+        final List<dom.Node> words = out.sublist(open + 1);
         out
           ..length = open
           ..add(dom.Element.tag("strong")..nodes.addAll(words));
@@ -174,12 +178,12 @@ List<dom.Node> _merged(List<dom.Node> nodes) {
   final out = <dom.Node>[];
   for (final n in nodes) {
     if (n is dom.Element && const {"a", "strong"}.contains(n.localName)) {
-      final inner = _merged(n.nodes.toList());
+      final List<dom.Node> inner = _merged(n.nodes.toList());
       n.nodes
         ..clear()
         ..addAll(inner);
     }
-    final last = out.lastOrNull;
+    final dom.Node? last = out.lastOrNull;
     if (n is dom.Text && last is dom.Text) {
       last.data += n.data;
     } else {
@@ -232,7 +236,7 @@ class _Writer {
   Color get _ink => base.color ?? link;
 
   void children(dom.Node n, TextStyle st) {
-    for (final c in n.nodes) {
+    for (final dom.Node c in n.nodes) {
       node(c, st);
     }
   }
@@ -276,20 +280,20 @@ class _Writer {
 
   void _text(String text, TextStyle st) {
     if (_pre) {
-      final lines = text.split("\n");
+      final List<String> lines = text.split("\n");
       for (var i = 0; i < lines.length; i++) {
         if (i > 0) _break();
         if (lines[i].isNotEmpty) _raw(lines[i], st);
       }
       return;
     }
-    var s = text.replaceAll(RegExp(r"\s+"), " ");
+    String s = text.replaceAll(RegExp(r"\s+"), " ");
     if ((_lineStart || _owed > 0 || _space) && s.startsWith(" ")) {
       s = s.substring(1);
     }
     if (s.isEmpty) return;
     _open();
-    final href = _href;
+    final Uri? href = _href;
     if (_hidden) {
       // A solid block in the text's own colour; the words stay in the span
       // for layout but can't be read until the message is tapped.
@@ -309,7 +313,9 @@ class _Writer {
     } else if (href == null) {
       _out.add(bodySpan(s, st, link: link, recognizerFor: recognizerFor));
     } else {
-      final tap = href.host.isNotEmpty ? recognizerFor?.call(href) : null;
+      final TapGestureRecognizer? tap = href.host.isNotEmpty
+          ? recognizerFor?.call(href)
+          : null;
       _out.add(
         TextSpan(
           text: s,
@@ -331,7 +337,7 @@ class _Writer {
   void node(dom.Node n, TextStyle st) {
     if (n is dom.Text) return _text(n.text, st);
     if (n is! dom.Element) return;
-    final tag = n.localName;
+    final String? tag = n.localName;
     switch (tag) {
       case "mx-reply" || "script" || "style":
         return;
@@ -362,8 +368,8 @@ class _Writer {
         _pre = false;
         _block(_gap);
       case "a":
-        final href = Uri.tryParse(n.attributes["href"] ?? "");
-        final outer = _href;
+        final Uri? href = Uri.tryParse(n.attributes["href"] ?? "");
+        final Uri? outer = _href;
         _href =
             href != null &&
                 const {"http", "https", "mailto"}.contains(href.scheme)
@@ -379,7 +385,7 @@ class _Writer {
         _href = outer;
       case "h1" || "h2" || "h3" || "h4" || "h5" || "h6":
         _block(_gap);
-        final scale = switch (tag) {
+        final double scale = switch (tag) {
           "h1" => 1.3,
           "h2" => 1.2,
           "h3" => 1.1,
@@ -403,10 +409,10 @@ class _Writer {
         _block(_gap);
       case "ul" || "ol":
         _block(_gap);
-        final start = tag == "ol"
+        final int? start = tag == "ol"
             ? int.tryParse(n.attributes["start"] ?? "") ?? 1
             : null;
-        final items = n.children.where((e) => e.localName == "li").length;
+        final int items = n.children.where((e) => e.localName == "li").length;
         _lists.add((
           next: start,
           chars: start == null
@@ -418,7 +424,7 @@ class _Writer {
         _block(_gap);
       case "li":
         _block(1);
-        final (next: number, :chars) =
+        final (next: int? number, :int chars) =
             _lists.lastOrNull ?? (next: null, chars: 1);
         if (number != null) _lists.last = (next: number + 1, chars: chars);
         _frames.add(
@@ -438,7 +444,7 @@ class _Writer {
       case "tr":
         _block(1);
         var first = true;
-        for (final cell in n.children) {
+        for (final dom.Element cell in n.children) {
           if (!first) _raw("   ", st);
           first = false;
           node(cell, st);
@@ -451,15 +457,15 @@ class _Writer {
         children(n, st.merge(const TextStyle(fontWeight: FontWeight.w700)));
         _block(1);
       case "img":
-        final alt = n.attributes["alt"] ?? n.attributes["title"] ?? "";
-        final source = inlineImageSource(n.attributes["src"]);
-        final session = this.session;
+        final String alt = n.attributes["alt"] ?? n.attributes["title"] ?? "";
+        final String? source = inlineImageSource(n.attributes["src"]);
+        final LoomSession? session = this.session;
         // Inside a blocked spoiler the picture stays words, blocked out.
         if (session == null || source == null || _hidden) {
           return _text(alt, st);
         }
-        final around = base.merge(st);
-        final fontSize = around.fontSize ?? 14;
+        final TextStyle around = base.merge(st);
+        final double fontSize = around.fontSize ?? 14;
         _open();
         _out.add(
           InlineImageSpan(
@@ -483,7 +489,7 @@ class _Writer {
             st.merge(TextStyle(backgroundColor: _ink.withValues(alpha: .14))),
           );
         } else {
-          final outer = _hidden;
+          final bool outer = _hidden;
           _hidden = true;
           children(n, st);
           _hidden = outer;

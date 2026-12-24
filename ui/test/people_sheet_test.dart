@@ -145,9 +145,8 @@ void main() {
     await t.tap(find.text("Ines Okafor"));
     // No name known: the readable part of the ID, never the raw ID.
     await t.tap(find.text("teo"));
-    check(
-      opened,
-    ).deepEquals(["@ines:example.org Ines Okafor", "@teo:example.org teo"]);
+    check(opened)
+        .deepEquals(["@ines:example.org Ines Okafor", "@teo:example.org teo"]);
   });
 
   testWidgets(
@@ -275,8 +274,8 @@ void main() {
           ),
         );
     await render(mine: false);
-    final pill = find.byType(AnimatedContainer);
-    final before = t.getRect(pill);
+    final Finder pill = find.byType(AnimatedContainer);
+    final Rect before = t.getRect(pill);
     await t.tap(pill);
     check(log).deepEquals(["toggle ❤️"]);
     await t.longPress(pill);

@@ -27,7 +27,9 @@ Future<(Uint8List, int, int)?> renderThumbnail(
 }) async {
   final blob = web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: mimetype));
   if (!video) {
-    final bitmap = await web.window.createImageBitmap(blob).toDart;
+    final web.ImageBitmap bitmap = await web.window
+        .createImageBitmap(blob)
+        .toDart;
     try {
       return await _encode(
         bitmap,
@@ -41,7 +43,7 @@ Future<(Uint8List, int, int)?> renderThumbnail(
       bitmap.close();
     }
   }
-  final url = web.URL.createObjectURL(blob);
+  final String url = web.URL.createObjectURL(blob);
   final player = web.HTMLVideoElement()
     ..muted = true
     ..playsInline = true
@@ -86,7 +88,7 @@ Future<(Uint8List, int, int)?> _poster(
     nudge.cancel();
     player.pause();
   }
-  final length = player.duration;
+  final double length = player.duration;
   // The very first frame is often black; step a little way in.
   if (length.isFinite && length > 0.2) {
     await _event(
@@ -112,12 +114,15 @@ Future<void> _event(
   void Function() start,
 ) async {
   final done = Completer<void>();
-  final ok = ((web.Event _) {
+  final JSExportedDartFunction<Null Function(web.Event _)> ok = ((web.Event _) {
     if (!done.isCompleted) done.complete();
   }).toJS;
-  final failed = ((web.Event _) {
-    if (!done.isCompleted) done.completeError(StateError("video unreadable"));
-  }).toJS;
+  final JSExportedDartFunction<Null Function(web.Event _)> failed =
+      ((web.Event _) {
+        if (!done.isCompleted) {
+          done.completeError(StateError("video unreadable"));
+        }
+      }).toJS;
   player
     ..addEventListener(name, ok)
     ..addEventListener("error", failed);
@@ -140,9 +145,9 @@ Future<(Uint8List, int, int)?> _encode(
   int maxHeight,
 ) async {
   if (width <= 0 || height <= 0) return null;
-  final scale = math.min(1, math.min(maxWidth / width, maxHeight / height));
-  final w = math.max(1, (width * scale).round());
-  final h = math.max(1, (height * scale).round());
+  final num scale = math.min(1, math.min(maxWidth / width, maxHeight / height));
+  final int w = math.max(1, (width * scale).round());
+  final int h = math.max(1, (height * scale).round());
   final canvas = web.HTMLCanvasElement()
     ..width = w
     ..height = h;
@@ -157,9 +162,9 @@ Future<(Uint8List, int, int)?> _encode(
     output,
     0.8.toJS,
   );
-  final blob = await encoded.future;
+  final web.Blob? blob = await encoded.future;
   // A browser that cannot write the format falls back to another one.
   if (blob == null || blob.type != output) return null;
-  final data = (await blob.arrayBuffer().toDart).toDart.asUint8List();
+  final Uint8List data = (await blob.arrayBuffer().toDart).toDart.asUint8List();
   return (data, w, h);
 }

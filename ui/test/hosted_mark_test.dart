@@ -8,11 +8,7 @@ Widget _app({required bool beeper, bool still = false}) => MaterialApp(
   home: MediaQuery(
     data: MediaQueryData(disableAnimations: still),
     child: Center(
-      child: HostedMark(
-        const Mark(Network.messages),
-        size: 20,
-        beeper: beeper,
-      ),
+      child: HostedMark(const Mark(Network.messages), size: 20, beeper: beeper),
     ),
   ),
 );
@@ -31,8 +27,8 @@ void main() {
     check(glyph.evaluate()).length.equals(1);
     // The network's own mark keeps its size and place under it.
     check(t.getSize(find.byType(HostedMark))).equals(const Size.square(20));
-    final mark = t.getRect(find.byType(Mark));
-    final small = t.getRect(glyph);
+    final Rect mark = t.getRect(find.byType(Mark));
+    final Rect small = t.getRect(glyph);
     check(mark.size).equals(const Size.square(20));
     check(small.left).equals(mark.left);
     check(small.bottom).equals(mark.bottom);
@@ -46,10 +42,10 @@ void main() {
     await t.pumpWidget(_app(beeper: true));
     await t.pump(const Duration(milliseconds: 40));
     const full = Size.square(12);
-    final growing = t.getRect(glyph);
+    final Rect growing = t.getRect(glyph);
     check(growing.width).isLessThan(full.width);
     // Pinned to the corner the whole way, so the mark never jumps.
-    final mark = t.getRect(find.byType(Mark));
+    final Rect mark = t.getRect(find.byType(Mark));
     check(growing.left).isCloseTo(mark.left, .01);
     check(growing.bottom).isCloseTo(mark.bottom, .01);
     await t.pumpAndSettle();

@@ -11,10 +11,10 @@ part "people_book.freezed.dart";
 /// The identity a handle merges on: exact phone (`tel:`) or email
 /// (`mailto:`) only, never usernames.
 String? mergeKey(String handle) {
-  final h = handle.trim().toLowerCase();
+  final String h = handle.trim().toLowerCase();
   if (h.startsWith("mailto:") && h.length > 7) return h;
   if (h.startsWith("tel:")) {
-    final digits = h.substring(4).replaceAll(RegExp("[^0-9+]"), "");
+    final String digits = h.substring(4).replaceAll(RegExp("[^0-9+]"), "");
     return digits.length > 4 ? "tel:$digits" : null;
   }
   return null;
@@ -55,7 +55,7 @@ String encodeLinks(PeopleLinks p) => jsonEncode({
 PeopleLinks combineRooms(PeopleLinks p, Set<String> rooms) {
   final joined = {...rooms};
   final rest = <Set<String>>[];
-  for (final l in p.links) {
+  for (final Set<String> l in p.links) {
     l.any(rooms.contains) ? joined.addAll(l) : rest.add(l);
   }
   return PeopleLinks(
@@ -91,7 +91,7 @@ class PeopleBook {
   final PeopleLinks links;
   List<Contact> directory(List<RoomSummary> all) {
     if (canonical) {
-      final allowed = all.map((r) => r.id).toSet();
+      final Set<String> allowed = all.map((r) => r.id).toSet();
       return [
         for (final p in contacts)
           if (p.routes.any((r) => allowed.contains(r.roomId)))
@@ -103,11 +103,13 @@ class PeopleBook {
       ];
     }
     if (!fromRooms) {
-      final known = {
+      final Set<String> known = {
         for (final p in contacts)
           for (final r in p.routes) r.roomId,
       };
-      final extra = all.where((r) => !known.contains(r.id)).toList();
+      final List<RoomSummary> extra = all
+          .where((r) => !known.contains(r.id))
+          .toList();
       if (extra.isEmpty) return contacts;
       return [
         ...contacts,
@@ -121,24 +123,26 @@ class PeopleBook {
       ];
     }
     // Spaces are containers, not chats.
-    final rooms = [...all.where((r) => !r.isSpace)];
+    final List<RoomSummary> rooms = [...all.where((r) => !r.isSpace)];
     // One person per set of DMs that share an exact phone number or email
     // (decision 8). Usernames and names never merge; groups stay their own.
-    final parent = [for (var i = 0; i < rooms.length; i++) i];
+    final List<int> parent = [for (var i = 0; i < rooms.length; i++) i];
     int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
     final owner = <String, int>{};
     for (final (i, r) in rooms.indexed) {
       if (!r.isDirect || links.apart.contains(r.id)) continue;
-      for (final key in r.dmIdentifiers.map(mergeKey).nonNulls) {
-        final j = owner.putIfAbsent(key, () => i);
+      for (final String key in r.dmIdentifiers.map(mergeKey).nonNulls) {
+        final int j = owner.putIfAbsent(key, () => i);
         parent[root(i)] = root(j);
       }
     }
     // Then the people combined by hand.
-    final index = {for (final (i, r) in rooms.indexed) r.id: i};
-    for (final l in links.links) {
-      final present = l.map((id) => index[id]).nonNulls.toList();
-      for (final i in present.skip(1)) {
+    final Map<String, int> index = {
+      for (final (i, r) in rooms.indexed) r.id: i,
+    };
+    for (final Set<String> l in links.links) {
+      final List<int> present = l.map((id) => index[id]).nonNulls.toList();
+      for (final int i in present.skip(1)) {
         parent[root(i)] = root(present.first);
       }
     }
@@ -147,7 +151,7 @@ class PeopleBook {
       (groups[root(i)] ??= []).add(r);
     }
     // Two bridges to one network: their management chats say who runs each.
-    final twice = sharedNetworks(rooms, bots: true);
+    final Set<Network> twice = sharedNetworks(rooms, bots: true);
     return [
       for (final g in groups.values)
         if (g case [final newest, ...])
@@ -195,18 +199,24 @@ class PeopleBook {
     Set<String> readRooms = const {},
     Iterable<Contact>? people,
   }) {
-    final byId = {for (final r in rooms) r.id: r};
+    final Map<String, RoomSummary> byId = {for (final r in rooms) r.id: r};
     // The core already lists rooms newest message first.
     // Preserve that order when selecting a merged person's preview and route.
-    final rank = {for (final (i, r) in rooms.indexed) r.id: i};
+    final Map<String, int> rank = {for (final (i, r) in rooms.indexed) r.id: i};
     final rows = <ThreadRow>[];
-    for (final p in people ?? directory(rooms)) {
-      final group = p.routes.map((r) => byId[r.roomId]).nonNulls.toList()
-        ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
+    for (final Contact p in people ?? directory(rooms)) {
+      final List<RoomSummary> group =
+          p.routes.map((r) => byId[r.roomId]).nonNulls.toList()
+            ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
       if (group.isEmpty) continue;
-      final r = group.first;
-      final pending = group.where((room) => !readRooms.contains(room.id));
-      final unread = pending.fold<int>(0, (n, room) => n + room.unread.toInt());
+      final RoomSummary r = group.first;
+      final Iterable<RoomSummary> pending = group.where(
+        (room) => !readRooms.contains(room.id),
+      );
+      final int unread = pending.fold<int>(
+        0,
+        (n, room) => n + room.unread.toInt(),
+      );
       rows.add(
         ThreadRow(
           contact: p,
@@ -233,8 +243,8 @@ class PeopleBook {
             id: r.id,
             roomId: r.id,
             body: switch ((r.lastMessage, r.localBridge)) {
-              (final text?, _) => plain(text),
-              (null, final local?) => onAnotherDevice(local),
+              (final String text?, _) => plain(text),
+              (null, final String local?) => onAnotherDevice(local),
               _ => "",
             },
             time: DateTime.fromMillisecondsSinceEpoch(r.lastTs?.toInt() ?? 0),

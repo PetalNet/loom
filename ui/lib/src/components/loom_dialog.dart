@@ -51,9 +51,7 @@ class LoomDialogHeader extends StatelessWidget {
           leading,
           const SizedBox(width: 16),
         ],
-        Expanded(
-          child: Text(title, style: Theme.of(c).textTheme.titleMedium),
-        ),
+        Expanded(child: Text(title, style: Theme.of(c).textTheme.titleMedium)),
         ?action,
         IconButton(
           onPressed: () => Navigator.pop(c),

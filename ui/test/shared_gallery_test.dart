@@ -53,7 +53,7 @@ Event _event(
 void main() {
   Future<void> open(WidgetTester t, List<Event> Function(String room) events) {
     final session = _Session();
-    final person = session.book.contacts.first;
+    final Contact person = session.book.contacts.first;
     return t.pumpWidget(
       ProviderScope(
         overrides: [
@@ -79,10 +79,11 @@ void main() {
       ],
     );
     check(find.text("2 photos · 1 video")).findsOne();
-    final tiles = t.widgetList<MediaView>(find.byType(MediaView)).toList();
-    check(
-      tiles.map((e) => e.media.source).toList(),
-    ).deepEquals(["brick", "clip", "camera"]);
+    final List<MediaView> tiles = t
+        .widgetList<MediaView>(find.byType(MediaView))
+        .toList();
+    check(tiles.map((e) => e.media.source).toList())
+        .deepEquals(["brick", "clip", "camera"]);
     check(tiles.every((e) => e.grid)).isTrue();
   });
 
@@ -98,10 +99,10 @@ void main() {
     check(find.text("Sun, Mar 10, 2024")).findsOne();
     check(find.text("Sat, Mar 9, 2024")).findsOne();
     // The newer day is first, and its header is above its photos.
-    final newer = t.getTopLeft(find.text("Sun, Mar 10, 2024")).dy;
-    final older = t.getTopLeft(find.text("Sat, Mar 9, 2024")).dy;
+    final double newer = t.getTopLeft(find.text("Sun, Mar 10, 2024")).dy;
+    final double older = t.getTopLeft(find.text("Sat, Mar 9, 2024")).dy;
     check(newer).isLessThan(older);
-    final first = t.getTopLeft(find.byType(MediaView).first).dy;
+    final double first = t.getTopLeft(find.byType(MediaView).first).dy;
     check(first).isGreaterThan(newer);
     check(first).isLessThan(older);
   });
@@ -109,11 +110,9 @@ void main() {
   testWidgets("tiles are cropped squares in a tight grid", (t) async {
     await open(
       t,
-      (room) => [
-        for (var i = 0; i < 5; i++) _event(room, "p$i", "image/jpeg"),
-      ],
+      (room) => [for (var i = 0; i < 5; i++) _event(room, "p$i", "image/jpeg")],
     );
-    final sizes = t
+    final List<Size> sizes = t
         .widgetList<MediaView>(find.byType(MediaView))
         .map((w) => t.getSize(find.byWidget(w)))
         .toList();
@@ -122,8 +121,8 @@ void main() {
       check(s.width).isLessThan(200);
     }
     // More than one to a row.
-    final a = t.getTopLeft(find.byType(MediaView).at(0));
-    final b = t.getTopLeft(find.byType(MediaView).at(1));
+    final Offset a = t.getTopLeft(find.byType(MediaView).at(0));
+    final Offset b = t.getTopLeft(find.byType(MediaView).at(1));
     check(a.dy).equals(b.dy);
     check(b.dx - a.dx - sizes.first.width).isLessOrEqual(4);
   });
@@ -147,7 +146,7 @@ void main() {
     await t.tap(find.byType(MediaView).first, warnIfMissed: false);
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
-    final box = t.widget<Lightbox>(find.byType(Lightbox));
+    final Lightbox box = t.widget<Lightbox>(find.byType(Lightbox));
     // Oldest first, as in the chat, opened on the tapped photo.
     check(box.items.map((e) => e.id).toList()).deepEquals(["camera", "brick"]);
     check(box.initial).equals(1);
@@ -165,14 +164,8 @@ void main() {
   test("day headers read like a photo library", () {
     final now = DateTime(2026, 12, 23, 9);
     check(photoDayLabel(DateTime(2026, 12, 23, 1), now)).equals("Today");
-    check(
-      photoDayLabel(DateTime(2026, 12, 22, 23), now),
-    ).equals("Yesterday");
-    check(
-      photoDayLabel(DateTime(2026, 12, 3), now),
-    ).equals("Thu, Dec 3");
-    check(
-      photoDayLabel(DateTime(2025, 12, 3), now),
-    ).equals("Wed, Dec 3, 2025");
+    check(photoDayLabel(DateTime(2026, 12, 22, 23), now)).equals("Yesterday");
+    check(photoDayLabel(DateTime(2026, 12, 3), now)).equals("Thu, Dec 3");
+    check(photoDayLabel(DateTime(2025, 12, 3), now)).equals("Wed, Dec 3, 2025");
   });
 }

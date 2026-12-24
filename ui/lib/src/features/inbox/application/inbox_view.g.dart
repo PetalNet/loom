@@ -210,7 +210,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'63c8514cb43e5cbe21833bd7e71fa8249ba66c7d';
+String _$inboxViewHash() => r'948ce06b263de157586deb26ac99de6b2e809fa5';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also
@@ -267,7 +267,7 @@ final class InboxPicksProvider
   }
 }
 
-String _$inboxPicksHash() => r'ede3d44705b5ef430997f3fc45cf82c6bd67232d';
+String _$inboxPicksHash() => r'58819bc91cbf08f822f0269c74ec892f46546d72';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also

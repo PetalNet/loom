@@ -13,7 +13,7 @@ void main() {
 
   test("permission denial leaves no active recording", () async {
     const channel = MethodChannel("com.llfbandit.record/messages");
-    final messenger =
+    final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final methods = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -30,7 +30,7 @@ void main() {
   });
 
   test("a native voice draft survives temporary file cleanup", () async {
-    final dir = await Directory.systemTemp.createTemp("voice-test");
+    final Directory dir = await Directory.systemTemp.createTemp("voice-test");
     addTearDown(() => dir.delete(recursive: true));
     final file = File("${dir.path}/note.m4a");
     await file.writeAsBytes([1, 2, 3]);

@@ -53,7 +53,7 @@ void main() {
   test(
     "only networks without a logo take the bridge's name and icon",
     () async {
-      final p = await Control.load("@me:test");
+      final Control p = await Control.load("@me:test");
       p.updateRooms([
         _room("pager", name: "Pager", icon: "a"),
         _room("twilio", name: "Twilio bridge", icon: "b"),
@@ -73,9 +73,9 @@ void main() {
   );
 
   test("an icon and name chosen for the account win", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([_room("pager", name: "Pager", icon: "a", account: "1")]);
-    final account = p.account("!pager:server")!;
+    final String account = p.account("!pager:server")!;
     check(p.scopeMark(account)).equals("media:a");
     await p.set("iconData", "emoji:🌿", scope: account);
     await p.set("name", "Family", scope: account);
@@ -108,7 +108,7 @@ void main() {
           "assignment": "account:bridge:1",
         }),
       });
-      final p = await Control.load("@me:test");
+      final Control p = await Control.load("@me:test");
       p.updateRooms([
         _room("zalo", id: "!aunt:server"),
         _room("zalo", account: "1"),
@@ -122,19 +122,15 @@ void main() {
       check(p.label("!aunt:server", Network.zalo.label)).equals("Family");
       // A bridge Loom still can't name is left alone.
       check(p.account("!mystery:server")).equals("account:bridge:2");
-      check(p.savedAccounts).unorderedEquals([
-        "account:zalo:1",
-        "account:bridge:2",
-      ]);
+      check(p.savedAccounts)
+          .unorderedEquals(["account:zalo:1", "account:bridge:2"]);
 
       // And it is saved that way.
-      final again = await Control.load("@me:test");
+      final Control again = await Control.load("@me:test");
       again.updateRooms([_room("zalo", account: "1")]);
       check(again.label("!zalo:server", Network.zalo.label)).equals("Family");
-      check(again.savedAccounts).unorderedEquals([
-        "account:zalo:1",
-        "account:bridge:2",
-      ]);
+      check(again.savedAccounts)
+          .unorderedEquals(["account:zalo:1", "account:bridge:2"]);
     },
   );
 
@@ -170,10 +166,10 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final generic = find.byWidgetPredicate(
+      final Finder generic = find.byWidgetPredicate(
         (w) => w is Mark && w.net == Network.bridge,
       );
-      final icon = find.descendant(
+      final Finder icon = find.descendant(
         of: find.byType(MatrixPhoto),
         matching: find.byType(Image),
       );

@@ -39,26 +39,28 @@ List<GroupPerson> groupPeople(
 }) {
   final best = <String, GroupPerson>{};
   for (final room in rooms) {
-    final roster = rosters[room.id];
+    final List<Typer>? roster = rosters[room.id];
     if (roster == null) continue;
     // You are in the room too, but not in the roster.
-    final size = room.memberCount ?? roster.length + 1;
-    for (final p in roster) {
+    final int size = room.memberCount ?? roster.length + 1;
+    for (final Typer p in roster) {
       if (known.contains(p.userId)) continue;
-      final had = best[p.userId];
+      final GroupPerson? had = best[p.userId];
       if (had == null || size < had.size) {
         best[p.userId] = (person: p, room: room, size: size);
       }
     }
   }
-  final names = {
+  final Map<String, String> names = {
     for (final MapEntry(:key, :value) in best.entries)
       key: value.person.name.toLowerCase(),
   };
   return best.values.toList()..sort((a, b) {
-    final bySize = a.size.compareTo(b.size);
+    final int bySize = a.size.compareTo(b.size);
     if (bySize != 0) return bySize;
-    final byName = names[a.person.userId]!.compareTo(names[b.person.userId]!);
+    final int byName = names[a.person.userId]!.compareTo(
+      names[b.person.userId]!,
+    );
     return byName != 0 ? byName : a.person.userId.compareTo(b.person.userId);
   });
 }

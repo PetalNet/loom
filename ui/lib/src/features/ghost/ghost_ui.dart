@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:math" as math;
 
 import "package:collection/collection.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -27,12 +28,10 @@ const _effect = Duration(milliseconds: 220);
 /// A ghosted chat's name as the inbox shows it: its contact or group,
 /// never a room ID.
 String ghostChatName(WidgetRef ref, LoomSession session, String target) {
-  final contacts = ref.watch(contactsProvider(session));
-  final contact =
+  final IList<Contact> contacts = ref.watch(contactsProvider(session));
+  final Contact? contact =
       contacts.firstWhereOrNull((c) => c.id == target) ??
-      contacts.firstWhereOrNull(
-        (c) => c.routes.any((r) => r.roomId == target),
-      );
+      contacts.firstWhereOrNull((c) => c.routes.any((r) => r.roomId == target));
   return contact?.name ??
       ref.watch(roomNameProvider(session, target)) ??
       "Chat";
@@ -58,9 +57,11 @@ class _GhostLabel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final timed = until != null && until! < ghostForever;
-    final now = timed ? ref.watch(nowProvider(Tick.minute)) : DateTime.now();
-    final left = timed ? ghostRemaining(until, now) : null;
+    final bool timed = until != null && until! < ghostForever;
+    final DateTime now = timed
+        ? ref.watch(nowProvider(Tick.minute))
+        : DateTime.now();
+    final String? left = timed ? ghostRemaining(until, now) : null;
     return Text(
       ["Ghost", ?left, ?suffix].join(" · "),
       maxLines: 1,
@@ -90,7 +91,7 @@ Future<void> showGhostPopover(
   List<String> rooms = const [],
 }) {
   final box = anchor.findRenderObject() as RenderBox?;
-  final from = box == null || !box.hasSize
+  final Rect? from = box == null || !box.hasSize
       ? null
       : box.localToGlobal(Offset.zero) & box.size;
   return showGeneralDialog<void>(
@@ -122,21 +123,17 @@ class _Popover extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final ghost = ref.watch(ghostProvider(session));
-    final size = MediaQuery.sizeOf(c);
-    final cs = Theme.of(c).colorScheme;
-    final text = Theme.of(c).textTheme;
+    final GhostController ghost = ref.watch(ghostProvider(session));
+    final Size size = MediaQuery.sizeOf(c);
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final TextTheme text = Theme.of(c).textTheme;
     final now = DateTime.now();
-    final width = math.min<double>(320, size.width - 24);
-    final anchor =
+    final double width = math.min<double>(320, size.width - 24);
+    final Rect anchor =
         from ??
-        Rect.fromCenter(
-          center: size.center(Offset.zero),
-          width: 0,
-          height: 0,
-        );
-    final below = anchor.center.dy < size.height / 2;
-    final left = (anchor.center.dx - width / 2)
+        Rect.fromCenter(center: size.center(Offset.zero), width: 0, height: 0);
+    final bool below = anchor.center.dy < size.height / 2;
+    final double left = (anchor.center.dx - width / 2)
         .clamp(12.0, math.max(12.0, size.width - width - 12))
         .toDouble();
     void fail(Object _) {}
@@ -177,14 +174,14 @@ class _Popover extends ConsumerWidget {
     );
 
     String? ends(int? until) {
-      final left = ghostRemaining(until, now);
+      final String? left = ghostRemaining(until, now);
       return left == null ? "Until turned off" : "$left left";
     }
 
     final children = <Widget>[];
-    final t = target;
+    final String? t = target;
     if (t == null) {
-      final chats = ghost.activeChats;
+      final List<String> chats = ghost.activeChats;
       children
         ..add(
           status(
@@ -232,7 +229,7 @@ class _Popover extends ConsumerWidget {
             ),
           );
         for (final chat in chats) {
-          final name = ghostChatName(ref, session, chat);
+          final String name = ghostChatName(ref, session, chat);
           children.add(
             Row(
               children: [
@@ -257,11 +254,12 @@ class _Popover extends ConsumerWidget {
         }
       }
     } else {
-      final chatOn = ghost.isChatActive(t) || rooms.any(ghost.isRoomChatActive);
-      final name = ghostChatName(ref, session, t);
+      final bool chatOn =
+          ghost.isChatActive(t) || rooms.any(ghost.isRoomChatActive);
+      final String name = ghostChatName(ref, session, t);
       Future<void> setChat(int? end) async {
         // A room flag kept from before its contact was known goes too.
-        for (final room in rooms) {
+        for (final String room in rooms) {
           if (room != t && ghost.isChatActive(room)) {
             await ghost.setChat(room, null);
           }
@@ -377,7 +375,7 @@ class GhostHeaderPill extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:chat, :chatUntil, :global) = ref.watch(
+    final (:bool chat, :int? chatUntil, :bool global) = ref.watch(
       ghostProvider(session).select(
         (g) => (
           chat: g.isChatActive(target) || rooms.any(g.isRoomChatActive),
@@ -386,8 +384,8 @@ class GhostHeaderPill extends ConsumerWidget {
         ),
       ),
     );
-    final cs = Theme.of(c).colorScheme;
-    final on = chat || global;
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final bool on = chat || global;
     return AnimatedSwitcher(
       duration: _effect,
       transitionBuilder: (child, a) => FadeTransition(
@@ -417,12 +415,8 @@ class GhostHeaderPill extends ConsumerWidget {
                   label: _GhostLabel(
                     chat ? chatUntil : null,
                     suffix: chat ? null : "Everywhere",
-                    style:
-                        Theme.of(
-                          c,
-                        ).textTheme.labelLarge?.copyWith(
-                          color: cs.onSecondaryContainer,
-                        ),
+                    style: Theme.of(c).textTheme.labelLarge
+                        ?.copyWith(color: cs.onSecondaryContainer),
                   ),
                   onPressed: () => showGhostPopover(
                     at,
@@ -462,10 +456,9 @@ class GhostHeaderTint extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final on = ref.watch(
-      ghostProvider(session).select(
-        (g) => g.isProtected(target) || rooms.any(g.isRoomProtected),
-      ),
+    final bool on = ref.watch(
+      ghostProvider(session)
+          .select((g) => g.isProtected(target) || rooms.any(g.isRoomProtected)),
     );
     return AnimatedContainer(
       duration: _effect,
@@ -508,10 +501,10 @@ class GhostRowEffect extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final on = ref.watch(
+    final bool on = ref.watch(
       ghostProvider(session).select((g) => contactGhosted(g, contact)),
     );
-    final wash = Theme.of(c).colorScheme.secondaryContainer;
+    final Color wash = Theme.of(c).colorScheme.secondaryContainer;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: on ? 1 : 0),
       duration: MediaQuery.disableAnimationsOf(c) ? Duration.zero : _effect,
@@ -549,7 +542,7 @@ ColorFilter _saturation(double s) {
   const r = .2126;
   const g = .7152;
   const b = .0722;
-  final i = 1 - s;
+  final double i = 1 - s;
   return ColorFilter.matrix([
     r * i + s, g * i, b * i, 0, 0, //
     r * i, g * i + s, b * i, 0, 0, //
@@ -573,7 +566,7 @@ class GhostMark extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final on = ref.watch(
+    final bool on = ref.watch(
       ghostProvider(session).select((g) => contactGhosted(g, contact)),
     );
     return AnimatedSwitcher(

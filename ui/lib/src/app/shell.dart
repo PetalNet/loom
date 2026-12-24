@@ -27,7 +27,7 @@ class SelectedSidebarChat extends InheritedWidget {
   final String? personId;
 
   static ({String? personId})? maybeOf(BuildContext context) {
-    final found = context
+    final SelectedSidebarChat? found = context
         .dependOnInheritedWidgetOfExactType<SelectedSidebarChat>();
     return found == null ? null : (personId: found.personId);
   }
@@ -61,10 +61,12 @@ class Shell extends HookConsumerWidget {
       ref.watch(controlProvider(session).select((c) => c)),
       local: ref.watch(localIMessageProvider),
     );
-    final width = useState<double>(384);
-    final sidebarNav = useMemoized(GlobalKey<NavigatorState>.new);
-    final expanded = context.isWide;
-    final self = ModalRoute.of(context);
+    final ValueNotifier<double> width = useState<double>(384);
+    final GlobalKey<NavigatorState> sidebarNav = useMemoized(
+      GlobalKey<NavigatorState>.new,
+    );
+    final bool expanded = context.isWide;
+    final ModalRoute<Object?>? self = ModalRoute.of(context);
     // Widening the window folds pages the phone UI pushed above the shell back
     // into it: the open chat is already the selection, so it shows in the pane.
     useEffect(() {
@@ -77,10 +79,12 @@ class Shell extends HookConsumerWidget {
       }
       return null;
     }, [expanded, self]);
-    final base = Theme.of(context);
-    final tonal = base.colorScheme.surfaceContainerLow;
-    final selected = room == null ? ref.watch(selectedChatProvider) : null;
-    final person = ref
+    final ThemeData base = Theme.of(context);
+    final Color tonal = base.colorScheme.surfaceContainerLow;
+    final Selection? selected = room == null
+        ? ref.watch(selectedChatProvider)
+        : null;
+    final Contact? person = ref
         .watch(contactsProvider(session))
         .where(
           (p) => room != null
@@ -88,7 +92,7 @@ class Shell extends HookConsumerWidget {
               : p.id == selected?.personId,
         )
         .firstOrNull;
-    final chat = person == null
+    final Conversation? chat = person == null
         ? null
         : Conversation(
             // The sender is part of a conversation, not its identity. A

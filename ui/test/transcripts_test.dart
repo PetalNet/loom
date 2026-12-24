@@ -18,20 +18,27 @@ import "transcripts_fake.dart";
 Future<Uint8List> _audio() async => Uint8List(4);
 
 void main() {
-  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final TestWidgetsFlutterBinding binding =
+      TestWidgetsFlutterBinding.ensureInitialized();
 
   test("word pieces join into words that never change", () {
     final b = WordBuilder();
-    final first = b.add([(piece: " Hel", at: 100), (piece: "lo", at: 200)]);
+    final List<Word> first = b.add([
+      (piece: " Hel", at: 100),
+      (piece: "lo", at: 200),
+    ]);
     check(first).isEmpty();
-    final next = b.add([(piece: ",", at: 300), (piece: " you", at: 900)]);
+    final List<Word> next = b.add([
+      (piece: ",", at: 300),
+      (piece: " you", at: 900),
+    ]);
     check(next).deepEquals([(text: "Hello,", start: 100, end: 700)]);
     check(b.flush()).deepEquals([(text: "you", start: 900, end: 1300)]);
     check(b.flush()).isEmpty();
   });
 
   test("the word at a time is the last one that started", () {
-    final w = said("one two three");
+    final List<Word> w = said("one two three");
     check(wordAt(w, -1)).equals(-1);
     check(wordAt(w, 0)).equals(0);
     check(wordAt(w, 499)).equals(0);
@@ -41,7 +48,7 @@ void main() {
   });
 
   test("a saved transcript reads back, and a broken one is ignored", () {
-    final saved = decodeTranscript(
+    final SavedTranscript saved = decodeTranscript(
       encodeTranscript(said("hi there"), complete: false),
     )!;
     check(saved.words).deepEquals(said("hi there"));
@@ -60,11 +67,11 @@ void main() {
   test("the meter gives one level for each tenth of a second", () {
     // A quarter of a second of silence, then as much at full volume.
     final meter = LevelMeter(3000)..add(Int16List(4000), 16000);
-    final quiet = meter.take()!;
+    final ({int from, Uint8List values}) quiet = meter.take()!;
     check(quiet.from).equals(30);
     check(quiet.values).deepEquals([0, 0]);
     meter.add(Int16List(4000)..fillRange(0, 4000, 32767), 16000);
-    final loud = meter.take(last: true)!;
+    final ({int from, Uint8List values}) loud = meter.take(last: true)!;
     check(loud.from).equals(32);
     check(loud.values).length.equals(3);
     check(loud.values.last).equals(255);
@@ -72,8 +79,8 @@ void main() {
   });
 
   testWidgets("levels come out once a note is done, resumed or not", (t) async {
-    final f = await FakeSpeech.create();
-    final note = f.transcripts.view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final NoteTranscript note = f.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs.single.say(
@@ -82,15 +89,15 @@ void main() {
     );
     await t.pump(const Duration(seconds: 3));
     check(note.levels).isNull();
-    final again = await FakeSpeech.create(saved: f.saved);
-    final resumed = again.transcripts.view("a", load: _audio);
+    final FakeSpeech again = await FakeSpeech.create(saved: f.saved);
+    final NoteTranscript resumed = again.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
     // It hears the end of what it had once more.
-    again.runs.single.finish(
-      "two",
-      (from: 2, values: Uint8List.fromList([4, 5])),
-    );
+    again.runs.single.finish("two", (
+      from: 2,
+      values: Uint8List.fromList([4, 5]),
+    ));
     await t.pump();
     await t.pump();
     check(resumed.levels).isNotNull().deepEquals([1, 2, 4, 5]);
@@ -99,8 +106,8 @@ void main() {
   });
 
   testWidgets("a start nobody measured is not drawn as silence", (t) async {
-    final f = await FakeSpeech.create();
-    final note = f.transcripts.view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final NoteTranscript note = f.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs.single.finish("two", (from: 5, values: Uint8List.fromList([4, 5])));
@@ -112,19 +119,19 @@ void main() {
   });
 
   testWidgets("off means no work at all, even with notes on screen", (t) async {
-    final f = await FakeSpeech.create(on: false);
-    final q = f.transcripts..view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create(on: false);
+    final Transcripts q = f.transcripts..view("a", load: _audio);
     await t.pump(const Duration(minutes: 5));
     check(f.calls).isEmpty();
     q.dispose();
   });
 
   testWidgets("one note at a time, and an asked one goes first", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
-    final b = q.view("b", load: _audio);
-    final c = q.view("c", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
+    final NoteTranscript b = q.view("b", load: _audio);
+    final NoteTranscript c = q.view("c", load: _audio);
     await t.pump();
     await t.pump();
     check(f.runs.length).equals(1);
@@ -154,15 +161,15 @@ void main() {
   });
 
   testWidgets("a killed app resumes from the last words saved", (t) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     f.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs.single.say("one two");
     await t.pump(const Duration(seconds: 3));
     // A new process with the same storage.
-    final again = await FakeSpeech.create(saved: f.saved);
-    final note = again.transcripts.view("a", load: _audio);
+    final FakeSpeech again = await FakeSpeech.create(saved: f.saved);
+    final NoteTranscript note = again.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
     check(joinedText(note.words)).equals("one two");
@@ -172,15 +179,15 @@ void main() {
   });
 
   testWidgets("a finished note is never worked out twice", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs.single.finish("done");
     await t.pump();
     q.leave(a);
-    final again = q.view("a", load: _audio);
+    final NoteTranscript again = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     check(again.phase).equals(NotePhase.done);
@@ -192,10 +199,10 @@ void main() {
   });
 
   testWidgets("notes that scrolled away are dropped from the queue", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
-    final gone = [
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
+    final List<NoteTranscript> gone = [
       for (var i = 0; i < 50; i++) q.view("n$i", load: _audio),
     ];
     await t.pump();
@@ -213,8 +220,8 @@ void main() {
   testWidgets("leaving the app stops the work; coming back resumes it", (
     t,
   ) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts..view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts..view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs[0].say("so far");
@@ -239,10 +246,10 @@ void main() {
   });
 
   testWidgets("a warm or low phone waits, unless someone asks", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
     f.state = (heat: 0, battery: 15, charging: false, saver: false);
-    final a = q.view("a", load: _audio);
+    final NoteTranscript a = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     check(a.phase).equals(NotePhase.idle);
@@ -264,9 +271,9 @@ void main() {
   });
 
   testWidgets("unreadable audio fails once and can be retried", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs[0].fail();
@@ -282,13 +289,13 @@ void main() {
   });
 
   testWidgets("a note that keeps killing the app waits to be asked", (t) async {
-    final f = await FakeSpeech.create(
+    final FakeSpeech f = await FakeSpeech.create(
       prefs: {
         "transcripts.unfinished": "${sha256.convert(utf8.encode("a"))} 2",
       },
     );
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     check(a.phase).equals(NotePhase.idle);
@@ -300,14 +307,22 @@ void main() {
   });
 
   testWidgets("very long notes and manual mode wait to be asked", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final long = q.view("long", load: _audio, durationMs: 40 * 60000);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript long = q.view(
+      "long",
+      load: _audio,
+      durationMs: 40 * 60000,
+    );
     await t.pump();
     await t.pump();
     check(long.phase).equals(NotePhase.idle);
     q.setAuto(auto: false);
-    final short = q.view("short", load: _audio, durationMs: 5000);
+    final NoteTranscript short = q.view(
+      "short",
+      load: _audio,
+      durationMs: 5000,
+    );
     await t.pump();
     await t.pump();
     check(short.phase).equals(NotePhase.idle);
@@ -316,7 +331,7 @@ void main() {
   });
 
   testWidgets("the model leaves memory when nothing needs it", (t) async {
-    final f = await FakeSpeech.create();
+    final FakeSpeech f = await FakeSpeech.create();
     f.transcripts.view("a", load: _audio);
     await t.pump();
     await t.pump();
@@ -329,8 +344,8 @@ void main() {
   });
 
   testWidgets("turning on downloads once; cancel, retry and remove", (t) async {
-    final f = await FakeSpeech.create(on: false, present: false);
-    final q = f.transcripts;
+    final FakeSpeech f = await FakeSpeech.create(on: false, present: false);
+    final Transcripts q = f.transcripts;
     await q.turn(on: true);
     check(q.model).equals(ModelState.downloading);
     f.fetch.add(40);
@@ -355,13 +370,13 @@ void main() {
   });
 
   testWidgets("signing out forgets everything", (t) async {
-    final f = await FakeSpeech.create();
-    final q = f.transcripts;
-    final a = q.view("a", load: _audio);
+    final FakeSpeech f = await FakeSpeech.create();
+    final Transcripts q = f.transcripts;
+    final NoteTranscript a = q.view("a", load: _audio);
     await t.pump();
     await t.pump();
     f.runs.single.say("private words");
-    final cleared = q.clear();
+    final Future<void> cleared = q.clear();
     await t.pump();
     await cleared;
     check(a.words).isEmpty();
@@ -389,13 +404,13 @@ void main() {
       dir = await Directory.systemTemp.createTemp("model");
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0)
         ..listen((r) async {
-          final range = r.headers.value("range");
+          final String? range = r.headers.value("range");
           ranges.add(range);
-          final from = range == null
+          final int from = range == null
               ? 0
               : int.parse(range.substring(6, range.length - 1));
           r.response.statusCode = range == null ? 200 : 206;
-          final data = body.sublist(from);
+          final Uint8List data = body.sublist(from);
           r.response.add(broken ? Uint8List(data.length) : data);
           await r.response.close();
         });
@@ -416,7 +431,7 @@ void main() {
       final files = DownloadedModel(model, () async => dir.path);
       check(await files.present()).isFalse();
       File("${dir.path}/a.part").writeAsBytesSync(body.sublist(0, 250000));
-      final seen = await files.download().toList();
+      final List<int> seen = await files.download().toList();
       check(ranges).deepEquals(["bytes=250000-"]);
       check(seen.last).equals(body.length);
       check(await files.present()).isTrue();

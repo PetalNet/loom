@@ -81,7 +81,7 @@ class Recognizer {
       _priority = _Priority() {
     using((arena) {
       Pointer<Utf8> s(String v) => v.toNativeUtf8(allocator: arena);
-      final config = arena<_Config>();
+      final Pointer<_Config> config = arena<_Config>();
       config.ref
         ..sampleRate = 16000
         ..featureDim = 80
@@ -133,9 +133,7 @@ class Recognizer {
       .lookupFunction<
         Pointer<_Result> Function(_P, _P),
         Pointer<_Result> Function(_P, _P)
-      >(
-        "SherpaOnnxGetOnlineStreamResult",
-      );
+      >("SherpaOnnxGetOnlineStreamResult");
   late final void Function(Pointer<_Result>) _freeResult = _lib
       .lookupFunction<
         Void Function(Pointer<_Result>),
@@ -171,8 +169,8 @@ class RecognizerStream {
   int _taken = 0;
 
   void add(Int16List samples) {
-    final data = malloc<Float>(samples.length);
-    final floats = data.asTypedList(samples.length);
+    final Pointer<Float> data = malloc<Float>(samples.length);
+    final Float32List floats = data.asTypedList(samples.length);
     for (var i = 0; i < samples.length; i++) {
       floats[i] = samples[i] / 32768;
     }
@@ -189,10 +187,10 @@ class RecognizerStream {
 
   /// Word pieces found since the last call.
   List<({String piece, int at})> take() {
-    final result = _r._result(_r._model, _stream);
+    final Pointer<_Result> result = _r._result(_r._model, _stream);
     if (result == nullptr) return const [];
     try {
-      final r = result.ref;
+      final _Result r = result.ref;
       if (r.count <= _taken || r.times == nullptr) return const [];
       return [
         for (; _taken < r.count; _taken++)
@@ -211,8 +209,8 @@ class RecognizerStream {
 
   /// Half a second of silence pushes the last words out.
   void finish() {
-    final count = _rate ~/ 2;
-    final data = calloc<Float>(count);
+    final int count = _rate ~/ 2;
+    final Pointer<Float> data = calloc<Float>(count);
     _r._accept(_stream, _rate, data, count);
     calloc.free(data);
     _r._finished(_stream);
@@ -244,7 +242,7 @@ class _Priority {
   T low<T>(T Function() work) {
     // Who 0 is the calling thread on Linux; elsewhere it is the process.
     if (Abi.current() != Abi.androidArm64) return work();
-    final before = _get(0, 0);
+    final int before = _get(0, 0);
     _set(0, 0, 10);
     try {
       return work();

@@ -43,7 +43,7 @@ import "inherited.dart";
 String originalAccount(String scope, Network n) {
   if (scope == localApple) return "OpenBubbles · On this phone";
   if (n == Network.matrix) return "Matrix · Main login";
-  final raw = scope.substring("account:${n.name}:".length);
+  final String raw = scope.substring("account:${n.name}:".length);
   if (raw.startsWith("manual-")) return "${n.label} · Manually assigned";
   try {
     final pair = jsonDecode(raw) as List;
@@ -70,7 +70,9 @@ Widget _badge(
   String text, {
   bool active = false,
 }) {
-  final ink = active ? colors.onSecondaryContainer : colors.onSurfaceVariant;
+  final Color ink = active
+      ? colors.onSecondaryContainer
+      : colors.onSurfaceVariant;
   return DecoratedBox(
     decoration: BoxDecoration(
       color: active
@@ -97,8 +99,10 @@ class ChatAccounts extends ConsumerWidget {
   final LoomSession session;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final p = ref.watch(controlProvider(session));
-    final rooms = ref.watch(roomMapProvider(session)).values;
+    final Control p = ref.watch(controlProvider(session));
+    final Iterable<RoomSummary> rooms = ref
+        .watch(roomMapProvider(session))
+        .values;
     final accounts = <String, Network>{
       "account:matrix:home": Network.matrix,
       if (ref.watch(localIMessageProvider)) localApple: Network.imessage,
@@ -122,13 +126,13 @@ class ChatAccounts extends ConsumerWidget {
     }
     // One tile for every entry on this page: the shared settings row.
     Widget accountRow(String id, Network n) {
-      final original = [
+      final String original = [
         originalAccount(id, n),
         ?p.scopeHost(id, n),
       ].join(" · ");
       final custom = p.local("name", id) as String?;
       final apple = id == localApple;
-      final detail = apple
+      final String detail = apple
           ? "OpenBubbles · On this phone"
           : n == Network.matrix
           ? session.userId()
@@ -189,8 +193,8 @@ class AssignChats extends HookConsumerWidget {
   final Network network;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final p = ref.watch(controlProvider(session));
-    final all = ref
+    final Control p = ref.watch(controlProvider(session));
+    final List<RoomSummary> all = ref
         .watch(roomMapProvider(session))
         .values
         .where(
@@ -198,10 +202,10 @@ class AssignChats extends HookConsumerWidget {
               networkOf(r.network) == network && p.account(r.id) != localApple,
         )
         .toList();
-    final search = useTextEditingController();
-    final query = useState("");
-    final selected = useState(const <String>{});
-    final needle = query.value.trim().toLowerCase();
+    final TextEditingController search = useTextEditingController();
+    final ValueNotifier<String> query = useState("");
+    final ValueNotifier<Set<String>> selected = useState(const <String>{});
+    final String needle = query.value.trim().toLowerCase();
     // A chat with a login of its own can't be moved to another. One that was
     // assigned by hand before its bridge reported a different login can only
     // drop that assignment.
@@ -215,7 +219,7 @@ class AssignChats extends HookConsumerWidget {
         (p.account(r.id) == null ? loose : assigned).add(r);
       }
     }
-    final chosen = [
+    final List<RoomSummary> chosen = [
       ...loose,
       ...assigned,
     ].where((r) => selected.value.contains(r.id)).toList();
@@ -223,36 +227,37 @@ class AssignChats extends HookConsumerWidget {
       for (final r in rooms)
         if (r.name.toLowerCase().contains(needle)) r,
     ];
-    final groups = [
+    final List<(String, List<RoomSummary>)> groups = [
       ("No account", found(loose)),
       ("Assigned by you", found(assigned)),
     ];
-    final moved = found(changed);
+    final List<RoomSummary> moved = found(changed);
     // The account's own name, else the login it is.
     String name(String scope) =>
         p.local("name", scope) as String? ?? originalAccount(scope, network);
 
     Future<void> assign() async {
-      final picked = await showDialog<({String? account, String? name})>(
-        context: c,
-        builder: (_) => _AssignDialog(
-          session: session,
-          network: network,
-          count: chosen.length,
-          accounts: {
-            for (final key in p.savedAccounts)
-              if (key.startsWith("account:${network.name}:")) key,
-            for (final r in all)
-              // Not a bridge bot's chat: that is in the Matrix account.
-              if (p.detected(r.id) case final String key
-                  when key.startsWith("account:${network.name}:"))
-                key,
-          },
-          removable: chosen.any((r) => p.assigned(r.id) != null),
-        ),
-      );
+      final ({String? account, String? name})? picked =
+          await showDialog<({String? account, String? name})>(
+            context: c,
+            builder: (_) => _AssignDialog(
+              session: session,
+              network: network,
+              count: chosen.length,
+              accounts: {
+                for (final key in p.savedAccounts)
+                  if (key.startsWith("account:${network.name}:")) key,
+                for (final r in all)
+                  // Not a bridge bot's chat: that is in the Matrix account.
+                  if (p.detected(r.id) case final String key
+                      when key.startsWith("account:${network.name}:"))
+                    key,
+              },
+              removable: chosen.any((r) => p.assigned(r.id) != null),
+            ),
+          );
       if (picked == null) return;
-      var account = picked.account;
+      String? account = picked.account;
       if (picked.name case final name?) {
         account =
             "account:${network.name}:manual-${DateTime.now().microsecondsSinceEpoch}";
@@ -273,14 +278,14 @@ class AssignChats extends HookConsumerWidget {
     }
 
     void toggle(Iterable<RoomSummary> rooms, {required bool on}) {
-      final ids = rooms.map((r) => r.id).toSet();
+      final Set<String> ids = rooms.map((r) => r.id).toSet();
       selected.value = on
           ? selected.value.union(ids)
           : selected.value.difference(ids);
     }
 
-    final colors = Theme.of(c).colorScheme;
-    final nothing = loose.isEmpty && assigned.isEmpty && changed.isEmpty;
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final bool nothing = loose.isEmpty && assigned.isEmpty && changed.isEmpty;
     return Scaffold(
       appBar: AppBar(title: Text("${network.label} chats")),
       bottomNavigationBar: loose.isEmpty && assigned.isEmpty
@@ -302,7 +307,7 @@ class AssignChats extends HookConsumerWidget {
             )
           : LayoutBuilder(
               builder: (_, size) {
-                final side = 16 + math.max(0, (size.maxWidth - 720) / 2);
+                final num side = 16 + math.max(0, (size.maxWidth - 720) / 2);
                 final inset = EdgeInsets.symmetric(horizontal: side.toDouble());
                 return Column(
                   children: [
@@ -378,7 +383,8 @@ class AssignChats extends HookConsumerWidget {
                                         )
                                         .length) {
                                       0 => false,
-                                      final n when n == rooms.length => true,
+                                      final int n when n == rooms.length =>
+                                        true,
                                       _ => null,
                                     },
                                     onChecked: (on) => toggle(rooms, on: on),
@@ -392,7 +398,7 @@ class AssignChats extends HookConsumerWidget {
                                   itemBuilder: (_, i) => _ChatTile(
                                     rooms[i],
                                     detail: switch (p.account(rooms[i].id)) {
-                                      final id? => name(id),
+                                      final String id? => name(id),
                                       null => null,
                                     },
                                     first: i == 0,
@@ -449,7 +455,7 @@ class _GroupHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final theme = Theme.of(c);
+    final ThemeData theme = Theme.of(c);
     final label = Text(
       title,
       style: theme.textTheme.labelLarge?.copyWith(
@@ -518,9 +524,9 @@ class _ChatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final theme = Theme.of(c);
-    final colors = theme.colorScheme;
-    final ink = selected ? colors.onSecondaryContainer : colors.onSurface;
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme colors = theme.colorScheme;
+    final Color ink = selected ? colors.onSecondaryContainer : colors.onSurface;
     final avatar = Avatar(
       Contact(
         id: room.id,
@@ -546,8 +552,8 @@ class _ChatTile extends StatelessWidget {
         fontWeight: FontWeight.w500,
       ),
     );
-    final subtitle = switch (detail) {
-      final d? => Text(
+    final Text? subtitle = switch (detail) {
+      final String d? => Text(
         d,
         style: theme.textTheme.bodyMedium?.copyWith(
           color: selected ? ink : colors.onSurfaceVariant,
@@ -609,7 +615,7 @@ class _AssignBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final colors = Theme.of(c).colorScheme;
+    final ColorScheme colors = Theme.of(c).colorScheme;
     return Material(
       color: colors.surfaceContainerHigh,
       child: SafeArea(
@@ -688,16 +694,16 @@ class _AssignDialog extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final p = ref.watch(controlProvider(session));
-    final theme = Theme.of(c);
-    final choice = useState<String?>(
+    final Control p = ref.watch(controlProvider(session));
+    final ThemeData theme = Theme.of(c);
+    final ValueNotifier<String?> choice = useState<String?>(
       accounts.isEmpty && !removable ? _fresh : null,
     );
-    final text = useTextEditingController();
-    final focus = useFocusNode();
-    final error = useState<String?>(null);
+    final TextEditingController text = useTextEditingController();
+    final FocusNode focus = useFocusNode();
+    final ValueNotifier<String?> error = useState<String?>(null);
     void submit() {
-      final picked = choice.value;
+      final String? picked = choice.value;
       if (picked == null) return;
       if (picked != _fresh) {
         Navigator.pop(c, (
@@ -706,7 +712,7 @@ class _AssignDialog extends HookConsumerWidget {
         ));
         return;
       }
-      final name = text.text.trim();
+      final String name = text.text.trim();
       if (name.isEmpty) {
         // Said on the field itself (no snackbars or toasts, #56).
         error.value = "Enter an account name first.";
@@ -836,10 +842,12 @@ class _AccountPage extends HookConsumerWidget {
   final String scope;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final p = ref.watch(controlProvider(session));
+    final Control p = ref.watch(controlProvider(session));
     final apple = scope == localApple;
-    final local = useListenable(ref.watch(openBubblesProvider));
-    final engine = useFuture(
+    final OpenBubblesNetwork local = useListenable(
+      ref.watch(openBubblesProvider),
+    );
+    final AsyncSnapshot<String?> engine = useFuture(
       useMemoized(
         () => apple
             ? const MethodChannel("dev.petalnet.loom/engine_file")
@@ -848,16 +856,16 @@ class _AccountPage extends HookConsumerWidget {
         [apple],
       ),
     );
-    final rooms = ref
+    final List<RoomSummary> rooms = ref
         .watch(roomMapProvider(session))
         .values
         .where((r) => p.account(r.id) == scope)
         .toList();
-    final last = rooms
+    final int last = rooms
         .map((r) => r.lastTs?.toInt() ?? 0)
         .fold<int>(0, (a, b) => a > b ? a : b);
-    final typing = ref.watch(typingPreferenceProvider);
-    final sync = ref.watch(syncStatusProvider(session)).value;
+    final bool typing = ref.watch(typingPreferenceProvider);
+    final String? sync = ref.watch(syncStatusProvider(session)).value;
     // A setting that only exists per account: nothing to follow.
     Widget option(String key, String title, bool fallback) => SettingsRow(
       title,
@@ -867,7 +875,7 @@ class _AccountPage extends HookConsumerWidget {
     // A setting the app also has: say where the value comes from, and offer
     // the way back once this account has its own.
     List<Widget> followed(String key, String title, bool fallback) {
-      final from = inherited(p, key, scope);
+      final Inherited from = inherited(p, key, scope);
       return [
         SettingsRow(
           title,
@@ -880,27 +888,27 @@ class _AccountPage extends HookConsumerWidget {
       ];
     }
 
-    final colors = Theme.of(c).colorScheme;
-    final title = p.scopeName(scope, network);
-    final original = originalAccount(scope, network);
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final String title = p.scopeName(scope, network);
+    final String original = originalAccount(scope, network);
     final matrix = network == Network.matrix;
-    final bridged = !apple && !matrix;
-    final remote = rooms.any((r) => r.localBridge != null);
-    final activity = last > 0
+    final bool bridged = !apple && !matrix;
+    final bool remote = rooms.any((r) => r.localBridge != null);
+    final String? activity = last > 0
         ? DateFormat.yMMMd().add_jm().format(
             DateTime.fromMillisecondsSinceEpoch(last),
           )
         : null;
-    final count = apple ? local.chats.length : rooms.length;
-    final reacting = rooms.where((r) => r.reactions).length;
-    final status = apple
+    final int count = apple ? local.chats.length : rooms.length;
+    final int reacting = rooms.where((r) => r.reactions).length;
+    final String status = apple
         ? (local.connected ? "Connected" : "Setup · ${local.stage}")
         : switch (sync) {
             "synced" => "Matrix synced",
             "running" => "Matrix connecting",
             _ => "Sync unknown",
           };
-    final capabilities = apple
+    final String capabilities = apple
         ? "Direct text, replies, edits and unsend on eligible messages."
         : matrix
         ? "Text, files, voice, edits, typing and receipts."

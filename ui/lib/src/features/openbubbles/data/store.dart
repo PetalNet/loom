@@ -17,13 +17,13 @@ class HistoryStore {
   static Future<void> _tail = Future.value();
 
   Future<T> _run<T>(Future<T> Function() action) {
-    final result = _tail.then((_) => action());
+    final Future<T> result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
   Future<Backup?> load() => _run(() async {
-    final bytes = await _channel.invokeMethod<Uint8List>("load");
+    final Uint8List? bytes = await _channel.invokeMethod<Uint8List>("load");
     if (bytes == null) return null;
     return await compute(_decode, bytes);
   });
@@ -33,7 +33,7 @@ class HistoryStore {
       await _channel.invokeMethod<void>("clear");
       return;
     }
-    final bytes = await compute(_encode, value);
+    final Uint8List bytes = await compute(_encode, value);
     await _channel.invokeMethod<void>("save", bytes);
   });
 }
@@ -43,7 +43,7 @@ class HistoryStore {
 const _codec = StandardMessageCodec();
 
 Uint8List _encode(Backup backup) {
-  final data = _codec.encodeMessage([
+  final ByteData data = _codec.encodeMessage([
     1,
     backup.skipped,
     [
@@ -70,7 +70,7 @@ Uint8List _encode(Backup backup) {
 
 Backup _decode(Uint8List data) {
   try {
-    final value = _codec.decodeMessage(ByteData.sublistView(data));
+    final Object? value = _codec.decodeMessage(ByteData.sublistView(data));
     if (value case [1, final int skipped, final List<Object?> chats]) {
       return Backup(
         skipped: skipped,

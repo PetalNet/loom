@@ -87,14 +87,18 @@ class ChatHistory extends _$ChatHistory {
         _scroll.removeListener(_onScroll);
         _flashTimer?.cancel();
       });
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
-    final (:room, :events) = ref.read(shownTimelineProvider);
-    final ids = {
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
+    final (:String? room, :IList<Event> events) = ref.read(
+      shownTimelineProvider,
+    );
+    final Set<String> ids = {
       for (final r in person.routes)
         if (room == null || r.roomId == room) r.roomId,
     };
     var unread = 0;
-    for (final r
+    for (final RoomSummary r
         in ref.read(unifiedRoomsProvider(session)).value ??
             const IListConst<RoomSummary>([])) {
       if (ids.contains(r.id)) unread += r.unread.toInt();
@@ -123,7 +127,9 @@ class ChatHistory extends _$ChatHistory {
 
   /// The open time, the jump flash and what was hidden here (#291).
   TimelineView get _view {
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
     return ref.read(timelineViewProvider(session, person.id).notifier);
   }
 
@@ -133,14 +139,14 @@ class ChatHistory extends _$ChatHistory {
   /// A new snapshot: eases in what arrived, counts what came in below while
   /// scrolled up, and checks the unread pill once the rows are laid out.
   void _onTimeline(ShownTimeline? prev, ShownTimeline next) {
-    final list = next.events.unlockView;
+    final List<Event> list = next.events.unlockView;
     if (prev != null && prev.room != next.room) return _onRoom(list);
     if (prev != null) anchors.arrive(prev.events.unlockView, list);
     anchors.index(list);
     _openMatch();
-    final newest = list.lastOrNull?.id;
+    final String? newest = list.lastOrNull?.id;
     if (newest != _seen) {
-      final from = _seen == null
+      final int? from = _seen == null
           ? null
           : list.lastIndexWhere((e) => e.id == _seen);
       if (from != null) {
@@ -185,7 +191,7 @@ class ChatHistory extends _$ChatHistory {
   }
 
   void _onScroll() {
-    final p = _scroll.hasClients ? _scroll.position : null;
+    final ScrollPosition? p = _scroll.hasClients ? _scroll.position : null;
     if (p != null && p.extentAfter < 600 && !state.paging && !state.atStart) {
       unawaited(_older());
     }
@@ -200,14 +206,16 @@ class ChatHistory extends _$ChatHistory {
   int _generation = 0;
 
   Future<void> _older() async {
-    final version = _generation;
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
-    final shown = ref.read(shownRoomProvider);
-    final registry = ref.read(networkRegistryProvider(session));
+    final int version = _generation;
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
+    final String? shown = ref.read(shownRoomProvider);
+    final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     state = state.copyWith(paging: true);
-    var atStart = state.atStart;
+    bool atStart = state.atStart;
     try {
-      final done = await Future.wait([
+      final List<bool> done = await Future.wait([
         for (final r in person.routes)
           if (shown == null || shown == r.roomId)
             registry.forRoom(r.roomId).chat.older(r.roomId),
@@ -226,8 +234,8 @@ class ChatHistory extends _$ChatHistory {
   /// The first unread row's key, worked out when asked rather than on
   /// every build.
   GlobalKey? get _firstUnread {
-    final list = ref.read(shownTimelineProvider).events.unlockView;
-    final i = firstUnreadIndex(list, state.unread);
+    final List<Event> list = ref.read(shownTimelineProvider).events.unlockView;
+    final int? i = firstUnreadIndex(list, state.unread);
     return i == null ? null : anchors.rows[(list[i].roomId, list[i].id)];
   }
 
@@ -242,9 +250,9 @@ class ChatHistory extends _$ChatHistory {
       state = state.copyWith(unreadBelow: false);
       return;
     }
-    final top = box.localToGlobal(Offset.zero).dy;
-    final bottom = top + box.size.height - state.under;
-    final rowTop = row.localToGlobal(Offset.zero).dy;
+    final double top = box.localToGlobal(Offset.zero).dy;
+    final double bottom = top + box.size.height - state.under;
+    final double rowTop = row.localToGlobal(Offset.zero).dy;
     state = rowTop + row.size.height > top && rowTop < bottom
         ? state.copyWith(unread: 0)
         : state.copyWith(unreadBelow: rowTop >= bottom);
@@ -256,15 +264,15 @@ class ChatHistory extends _$ChatHistory {
     final page = body.currentContext?.findRenderObject() as RenderBox?;
     final box = area.currentContext?.findRenderObject() as RenderBox?;
     if (page == null || box == null || !page.hasSize || !box.hasSize) return;
-    final bottom = page
+    final double bottom = page
         .globalToLocal(box.localToGlobal(Offset(0, box.size.height)))
         .dy;
-    final under = page.size.height - bottom;
+    final double under = page.size.height - bottom;
     final bar = _controls.bar.currentContext?.findRenderObject() as RenderBox?;
-    final barTop = bar == null || !bar.hasSize
+    final double? barTop = bar == null || !bar.hasSize
         ? null
         : page.globalToLocal(bar.localToGlobal(Offset.zero)).dy - bottom;
-    final was = state.barTop;
+    final double? was = state.barTop;
     if ((under - state.under).abs() > .5 ||
         (barTop == null) != (was == null) ||
         ((barTop ?? 0) - (was ?? 0)).abs() > .5) {
@@ -284,7 +292,7 @@ class ChatHistory extends _$ChatHistory {
   Future<void> jumpToUnread() async {
     for (var i = 0; i < 200 && _firstUnread?.currentContext == null; i++) {
       if (!_scroll.hasClients) return;
-      final p = _scroll.position;
+      final ScrollPosition p = _scroll.position;
       if (p.pixels >= p.maxScrollExtent) break;
       _scroll.jumpTo(
         math.min(p.pixels + p.viewportDimension, p.maxScrollExtent),
@@ -292,7 +300,7 @@ class ChatHistory extends _$ChatHistory {
       await WidgetsBinding.instance.endOfFrame;
       if (!ref.mounted) return;
     }
-    final target = _firstUnread?.currentContext;
+    final BuildContext? target = _firstUnread?.currentContext;
     if (target != null && target.mounted) {
       await Scrollable.ensureVisible(
         target,
@@ -308,7 +316,7 @@ class ChatHistory extends _$ChatHistory {
   /// Jumps to the first search hit once its row is there.
   void _openMatch() {
     if (_openedMatch) return;
-    final first = ref.read(searchMatchesProvider).firstOrNull;
+    final (String, String)? first = ref.read(searchMatchesProvider).firstOrNull;
     if (first == null || !anchors.rows.containsKey(first)) return;
     _openedMatch = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -317,14 +325,14 @@ class ChatHistory extends _$ChatHistory {
   }
 
   void jumpToMatch(int index) {
-    final key = ref.read(searchMatchesProvider)[index];
-    final event = ref
+    final (String, String) key = ref.read(searchMatchesProvider)[index];
+    final Event? event = ref
         .read(shownTimelineProvider)
         .events
         .where((e) => (e.roomId, e.id) == key)
         .firstOrNull;
     if (event == null || !anchors.rows.containsKey(key)) return;
-    final older = index >= state.match;
+    final bool older = index >= state.match;
     state = state.copyWith(match: index);
     unawaited(jumpTo(event, older: older));
   }
@@ -336,19 +344,19 @@ class ChatHistory extends _$ChatHistory {
   Future<void> jumpTo(Event e, {required bool older}) async {
     if (!_scroll.hasClients) return;
     _flashTimer?.cancel();
-    final seq = ++_jumpSeq;
-    final key = (e.roomId, e.id);
-    final row = anchors.rows[key]!;
-    final start = _scroll.offset;
+    final int seq = ++_jumpSeq;
+    final (String, String) key = (e.roomId, e.id);
+    final GlobalKey<State<StatefulWidget>> row = anchors.rows[key]!;
+    final double start = _scroll.offset;
     _view.flash(null);
     for (
       var i = 0;
       i < 200 && row.currentContext == null && anchors.rows.containsKey(key);
       i++
     ) {
-      final p = _scroll.position;
-      final step = older ? p.viewportDimension : -p.viewportDimension;
-      final next = (p.pixels + step).clamp(
+      final ScrollPosition p = _scroll.position;
+      final double step = older ? p.viewportDimension : -p.viewportDimension;
+      final double next = (p.pixels + step).clamp(
         p.minScrollExtent,
         p.maxScrollExtent,
       );
@@ -357,9 +365,9 @@ class ChatHistory extends _$ChatHistory {
       await WidgetsBinding.instance.endOfFrame;
       if (!ref.mounted || seq != _jumpSeq || !_scroll.hasClients) return;
     }
-    final target = row.currentContext;
+    final BuildContext? target = row.currentContext;
     if (target == null || !target.mounted) {
-      final p = _scroll.position;
+      final ScrollPosition p = _scroll.position;
       _scroll.jumpTo(start.clamp(p.minScrollExtent, p.maxScrollExtent));
       return;
     }
@@ -386,7 +394,7 @@ class ChatHistory extends _$ChatHistory {
   /// what came in since, which grows below it.
   int splitAt(List<Event> list) {
     if (list.isEmpty) return _splitIndex = -1;
-    var i = _splitKey == null
+    int i = _splitKey == null
         ? -1
         : list.indexWhere((e) => (e.roomId, e.id) == _splitKey);
     if (i < 0) {
@@ -413,7 +421,7 @@ class ChatHistory extends _$ChatHistory {
 
   void holdBottom() {
     if (!_pinned || !_scroll.hasClients) return;
-    final p = _scroll.position;
+    final ScrollPosition p = _scroll.position;
     // A drag starts before bounce physics moves the first pixel. During
     // that window _pinned is still true. Jumping to a new extent (a message
     // or typing bubble) would cancel the gesture and move the page under it.
@@ -443,7 +451,7 @@ class ChatHistory extends _$ChatHistory {
 int? firstUnreadIndex(List<Event> list, int unread) {
   if (unread <= 0) return null;
   var left = unread;
-  for (var i = list.length - 1; i >= 0; i--) {
+  for (int i = list.length - 1; i >= 0; i--) {
     if (list[i].delivery == Delivery.received && --left == 0) return i;
   }
   return null;

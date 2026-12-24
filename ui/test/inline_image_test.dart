@@ -5,6 +5,7 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart" hide expect;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/body_blocks.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/expandable_body.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/html_body.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/inline_image.dart";
@@ -72,14 +73,14 @@ void main() {
 
   test("an mxc image in a message is drawn in the line", () {
     final s = _Emoji();
-    final span = htmlBlocks(
+    final TextSpan span = htmlBlocks(
       'Nice <img data-mx-emoticon src="mxc://example.test/parrot" '
       'alt=":parrot:" title=":parrot:" height="32"> one',
       _style,
       link: _link,
       session: s,
     )!.single.span;
-    final image = _images(span).single;
+    final InlineImageSpan image = _images(span).single;
     check(image.source).equals(_parrot);
     check(image.alt).equals(":parrot:");
     check(image.size).equals(const Size(21, 21));
@@ -117,7 +118,7 @@ void main() {
   testWidgets("holds its space, then shows the image; a failed one stays a "
       "quiet block", (t) async {
     final s = _Emoji();
-    final blocks = htmlBlocks(
+    final List<BodyBlock> blocks = htmlBlocks(
       'Look <img data-mx-emoticon src="mxc://example.test/parrot" '
       'alt=":parrot:"> and '
       '<img src="mxc://example.test/gone" alt="a lost chart" width="480" '
@@ -138,8 +139,8 @@ void main() {
         ),
       ),
     );
-    final before = t.getSize(find.byType(ExpandableBody));
-    final sizes = [
+    final Size before = t.getSize(find.byType(ExpandableBody));
+    final List<Size?> sizes = [
       for (final e in find.byType(InlineImage).evaluate()) e.size,
     ];
     check(sizes).deepEquals([const Size(21, 21), const Size(120, 120)]);
@@ -151,10 +152,8 @@ void main() {
     check(find.bySemanticsLabel("a lost chart")).findsOne();
     // Nothing moved when they arrived.
     check(t.getSize(find.byType(ExpandableBody))).equals(before);
-    check(s.asked).unorderedEquals([
-      _parrot,
-      '{"url":"mxc://example.test/gone"}',
-    ]);
+    check(s.asked)
+        .unorderedEquals([_parrot, '{"url":"mxc://example.test/gone"}']);
     check(t.takeException()).isNull();
   });
 }

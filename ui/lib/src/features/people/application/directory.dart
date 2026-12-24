@@ -33,14 +33,14 @@ final ProviderFamily<DirectoryPeople, LoomSession> directoryProvider = Provider
           profiles: false,
         );
       }
-      final book = ref.watch(addressBookProvider(session));
-      final direct = {
+      final AddressBook book = ref.watch(addressBookProvider(session));
+      final Set<String> direct = {
         for (final r in book.rooms)
           if (r.isDirect) r.id,
       };
       final saved = <Contact>[];
       final fromChats = <Contact>[];
-      for (final p in book.cards) {
+      for (final Contact p in book.cards) {
         if (p.kind != Kind.chats) continue;
         if (p.routes.any((r) => !direct.contains(r.roomId))) continue;
         (book.store.saved(p.id) ? saved : fromChats).add(p);

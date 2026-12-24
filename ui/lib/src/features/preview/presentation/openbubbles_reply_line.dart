@@ -72,35 +72,35 @@ bool _sameSender(Event a, Event? b) =>
 /// reply that leads back to one first message, as iMessage threads are; a
 /// reply whose target is not among [events] starts at that target.
 List<OpenBubblesRow> openBubblesRows(List<Event> events) {
-  final byGuid = {for (final e in events) _guid(e): e};
+  final Map<String, Event> byGuid = {for (final e in events) _guid(e): e};
   String? originator(Event e) {
-    var at = e.reply?.eventId;
+    String? at = e.reply?.eventId;
     final seen = <String>{};
     while (at != null && seen.add(at)) {
-      final up = byGuid[at]?.reply?.eventId;
+      final String? up = byGuid[at]?.reply?.eventId;
       if (up == null) break;
       at = up;
     }
     return at;
   }
 
-  final origin = [for (final e in events) originator(e)];
-  final started = {...origin.nonNulls};
+  final List<String?> origin = [for (final e in events) originator(e)];
+  final Set<String> started = {...origin.nonNulls};
   return [
     for (final (i, e) in events.indexed)
       () {
-        final older = i == 0 ? null : events[i - 1];
-        final newer = i + 1 == events.length ? null : events[i + 1];
-        final thread = origin[i];
-        final replyTo = thread == null ? null : byGuid[thread];
+        final Event? older = i == 0 ? null : events[i - 1];
+        final Event? newer = i + 1 == events.length ? null : events[i + 1];
+        final String? thread = origin[i];
+        final Event? replyTo = thread == null ? null : byGuid[thread];
         // Message.showUpperMessage, for one-part messages.
-        final upper =
+        final bool upper =
             older != null &&
             thread != null &&
             _guid(older) != thread &&
             origin[i - 1] != thread;
         // Message.connectToLower.
-        final lower =
+        final bool lower =
             newer != null &&
             _fromMe(newer) == _fromMe(e) &&
             origin[i + 1] == (thread ?? _guid(e));
@@ -148,18 +148,21 @@ class OpenBubblesReplyLine extends Decoration {
   /// The line through a box of [size] at [offset], exactly as OpenBubbles
   /// builds it.
   Path path(Offset offset, Size size) {
-    final o = offset + Offset(isFromMe ? 35 : 0, 0);
+    final Offset o = offset + Offset(isFromMe ? 35 : 0, 0);
     final double radius = min(size.height / 2, 30);
-    final reach = paneWidth * openBubblesBubbleFactor;
-    final straight = (size.height / 2 - radius).clamp(0.0, double.infinity);
-    final mid = o.dy + size.height / 2;
+    final double reach = paneWidth * openBubblesBubbleFactor;
+    final double straight = (size.height / 2 - radius).clamp(
+      0.0,
+      double.infinity,
+    );
+    final double mid = o.dy + size.height / 2;
     final path = Path();
     if (connectUpper) {
       if (!isFromMe) {
         path
           ..moveTo(o.dx + size.width - 35, o.dy)
           ..lineTo(o.dx + size.width - 35, o.dy + straight);
-        final x = o.dx + size.width - 35 - radius;
+        final double x = o.dx + size.width - 35 - radius;
         path
           ..arcToPoint(Offset(x, mid), radius: Radius.circular(radius))
           ..lineTo(min(x, o.dx + reach), mid);
@@ -167,7 +170,7 @@ class OpenBubblesReplyLine extends Decoration {
         path
           ..moveTo(o.dx, o.dy)
           ..lineTo(o.dx, o.dy + straight);
-        final x = o.dx + radius;
+        final double x = o.dx + radius;
         path
           ..arcToPoint(
             Offset(x, mid),
@@ -182,7 +185,7 @@ class OpenBubblesReplyLine extends Decoration {
         path
           ..moveTo(o.dx + size.width - 35, o.dy + size.height)
           ..lineTo(o.dx + size.width - 35, o.dy + size.height - straight);
-        final x = o.dx + size.width - 35 - radius;
+        final double x = o.dx + size.width - 35 - radius;
         path
           ..arcToPoint(
             Offset(x, mid),
@@ -194,7 +197,7 @@ class OpenBubblesReplyLine extends Decoration {
         path
           ..moveTo(o.dx, o.dy + size.height)
           ..lineTo(o.dx, o.dy + size.height - straight);
-        final x = o.dx + radius;
+        final double x = o.dx + radius;
         path
           ..arcToPoint(Offset(x, mid), radius: Radius.circular(radius))
           ..lineTo(
@@ -249,10 +252,10 @@ class OpenBubblesReplies extends StatelessWidget {
   @override
   Widget build(BuildContext c) => LayoutBuilder(
     builder: (c, box) {
-      final width = box.maxWidth;
-      final scheme = Theme.of(c).colorScheme;
+      final double width = box.maxWidth;
+      final ColorScheme scheme = Theme.of(c).colorScheme;
       // OpenBubbles' properSurface: its received bubbles and its lines.
-      final grey = scheme.surfaceContainerHigh;
+      final Color grey = scheme.surfaceContainerHigh;
       Decoration line(
         OpenBubblesRow r, {
         required bool upper,
@@ -265,7 +268,7 @@ class OpenBubblesReplies extends StatelessWidget {
         paneWidth: width,
       );
       Widget bubble(Event e, {required double less}) {
-        final own = _fromMe(e);
+        final bool own = _fromMe(e);
         return Container(
           constraints: BoxConstraints(
             maxWidth: width * openBubblesBubbleFactor - less,

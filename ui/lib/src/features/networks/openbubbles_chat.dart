@@ -54,7 +54,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
 
   @override
   Widget? visibility(String room) {
-    final direct = _direct(room);
+    final apple.Direct? direct = _direct(room);
     if (direct == null) return null;
     return HookBuilder(
       key: ValueKey(room),
@@ -69,11 +69,11 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   Future<bool> older(String room) async => true;
   @override
   Future<ChatDraft> load(RoomDrafts cache, String room) async {
-    final saved = await loadAppleDraft(room);
-    final direct = _direct(room);
-    final reply = saved.reply;
+    final ({String? reply, String text}) saved = await loadAppleDraft(room);
+    final apple.Direct? direct = _direct(room);
+    final String? reply = saved.reply;
     if (direct == null || reply == null) return (text: saved.text, reply: null);
-    final target = localEvents(
+    final Event? target = localEvents(
       session.userId(),
       room,
       direct,
@@ -96,7 +96,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
       network.connected && apple.canRespond(_row(event));
   @override
   bool canChange(Event event, {required bool unsend}) {
-    final row = _row(event);
+    final apple.Wire? row = _row(event);
     return network.connected &&
         row != null &&
         apple.canChange(row, unsend: unsend);
@@ -114,7 +114,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     String? text,
     String? reaction,
   }) async {
-    final direct = _direct(event.roomId);
+    final apple.Direct? direct = _direct(event.roomId);
     return direct != null &&
         await network.changeMessage(
           direct,
@@ -127,7 +127,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
 
   @override
   Future<void> react(Event event, String emoji) async {
-    final key = apple.tapbacks.entries
+    final String? key = apple.tapbacks.entries
         .where((e) => e.value == emoji)
         .firstOrNull
         ?.key;
@@ -160,7 +160,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     String markdown,
   ) => _change(event, "edit", text: plain);
   Future<String?> _send(String room, String text, Event? reply) async {
-    final direct = _direct(room);
+    final apple.Direct? direct = _direct(room);
     if (direct == null || (reply != null && reply.roomId != room)) {
       return "Check your iMessage account.";
     }
@@ -193,7 +193,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
 
   @override
   Future<String?> media(String room, ChatAttachment item) async {
-    final direct = _direct(room);
+    final apple.Direct? direct = _direct(room);
     if (direct == null) return "Reconnect iMessage to send attachments.";
     if (await network.sendMedia(
       direct,

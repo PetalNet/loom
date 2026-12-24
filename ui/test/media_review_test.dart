@@ -16,7 +16,7 @@ void main() {
   );
   final video = XFile.fromData(Uint8List(1), mimeType: "video/mp4");
   final pdf = XFile("plan.pdf");
-  final picks = [
+  final List<({String caption, XFile file})> picks = [
     (file: photo, caption: "One"),
     (file: video, caption: "Two"),
     (file: pdf, caption: ""),
@@ -26,12 +26,15 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
-    final result = reviewMedia(t.element(find.byType(Scaffold)), picks);
+    final Future<List<ReviewPick>?> result = reviewMedia(
+      t.element(find.byType(Scaffold)),
+      picks,
+    );
     await t.pumpAndSettle();
-    final handles = find.byType(ReorderableDragStartListener);
-    final start = t.getCenter(handles.first);
-    final end = t.getCenter(handles.last);
-    final drag = await t.startGesture(start);
+    final Finder handles = find.byType(ReorderableDragStartListener);
+    final Offset start = t.getCenter(handles.first);
+    final Offset end = t.getCenter(handles.last);
+    final TestGesture drag = await t.startGesture(start);
     await t.pump();
     for (var step = 1; step <= 16; step++) {
       await drag.moveTo(Offset.lerp(start, end, step / 16)!);
@@ -42,7 +45,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text("Done"));
     await t.pumpAndSettle();
-    final changed = (await result)!;
+    final List<ReviewPick> changed = (await result)!;
     check(changed.map((x) => x.caption)).deepEquals(["Two", "", "One"]);
     check(changed.last.file).equals(photo);
   });
@@ -53,7 +56,10 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
-    final result = reviewMedia(t.element(find.byType(Scaffold)), picks);
+    final Future<List<ReviewPick>?> result = reviewMedia(
+      t.element(find.byType(Scaffold)),
+      picks,
+    );
     await t.pumpAndSettle();
     check(t.takeException()).isNull();
     await t.tap(find.byTooltip("Move Photo down"));
@@ -72,7 +78,10 @@ void main() {
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
       await t.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
-      final result = reviewMedia(t.element(find.byType(Scaffold)), picks);
+      final Future<List<ReviewPick>?> result = reviewMedia(
+        t.element(find.byType(Scaffold)),
+        picks,
+      );
       await t.pumpAndSettle();
       check(find.byType(Image).evaluate().length).equals(1);
       await t.enterText(find.byType(TextField).first, "Edited");
@@ -82,7 +91,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text(cancel ? "Cancel" : "Done"));
       await t.pumpAndSettle();
-      final changed = await result;
+      final List<ReviewPick>? changed = await result;
       if (cancel) {
         check(changed).isNull();
       } else {

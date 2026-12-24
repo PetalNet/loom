@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
@@ -51,14 +52,14 @@ void main() {
 
   /// What signing out does to this device's copy.
   Future<void> wipeDevice() async {
-    for (final key in store.getKeys().toList()) {
+    for (final String key in store.getKeys().toList()) {
       if (isAccountCache(key, account.userId())) await store.remove(key);
     }
   }
 
   /// Another device signed in to the same account saves [text].
   void elsewhere(String text) {
-    final ts = DateTime.now().millisecondsSinceEpoch + 60000;
+    final int ts = DateTime.now().millisecondsSinceEpoch + 60000;
     account.accountDrafts[room] = jsonEncode({
       "text": text,
       "reply": null,
@@ -100,20 +101,17 @@ void main() {
       drafts.write(room, "A long reply about the allotment rota", null);
       await check(drafts.push(account, room)).throws<StateError>();
       elsewhere("");
-      check(
-        (await drafts.pull(account, room)).text,
-      ).equals("A long reply about the allotment rota");
-      check(
-        drafts.read(room).text,
-      ).equals("A long reply about the allotment rota");
+      check((await drafts.pull(account, room)).text)
+          .equals("A long reply about the allotment rota");
+      check(drafts.read(room).text)
+          .equals("A long reply about the allotment rota");
       check(drafts.unsynced).equals(1);
       // It then goes out as the newest copy, so other devices take it.
       account.reachable = true;
       await drafts.push(account, room);
       await wipeDevice();
-      check(
-        (await drafts.pull(account, room)).text,
-      ).equals("A long reply about the allotment rota");
+      check((await drafts.pull(account, room)).text)
+          .equals("A long reply about the allotment rota");
     },
   );
 
@@ -167,7 +165,7 @@ void main() {
     "sending while the draft is still uploading clears it afterwards",
     () async {
       drafts.write(room, "On my way", null);
-      final uploading = drafts.push(account, room);
+      final Future<void> uploading = drafts.push(account, room);
       drafts.write(room, "", null);
       await uploading;
       check((await drafts.pull(account, room)).text).equals("");
@@ -192,9 +190,8 @@ void main() {
       await check(drafts.push(account, room)).throws<StateError>();
       check(drafts.read(room).text).equals("Bring the folding chairs");
       check(await drafts.flush(account)).equals(1);
-      check(
-        signOutNote(apple: false, text: 1, media: 0),
-      ).endsWith("Text drafts not synced yet: 1");
+      check(signOutNote(apple: false, text: 1, media: 0))
+          .endsWith("Text drafts not synced yet: 1");
       account.reachable = true;
       check(await drafts.flush(account)).equals(0);
       check(signOutNote(apple: false, text: 0, media: 0))
@@ -223,8 +220,8 @@ void main() {
   testWidgets("typing in a chat reaches the account, and opens from it", (
     tester,
   ) async {
-    final p = account.book.contacts.firstWhere((p) => p.id == "theo");
-    final chat = p.routes.single.roomId;
+    final Contact p = account.book.contacts.firstWhere((p) => p.id == "theo");
+    final String chat = p.routes.single.roomId;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
@@ -249,7 +246,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await open(const ValueKey("first"));
     await tester.enterText(field, "Bring the folding chairs");
     // Saved here at once, sent on only after typing has paused.
@@ -268,16 +265,15 @@ void main() {
 
     await wipeDevice();
     await open(const ValueKey("second"));
-    check(
-      tester.widget<TextField>(field).controller!.text,
-    ).equals("Bring the folding chairs and a tarp");
+    check(tester.widget<TextField>(field).controller!.text)
+        .equals("Bring the folding chairs and a tarp");
   });
 
   testWidgets(
     "a saved draft is there on the first frame while the account is slow",
     (tester) async {
-      final p = account.book.contacts.firstWhere((p) => p.id == "theo");
-      final chat = p.routes.single.roomId;
+      final Contact p = account.book.contacts.firstWhere((p) => p.id == "theo");
+      final String chat = p.routes.single.roomId;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel("com.llfbandit.record/messages"),
         (_) async => null,
@@ -298,27 +294,21 @@ void main() {
             ...previewOverrides(account),
           ],
           child: MaterialApp(
-            home: Conversation(
-              session: account,
-              person: p,
-              initialRoom: chat,
-            ),
+            home: Conversation(session: account, person: p, initialRoom: chat),
           ),
         ),
       );
-      final field = find.byType(TextField);
-      check(
-        tester.widget<TextField>(field).controller!.text,
-      ).equals("Bring the folding chairs");
+      final Finder field = find.byType(TextField);
+      check(tester.widget<TextField>(field).controller!.text)
+          .equals("Bring the folding chairs");
 
       // Typing before the account answers builds on the saved draft.
       await tester.enterText(field, "Bring the folding chairs, please");
       await tester.pump(const Duration(milliseconds: 400));
       account.restoring!.complete();
       await tester.pumpAndSettle(const Duration(seconds: 3));
-      check(
-        tester.widget<TextField>(field).controller!.text,
-      ).equals("Bring the folding chairs, please");
+      check(tester.widget<TextField>(field).controller!.text)
+          .equals("Bring the folding chairs, please");
       check(account.accountDrafts[chat]!).contains("chairs, please");
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
@@ -328,8 +318,8 @@ void main() {
   testWidgets("a newer draft from the account replaces an untouched one", (
     tester,
   ) async {
-    final p = account.book.contacts.firstWhere((p) => p.id == "theo");
-    final chat = p.routes.single.roomId;
+    final Contact p = account.book.contacts.firstWhere((p) => p.id == "theo");
+    final String chat = p.routes.single.roomId;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
@@ -349,23 +339,17 @@ void main() {
           ...previewOverrides(account),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: account,
-            person: p,
-            initialRoom: chat,
-          ),
+          home: Conversation(session: account, person: p, initialRoom: chat),
         ),
       ),
     );
-    final field = find.byType(TextField);
-    check(
-      tester.widget<TextField>(field).controller!.text,
-    ).equals("Bring the folding chairs");
+    final Finder field = find.byType(TextField);
+    check(tester.widget<TextField>(field).controller!.text)
+        .equals("Bring the folding chairs");
     account.restoring!.complete();
     await tester.pumpAndSettle();
-    check(
-      tester.widget<TextField>(field).controller!.text,
-    ).equals("Bring the folding chairs and a tarp");
+    check(tester.widget<TextField>(field).controller!.text)
+        .equals("Bring the folding chairs and a tarp");
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });

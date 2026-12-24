@@ -39,7 +39,7 @@ class _Knot extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scale = math.min(
+    final double scale = math.min(
       size.width / _bounds.width,
       size.height / _bounds.height,
     );

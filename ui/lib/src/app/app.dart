@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -44,7 +45,7 @@ class LoomApp extends HookConsumerWidget {
   const new({super.key});
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final router = useMemoized(
+    final GoRouter router = useMemoized(
       () => GoRouter(
         routes: [
           GoRoute(
@@ -72,7 +73,7 @@ class LoomApp extends HookConsumerWidget {
     // A tapped notification opens its room (#123).
     useEffect(() {
       void open() {
-        final room = tappedRoom.value;
+        final String? room = tappedRoom.value;
         if (room == null) return;
         tappedRoom.value = null;
         router.go(Uri(pathSegments: ["", "room", room]).toString());
@@ -88,7 +89,7 @@ class LoomApp extends HookConsumerWidget {
     // logs which of those gates kept each message quiet. This listens here,
     // once: an open room's route stacks a second home page under it, and a
     // listener in each showed every message twice.
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     useEffect(() {
       if (!pushSupported || session is! LiveSession) return null;
       bool current() =>
@@ -103,11 +104,12 @@ class LoomApp extends HookConsumerWidget {
 
       final lifecycle = AppLifecycleListener(onResume: resume);
       WidgetsBinding.instance.addPostFrameCallback((_) => resume());
-      final sub = listenAndroidNotices(
+      final StreamSubscription<rust.InAppNotice> sub = listenAndroidNotices(
         session,
         active: () => androidNoticeFallback(
           background: () {
-            final state = WidgetsBinding.instance.lifecycleState;
+            final AppLifecycleState? state =
+                WidgetsBinding.instance.lifecycleState;
             return c.mounted &&
                 identical(ref.read(accountProvider).value, session) &&
                 (state == AppLifecycleState.hidden ||
@@ -121,24 +123,30 @@ class LoomApp extends HookConsumerWidget {
         unawaited(sub.cancel());
       };
     }, [session]);
-    final notify = ref.watch(webNotificationsProvider);
+    final bool notify = ref.watch(webNotificationsProvider);
     useEffect(() {
       final s = session;
       // The core only watches for notices while someone listens. Off the
       // web the switch stays off and showNotice shows nothing.
       if (s == null || !(notify || verbose)) return null;
-      final sub = s.notices.listen((n) async {
+      final StreamSubscription<rust.InAppNotice> sub = s.notices.listen((
+        n,
+      ) async {
         void log(String outcome) => trace("notification ${n.roomId}: $outcome");
-        final m = switch (n.preview) {
+        final rust.PushPreview_Message? m = switch (n.preview) {
           final rust.PushPreview_Message m => m,
           _ => null,
         };
         if (m == null) return log("not a message");
         if (!notify) return log("off in Settings");
         if (!tabInBackground) return log("Loom is in front");
-        final room = ref.read(roomMapProvider(s))[n.roomId];
+        final rust.RoomSummary? room = ref.read(roomMapProvider(s))[n.roomId];
         if (room != null && room.muted) return log("muted");
-        final policy = await NoticePolicy.load(s, n.roomId, room: room);
+        final NoticePolicy policy = await NoticePolicy.load(
+          s,
+          n.roomId,
+          room: room,
+        );
         if (!c.mounted ||
             !identical(ref.read(accountProvider).value, s) ||
             !ref.read(webNotificationsProvider) ||
@@ -146,7 +154,7 @@ class LoomApp extends HookConsumerWidget {
           return;
         }
         if (!policy.enabled) return log("disabled");
-        final (title, body) = noticeText(
+        final (String title, String body) = noticeText(
           asContact(m, ref.read(profilesProvider(s))),
           room: ref.read(roomNameProvider(s, n.roomId)),
           direct: room?.isDirect,
@@ -195,9 +203,9 @@ class _AccountHome extends HookConsumerWidget {
   final bool settings;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final account = ref.watch(accountProvider);
-    final session = account.value;
-    final actions = ref.read(accountProvider.notifier);
+    final AsyncValue<LoomSession?> account = ref.watch(accountProvider);
+    final LoomSession? session = account.value;
+    final Account actions = ref.read(accountProvider.notifier);
     // A restored session resumes once its first frame is painted: scheduled
     // once per session, not from every build (#287).
     useEffect(() {
@@ -251,9 +259,11 @@ class _Started extends HookConsumerWidget {
   final String? room;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final rooms = ref.watch(unifiedRoomsProvider(session));
-    final status = ref.watch(syncStatusProvider(session));
-    final missing =
+    final AsyncValue<IList<rust.RoomSummary>> rooms = ref.watch(
+      unifiedRoomsProvider(session),
+    );
+    final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
+    final bool missing =
         room != null &&
         !room!.startsWith("local:") &&
         status.value == "synced" &&
@@ -276,11 +286,11 @@ class _Started extends HookConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) => warmScreens());
       return null;
     }, const []);
-    final failed =
+    final bool failed =
         status.hasError || (status.value?.startsWith("error") ?? false);
     // An empty list before the first sync is not "No chats yet"; once the
     // shell is up it stays up.
-    final shown = useRef(false);
+    final ObjectRef<bool> shown = useRef(false);
     if ((rooms.value?.isNotEmpty ?? false) ||
         (rooms.hasValue && status.value == "synced") ||
         failed) {
@@ -319,7 +329,7 @@ class BuildFailed extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final ink = Theme.of(c).colorScheme.onSurfaceVariant;
+    final Color ink = Theme.of(c).colorScheme.onSurfaceVariant;
     return Directionality(
       textDirection: Directionality.maybeOf(c) ?? TextDirection.ltr,
       child: Padding(

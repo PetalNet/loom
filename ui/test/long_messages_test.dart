@@ -7,6 +7,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/expandable_
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -24,7 +25,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final session = MockLoom(longMessages: true);
-    final person = session.book.contacts.firstWhere(
+    final Contact person = session.book.contacts.firstWhere(
       (p) => p.id == MockLoom.longMessagesChat,
     );
     await t.pumpWidget(
@@ -32,10 +33,8 @@ void main() {
         overrides: previewOverrides(session),
         child: MaterialApp(
           home: Consumer(
-            builder: (_, ref, _) => Conversation(
-              session: session,
-              person: person,
-            ),
+            builder: (_, ref, _) =>
+                Conversation(session: session, person: person),
           ),
         ),
       ),
@@ -52,7 +51,7 @@ void main() {
       "sheets written to",
       "tram depot",
     ]) {
-      final body = find.ancestor(
+      final Finder body = find.ancestor(
         of: find.textContaining(part, findRichText: true),
         matching: find.byType(ExpandableBody),
       );
@@ -80,16 +79,15 @@ void main() {
     t,
   ) async {
     await open(t, const Size(390, 9000));
-    final ask = find.textContaining(
+    final Finder ask = find.textContaining(
       "what do we cut first?",
       findRichText: true,
     );
     // The message itself, and a small copy of it over each reply but the
     // one right under it.
     check(ask).findsExactly(12);
-    check(
-      find.textContaining("It goes out tonight.", findRichText: true),
-    ).findsOne();
+    check(find.textContaining("It goes out tonight.", findRichText: true))
+        .findsOne();
   });
 
   testWidgets("every long-message case is cut off, the caption included", (
@@ -99,33 +97,30 @@ void main() {
     await open(t, const Size(390, 9000));
     cutOff(t);
     // Two replies show a small copy of a long original.
-    final long = [
+    final List<ReplyQuoteView> long = [
       for (final quote in t.widgetList<ReplyQuoteView>(
         find.byType(ReplyQuoteView),
       ))
         if ((quote.quote.body ?? "").length > 400) quote,
     ];
     check(long).length.equals(2);
-    for (final copy in t.renderObjectList<RenderBox>(
+    for (final RenderBox copy in t.renderObjectList<RenderBox>(
       find.byType(ReplyQuoteView),
     )) {
       check(copy.size.height).isLessThan(90);
     }
 
     // The caption opens and closes like any long message.
-    final caption = find.ancestor(
+    final Finder caption = find.ancestor(
       of: find.textContaining("tram depot", findRichText: true),
       matching: find.byType(ExpandableBody),
     );
     check(caption).findsOne();
-    final short = t.getSize(caption).height;
-    await t.tap(
-      find.descendant(of: caption, matching: find.text("Show more")),
-    );
+    final double short = t.getSize(caption).height;
+    await t.tap(find.descendant(of: caption, matching: find.text("Show more")));
     await t.pumpAndSettle();
     check(t.getSize(caption).height).isGreaterThan(short);
-    check(
-      find.descendant(of: caption, matching: find.text("Show less")),
-    ).findsOne();
+    check(find.descendant(of: caption, matching: find.text("Show less")))
+        .findsOne();
   });
 }

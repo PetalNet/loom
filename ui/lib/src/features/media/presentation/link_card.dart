@@ -80,7 +80,7 @@ class LinkCard extends HookConsumerWidget {
     Brightness brightness,
   ) async {
     if (preview == null) return null;
-    var image = preview.image;
+    Uint8List? image = preview.image;
     ColorScheme? tint;
     if (image != null) {
       try {
@@ -97,7 +97,7 @@ class LinkCard extends HookConsumerWidget {
       return null;
     }
     // An icon the browser or Skia can't decode is no icon.
-    var icon = preview.icon;
+    Uint8List? icon = preview.icon;
     if (icon != null) {
       try {
         (await ui.instantiateImageCodec(icon)).dispose();
@@ -110,17 +110,17 @@ class LinkCard extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final brightness = Theme.of(c).brightness;
-    final states = [
+    final ui.Brightness brightness = Theme.of(c).brightness;
+    final List<AsyncValue<LinkPreview?>> states = [
       for (final l in links)
         ref.watch(linkPreviewProvider(session, "${l.uri}", shown: l.shown)),
     ];
     // All at once: the first preview is the large one, so a later link that
     // loads sooner would start large and then shrink to a row.
-    final previews = states.any((s) => s.isLoading)
+    final List<LinkPreview?>? previews = states.any((s) => s.isLoading)
         ? null
         : [for (final s in states) s.value];
-    final loaded = useMemoized(
+    final Future<List<_Loaded?>?> loaded = useMemoized(
       () async => previews == null
           ? null
           : await Future.wait([
@@ -129,11 +129,11 @@ class LinkCard extends HookConsumerWidget {
             ]),
       [...links, ...?previews, brightness],
     );
-    final all = [...?useFuture(loaded).data?.nonNulls];
+    final List<_Loaded> all = [...?useFuture(loaded).data?.nonNulls];
     final body = Padding(padding: bubblePadding, child: text);
     // The text alone until then: its links are already tappable.
     if (all.isEmpty) return body;
-    final whole = links.first.whole;
+    final bool whole = links.first.whole;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: width),
       child: Column(
@@ -163,11 +163,7 @@ class LinkCard extends HookConsumerWidget {
 
 /// One link's preview.
 class _Preview extends HookWidget {
-  const new({
-    required this.data,
-    required this.compact,
-    super.key,
-  });
+  const new({required this.data, required this.compact, super.key});
   final _Loaded data;
 
   /// A thumbnail beside the title instead of the image above it.
@@ -183,22 +179,22 @@ class _Preview extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final open = useState(false);
-    final scheme = data.tint ?? Theme.of(c).colorScheme;
-    final ink = scheme.onSecondaryContainer;
-    final muted = scheme.onSurfaceVariant;
+    final ValueNotifier<bool> open = useState(false);
+    final ColorScheme scheme = data.tint ?? Theme.of(c).colorScheme;
+    final ui.Color ink = scheme.onSecondaryContainer;
+    final ui.Color muted = scheme.onSurfaceVariant;
     // Where the link ends up, without trackers; the card opens that too.
-    final target = data.preview.url;
-    final domain = _site(target);
+    final Uri target = data.preview.url;
+    final String domain = _site(target);
     final redirected = domain != _site(data.sent);
-    final removed = data.preview.removed;
-    final imitates = data.preview.lookalike;
-    final alert = Theme.of(c).colorScheme.error;
+    final List<String> removed = data.preview.removed;
+    final String? imitates = data.preview.lookalike;
+    final ui.Color alert = Theme.of(c).colorScheme.error;
     final path =
         "${target.path == "/" ? "" : target.path}"
         "${target.hasQuery ? "?${target.query}" : ""}";
-    final title = switch (data.preview.title) {
-      final title? => Text(
+    final Text? title = switch (data.preview.title) {
+      final String title? => Text(
         title,
         maxLines: compact ? 2 : 3,
         overflow: TextOverflow.ellipsis,
@@ -378,7 +374,7 @@ class _Warning extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final scheme = Theme.of(c).colorScheme;
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     return ColoredBox(
       color: scheme.errorContainer,
       child: Padding(
@@ -460,7 +456,7 @@ class _Details extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final scheme = Theme.of(c).colorScheme;
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     Widget row(IconData icon, String label, String value, {String? why}) {
       final body = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -500,7 +496,12 @@ class _Details extends StatelessWidget {
     String reason(String name) =>
         "$name: ${_why[name] ?? _why[name.startsWith("utm_") ? "utm_" : ""] ?? "tracking"}";
     // Both actions fit one row of the 316 dp card, as in the mock.
-    const button = (
+    const ({
+      ui.Size minimumSize,
+      EdgeInsets padding,
+      MaterialTapTargetSize tapTargetSize,
+    })
+    button = (
       minimumSize: Size(0, 36),
       padding: EdgeInsets.symmetric(horizontal: 16),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -560,10 +561,7 @@ class _Details extends StatelessWidget {
                     foregroundColor: ink,
                   ),
                   onPressed: () => unawaited(
-                    launchUrl(
-                      target,
-                      mode: LaunchMode.externalApplication,
-                    ),
+                    launchUrl(target, mode: LaunchMode.externalApplication),
                   ),
                   child: const Text("Open anyway"),
                 ),

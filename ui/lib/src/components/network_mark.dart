@@ -40,13 +40,13 @@ class _MarkState extends State<Mark> {
 
   @override
   Widget build(BuildContext c) {
-    final Mark(:net, :size, :element) = widget;
-    final dark = c.dark;
+    final Mark(:Network net, :double size, :bool element) = widget;
+    final bool dark = c.dark;
     final asset = element
         ? "assets/element.svg"
         : "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
-    final tile = element ? null : net.tile;
-    final inner = tile == null ? size : size * (1 - 2 * net.inset);
+    final int? tile = element ? null : net.tile;
+    final double inner = tile == null ? size : size * (1 - 2 * net.inset);
     Widget art = asset.endsWith(".png")
         ? Image.asset(asset, width: inner, height: inner)
         : SvgPicture.asset(asset, width: inner, height: inner);
@@ -59,7 +59,7 @@ class _MarkState extends State<Mark> {
       art = Transform.scale(scale: net.bleed, child: art);
     }
     final radius = BorderRadius.circular(markRadius(size));
-    final still = MediaQuery.disableAnimationsOf(c);
+    final bool still = MediaQuery.disableAnimationsOf(c);
     return Semantics(
       label: element ? "Element" : net.label,
       image: true,
@@ -233,7 +233,7 @@ class _MarkAppearState extends State<MarkAppear>
     super.didChangeDependencies();
     if (_placed) return;
     _placed = true;
-    final joins =
+    final bool joins =
         context.findAncestorStateOfType<_MarkBumpState>()?._shown ?? false;
     if (joins && !MediaQuery.disableAnimationsOf(context)) {
       _grow.forward(from: 0);
@@ -266,7 +266,7 @@ class HostedMark extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ring = size < 20 ? 1.0 : 1.5;
-    final glyph = size * .6 - 2 * ring;
+    final double glyph = size * .6 - 2 * ring;
     return SizedBox.square(
       dimension: size,
       child: Stack(

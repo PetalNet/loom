@@ -289,11 +289,7 @@ class BridgeStatus {
   final String? reason;
   final String? message;
 
-  const BridgeStatus({
-    required this.status,
-    this.reason,
-    this.message,
-  });
+  const BridgeStatus({required this.status, this.reason, this.message});
 
   @override
   int get hashCode => status.hashCode ^ reason.hashCode ^ message.hashCode;
@@ -381,10 +377,7 @@ class LoginServer {
   final String homeserver;
   final bool password;
 
-  const LoginServer({
-    required this.homeserver,
-    required this.password,
-  });
+  const LoginServer({required this.homeserver, required this.password});
 
   @override
   int get hashCode => homeserver.hashCode ^ password.hashCode;
@@ -528,10 +521,7 @@ class ReadReceipt {
   final String userId;
   final BigInt? ts;
 
-  const ReadReceipt({
-    required this.userId,
-    this.ts,
-  });
+  const ReadReceipt({required this.userId, this.ts});
 
   @override
   int get hashCode => userId.hashCode ^ ts.hashCode;
@@ -551,10 +541,7 @@ class RecoverySetup {
   /// The new recovery key, when done. Shown once, never stored.
   final String? recoveryKey;
 
-  const RecoverySetup({
-    required this.state,
-    this.recoveryKey,
-  });
+  const RecoverySetup({required this.state, this.recoveryKey});
 
   @override
   int get hashCode => state.hashCode ^ recoveryKey.hashCode;
@@ -878,11 +865,7 @@ class Tapback {
   /// Bridge FAIL_RETRIABLE: stays "sent"; offer an explicit Retry.
   final bool retry;
 
-  const Tapback({
-    required this.step,
-    this.reason,
-    required this.retry,
-  });
+  const Tapback({required this.step, this.reason, required this.retry});
 
   @override
   int get hashCode => step.hashCode ^ reason.hashCode ^ retry.hashCode;
@@ -901,18 +884,14 @@ class Tapback {
 sealed class TimelineAction with _$TimelineAction {
   const TimelineAction._();
 
-  const factory TimelineAction.edit({
-    required String body,
-  }) = TimelineAction_Edit;
-  const factory TimelineAction.reply({
-    required String body,
-  }) = TimelineAction_Reply;
-  const factory TimelineAction.reaction({
-    required String key,
-  }) = TimelineAction_Reaction;
-  const factory TimelineAction.read({
-    required bool private,
-  }) = TimelineAction_Read;
+  const factory TimelineAction.edit({required String body}) =
+      TimelineAction_Edit;
+  const factory TimelineAction.reply({required String body}) =
+      TimelineAction_Reply;
+  const factory TimelineAction.reaction({required String key}) =
+      TimelineAction_Reaction;
+  const factory TimelineAction.read({required bool private}) =
+      TimelineAction_Read;
 
   /// Re-sends a failed message with its original transaction ID.
   const factory TimelineAction.retry() = TimelineAction_Retry;
@@ -921,16 +900,13 @@ sealed class TimelineAction with _$TimelineAction {
   const factory TimelineAction.cancel() = TimelineAction_Cancel;
 
   /// Re-sends this account's failed reaction (same transaction ID).
-  const factory TimelineAction.retryReaction({
-    required String key,
-  }) = TimelineAction_RetryReaction;
+  const factory TimelineAction.retryReaction({required String key}) =
+      TimelineAction_RetryReaction;
 
   /// Re-sends this account's failed edit or redaction of the item.
   const factory TimelineAction.retryEdit() = TimelineAction_RetryEdit;
   const factory TimelineAction.retryRedaction() = TimelineAction_RetryRedaction;
-  const factory TimelineAction.redact({
-    String? reason,
-  }) = TimelineAction_Redact;
+  const factory TimelineAction.redact({String? reason}) = TimelineAction_Redact;
 }
 
 /// The same for a room's timeline.
@@ -1117,11 +1093,7 @@ class Typer {
   final String name;
   final String? avatar;
 
-  const Typer({
-    required this.userId,
-    required this.name,
-    this.avatar,
-  });
+  const Typer({required this.userId, required this.name, this.avatar});
 
   @override
   int get hashCode => userId.hashCode ^ name.hashCode ^ avatar.hashCode;
@@ -1142,10 +1114,7 @@ class UserTrust {
   /// They have cross-signing keys and this device can sign them.
   final bool canVerify;
 
-  const UserTrust({
-    required this.verified,
-    required this.canVerify,
-  });
+  const UserTrust({required this.verified, required this.canVerify});
 
   @override
   int get hashCode => verified.hashCode ^ canVerify.hashCode;

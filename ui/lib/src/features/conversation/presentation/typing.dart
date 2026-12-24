@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../people/application/address_book.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "../application/timeline.dart";
 import "bubble_style.dart";
@@ -28,12 +29,12 @@ String typingLine(List<String> names) => switch (names) {
   List<Endpoint> chips,
   String? shown,
 ) {
-  final profiles = ref.watch(profilesProvider(session));
-  final byRoom = {
+  final Profiles profiles = ref.watch(profilesProvider(session));
+  final Map<String, List<Typer>?> byRoom = {
     for (final r in personRoutes)
       r.roomId: ref.watch(typingProvider(session, r.roomId)).value,
   };
-  final routes = chips
+  final List<Endpoint> routes = chips
       .where((r) => byRoom[r.roomId]?.isNotEmpty ?? false)
       .toList();
   return (
@@ -56,16 +57,16 @@ class TypingBubble extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final still = MediaQuery.disableAnimationsOf(c);
-    final t = useAnimationController(
+    final bool still = MediaQuery.disableAnimationsOf(c);
+    final AnimationController t = useAnimationController(
       duration: const Duration(milliseconds: 1200),
     );
     useEffect(() {
       if (!still) t.repeat();
       return null;
     }, [still]);
-    final v = useAnimation(t);
-    final dot = Theme.of(c).colorScheme.onSurfaceVariant;
+    final double v = useAnimation(t);
+    final Color dot = Theme.of(c).colorScheme.onSurfaceVariant;
     return Semantics(
       label: "Typing",
       child: Align(
@@ -117,8 +118,8 @@ class TypingFaces extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final shown = typers.take(3).toList();
-    final ring = Theme.of(c).scaffoldBackgroundColor;
+    final List<Typer> shown = typers.take(3).toList();
+    final Color ring = Theme.of(c).scaffoldBackgroundColor;
     return SizedBox(
       width: 28 + 16.0 * (shown.length - 1),
       height: 28,

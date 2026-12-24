@@ -10,13 +10,13 @@ void Function() listenForAttachments({
 }) {
   final urls = <String>[];
   void take(web.Event event, web.DataTransfer? transfer) {
-    final files = transfer?.files;
+    final web.FileList? files = transfer?.files;
     if (files == null || files.length == 0) return;
     event.preventDefault();
     final batch = <XFile>[];
     for (var i = 0; i < files.length; i++) {
-      final file = files.item(i)!;
-      final url = web.URL.createObjectURL(file);
+      final web.File file = files.item(i)!;
+      final String url = web.URL.createObjectURL(file);
       urls.add(url);
       batch.add(
         XFile(
@@ -30,21 +30,24 @@ void Function() listenForAttachments({
     onFiles(batch);
   }
 
-  final paste = ((web.ClipboardEvent e) {
-    if (accepts(null)) take(e, e.clipboardData);
-  }).toJS;
-  final drag = ((web.DragEvent e) {
-    if (accepts(Offset(e.clientX.toDouble(), e.clientY.toDouble())) &&
-        (e.dataTransfer?.types.toDart.any((s) => s.toDart == "Files") ??
-            false)) {
-      e.preventDefault();
-    }
-  }).toJS;
-  final drop = ((web.DragEvent e) {
-    if (accepts(Offset(e.clientX.toDouble(), e.clientY.toDouble()))) {
-      take(e, e.dataTransfer);
-    }
-  }).toJS;
+  final JSExportedDartFunction<Null Function(web.ClipboardEvent e)> paste =
+      ((web.ClipboardEvent e) {
+        if (accepts(null)) take(e, e.clipboardData);
+      }).toJS;
+  final JSExportedDartFunction<Null Function(web.DragEvent e)> drag =
+      ((web.DragEvent e) {
+        if (accepts(Offset(e.clientX.toDouble(), e.clientY.toDouble())) &&
+            (e.dataTransfer?.types.toDart.any((s) => s.toDart == "Files") ??
+                false)) {
+          e.preventDefault();
+        }
+      }).toJS;
+  final JSExportedDartFunction<Null Function(web.DragEvent e)> drop =
+      ((web.DragEvent e) {
+        if (accepts(Offset(e.clientX.toDouble(), e.clientY.toDouble()))) {
+          take(e, e.dataTransfer);
+        }
+      }).toJS;
   web.window.addEventListener("paste", paste, true.toJS);
   web.window.addEventListener("dragover", drag);
   web.window.addEventListener("drop", drop);

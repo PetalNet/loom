@@ -47,7 +47,7 @@ Stream<String> monitorSync({
   connect = () {
     if (closed || stream != null) return;
     retry?.cancel();
-    final attempt = ++generation;
+    final int attempt = ++generation;
     void observe(String status) {
       if (closed || attempt != generation) return;
       if (status == "synced") delay = 1;

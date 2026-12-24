@@ -13,7 +13,7 @@ void main() {
     "a sealed cache stores no plaintext and drops older plaintext",
     () async {
       SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       await PrefsStorage(prefs).write("old", "secret one", _options);
       final storage = PrefsStorage(
         prefs,
@@ -29,7 +29,7 @@ void main() {
 
   test("the newest write wins when encryptions finish out of order", () async {
     SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     final pending = <String, Completer<String>>{};
     final storage = PrefsStorage(
       prefs,
@@ -38,8 +38,8 @@ void main() {
         (_, plain) => (pending[plain] = Completer<String>()).future,
       ),
     );
-    final older = storage.write("rooms", "older", _options);
-    final newer = storage.write("rooms", "newer", _options);
+    final Future<void> older = storage.write("rooms", "older", _options);
+    final Future<void> newer = storage.write("rooms", "newer", _options);
     pending["newer"]!.complete("e1:newer");
     await newer;
     pending["older"]!.complete("e1:older");

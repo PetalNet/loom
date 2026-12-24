@@ -18,7 +18,7 @@ const gitSha = String.fromEnvironment("GIT_SHA");
 /// version, build number and short commit, such as "0.1.812 (812) · a04721d".
 String get buildLabel {
   const number = appBuildNumber == null ? "" : " ($appBuildNumber)";
-  final commit = gitSha.isEmpty ? "local build" : gitSha.substring(0, 7);
+  final String commit = gitSha.isEmpty ? "local build" : gitSha.substring(0, 7);
   return "${appBuildName ?? "dev"}$number · $commit";
 }
 
@@ -30,14 +30,14 @@ class NewVersionBar extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final stream = useMemoized(
+    final Stream<bool> stream = useMemoized(
       () => gitSha.isEmpty
           ? const Stream<bool>.empty()
           : platform.deployedChanged(gitSha),
     );
-    final changed = useStream(stream).data ?? false;
+    final bool changed = useStream(stream).data ?? false;
     if (!changed) return const SizedBox.shrink();
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Material(

@@ -36,7 +36,7 @@ class ComposerText {
 
   void _follow() {
     input.value = (draft.text.trim().isNotEmpty, shortcode);
-    final q = mentions() && _caretOk
+    final String? q = mentions() && _caretOk
         ? mentionQuery(draft.text, draft.selection.start)
         : null;
     if (q != mention.value) mentionRow.value = 0;
@@ -49,7 +49,7 @@ class ComposerText {
   );
 
   bool get _caretOk {
-    final v = draft.value;
+    final TextEditingValue v = draft.value;
     return field.hasFocus &&
         v.selection.isValid &&
         v.selection.isCollapsed &&
@@ -63,8 +63,8 @@ class ComposerText {
             ?.group(1);
 
   void completeEmoji(String prefix, String emoji) {
-    final end = draft.selection.start;
-    final start = end - prefix.length - 1;
+    final int end = draft.selection.start;
+    final int start = end - prefix.length - 1;
     draft.value = TextEditingValue(
       text: draft.text.replaceRange(start, end, emoji),
       selection: TextSelection.collapsed(offset: start + emoji.length),
@@ -73,9 +73,9 @@ class ComposerText {
   }
 
   void completeMention(String query, Typer person) {
-    final end = draft.selection.start;
-    final start = end - query.length - 1;
-    final pill = draft.add((
+    final int end = draft.selection.start;
+    final int start = end - query.length - 1;
+    final String pill = draft.add((
       userId: person.userId,
       label: mentionLabel(person.name, person.userId),
       avatar: person.avatar,
@@ -91,17 +91,14 @@ class ComposerText {
   /// Enter and Esc are in the composer's shortcuts.
   KeyEventResult mentionKey(KeyEvent k, List<Typer> rows) {
     if (rows.isEmpty || k is KeyUpEvent) return KeyEventResult.ignored;
-    final at = mentionRow.value;
+    final int at = mentionRow.value;
     switch (k.logicalKey) {
       case LogicalKeyboardKey.arrowDown:
         mentionRow.value = (at + 1) % rows.length;
       case LogicalKeyboardKey.arrowUp:
         mentionRow.value = (at - 1) % rows.length;
       case LogicalKeyboardKey.tab:
-        completeMention(
-          mention.value!,
-          rows[at.clamp(0, rows.length - 1)],
-        );
+        completeMention(mention.value!, rows[at.clamp(0, rows.length - 1)]);
       default:
         return KeyEventResult.ignored;
     }
@@ -110,8 +107,8 @@ class ComposerText {
 
   /// Types [value] at the caret.
   void insert(String value) {
-    final selection = draft.selection;
-    final start = selection.isValid ? selection.start : draft.text.length;
+    final TextSelection selection = draft.selection;
+    final int start = selection.isValid ? selection.start : draft.text.length;
     draft.value = TextEditingValue(
       text: draft.text.replaceRange(
         start,
@@ -134,16 +131,18 @@ class ComposerText {
 
   void _stripTrackers() {
     if (_stripping) return;
-    final text = draft.text;
-    final found = trackedLinks(text, keep: _keepTracked);
+    final String text = draft.text;
+    final List<({String clean, int end, List<String> removed, int start})>
+    found = trackedLinks(text, keep: _keepTracked);
     _stripped.removeWhere((s) => !text.contains(s.clean));
     if (found.isEmpty) return;
     var out = text;
-    var sel = draft.selection;
+    TextSelection sel = draft.selection;
     // Right to left, so earlier offsets stay valid; a caret after a link
     // moves left by what was cut from it.
-    for (final f in found.reversed) {
-      final cut = (f.end - f.start) - f.clean.length;
+    for (final ({String clean, int end, List<String> removed, int start}) f
+        in found.reversed) {
+      final int cut = (f.end - f.start) - f.clean.length;
       out = out.replaceRange(f.start, f.end, f.clean);
       int moved(int o) => o >= f.end
           ? o - cut
@@ -173,9 +172,9 @@ class ComposerText {
 
   /// Puts the stripped links back as they were, and leaves them alone.
   void undoStrip() {
-    var out = draft.text;
-    for (final s in _stripped) {
-      final i = out.indexOf(s.clean);
+    String out = draft.text;
+    for (final ({String clean, int count, String original}) s in _stripped) {
+      final int i = out.indexOf(s.clean);
       if (i < 0) continue;
       out = out.replaceRange(i, i + s.clean.length, s.original);
       _keepTracked.add(s.original);
@@ -204,7 +203,7 @@ List<Typer> mentionMatches(
   String q,
   Profiles profiles,
 ) {
-  final l = q.toLowerCase();
+  final String l = q.toLowerCase();
   bool hit(Typer p) =>
       p.name.toLowerCase().split(RegExp(r"\s+")).any((w) => w.startsWith(l)) ||
       p.name.toLowerCase().startsWith(l) ||

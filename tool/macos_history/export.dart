@@ -35,10 +35,10 @@ typedef Stats = ({int chats, int messages, int skipped, int unsupported});
 /// interpret attribute dictionaries and URLs as message text.
 String? attributedText(Uint8List bytes) {
   // One character per byte, for the string searches.
-  final blob = latin1.decode(bytes);
+  final String blob = latin1.decode(bytes);
   if (!blob.startsWith("\x04\x0bstreamtyped")) return null;
   const marker = "\x84\x84\x08NSString\x01";
-  var pos = blob.indexOf(marker);
+  int pos = blob.indexOf(marker);
   if (pos < 0 ||
       pos + marker.length > 256 ||
       !blob.substring(0, pos).contains("\x84\x84\x12NSAttributedString\x00")) {
@@ -57,7 +57,7 @@ String? attributedText(Uint8List bytes) {
   if (bytes.length <= pos + 3 || !blob.startsWith("\x84\x01+", pos)) {
     return null;
   }
-  var size = bytes[pos + 3];
+  int size = bytes[pos + 3];
   pos += 4;
   if (size == 0x81 || size == 0x82) {
     final width = size == 0x81 ? 2 : 4;
@@ -70,10 +70,10 @@ String? attributedText(Uint8List bytes) {
   } else if (size > 127) {
     return null;
   }
-  final end = pos + size;
+  final int end = pos + size;
   if (size <= 0 || end >= bytes.length || bytes[end] != 0x86) return null;
   try {
-    final text = utf8.decode(Uint8List.sublistView(bytes, pos, end));
+    final String text = utf8.decode(Uint8List.sublistView(bytes, pos, end));
     return text.contains("\x00") ? null : text;
   } on FormatException {
     return null;
@@ -92,20 +92,20 @@ int? milliseconds(Object? value) {
   } else {
     return null;
   }
-  final ms = delta + appleEpochMs;
+  final int ms = delta + appleEpochMs;
   return ms <= maxMs ? ms : null;
 }
 
 /// Runs [sql] on [database], read-only, and yields each row's JSON array.
 Stream<List<dynamic>> query(String database, String sql) async* {
-  final sqlite = await Process.start("sqlite3", [
+  final Process sqlite = await Process.start("sqlite3", [
     ...["-batch", "-bail", "-readonly", "-init", "/dev/null"],
     ...["-cmd", ".timeout 5000", database],
     "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; $sql",
   ]);
   try {
     // Its errors may quote the database, so they are not shown.
-    final errors = sqlite.stderr.drain<void>();
+    final Future<void> errors = sqlite.stderr.drain<void>();
     await sqlite.stdin.close();
     yield* sqlite.stdout
         .transform(utf8.decoder)
@@ -122,15 +122,12 @@ Stream<List<dynamic>> query(String database, String sql) async* {
 
 /// The query for iMessage rows, using the columns this [database] has.
 Future<String> messagesQuery(String database) async {
-  final columns = {
-    await for (final [table as String, name as String] in query(
-      database,
-      """
+  final Set<(String, String)> columns = {
+    await for (final [table as String, name as String] in query(database, """
       SELECT json_array(t.value, c.name)
       FROM json_each('["message","chat","message_attachment_join"]') t
       JOIN pragma_table_info(t.value) c;
-    """,
-    ))
+    """))
       (table, name),
   };
   bool has(String table, String name) => columns.contains((table, name));
@@ -141,7 +138,7 @@ Future<String> messagesQuery(String database) async {
   String optional(String name) =>
       has("message", name) ? plain("m.$name") : "NULL";
 
-  final filters = [
+  final List<String> filters = [
     "m.service = 'iMessage'",
     "c.guid GLOB 'iMessage;*'",
     for (final flag in [
@@ -158,7 +155,7 @@ Future<String> messagesQuery(String database) async {
   final media = columns.any((c) => c.$1 == "message_attachment_join")
       ? "EXISTS(SELECT 1 FROM message_attachment_join a WHERE a.message_id=m.rowid)"
       : "0";
-  final fields = [
+  final List<String> fields = [
     plain("c.guid"),
     if (has("chat", "display_name")) plain("c.display_name") else "NULL",
     ...["m.guid", "m.date", "m.text", "m.is_from_me", "h.id"].map(plain),
@@ -202,7 +199,10 @@ Future<(Uint8List, Stats)> project(
   var unsupported = 0;
 
   write('{"messages":[');
-  await for (final row in query(database, await messagesQuery(database))) {
+  await for (final List<dynamic> row in query(
+    database,
+    await messagesQuery(database),
+  )) {
     final [
       chatGuid,
       title,
@@ -216,9 +216,9 @@ Future<(Uint8List, Stats)> project(
       hasAttachments,
       joined,
     ] = row;
-    final date = milliseconds(rawDate);
-    final guid = clean(messageGuid);
-    final chat = clean(chatGuid);
+    final int? date = milliseconds(rawDate);
+    final String? guid = clean(messageGuid);
+    final String? chat = clean(chatGuid);
     if (date == null ||
         guid == null ||
         chat == null ||
@@ -227,15 +227,18 @@ Future<(Uint8List, Stats)> project(
       continue;
     }
     if (date < since || date >= before || seen.contains((chat, guid))) continue;
-    var body = clean(rawText);
+    String? body = clean(rawText);
     if (body == null && attributed.isNotEmpty) {
       body = clean(attributedText(unhex(attributed)));
       if (body == null) unsupported++;
     }
-    final media = joined != 0 || (hasAttachments ?? 0) != 0;
-    final subject = clean(rawSubject);
+    final bool media = joined != 0 || (hasAttachments ?? 0) != 0;
+    final String? subject = clean(rawSubject);
     // U+FFFC stands where an attachment was.
-    final visible = "${subject ?? ""}${body ?? ""}".replaceAll("\ufffc", "");
+    final String visible = "${subject ?? ""}${body ?? ""}".replaceAll(
+      "\ufffc",
+      "",
+    );
     if (!media && clean(visible) == null) {
       skipped++;
       continue;
@@ -243,7 +246,7 @@ Future<(Uint8List, Stats)> project(
     if (seen.isNotEmpty) write(",");
     seen.add((chat, guid));
     chats.putIfAbsent(chat, () => {"guid": chat, "displayName": clean(title)});
-    final handle = fromMe == 1 ? null : clean(sender);
+    final String? handle = fromMe == 1 ? null : clean(sender);
     write(
       jsonEncode({
         "chat": chat,
@@ -269,7 +272,7 @@ Future<(Uint8List, Stats)> project(
   }
   write('],"atts":[],"chats":${jsonEncode(chats.values.toList())}}');
   if (data.length > maxBytes) throw TooLargeException();
-  final stats = (
+  final ({int chats, int messages, int skipped, int unsupported}) stats = (
     chats: chats.length,
     messages: seen.length,
     skipped: skipped,
@@ -290,8 +293,13 @@ Future<Stats> export(
   if (since >= before) {
     throw ExportException("The end date must be later than the start date.");
   }
-  final database = source.resolveSymbolicLinksSync();
-  final (data, stats) = await project(database, since, before, maxBytes);
+  final String database = source.resolveSymbolicLinksSync();
+  final (Uint8List data, Stats stats) = await project(
+    database,
+    since,
+    before,
+    maxBytes,
+  );
   // Dart cannot create a file with a given mode, and the plaintext must never
   // be readable by others, not even until a chmod.
   DynamicLibrary.process()
@@ -314,7 +322,7 @@ Future<Stats> export(
 
 /// The start of the UTC day [value], a YYYY-MM-DD date.
 int midnight(String value) {
-  final date = RegExp(r"^\d{4}-\d{2}-\d{2}$").hasMatch(value)
+  final DateTime? date = RegExp(r"^\d{4}-\d{2}-\d{2}$").hasMatch(value)
       ? DateTime.parse("${value}T00:00:00Z")
       : null;
   // DateTime rolls 2026-02-30 over into March.
@@ -329,11 +337,14 @@ class Cancelled implements Exception;
 
 /// Runs an AppleScript and returns its result.
 Future<String> dialog(String script, [List<String> values = const []]) async {
-  final process = await Process.start("/usr/bin/osascript", ["-", ...values]);
-  final errors = process.stderr.drain<void>();
+  final Process process = await Process.start("/usr/bin/osascript", [
+    "-",
+    ...values,
+  ]);
+  final Future<void> errors = process.stderr.drain<void>();
   process.stdin.write(script);
   await process.stdin.close();
-  final result = await process.stdout.transform(utf8.decoder).join();
+  final String result = await process.stdout.transform(utf8.decoder).join();
   await errors;
   if (await process.exitCode != 0) throw Cancelled();
   return result.endsWith("\n")
@@ -350,7 +361,7 @@ end run""",
 );
 
 Future<int> runDialogs() async {
-  final choice = await dialog("""
+  final String choice = await dialog("""
     display dialog "This reads iMessage text and attachment indicators on this Mac. The new file is unencrypted. Choose a private folder outside iCloud Drive and other sync services." with title "Export for Loom" buttons {"Cancel", "Choose database…", "Use Messages"} default button "Use Messages" cancel button "Cancel"
     return button returned of result
 """);
@@ -362,7 +373,7 @@ Future<int> runDialogs() async {
           ),
   );
   var since = 0;
-  var before = maxMs + 1;
+  int before = maxMs + 1;
   while (true) {
     final destination = File(
       await dialog(
@@ -370,7 +381,7 @@ Future<int> runDialogs() async {
       ),
     );
     try {
-      final stats = await export(
+      final Stats stats = await export(
         source,
         destination,
         since: since,
@@ -424,17 +435,17 @@ Future<int> runCommand(List<String> args) async {
   for (var i = 0; i + 1 < args.length; i += 2) {
     options[args[i]] = args[i + 1];
   }
-  final input = options.remove("--input");
-  final output = options.remove("--output");
+  final String? input = options.remove("--input");
+  final String? output = options.remove("--output");
   final int since;
   final int before;
   try {
     since = switch (options.remove("--since")) {
-      final date? => midnight(date),
+      final String date? => midnight(date),
       null => 0,
     };
     before = switch (options.remove("--before")) {
-      final date? => midnight(date),
+      final String date? => midnight(date),
       null => maxMs + 1,
     };
   } on FormatException catch (error) {
@@ -449,7 +460,7 @@ Future<int> runCommand(List<String> args) async {
     return 2;
   }
   try {
-    final stats = await export(
+    final Stats stats = await export(
       File(input),
       File(output),
       since: since,
@@ -466,9 +477,7 @@ Future<int> runCommand(List<String> args) async {
   } on PathExistsException {
     stderr.writeln("Choose a new output file.");
   } on Exception {
-    stderr.writeln(
-      "Check input access, Messages schema and output location.",
-    );
+    stderr.writeln("Check input access, Messages schema and output location.");
   }
   return 1;
 }

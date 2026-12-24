@@ -21,8 +21,10 @@ class Unfold extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final shown = useAnimationController(initialValue: open ? 1 : 0);
-    final motion = c.motion;
+    final AnimationController shown = useAnimationController(
+      initialValue: open ? 1 : 0,
+    );
+    final Duration motion = c.motion;
     useEffect(() {
       final to = open ? 1.0 : 0.0;
       if (motion == Duration.zero) {
@@ -36,7 +38,7 @@ class Unfold extends HookWidget {
       animation: shown,
       child: child,
       builder: (_, content) {
-        final t = shown.value;
+        final double t = shown.value;
         if (t == 0) return const SizedBox.shrink();
         return ClipRect(
           child: Align(

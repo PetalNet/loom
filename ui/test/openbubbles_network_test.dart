@@ -9,7 +9,7 @@ import "package:loom_ui_shell/src/features/openbubbles/data/mac_code.dart";
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
-  final messenger =
+  final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
@@ -18,7 +18,7 @@ void main() {
     String code(List<int> body) =>
         base64Encode([...ascii.encode("OABS"), 0, ...body]);
     check(macPrototype(code(proto))).equals(base64Encode(proto));
-    for (final bad in [
+    for (final String bad in [
       "not a key",
       code([]),
       code([10, 2, 18, 0]),
@@ -51,7 +51,10 @@ void main() {
     (t) async {
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
-      const route = (sender: "mailto:me@example.org", peer: "tel:+14155550123");
+      const ({String peer, String sender}) route = (
+        sender: "mailto:me@example.org",
+        peer: "tel:+14155550123",
+      );
       final sent = <Wire>[];
       final messages = <Wire>[
         {

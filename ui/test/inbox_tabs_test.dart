@@ -20,9 +20,8 @@ void main() {
         child: still
             ? Builder(
                 builder: (c) => MediaQuery(
-                  data: MediaQueryData.fromView(
-                    View.of(c),
-                  ).copyWith(disableAnimations: true),
+                  data: MediaQueryData.fromView(View.of(c))
+                      .copyWith(disableAnimations: true),
                   child: const LoomApp(),
                 ),
               )
@@ -32,9 +31,9 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  final marker = find.byKey(const ValueKey("tab marker"));
-  final channels = find.byKey(const ValueKey("channel pins"));
-  final field = find.byType(TextField);
+  final Finder marker = find.byKey(const ValueKey("tab marker"));
+  final Finder channels = find.byKey(const ValueKey("channel pins"));
+  final Finder field = find.byType(TextField);
   // The page's own fade: the nearest one above its list.
   double shown(WidgetTester t) => t
       .widget<FadeTransition>(
@@ -78,7 +77,9 @@ void main() {
     t,
   ) async {
     await open(t);
-    final finger = await t.startGesture(t.getCenter(find.byTooltip("Chats")));
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.byTooltip("Chats")),
+    );
     await finger.moveBy(const Offset(30, 0));
     await finger.moveBy(const Offset(-8, 0));
     await t.pump();
@@ -99,7 +100,9 @@ void main() {
     t,
   ) async {
     await open(t);
-    final finger = await t.startGesture(t.getCenter(find.byTooltip("Chats")));
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.byTooltip("Chats")),
+    );
     // Past the touch slop, then one tab's travel: the marker is on Channels.
     await finger.moveBy(const Offset(20, 0));
     await finger.moveBy(const Offset(64, 0));
@@ -129,11 +132,9 @@ void main() {
     check(shown(t)).equals(1);
   });
 
-  testWidgets("the marker and the page move together, with no jump", (
-    t,
-  ) async {
+  testWidgets("the marker and the page move together, with no jump", (t) async {
     await open(t);
-    final start = t.getRect(marker);
+    final Rect start = t.getRect(marker);
     await t.tap(find.byTooltip("Channels"));
     await t.pump();
     final lefts = <double>[];
@@ -153,19 +154,19 @@ void main() {
       check(lefts[i] - lefts[i - 1]).isLessThan(12);
     }
     // The page fades right out, changes while nothing shows, and fades in.
-    final change = swapped.indexOf(true);
+    final int change = swapped.indexOf(true);
     check(change).isGreaterThan(0);
     check(fades[change]).isLessThan(0.2);
     for (var i = 1; i < change; i++) {
       check(fades[i]).isLessOrEqual(fades[i - 1]);
     }
-    for (var i = change + 1; i < fades.length; i++) {
+    for (int i = change + 1; i < fades.length; i++) {
       check(fades[i]).isGreaterOrEqual(fades[i - 1]);
     }
     // They land on the same frame.
-    final landed = t.getRect(marker).left;
-    final markerDone = lefts.indexWhere((x) => (x - landed).abs() < 0.01);
-    final pageDone = fades.indexOf(1);
+    final double landed = t.getRect(marker).left;
+    final int markerDone = lefts.indexWhere((x) => (x - landed).abs() < 0.01);
+    final int pageDone = fades.indexOf(1);
     check((markerDone - pageDone).abs()).isLessOrEqual(1);
     check(selected(t)).equals("Channels");
   });

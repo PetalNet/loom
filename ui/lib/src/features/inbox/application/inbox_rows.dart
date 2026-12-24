@@ -5,6 +5,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/people_book.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
@@ -37,9 +38,11 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   bool all = false,
   String? account,
 }) {
-  final rooms = ref.watch(unifiedRoomsProvider(session));
+  final AsyncValue<IList<RoomSummary>> rooms = ref.watch(
+    unifiedRoomsProvider(session),
+  );
   if (!rooms.hasValue) {
-    final status = ref.watch(syncStatusProvider(session));
+    final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
     if (status.hasError ||
         status.value == "terminated" ||
         (status.value?.startsWith("error:") ?? false)) {
@@ -49,13 +52,13 @@ AsyncValue<IList<ThreadRow>> inboxRows(
       );
     }
   }
-  final control = ref
+  final Control control = ref
       .watch(controlProvider(session).select((p) => (p, p.inboxRevision)))
       .$1;
-  final book = ref.peopleBookOf(session);
-  final reads = ref.watch(roomReadsProvider(session));
+  final PeopleBook book = ref.peopleBookOf(session);
+  final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
-    var list = rs.unlock;
+    List<RoomSummary> list = rs.unlock;
     // Filter before aggregating. A merged person's most recent message,
     // unread badge, folder and actions must all belong to the chosen login.
     if (account != null) {

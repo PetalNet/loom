@@ -49,7 +49,7 @@ class VoiceLevels extends ChangeNotifier {
   /// The whole recording against its loudest moment, or null for silence.
   List<double>? get bars {
     if (_values.isEmpty) return null;
-    final loudest = _values.reduce(math.max);
+    final double loudest = _values.reduce(math.max);
     if (loudest <= 0) return null;
     return [for (final v in _values) v / loudest];
   }
@@ -69,16 +69,16 @@ class VoiceRecorder {
   bool _closed = false;
 
   Future<T> _run<T>(Future<T> Function() action) {
-    final result = _tail.then((_) => action());
+    final Future<T> result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
   Future<bool> start() => _run(() async {
     if (_closed || _path != null) return false;
-    final mic = _recorder ??= AudioRecorder();
+    final AudioRecorder mic = _recorder ??= AudioRecorder();
     if (!await mic.hasPermission() || _closed) return false;
-    final path = _path = await source.voicePath();
+    final String path = _path = await source.voicePath();
     try {
       await mic.start(source.voiceConfig, path: path);
       _timer
@@ -99,9 +99,9 @@ class VoiceRecorder {
   Future<VoiceDraft> stop() => _run(() async {
     if (_closed || _path == null) throw StateError("No recording");
     _timer.stop();
-    final duration = _timer.elapsedMilliseconds;
+    final int duration = _timer.elapsedMilliseconds;
     await _deafen();
-    final bars = levels.bars;
+    final List<double>? bars = levels.bars;
     final String? result;
     try {
       result = await _recorder!.stop();
@@ -109,13 +109,13 @@ class VoiceRecorder {
       await _cancel();
       rethrow;
     }
-    final path = _path!;
+    final String path = _path!;
     _path = null;
     try {
       if (result == null || result.isEmpty || duration < 1) {
         throw const FormatException("Empty recording");
       }
-      final file = await source.voiceFile(result);
+      final XFile file = await source.voiceFile(result);
       if (await file.length() == 0) {
         throw const FormatException("Empty recording");
       }
@@ -133,7 +133,7 @@ class VoiceRecorder {
   }
 
   Future<void> _cancel() async {
-    final path = _path;
+    final String? path = _path;
     if (path == null) return;
     _timer.stop();
     await _deafen();

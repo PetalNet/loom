@@ -57,13 +57,15 @@ class SendLabel extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final portal = useMemoized(OverlayPortalController.new);
-    final link = useMemoized(LayerLink.new);
-    final hover = useState<int?>(null);
+    final OverlayPortalController portal = useMemoized(
+      OverlayPortalController.new,
+    );
+    final LayerLink link = useMemoized(LayerLink.new);
+    final ValueNotifier<int?> hover = useState<int?>(null);
     // Opened by a tap: stays until a row is picked or a tap outside.
-    final sticky = useState(false);
+    final ValueNotifier<bool> sticky = useState(false);
     // The picker must not move under a held finger on live delivery.
-    final frozen = useRef<List<Endpoint>?>(null);
+    final ObjectRef<List<Endpoint>?> frozen = useRef<List<Endpoint>?>(null);
     void close() {
       frozen.value = null;
       portal.hide();
@@ -71,11 +73,13 @@ class SendLabel extends HookWidget {
       sticky.value = false;
     }
 
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     // Most recent nearest the thumb: the list reads upward from the label.
-    final stack = frozen.value ?? routes;
+    final List<Endpoint> stack = frozen.value ?? routes;
     void select(Endpoint target) {
-      final route = routes.where((r) => r.roomId == target.roomId).firstOrNull;
+      final Endpoint? route = routes
+          .where((r) => r.roomId == target.roomId)
+          .firstOrNull;
       if (route != null && route.roomId != current.roomId) onPick(route);
     }
 
@@ -96,7 +100,7 @@ class SendLabel extends HookWidget {
           Icon(Symbols.unfold_more_rounded, size: 16, color: c.muted),
       ],
     );
-    final label = labelOf(current);
+    final Widget label = labelOf(current);
     final anchored = CompositedTransformTarget(
       link: link,
       child: OverlayPortal(
@@ -197,9 +201,9 @@ class SendLabel extends HookWidget {
               onLongPressMoveUpdate: (d) {
                 if (!portal.isShowing) return;
                 // The label row sits under the list, so rows start above it.
-                final up = -d.localOffsetFromOrigin.dy - 14;
-                final i = (up / _row).floor();
-                final next =
+                final double up = -d.localOffsetFromOrigin.dy - 14;
+                final int i = (up / _row).floor();
+                final int? next =
                     d.localOffsetFromOrigin.dx.abs() > _width ||
                         i < 0 ||
                         i >= stack.length
@@ -215,7 +219,7 @@ class SendLabel extends HookWidget {
               onLongPressCancel: close,
               onLongPressEnd: (_) {
                 if (!portal.isShowing) return;
-                final chosen = hover.value;
+                final int? chosen = hover.value;
                 close();
                 if (chosen != null) select(stack[chosen]);
               },
@@ -296,7 +300,7 @@ class _SendRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Material(
       color: lit ? s.secondaryContainer : Colors.transparent,
       borderRadius: BorderRadius.circular(16),

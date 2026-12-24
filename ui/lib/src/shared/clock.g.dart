@@ -71,7 +71,7 @@ final class NowProvider
   }
 }
 
-String _$nowHash() => r'03ae3e3f787c91aae816b7bd54bf665d0a48806b';
+String _$nowHash() => r'fc94375ec1146a96790d1f2a8889f4aa112c298b';
 
 /// The current time, refreshed on [tick]'s next boundary. Auto-dispose and
 /// Riverpod pausing hidden consumers stop the timer for labels off screen.

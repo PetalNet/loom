@@ -2,12 +2,14 @@ import "dart:convert";
 import "dart:io";
 
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/data/saved_identity.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -16,12 +18,14 @@ void main() {
   test(
     "absent, malformed and incomplete native records do not select a cache",
     () async {
-      final dir = await Directory.systemTemp.createTemp("loom-identity-");
+      final Directory dir = await Directory.systemTemp.createTemp(
+        "loom-identity-",
+      );
       addTearDown(() => dir.delete(recursive: true));
       final file = File("${dir.path}/session.json");
       check(await hasSavedSession(dir.path)).isFalse();
       check(await readSavedIdentity(dir.path)).isNull();
-      for (final raw in [
+      for (final String raw in [
         "{",
         "{}",
         jsonEncode({"user_id": user, "device_id": "phone"}),
@@ -47,7 +51,7 @@ void main() {
     "offline launch reads only this user's rooms before sync or native restore",
     () async {
       SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       await PrefsStorage(prefs).write(
         "rooms.$user",
         jsonEncode([
@@ -79,8 +83,10 @@ void main() {
           accountProvider.overrideWithBuild((_, _) async => session),
         ],
       );
-      final inbox = container.listen(inboxRowsProvider(session), (_, _) {});
-      final stale = container.listen(inboxRowsProvider(other), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> inbox = container
+          .listen(inboxRowsProvider(session), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> stale = container
+          .listen(inboxRowsProvider(other), (_, _) {});
       await container.pump();
       check(inbox.read().requireValue.single.contact.name).equals("Weekend");
       check(stale.read().hasValue).isFalse();
@@ -92,7 +98,7 @@ void main() {
     "an account filter isolates cached previews, counts and actions",
     () async {
       SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       await PrefsStorage(prefs).write(
         "rooms.$user",
         jsonEncode([
@@ -121,17 +127,19 @@ void main() {
           accountProvider.overrideWithBuild((_, _) async => session),
         ],
       );
-      final all = container.listen(inboxRowsProvider(session), (_, _) {});
-      final work = container.listen(
-        inboxRowsProvider(session, account: "account:discord:work"),
-        (_, _) {},
-      );
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> all = container
+          .listen(inboxRowsProvider(session), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<ThreadRow>>> work = container
+          .listen(
+            inboxRowsProvider(session, account: "account:discord:work"),
+            (_, _) {},
+          );
       await container.pump();
       check(all.read().requireValue.single.unread).equals(9);
-      final row = work.read().requireValue.single;
+      final ThreadRow row = work.read().requireValue.single;
       check(row.latest.body).equals("Meeting");
       // Filtering narrows the route without replacing the person's identity.
-      final person = all.read().requireValue.single.contact;
+      final Contact person = all.read().requireValue.single.contact;
       check(row.contact.id).equals(person.id);
       check(row.contact.name).equals(person.name);
       check(person.name).equals("Friend");

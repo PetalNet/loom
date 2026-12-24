@@ -28,8 +28,8 @@ TimelineEntry _upload(String state, {String? delivery = "sending"}) =>
 void main() {
   test("progress changes refresh a queued row, never imply delivery", () {
     final events = RoomEvents("@a:x", "!room:x");
-    final initial = events([_upload("sending:0")]).single;
-    final next = events([_upload("sending:67")]).single;
+    final Event initial = events([_upload("sending:0")]).single;
+    final Event next = events([_upload("sending:67")]).single;
     check(initial.uploadPercent).equals(0);
     check(next.uploadPercent).equals(67);
     check(next.delivery).equals(Delivery.queued);
@@ -40,11 +40,12 @@ void main() {
       "sending:101",
       "sending:bad",
     ]) {
-      final queued = events([_upload(state, delivery: null)]).single;
+      final Event queued = events([_upload(state, delivery: null)]).single;
       check(queued.delivery).equals(Delivery.queued);
       check(queued.uploadPercent).isNull();
     }
-    final failed = events([_upload("sending:67", delivery: "failed")]).single;
+    final Event failed = events([_upload("sending:67", delivery: "failed")])
+        .single;
     check(failed.delivery).equals(Delivery.failed);
     check(failed.uploadPercent).isNull();
   });

@@ -17,9 +17,9 @@ final StreamProviderFamily<IList<String>, LoomSession> ignoredUsersProvider =
 /// The Matrix user a contact is, from their direct Matrix chat, or null:
 /// only a Matrix account can go on the ignore list.
 String? matrixUserOf(Contact contact, Map<String, RoomSummary> rooms) {
-  for (final route in contact.routes) {
+  for (final Endpoint route in contact.routes) {
     if (route.network != Network.matrix) continue;
-    final room = rooms[route.roomId];
+    final RoomSummary? room = rooms[route.roomId];
     if (room != null && room.isDirect && room.dmUser != null) {
       return room.dmUser;
     }

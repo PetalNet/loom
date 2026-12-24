@@ -13,19 +13,19 @@ import "dart:convert";
 import "dart:io";
 
 Future<void> main(List<String> arguments) async {
-  final testApp = arguments.contains("--test-app");
+  final bool testApp = arguments.contains("--test-app");
   final args = [...arguments]..remove("--test-app");
   Directory.current = Directory.fromUri(Platform.script.resolve(".."));
-  final env = Platform.environment;
+  final Map<String, String> env = Platform.environment;
 
-  final javaHome = [
+  final String javaHome = [
     env["LOOM_JDK21"],
     env["JAVA_HOME"],
   ].nonNulls.firstWhere((home) => home.isNotEmpty, orElse: javaHomeOnPath);
   if (javaHome.isEmpty || !File("$javaHome/bin/javac").existsSync()) {
     return fail("Set LOOM_JDK21 to a JDK 21 home.");
   }
-  final version = RegExp(r'version "(\d+)')
+  final String? version = RegExp(r'version "(\d+)')
       .firstMatch(
         Process.runSync("$javaHome/bin/java", ["-version"]).stderr as String,
       )
@@ -37,8 +37,8 @@ Future<void> main(List<String> arguments) async {
   }
 
   // Bake in which commit this is (#10), shown in Settings › About.
-  final head = Process.runSync("git", ["rev-parse", "HEAD"]);
-  final sha = head.exitCode == 0 ? (head.stdout as String).trim() : "";
+  final ProcessResult head = Process.runSync("git", ["rev-parse", "HEAD"]);
+  final String sha = head.exitCode == 0 ? (head.stdout as String).trim() : "";
   final environment = {
     "JAVA_HOME": javaHome,
     "PATH": "$javaHome/bin:${env["PATH"]}",
@@ -56,7 +56,7 @@ Future<void> main(List<String> arguments) async {
   exitCode = await flutter(["pub", "get"]);
   if (exitCode != 0) return;
   final packages = File("../.dart_tool/package_config.json");
-  final resolved = packages.readAsStringSync();
+  final String resolved = packages.readAsStringSync();
   packages.writeAsStringSync(withRegistrant(resolved));
   try {
     exitCode = await flutter([
@@ -90,7 +90,7 @@ String withRegistrant(String config) {
 /// its symlink. Empty when there is no java.
 String javaHomeOnPath() {
   try {
-    final java = Process.runSync("java", [
+    final ProcessResult java = Process.runSync("java", [
       "-XshowSettings:properties",
       "-version",
     ]);

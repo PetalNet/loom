@@ -13,15 +13,16 @@ class SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final theme = Theme.of(c);
-    final s = theme.colorScheme;
+    final ThemeData theme = Theme.of(c);
+    final ColorScheme s = theme.colorScheme;
     // The rounded ends belong to the first and last rows on show.
     bool on(Widget r) => r is! SettingsReveal || r.show;
-    final moves = rows.any((r) => r is SettingsReveal);
+    final bool moves = rows.any((r) => r is SettingsReveal);
     // The rows a link into this page came for (#421): the whole group when
     // the link names its heading, otherwise the row with that title.
-    final link = c.dependOnInheritedWidgetOfExactType<_HighlightScope>();
-    final target = link?.target;
+    final _HighlightScope? link = c
+        .dependOnInheritedWidgetOfExactType<_HighlightScope>();
+    final String? target = link?.target;
     bool lit(Widget r) =>
         target != null &&
         on(r) &&
@@ -33,8 +34,8 @@ class SettingsGroup extends StatelessWidget {
               ) => title == target,
               _ => false,
             });
-    final lead = rows.lastIndexWhere(lit);
-    final reduce = MediaQuery.disableAnimationsOf(c);
+    final int lead = rows.lastIndexWhere(lit);
+    final bool reduce = MediaQuery.disableAnimationsOf(c);
     // [above] and [below] run from 0, nothing on show on that side of the
     // row, to 1.
     Widget surface(int i, Widget r, double above, double below) {
@@ -229,11 +230,7 @@ class _SettingsHighlightState extends State<SettingsHighlight>
 }
 
 class _HighlightScope extends InheritedWidget {
-  const new({
-    required this.target,
-    required this.tint,
-    required super.child,
-  });
+  const new({required this.target, required this.tint, required super.child});
   final String? target;
   final Animation<double> tint;
 
@@ -253,11 +250,7 @@ class _HighlightScope extends InheritedWidget {
 /// Scrolls the page just far enough to show the highlighted row, once, and
 /// only while the highlight is still on show.
 class _BringIntoView extends StatefulWidget {
-  const new({
-    required this.still,
-    required this.tint,
-    required this.child,
-  });
+  const new({required this.still, required this.tint, required this.child});
   final bool still;
   final Animation<double> tint;
   final Widget child;
@@ -341,9 +334,9 @@ class SettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final v = value;
-    final ink = own ? s.primary : s.onSurfaceVariant;
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final bool? v = value;
+    final Color ink = own ? s.primary : s.onSurfaceVariant;
     return InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
@@ -438,7 +431,7 @@ class SettingsNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final theme = Theme.of(c);
+    final ThemeData theme = Theme.of(c);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),

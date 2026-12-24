@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.da
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -27,72 +28,72 @@ class _SlowSend extends MockLoom {
 }
 
 void main() {
-  testWidgets(
-    "the attachment tray replaces the outgoing Android keyboard",
-    (t) async {
-      t.view.devicePixelRatio = 1;
-      t.view.physicalSize = const Size(400, 640);
-      addTearDown(t.view.reset);
-      await t.runAsync(
-        () =>
-            (FontLoader("Schibsted Grotesk")..addFont(
-                  rootBundle.load("assets/SchibstedGrotesk-Regular.ttf"),
-                ))
-                .load(),
-      );
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel("com.fluttercandies/photo_manager"),
-        (_) async => 0,
-      );
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel("com.llfbandit.record/messages"),
-        (_) async => null,
-      );
-      final session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-      await t.pumpWidget(
-        ProviderScope(
-          overrides: previewOverrides(session),
-          child: MaterialApp(
-            theme: ThemeData(fontFamily: "Schibsted Grotesk"),
-            home: Conversation(
-              session: session,
-              person: person,
-              initialRoom: person.routes.first.roomId,
-            ),
+  testWidgets("the attachment tray replaces the outgoing Android keyboard", (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(400, 640);
+    addTearDown(t.view.reset);
+    await t.runAsync(
+      () =>
+          (FontLoader("Schibsted Grotesk")..addFont(
+                rootBundle.load("assets/SchibstedGrotesk-Regular.ttf"),
+              ))
+              .load(),
+    );
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.fluttercandies/photo_manager"),
+      (_) async => 0,
+    );
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    final session = MockLoom();
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          theme: ThemeData(fontFamily: "Schibsted Grotesk"),
+          home: Conversation(
+            session: session,
+            person: person,
+            initialRoom: person.routes.first.roomId,
           ),
         ),
-      );
-      await t.pumpAndSettle();
-      final open = find.byTooltip("Attachments");
-      final close = find.byTooltip("Keyboard");
-      final restingPosition = t.getCenter(open);
-      await t.tap(open);
-      await t.pump();
-      final trayPosition = t.getCenter(close);
-      // Android delivers its final IME inset after the focus change. Switch
-      // back to attachments before the keyboard has finished hiding.
-      for (var i = 0; i < 3; i++) {
-        await t.tap(close);
-        await t.pump();
-        check(t.getCenter(open)).equals(trayPosition);
-        t.view.viewInsets = const FakeViewPadding(bottom: 265);
-        await t.pump();
-        check(t.testTextInput.isVisible).isTrue();
-        await t.tapAt(trayPosition);
-        await t.pump();
-        check(t.getCenter(close)).equals(trayPosition);
-        t.view.viewInsets = FakeViewPadding.zero;
-        await t.pump();
-        check(find.text("Browse").hitTestable()).findsOne();
-      }
-      // With a hardware keyboard there may never be an inset to take over.
+      ),
+    );
+    await t.pumpAndSettle();
+    final Finder open = find.byTooltip("Attachments");
+    final Finder close = find.byTooltip("Keyboard");
+    final Offset restingPosition = t.getCenter(open);
+    await t.tap(open);
+    await t.pump();
+    final Offset trayPosition = t.getCenter(close);
+    // Android delivers its final IME inset after the focus change. Switch
+    // back to attachments before the keyboard has finished hiding.
+    for (var i = 0; i < 3; i++) {
       await t.tap(close);
-      await t.pumpAndSettle(const Duration(seconds: 1));
-      check(t.getCenter(open)).equals(restingPosition);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+      await t.pump();
+      check(t.getCenter(open)).equals(trayPosition);
+      t.view.viewInsets = const FakeViewPadding(bottom: 265);
+      await t.pump();
+      check(t.testTextInput.isVisible).isTrue();
+      await t.tapAt(trayPosition);
+      await t.pump();
+      check(t.getCenter(close)).equals(trayPosition);
+      t.view.viewInsets = FakeViewPadding.zero;
+      await t.pump();
+      check(find.text("Browse").hitTestable()).findsOne();
+    }
+    // With a hardware keyboard there may never be an inset to take over.
+    await t.tap(close);
+    await t.pumpAndSettle(const Duration(seconds: 1));
+    check(t.getCenter(open)).equals(restingPosition);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   // Android closes the keyboard whenever the field goes read-only (web and
   // macOS keep it), so a send must never make the composer read-only.
@@ -104,7 +105,9 @@ void main() {
       (_) async => null,
     );
     final session = _SlowSend();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -118,7 +121,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await t.showKeyboard(field);
     await t.enterText(field, "on my way");
     await t.pump();
@@ -150,7 +153,9 @@ void main() {
       (_) async => null,
     );
     final session = _SlowSend();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -164,7 +169,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     await t.enterText(field, "on my way");
     await t.pump();
     await t.tap(find.byTooltip("Send message"));
@@ -190,7 +195,9 @@ void main() {
         (_) async => null,
       );
       final session = _SlowSend();
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
       await t.pumpWidget(
         ProviderScope(
           overrides: [...previewOverrides(session)],
@@ -204,7 +211,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final field = find.byType(TextField);
+      final Finder field = find.byType(TextField);
       const tracked = "https://news.example/a?utm_source=x&id=2&fbclid=y";
       await t.enterText(field, "look $tracked");
       await t.pump();
@@ -242,24 +249,20 @@ void main() {
     }),
   );
 
-  testWidgets(
-    "Enter on the add button opens attachments and keeps the draft",
-    (t) async {
-      final session = _SlowSend();
-      await _openWide(t, session);
-      await t.enterText(find.byType(TextField), "on my way");
-      await t.pump();
-      Focus.of(
-        t.element(find.byIcon(Symbols.add_circle_rounded)),
-      ).requestFocus();
-      await t.pump();
-      await t.sendKeyEvent(LogicalKeyboardKey.enter);
-      await t.pumpAndSettle();
-      check(find.byType(AttachPanel)).findsOne();
-      check(session.bodies).isEmpty();
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
+  testWidgets("Enter on the add button opens attachments and keeps the draft", (
+    t,
+  ) async {
+    final session = _SlowSend();
+    await _openWide(t, session);
+    await t.enterText(find.byType(TextField), "on my way");
+    await t.pump();
+    Focus.of(t.element(find.byIcon(Symbols.add_circle_rounded))).requestFocus();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    check(find.byType(AttachPanel)).findsOne();
+    check(session.bodies).isEmpty();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("the gap under the composer equals its side gap", (t) async {
     await _openWide(t, MockLoom());
@@ -268,7 +271,7 @@ void main() {
     check(bar().left).equals(12);
     check(800 - bar().bottom).equals(12);
     // A system inset already keeps the bar off the edge (physical pixels).
-    final ratio = t.view.devicePixelRatio;
+    final double ratio = t.view.devicePixelRatio;
     t.view.padding = FakeViewPadding(bottom: 6 * ratio);
     await t.pump();
     check(800 - bar().bottom).equals(12);
@@ -291,7 +294,9 @@ Future<void> _openWide(WidgetTester t, MockLoom session) async {
     const MethodChannel("com.llfbandit.record/messages"),
     (_) async => null,
   );
-  final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+  final Contact person = session.book.contacts.firstWhere(
+    (p) => p.id == "ines",
+  );
   await t.pumpWidget(
     ProviderScope(
       overrides: [...previewOverrides(session)],

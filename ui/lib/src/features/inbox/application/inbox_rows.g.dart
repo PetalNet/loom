@@ -130,7 +130,7 @@ final class InboxRowsProvider
   }
 }
 
-String _$inboxRowsHash() => r'dcaa81b3fd0771c9ccb6d3972c9d28073b6edc5b';
+String _$inboxRowsHash() => r'cb876687c85122b1467ed2d0480ec438eafd1038';
 
 final class InboxRowsFamily extends $Family
     with

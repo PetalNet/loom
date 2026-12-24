@@ -26,7 +26,8 @@ extension MediaResolution on LoomSession {
     Completer<void>? cancellation,
   }) async {
     if (source.startsWith("loom-") && source.contains(":")) {
-      final load = _loaders[source.substring(0, source.indexOf(":"))];
+      final LocalMediaLoader? load =
+          _loaders[source.substring(0, source.indexOf(":"))];
       if (load == null) throw StateError("Local media source unavailable");
       return await load(source, cancellation: cancellation);
     }

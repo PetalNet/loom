@@ -25,7 +25,7 @@ class BuildFailure implements Exception {
 
 Future<void> main() async {
   Directory.current = Directory.fromUri(Platform.script.resolve(".."));
-  final stage = Directory.systemTemp.createTempSync("loom-web-");
+  final Directory stage = Directory.systemTemp.createTempSync("loom-web-");
   try {
     await build(stage.path);
   } on BuildFailure catch (failure) {
@@ -37,10 +37,10 @@ Future<void> main() async {
 }
 
 Future<void> build(String stage) async {
-  final pkg = await corePackage(stage);
+  final String pkg = await corePackage(stage);
   // The worker that runs the core (web/core_worker.js) ships beside it, so its
   // bytes are part of the hash too.
-  final revision = digest([
+  final String revision = digest([
     for (final file in pair) (file, File("$pkg/$file")),
     ("web/core_worker.js", File("web/core_worker.js")),
   ]);
@@ -50,8 +50,13 @@ Future<void> build(String stage) async {
   // first parents, as the Android release does. Source maps ride along under
   // the versioned path, so a console stack from the live site maps back to
   // Dart; browsers fetch them only for devtools.
-  final commit = read("git", ["rev-parse", "HEAD"]);
-  final n = read("git", ["rev-list", "--first-parent", "--count", "HEAD"]);
+  final String commit = read("git", ["rev-parse", "HEAD"]);
+  final String n = read("git", [
+    "rev-list",
+    "--first-parent",
+    "--count",
+    "HEAD",
+  ]);
   // The renderer comes from this site, not gstatic: the service worker already
   // precaches it, and a cold start needs no second connection (#13).
   await run("flutter", [
@@ -77,7 +82,7 @@ Future<void> build(String stage) async {
   checkSymbols();
   // Both renderers must resolve their entrypoint from the same Flutter build,
   // and each its deferred parts from beside it.
-  final main = [
+  final List<(String, File)> main = [
     for (final file in Directory(site).listSync().whereType<File>())
       if (file.uri.pathSegments.last case final name when compiled(name))
         (name, file),
@@ -89,14 +94,14 @@ Future<void> build(String stage) async {
     if (name.endsWith(".map")) fixSources(file);
   }
 
-  final app = digest(main);
+  final String app = digest(main);
   Directory("$site/app/$app").createSync(recursive: true);
   for (final (name, file) in main) {
     file.renameSync("$site/app/$app/$name");
   }
   // The renderer can stay cached across Dart releases. Keep its own digest
   // under app/ so the server and worker both treat it as immutable.
-  final engine = digest([
+  final String engine = digest([
     for (final path in filesUnder("canvaskit")) (path, File("$site/$path")),
   ]);
   Directory("$site/app/$engine").createSync(recursive: true);
@@ -124,11 +129,11 @@ Future<void> build(String stage) async {
   // GIT_SHA, and the digests the bootstrap loads. Like the bootstrap it sits at
   // the root, which the site serves no-cache; open tabs poll it for updates.
   // Its time is the commit's, so building a commit again gives the same file.
-  final time = DateTime.fromMillisecondsSinceEpoch(
+  final String time = DateTime.fromMillisecondsSinceEpoch(
     int.parse(read("git", ["log", "-1", "--format=%ct"])) * 1000,
     isUtc: true,
   ).toIso8601String();
-  final version = jsonEncode({
+  final String version = jsonEncode({
     "commit": commit,
     "app": app,
     "core": revision,
@@ -146,7 +151,7 @@ Future<void> build(String stage) async {
   // `file_server { precompressed zstd }`). The core drops from 8.3 MB, as Caddy
   // compresses it per request, to 5.2 MB (#13). Level 19 keeps zstd's window at
   // 8 MiB, the most a browser will decode; --ultra levels exceed it.
-  for (final path in [
+  for (final String path in [
     ...filesUnder("pkg/$revision").where((path) => path.endsWith(".wasm")),
     ...filesUnder("app/$app").where((path) => path.endsWith(".wasm")),
     "app/$engine/canvaskit/skwasm.wasm",
@@ -162,9 +167,9 @@ Future<void> build(String stage) async {
 /// builds from has changed, and then nothing here compiles Rust; otherwise the
 /// pair is built and left there for caching.
 Future<String> corePackage(String stage) async {
-  final env = Platform.environment;
-  final pkg = switch (env["LOOM_CORE_PKG"]) {
-    final path? when path.isNotEmpty => path,
+  final Map<String, String> env = Platform.environment;
+  final String pkg = switch (env["LOOM_CORE_PKG"]) {
+    final String path? when path.isNotEmpty => path,
     _ => "$stage/out",
   };
   if (pair.every((file) {
@@ -175,7 +180,7 @@ Future<String> corePackage(String stage) async {
     return pkg;
   }
   String setting(String name, String fallback) => switch (env[name]) {
-    final value? when value.isNotEmpty => value,
+    final String value? when value.isNotEmpty => value,
     _ => fallback,
   };
   await run(
@@ -204,7 +209,7 @@ Future<String> corePackage(String stage) async {
 
 void copyPair(String from, String to) {
   Directory(to).createSync(recursive: true);
-  for (final file in pair) {
+  for (final String file in pair) {
     File("$from/$file").copySync("$to/$file");
   }
 }
@@ -214,7 +219,7 @@ void copyPair(String from, String to) {
 /// and icon tree-shaking skips unused families, so the Outlined and Sharp ones
 /// would ship whole: 19 MB on every cold start (#13).
 void checkSymbols() {
-  final others = [
+  final List<String> others = [
     for (final file in Directory("lib").listSync(recursive: true))
       if (file is File && file.path.endsWith(".dart"))
         for (final symbol in RegExp(
@@ -258,7 +263,7 @@ void checkDeferred(Iterable<String> names) {
 /// compiler dropped them.
 void checkPreviewDropped(Iterable<File> compiled) {
   for (final file in compiled) {
-    final text = latin1.decode(file.readAsBytesSync());
+    final String text = latin1.decode(file.readAsBytesSync());
     if (text.contains("Explore offline preview") ||
         text.contains("Compare reply lines") ||
         text.contains("See you by the west doors.")) {
@@ -283,7 +288,9 @@ void fixSources(File map) {
   };
   // dart2js writes paths relative to its output, .dart_tool/flutter_build/*/.
   // Flutter names that directory by a hash that covers this machine's paths.
-  final output = Directory.current.uri.resolve(".dart_tool/flutter_build/_/");
+  final Uri output = Directory.current.uri.resolve(
+    ".dart_tool/flutter_build/_/",
+  );
   final hashed = RegExp(r"(?<=/\.dart_tool/flutter_build/)[0-9a-f]+(?=/)");
   final json = jsonDecode(map.readAsStringSync()) as Map<String, dynamic>;
   json["sources"] = [
@@ -312,12 +319,14 @@ void dropUnusedFonts() {
     "packages/material_symbols_icons/MaterialSymbolsOutlined",
     "packages/material_symbols_icons/MaterialSymbolsSharp",
   };
-  final fonts = readFonts();
+  final List<Map<String, dynamic>> fonts = readFonts();
   if (!fonts.map((font) => font["family"]).toSet().containsAll(unused)) {
     throw BuildFailure("material_symbols_icons renamed its families");
   }
-  for (final font in fonts.where((f) => unused.contains(f["family"]))) {
-    for (final asset in fontAssets(font)) {
+  for (final Map<String, dynamic> font in fonts.where(
+    (f) => unused.contains(f["family"]),
+  )) {
+    for (final String asset in fontAssets(font)) {
       File("$site/$asset").deleteSync();
     }
   }
@@ -329,18 +338,19 @@ void dropUnusedFonts() {
 /// files an offline reload needs first. Its own fetches add whatever else the
 /// page loads (assets, splash, other renderers) once seen.
 void writeServiceWorker(String commit, List<String> versioned) {
-  final files = [
+  final List<String> files = [
     for (final directory in versioned)
-      ...filesUnder(
-        directory,
-      ).where((path) => path.contains(RegExp(r"\.(js|mjs|wasm)$"))),
+      ...filesUnder(directory)
+          .where((path) => path.contains(RegExp(r"\.(js|mjs|wasm)$"))),
     ...filesUnder("splash", recursive: false),
     "assets/FontManifest.json",
     "assets/AssetManifest.bin",
     "assets/AssetManifest.bin.json",
     ...readFonts().expand(fontAssets),
   ];
-  final missing = files.where((path) => !File("$site/$path").existsSync());
+  final Iterable<String> missing = files.where(
+    (path) => !File("$site/$path").existsSync(),
+  );
   if (missing.isNotEmpty) {
     throw BuildFailure("precache files missing: ${missing.join(", ")}");
   }
@@ -378,7 +388,7 @@ String digest(List<(String, File)> files) => sha256
 /// contain them all.
 void replaceIn(String path, Map<String, String> replacements) {
   final file = File("$site/$path");
-  var text = file.readAsStringSync();
+  String text = file.readAsStringSync();
   for (final MapEntry(key: from, value: to) in replacements.entries) {
     if (!text.contains(from)) throw BuildFailure("$path lacks $from");
     text = text.replaceAll(from, to);
@@ -388,7 +398,7 @@ void replaceIn(String path, Map<String, String> replacements) {
 
 /// What a command prints.
 String read(String executable, List<String> args) {
-  final result = Process.runSync(executable, args);
+  final ProcessResult result = Process.runSync(executable, args);
   if (result.exitCode != 0) {
     throw BuildFailure("$executable ${args.join(" ")}: ${result.stderr}");
   }
@@ -401,13 +411,13 @@ Future<void> run(
   String? workingDirectory,
   Map<String, String>? environment,
 }) async {
-  final process = await Process.start(
+  final Process process = await Process.start(
     executable,
     args,
     workingDirectory: workingDirectory,
     environment: environment,
     mode: ProcessStartMode.inheritStdio,
   );
-  final code = await process.exitCode;
+  final int code = await process.exitCode;
   if (code != 0) throw BuildFailure("$executable exited with $code");
 }

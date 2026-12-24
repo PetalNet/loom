@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
@@ -28,7 +29,7 @@ void main() {
     of: find.byType(ScrollEdgeFade),
     matching: find.byWidgetPredicate((w) {
       if (w is! DecoratedBox || w.decoration is! BoxDecoration) return false;
-      final gradient = (w.decoration as BoxDecoration).gradient;
+      final Gradient? gradient = (w.decoration as BoxDecoration).gradient;
       return gradient is LinearGradient &&
           gradient.begin == edge &&
           gradient.colors.first.a == 1 &&
@@ -36,15 +37,13 @@ void main() {
     }),
   );
 
-  final top = fadesAt(Alignment.topCenter);
-  final bottom = fadesAt(Alignment.bottomCenter);
+  final Finder top = fadesAt(Alignment.topCenter);
+  final Finder bottom = fadesAt(Alignment.bottomCenter);
 
-  testWidgets("the sidebar fades both edges behind its controls", (
-    t,
-  ) async {
+  testWidgets("the sidebar fades both edges behind its controls", (t) async {
     final session = MockLoom();
     await show(t, session, Inbox(session: session));
-    final viewport = t.getRect(find.byType(CustomScrollView));
+    final Rect viewport = t.getRect(find.byType(CustomScrollView));
     check(t.getRect(top).top).equals(viewport.top);
     check(t.getRect(bottom).bottom).equals(viewport.bottom);
     await t.tap(find.byTooltip("Search"));
@@ -56,7 +55,9 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await show(
       t,
       session,
@@ -66,19 +67,19 @@ void main() {
         initialRoom: person.routes.first.roomId,
       ),
     );
-    final list = find.byWidgetPredicate(
+    final Finder list = find.byWidgetPredicate(
       (w) => w is CustomScrollView && w.reverse,
     );
     check(t.getRect(top).top).equals(t.getRect(list).top);
 
     // History runs on under the composer (Eli 12-05, #155), and the fade is
     // there at rest, not only once scrolled up: nothing pops in.
-    final composer = t.getRect(find.byType(TextField));
+    final Rect composer = t.getRect(find.byType(TextField));
     check(t.getRect(list).bottom).isGreaterThan(composer.bottom);
-    final rest = t.getRect(bottom);
+    final Rect rest = t.getRect(bottom);
     check(rest.bottom).equals(t.getRect(list).bottom);
     // At rest the newest message sits clear of the fade.
-    final newest = find
+    final double newest = find
         .descendant(of: list, matching: find.byType(RichText))
         .evaluate()
         .map((e) => t.getRect(find.byWidget(e.widget)).bottom)
@@ -92,7 +93,9 @@ void main() {
     check(fade.colors.length).isGreaterThan(2);
     check(fade.colors.last.a).equals(0);
 
-    final scroll = t.widget<CustomScrollView>(list).controller!;
+    final ScrollController scroll = t
+        .widget<CustomScrollView>(list)
+        .controller!;
     check(scroll.position.maxScrollExtent).isGreaterThan(260);
     scroll.jumpTo(260);
     await t.pumpAndSettle();
@@ -110,7 +113,9 @@ void main() {
   for (final id in ["milo", "ines"]) {
     testWidgets("history fades through the message bar ($id)", (t) async {
       final session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == id);
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == id,
+      );
       await show(
         t,
         session,
@@ -120,10 +125,10 @@ void main() {
           initialRoom: person.routes.first.roomId,
         ),
       );
-      final list = find.byWidgetPredicate(
+      final Finder list = find.byWidgetPredicate(
         (w) => w is CustomScrollView && w.reverse,
       );
-      final bar = t.getRect(
+      final Rect bar = t.getRect(
         find
             .ancestor(
               of: find.byType(BarGlass),
@@ -132,12 +137,12 @@ void main() {
             .first,
       );
       check(bar.height).equals(48);
-      final ramp = t.getRect(bottom);
+      final Rect ramp = t.getRect(bottom);
       final fade =
           (t.widget<DecoratedBox>(bottom).decoration as BoxDecoration).gradient!
               as LinearGradient;
       check(fade.colors.last.a).equals(0);
-      final gone = ramp.bottom - fade.stops!.first * ramp.height;
+      final double gone = ramp.bottom - fade.stops!.first * ramp.height;
       if (person.routes.length == 1) {
         // With the bar on top the ramp starts at the bar's own edge, so
         // nothing is faded above the controls, and history is gone a fixed
@@ -149,7 +154,7 @@ void main() {
         // A send label sits above the bar and has no fill of its own:
         // history is gone before the label's text, not showing behind it
         // on its way to the bar.
-        final label = t.getRect(
+        final Rect label = t.getRect(
           find.byWidgetPredicate(
             (w) => w.runtimeType.toString() == "SendLabel",
           ),
@@ -157,7 +162,7 @@ void main() {
         check(label.bottom).isLessOrEqual(bar.top);
         check(ramp.top).isLessThan(label.top);
         check(gone).isCloseTo(label.top + 12, .01);
-        final text = t.getRect(
+        final Rect text = t.getRect(
           find
               .descendant(
                 of: find.byWidgetPredicate(
@@ -179,7 +184,7 @@ void main() {
           matching: find.byType(BackdropFilter),
         ),
       ).findsOne();
-      final glass = barGlassColors(const Color(0xFF202020));
+      final List<Color> glass = barGlassColors(const Color(0xFF202020));
       check(glass.first.a).isGreaterThan(.5);
       check(glass.first.a).isLessThan(1);
       check(glass.last.a).equals(1);
@@ -189,10 +194,12 @@ void main() {
 
       // A drag that starts on the faded stretch belongs to the bar, not to
       // the history showing through it.
-      final scroll = t.widget<CustomScrollView>(list).controller!;
+      final ScrollController scroll = t
+          .widget<CustomScrollView>(list)
+          .controller!;
       if (id == "ines") scroll.jumpTo(120);
       await t.pumpAndSettle();
-      final before = scroll.offset;
+      final double before = scroll.offset;
       await t.dragFrom(bar.topCenter + const Offset(0, 6), const Offset(0, 60));
       await t.pumpAndSettle();
       check(scroll.offset).equals(before);
@@ -218,53 +225,58 @@ void main() {
     ).findsOne();
   });
 
-  testWidgets(
-    "the scrollbar paints over the fades and stops at the composer",
-    (t) async {
-      // One scrollbar per list, with the list's fades inside it.
-      Finder barOver(Finder list) {
-        final bar = find.ancestor(of: list, matching: find.byType(Scrollbar));
-        check(bar).findsOne();
-        check(find.descendant(of: bar, matching: top)).findsOne();
-        check(find.descendant(of: bar, matching: bottom)).findsOne();
-        return bar;
-      }
-
-      final session = MockLoom();
-      await show(t, session, Inbox(session: session));
-      barOver(find.byType(CustomScrollView));
-
-      final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-      await show(
-        t,
-        session,
-        Conversation(
-          session: session,
-          person: person,
-          initialRoom: person.routes.first.roomId,
-        ),
+  testWidgets("the scrollbar paints over the fades and stops at the composer", (
+    t,
+  ) async {
+    // One scrollbar per list, with the list's fades inside it.
+    Finder barOver(Finder list) {
+      final Finder bar = find.ancestor(
+        of: list,
+        matching: find.byType(Scrollbar),
       );
-      final list = find.byWidgetPredicate(
-        (w) => w is CustomScrollView && w.reverse,
-      );
-      final bar = barOver(list);
-      check(t.getRect(bar).bottom).isLessThan(t.getRect(list).bottom);
+      check(bar).findsOne();
+      check(find.descendant(of: bar, matching: top)).findsOne();
+      check(find.descendant(of: bar, matching: bottom)).findsOne();
+      return bar;
+    }
 
-      // At rest the thumb sits at the bottom of its track. Dragging it from
-      // there, above the controls, scrolls the history.
-      final scroll = t.widget<CustomScrollView>(list).controller!;
-      final mouse = await t.startGesture(
-        t.getRect(bar).bottomRight - const Offset(5, 8),
-        kind: PointerDeviceKind.mouse,
-      );
-      await t.pump(const Duration(milliseconds: 100));
-      await mouse.moveBy(const Offset(0, -30));
-      await mouse.moveBy(const Offset(0, -30));
-      await t.pump();
-      check(scroll.offset).isGreaterThan(60);
-      await mouse.up();
-      await t.pumpAndSettle();
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
+    final session = MockLoom();
+    await show(t, session, Inbox(session: session));
+    barOver(find.byType(CustomScrollView));
+
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    await show(
+      t,
+      session,
+      Conversation(
+        session: session,
+        person: person,
+        initialRoom: person.routes.first.roomId,
+      ),
+    );
+    final Finder list = find.byWidgetPredicate(
+      (w) => w is CustomScrollView && w.reverse,
+    );
+    final Finder bar = barOver(list);
+    check(t.getRect(bar).bottom).isLessThan(t.getRect(list).bottom);
+
+    // At rest the thumb sits at the bottom of its track. Dragging it from
+    // there, above the controls, scrolls the history.
+    final ScrollController scroll = t
+        .widget<CustomScrollView>(list)
+        .controller!;
+    final TestGesture mouse = await t.startGesture(
+      t.getRect(bar).bottomRight - const Offset(5, 8),
+      kind: PointerDeviceKind.mouse,
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    await mouse.moveBy(const Offset(0, -30));
+    await mouse.moveBy(const Offset(0, -30));
+    await t.pump();
+    check(scroll.offset).isGreaterThan(60);
+    await mouse.up();
+    await t.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

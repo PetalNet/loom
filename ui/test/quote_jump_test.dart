@@ -15,10 +15,14 @@ import "package:material_ui/material_ui.dart";
 
 void main() {
   final session = MockLoom();
-  final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-  final room = person.routes.first.roomId;
+  final Contact person = session.book.contacts.firstWhere(
+    (p) => p.id == "ines",
+  );
+  final String room = person.routes.first.roomId;
   // The thread line runs in the face column, which only group chats have.
-  final group = session.book.contacts.firstWhere((p) => p.id == "weekenders");
+  final Contact group = session.book.contacts.firstWhere(
+    (p) => p.id == "weekenders",
+  );
   Event event(
     String id, {
     ReplyQuote? reply,
@@ -40,15 +44,11 @@ void main() {
     myReactions: {},
     tapbacks: {},
   );
-  final reply = event(
+  final Event reply = event(
     "reply",
     reply: const ReplyQuote(eventId: "original", body: "quoted text"),
   );
-  Future<void> show(
-    WidgetTester t,
-    List<Event> events, {
-    Contact? who,
-  }) async {
+  Future<void> show(WidgetTester t, List<Event> events, {Contact? who}) async {
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
@@ -76,7 +76,7 @@ void main() {
   testWidgets("the gutter detours only around intervening left bubbles", (
     t,
   ) async {
-    final inGroup = group.routes.first.roomId;
+    final String inGroup = group.routes.first.roomId;
     for (final (endpointsOwn, betweenOwn) in [
       (false, false),
       (true, true),
@@ -104,12 +104,12 @@ void main() {
           matching: find.byType(ThreadLine),
         ),
       );
-      final detour = endpointsOwn && !betweenOwn;
+      final bool detour = endpointsOwn && !betweenOwn;
       for (final body in ["middle A", "middle B"]) {
         check(line(body)).legacyMatcher(
           (paints..something((method, args) {
                 if (method != #drawPath) return false;
-                final bounds = (args.first as Path).getBounds();
+                final Rect bounds = (args.first as Path).getBounds();
                 return detour
                     ? bounds.left < 14 && bounds.right == 14
                     : bounds.left == 14 && bounds.right == 14;
@@ -135,8 +135,8 @@ void main() {
   testWidgets("only adjacent targets omit the quote, even with a thread line", (
     t,
   ) async {
-    final inGroup = group.routes.first.roomId;
-    final groupReply = event(
+    final String inGroup = group.routes.first.roomId;
+    final Event groupReply = event(
       "reply",
       reply: const ReplyQuote(eventId: "original", body: "quoted text"),
       inRoom: inGroup,
@@ -161,7 +161,7 @@ void main() {
   ) async {
     await show(t, [event("original"), event("between"), reply]);
     await t.pumpAndSettle();
-    final row = find
+    final Finder row = find
         .ancestor(
           of: find.text("original", findRichText: true),
           matching: find.byType(AnimatedContainer),
@@ -181,7 +181,7 @@ void main() {
                 as BoxDecoration)
             .color!
             .a;
-    final quote = find.text("quoted text");
+    final Finder quote = find.text("quoted text");
     await t.tap(quote);
     await t.pumpAndSettle();
     check(alpha()).isGreaterThan(0);
@@ -211,7 +211,9 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
     await t.pump();
-    final navigator = t.state<NavigatorState>(find.byType(Navigator).first);
+    final NavigatorState navigator = t.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
     Future<void> tapAndClose() async {
       await t.tap(find.byType(MediaView));
       await t.pump();

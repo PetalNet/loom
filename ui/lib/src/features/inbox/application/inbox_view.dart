@@ -107,31 +107,30 @@ abstract class InboxView with _$InboxView {
 
 @Riverpod(dependencies: [inboxSession, InboxFilters])
 InboxView inboxView(Ref ref) {
-  final session = ref.watch(inboxSessionProvider);
-  final filter = ref.watch(inboxFiltersProvider);
-  final searching = filter.searching;
-  final rows = ref.watch(
+  final LoomSession session = ref.watch(inboxSessionProvider);
+  final InboxFilter filter = ref.watch(inboxFiltersProvider);
+  final bool searching = filter.searching;
+  final AsyncValue<IList<ThreadRow>> rows = ref.watch(
     inboxRowsProvider(
       session,
       all: filter.tab == "Chats",
       account: filter.account,
     ),
   );
-  final book = ref.watch(
-    addressBookProvider(session).select(
-      (b) => (pins: b.pinIds.lock, cards: b.cards.lock),
-    ),
+  final ({IList<Contact> cards, IList<String> pins}) book = ref.watch(
+    addressBookProvider(session)
+        .select((b) => (pins: b.pinIds.lock, cards: b.cards.lock)),
   );
-  final data = rows.value ?? const IListConst<ThreadRow>([]);
-  final query = filter.query.toLowerCase();
-  final folder = switch (filter.name) {
+  final IList<ThreadRow> data = rows.value ?? const IListConst<ThreadRow>([]);
+  final String query = filter.query.toLowerCase();
+  final Folder folder = switch (filter.name) {
     "Archive" => Folder.archive,
     "Low" => Folder.low,
     "Bridges" => Folder.bridges,
     _ => Folder.inbox,
   };
   bool named(ThreadRow r) => r.contact.name.toLowerCase().contains(query);
-  final matches = [
+  final List<ThreadRow> matches = [
     for (final r in data)
       if ((searching && filter.folder == "All" || r.folder == folder) &&
           (searching || r.contact.kind.name == filter.tab.toLowerCase()) &&
@@ -141,23 +140,25 @@ InboxView inboxView(Ref ref) {
   ];
   // Search ranks name matches above message matches (review 12-03), each
   // group in its recency order.
-  final visible = query.isEmpty
+  final List<ThreadRow> visible = query.isEmpty
       ? matches
       : [...matches.where(named), ...matches.whereNot(named)];
   // A filter narrows the inbox. A pin still opens the full contact.
-  final complete = searching || filter.account != null
+  final IList<ThreadRow> complete = searching || filter.account != null
       ? ref.watch(inboxRowsProvider(session)).value ?? data
       : data;
-  final full = {
+  final Map<String, ThreadRow> full = {
     for (final row in complete)
       for (final route in row.contact.routes) route.roomId: row,
   };
   InboxEntry entry(ThreadRow r) =>
       InboxEntry(row: r, full: full[r.latest.roomId] ?? r);
-  final entries = {for (final r in visible) r.contact.id: entry(r)};
+  final Map<String, InboxEntry> entries = {
+    for (final r in visible) r.contact.id: entry(r),
+  };
   final waiting = <String>[];
   if (filter.channels) {
-    final rooms = ref.watch(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
     for (final r in data) {
       if (r.folder == Folder.inbox &&
           r.contact.kind == Kind.chats &&
@@ -170,15 +171,15 @@ InboxView inboxView(Ref ref) {
   // Pins belong to contacts of either kind, so Chats and Channels each
   // lead with their own; the Archive, Low and Bridges folders list theirs
   // as rows.
-  final showPins =
+  final bool showPins =
       !searching ||
       filter.account != null && filter.folder == "All" && query.isEmpty;
-  final byPerson = {
+  final Map<String, InboxEntry> byPerson = {
     for (final r in visible)
       entries[r.contact.id]!.person.id: entries[r.contact.id]!,
   };
   // A contact without a chat yet is a person, so it pins in Chats.
-  final cards = {
+  final Map<String, Contact> cards = {
     if (showPins && filter.account == null && filter.tab == "Chats")
       for (final card in book.cards)
         if (card.routes.isEmpty) card.id: card,
@@ -208,10 +209,7 @@ InboxView inboxView(Ref ref) {
     pinIds: pinIds.toIList(),
     pins: IMap({
       for (final id in pinIds)
-        id: (
-          person: byPerson[id]?.person ?? cards[id]!,
-          entry: byPerson[id],
-        ),
+        id: (person: byPerson[id]?.person ?? cards[id]!, entry: byPerson[id]),
     }),
   );
 }
@@ -223,7 +221,9 @@ InboxView inboxView(Ref ref) {
 class InboxPicks extends _$InboxPicks {
   @override
   ISet<String> build() {
-    final ids = ref.watch(inboxViewProvider.select((v) => v.visible));
+    final IList<String> ids = ref.watch(
+      inboxViewProvider.select((v) => v.visible),
+    );
     return (stateOrNull ?? const ISet.empty()).intersection(ids);
   }
 

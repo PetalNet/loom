@@ -99,7 +99,7 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   double _height = 0;
 
   void _attach() {
-    final t = ref.read(transcriptsProvider);
+    final Transcripts? t = ref.read(transcriptsProvider);
     if (t == null) return;
     _transcripts = t;
     _note = t.view(
@@ -168,9 +168,9 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   }
 
   void _tell() {
-    final note = _note;
-    final on = _transcripts?.on ?? false;
-    final levels = note?.levels;
+    final NoteTranscript? note = _note;
+    final bool on = _transcripts?.on ?? false;
+    final Uint8List? levels = note?.levels;
     if (levels != _heard) {
       _heard = levels;
       _bars = barsFromLevels(levels);
@@ -195,7 +195,7 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   }
 
   void _moved() {
-    final line = _saying();
+    final int line = _saying();
     if (line != _current) setState(() => _current = line);
   }
 
@@ -210,10 +210,10 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   }
 
   int _saying() {
-    final note = _note;
-    final breaker = _breaker;
+    final NoteTranscript? note = _note;
+    final LineBreaker? breaker = _breaker;
     if (note == null || breaker == null || note.words.isEmpty) return -1;
-    final at = widget.position.value;
+    final int at = widget.position.value;
     if (!widget.playing && at <= 0) return -1;
     return breaker.lineOf(math.max(0, wordAt(note.words, at)));
   }
@@ -221,21 +221,21 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   /// What the height should be now: one line for a status, or the text's own.
   double _wanted() {
     if (!(_transcripts?.on ?? false)) return 0;
-    final lines = _breaker?.lines.length ?? 0;
-    final most = _open ? _most : _collapsedLines;
+    final int lines = _breaker?.lines.length ?? 0;
+    final int most = _open ? _most : _collapsedLines;
     return math.max(_statusHeight, math.min(lines, most) * _line);
   }
 
   static const _statusHeight = 32.0;
 
   void _resize() {
-    final to = _wanted();
+    final double to = _wanted();
     if (to == _to) return;
     // Nothing is laid out yet, so nothing can move.
     if (_line == 0) return;
     _from = _height;
     _to = to;
-    final motion = context.springMotion;
+    final Duration motion = context.springMotion;
     if (motion == Duration.zero) {
       _sizing.stop();
       _grow(to);
@@ -263,14 +263,17 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   /// Brings [line] to the top, or a line below it once there is room.
   void _follow(int line) {
     if (line == _shown || !_following) return;
-    final far = _shown < 0 || (line - _shown).abs() > 3;
+    final bool far = _shown < 0 || (line - _shown).abs() > 3;
     _shown = line;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       // Where it will end, as the height may still be on its way there.
-      final end = math.max(0, (_breaker?.lines.length ?? 0) * _line - _to);
-      final to = (math.max(0, line - (_open ? 2 : 0)) * _line).clamp(0.0, end);
-      final motion = context.springMotion;
+      final num end = math.max(0, (_breaker?.lines.length ?? 0) * _line - _to);
+      final num to = (math.max(0, line - (_open ? 2 : 0)) * _line).clamp(
+        0.0,
+        end,
+      );
+      final Duration motion = context.springMotion;
       if (motion == Duration.zero || far) {
         _scroll.jumpTo(to.toDouble());
       } else {
@@ -281,23 +284,22 @@ class _VoiceTextState extends ConsumerState<VoiceText>
 
   @override
   Widget build(BuildContext context) {
-    final t = _transcripts;
-    final note = _note;
+    final Transcripts? t = _transcripts;
+    final NoteTranscript? note = _note;
     if (t == null || note == null) return const SizedBox.shrink();
     if (!t.on) return _hint(t);
-    final scheme = Theme.of(context).colorScheme;
-    final ink = widget.own ? scheme.onPrimaryContainer : scheme.onSurface;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Color ink = widget.own ? scheme.onPrimaryContainer : scheme.onSurface;
     // As a text bubble, with the lines a little further apart to follow.
-    final style = DefaultTextStyle.of(
-      context,
-    ).style.merge(bubbleText(ink).copyWith(height: 1.5));
-    final scaler = MediaQuery.textScalerOf(context);
-    final screen = MediaQuery.heightOf(context);
+    final TextStyle style = DefaultTextStyle.of(context).style
+        .merge(bubbleText(ink).copyWith(height: 1.5));
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final double screen = MediaQuery.heightOf(context);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: LayoutBuilder(
         builder: (context, box) {
-          final before = _breaker;
+          final LineBreaker? before = _breaker;
           if (before == null ||
               before.width != box.maxWidth ||
               before.style != style ||
@@ -335,7 +337,7 @@ class _VoiceTextState extends ConsumerState<VoiceText>
       return const SizedBox.shrink();
     }
     _hinting = this;
-    final ink = widget.own
+    final Color ink = widget.own
         ? Theme.of(context).colorScheme.onPrimaryContainer
         : Theme.of(context).colorScheme.primary;
     return Row(
@@ -362,8 +364,8 @@ class _VoiceTextState extends ConsumerState<VoiceText>
 
   /// One line, the same height whatever it says.
   Widget _status(Transcripts t, NoteTranscript note, Color ink) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = widget.own ? ink : scheme.primary;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Color accent = widget.own ? ink : scheme.primary;
     Widget line(String label, Color color, {bool busy = false}) => Row(
       spacing: 10,
       children: [
@@ -415,11 +417,11 @@ class _VoiceTextState extends ConsumerState<VoiceText>
   }
 
   Widget _words(NoteTranscript note, LineBreaker breaker, Color ink) {
-    final lines = breaker.lines;
-    final started = _current >= 0;
+    final List<Line> lines = breaker.lines;
+    final bool started = _current >= 0;
     if (started || _shown < 0) _follow(math.max(0, _current));
     // By hand only where there is more than fits; elsewhere the chat scrolls.
-    final scrolls = _open && lines.length > _most;
+    final bool scrolls = _open && lines.length > _most;
     final list = NotificationListener<UserScrollNotification>(
       onNotification: (n) {
         if (scrolls && _following && n.direction != ScrollDirection.idle) {
@@ -437,9 +439,9 @@ class _VoiceTextState extends ConsumerState<VoiceText>
         itemExtent: _line,
         itemCount: lines.length,
         itemBuilder: (context, i) {
-          final line = lines[i];
-          final words = note.words.sublist(line.from, line.to);
-          final cut =
+          final Line line = lines[i];
+          final List<Word> words = note.words.sublist(line.from, line.to);
+          final bool cut =
               !_open &&
               !started &&
               i == _collapsedLines - 1 &&
@@ -500,7 +502,7 @@ class _VoiceTextState extends ConsumerState<VoiceText>
       textDirection: TextDirection.ltr,
       textScaler: breaker.scaler,
     )..layout();
-    final offset = painter.getPositionForOffset(at).offset;
+    final int offset = painter.getPositionForOffset(at).offset;
     painter.dispose();
     var end = 0;
     for (final word in words) {

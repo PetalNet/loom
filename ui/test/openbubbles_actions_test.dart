@@ -56,16 +56,16 @@ class _Chat {
     bool archive = false,
   }) async {
     const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
-    final messenger = t.binding.defaultBinaryMessenger
-      ..setMockMethodCallHandler(
-        alerts,
-        (_) async => {
-          "background": false,
-          "enabled": true,
-          "permission": false,
-          "preview": "private",
-        },
-      );
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger..setMockMethodCallHandler(
+          alerts,
+          (_) async => {
+            "background": false,
+            "enabled": true,
+            "permission": false,
+            "preview": "private",
+          },
+        );
     addTearDown(() => messenger.setMockMethodCallHandler(alerts, null));
     addTearDown(() {
       messenger.setMockMethodCallHandler(channel, null);
@@ -102,7 +102,7 @@ class _Chat {
       final session = MockLoom(
         now: DateTime.now().subtract(const Duration(days: 1)),
       );
-      var room = localRoomId(route, scope);
+      String room = localRoomId(route, scope);
       if (archive) {
         network.backup = Backup(
           skipped: 0,
@@ -132,8 +132,10 @@ class _Chat {
           container.read(controlProvider(session)),
         ).single.id;
       }
-      final original = session.book.contacts.firstWhere((p) => p.id == "ines");
-      final Contact person = Contact(
+      final Contact original = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
+      final person = Contact(
         id: original.id,
         name: original.name,
         kind: original.kind,
@@ -147,7 +149,7 @@ class _Chat {
           overrides: [
             ...previewOverrides(session),
             networkRegistryProvider(session).overrideWith((ref) {
-              final prefs = ref.read(controlProvider(session));
+              final Control prefs = ref.read(controlProvider(session));
               return NetworkRegistry([
                 MatrixAdapter(session, prefs),
                 OpenBubblesAdapter(session, prefs, network, readOnly: archive),
@@ -186,8 +188,9 @@ void main() {
         };
       addTearDown(network.dispose);
       const record = MethodChannel("com.llfbandit.record/messages");
-      final messenger = t.binding.defaultBinaryMessenger
-        ..setMockMethodCallHandler(record, (_) async => null);
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger
+            ..setMockMethodCallHandler(record, (_) async => null);
       addTearDown(() => messenger.setMockMethodCallHandler(record, null));
       await t.pumpWidget(
         ProviderScope(
@@ -313,7 +316,7 @@ void main() {
       check(find.text("Message")).findsOne();
       check(find.textContaining("Submitted")).findsNothing();
       // #400: times come from a sideways swipe, never a tap.
-      final before = t.getRect(find.text("Mine"));
+      final Rect before = t.getRect(find.text("Mine"));
       await tap(t, "Mine");
       await t.pump(const Duration(milliseconds: 400));
       // What became of it waits with its time, past the edge.
@@ -337,7 +340,7 @@ void main() {
       await t.pump();
       await t.tap(find.byTooltip("Send message"));
       await t.pumpAndSettle();
-      final call = chat.calls.single;
+      final Wire call = chat.calls.single;
       check(call["type"]).equals("send");
       check(call["sender"]).equals(route.sender);
       check(call["recipient"]).equals(route.peer);
@@ -421,7 +424,7 @@ void main() {
       chat.code = "send_uncertain";
       await t.tap(find.text("❤️").last);
       await t.pumpAndSettle();
-      final call = chat.calls.single;
+      final Wire call = chat.calls.single;
       check(call["type"]).equals("reaction");
       check(call["targetId"]).equals("two");
       check(call["reaction"]).equals("heart");

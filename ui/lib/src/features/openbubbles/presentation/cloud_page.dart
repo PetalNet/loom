@@ -30,7 +30,7 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
   @override
   void initState() {
     super.initState();
-    final handles = _network.handles;
+    final List<String> handles = _network.handles;
     if (handles.length == 1) _sender = handles.single;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(run("preview"));
@@ -43,13 +43,13 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
       _problem = "The bridge is busy. Try again in a moment.";
       return null;
     }
-    final ok = await _network.request("cloud.$command", {
+    final bool ok = await _network.request("cloud.$command", {
       "historyScope": _scope,
       if (command != "preview") "confirmed": true,
       if (command == "apply") ...{"offset": offset, "sender": _sender},
     });
     if (!mounted || !_current) return null;
-    final result = _network.state["cloudResult"];
+    final Object? result = _network.state["cloudResult"];
     if (!ok || result is! Wire || result["scope"] != _scope) {
       _problem =
           _network.error ?? "Couldn’t verify the history for this account.";
@@ -68,7 +68,7 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
     });
     try {
       if (command == "next") {
-        final status = await step("trust");
+        final Wire? status = await step("trust");
         if (status == null) return;
         if (status["trusted"] != true) {
           _problem = "This session doesn’t have Apple approval to read Messages in iCloud. Use a Mac export or an older OpenBubbles backup.";
@@ -86,12 +86,12 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
         var duplicates = 0;
         var unresolved = 0;
         while (mounted && _current && !_pause) {
-          final result = await step("apply", offset);
+          final Wire? result = await step("apply", offset);
           if (result == null) return;
           applied += result["applied"]! as int;
           duplicates += result["duplicates"]! as int;
           unresolved += result["unresolved"]! as int;
-          final next = result["nextOffset"];
+          final Object? next = result["nextOffset"];
           if (next == null) {
             _outcome =
                 "$applied added · $duplicates already saved · $unresolved unsupported";
@@ -112,7 +112,7 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
   }
 
   Future<void> discard() async {
-    final ok = await showDialog<bool>(
+    final bool? ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text("Discard preview?"),
@@ -136,7 +136,7 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text("Recover history")),
       body: SafeArea(
@@ -148,10 +148,10 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
                 child: Text("Reconnect iMessage and reopen recovery."),
               );
             }
-            final data = _snapshot;
+            final Wire? data = _snapshot;
             final complete = data?["complete"] == true;
-            final disabled = _running != null || _network.busy;
-            final handles = _network.handles;
+            final bool disabled = _running != null || _network.busy;
+            final List<String> handles = _network.handles;
             return ListView(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
               children: [

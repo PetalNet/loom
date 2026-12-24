@@ -22,9 +22,8 @@ SpeechPlatform? speechPlatform() {
     model: DownloadedModel(speechModel, folder),
     store: const _Store(),
     device: () async {
-      final m = (await voiceChannel.invokeMapMethod<String, Object?>(
-        "device",
-      ))!;
+      final Map<String, Object?> m = (await voiceChannel
+          .invokeMapMethod<String, Object?>("device"))!;
       return (
         heat: m["heat"]! as int,
         battery: m["battery"]! as int,

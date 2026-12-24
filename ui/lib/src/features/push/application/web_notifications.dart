@@ -3,6 +3,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 
 part "web_notifications.g.dart";
@@ -14,7 +15,7 @@ part "web_notifications.g.dart";
 class WebNotifications extends _$WebNotifications {
   @override
   bool build() {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return false;
     return ref.watch(
       controlProvider(session)
@@ -23,7 +24,7 @@ class WebNotifications extends _$WebNotifications {
   }
 
   Future<void> change({required bool enabled}) async {
-    final session = ref.read(accountProvider).value;
+    final LoomSession? session = ref.read(accountProvider).value;
     if (session != null) {
       await ref.read(controlProvider(session)).set("notify.web", enabled);
     }

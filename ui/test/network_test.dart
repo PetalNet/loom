@@ -8,7 +8,7 @@ void main() {
   // m.bridge protocol IDs as the bridges write them: bridgev2's
   // BeeperBridgeType, or the legacy bridges' own protocol ID.
   test("every known bridge protocol names its network", () {
-    const ids = {
+    const Map<String, Network> ids = {
       "whatsapp": Network.whatsapp,
       "signal": Network.signal,
       "telegram": Network.telegram,
@@ -154,7 +154,7 @@ void main() {
         muted: false,
         archived: false,
       );
-      final network = networkOf(room.network);
+      final Network network = networkOf(room.network);
       check((network.label, network.badge), because: id).equals((name, logo));
     }
   });
@@ -198,13 +198,18 @@ void main() {
       archived: false,
       localBridge: local,
     );
-    final rows = PeopleBook([], {}, {}, fromRooms: true).inbox("@me:x", [
-      room("!a:ba_1.local-gvoice.localhost", local: "gvoice"),
-      room("!b:ba_1.local-gvoice.localhost", last: "hi", local: "gvoice"),
-      room("!c:beeper.local"),
-      room("!d:ba_1.local-gvoice.localhost", local: "gvoice", pinned: true),
-    ]);
-    final body = {for (final r in rows) r.latest.roomId: r.latest.body};
+    final List<ThreadRow> rows = PeopleBook([], {}, {}, fromRooms: true).inbox(
+      "@me:x",
+      [
+        room("!a:ba_1.local-gvoice.localhost", local: "gvoice"),
+        room("!b:ba_1.local-gvoice.localhost", last: "hi", local: "gvoice"),
+        room("!c:beeper.local"),
+        room("!d:ba_1.local-gvoice.localhost", local: "gvoice", pinned: true),
+      ],
+    );
+    final Map<String, String> body = {
+      for (final r in rows) r.latest.roomId: r.latest.body,
+    };
     check(body).deepEquals({
       "!a:ba_1.local-gvoice.localhost":
           "Google Voice messages are on another device",
@@ -214,7 +219,7 @@ void main() {
           "Google Voice messages are on another device",
     });
     // The pins grid shows pinned Chats rows; a pinned local room is one.
-    final pinned = rows.singleWhere((r) => r.pinned);
+    final ThreadRow pinned = rows.singleWhere((r) => r.pinned);
     check((pinned.latest.roomId, pinned.folder))
         .equals(("!d:ba_1.local-gvoice.localhost", Folder.inbox));
     check(rows.every((r) => r.folder == Folder.inbox)).isTrue();
@@ -246,7 +251,7 @@ void main() {
       archived: false,
     );
     // Newest first, as the inbox lists them.
-    final rooms = [
+    final List<RoomSummary> rooms = [
       room("!janet:x", 0.9),
       room("!new:x", null),
       room("!elisha:x", 0.1),
@@ -254,8 +259,15 @@ void main() {
       room("!weather:x", 0.5),
       room("!theo:x", 0.75),
     ];
-    final rows = PeopleBook([], {}, {}, fromRooms: true).inbox("@me:x", rooms);
-    final sorted = byPinOrder(rows, {for (final r in rooms) r.id: r});
+    final List<ThreadRow> rows = PeopleBook(
+      [],
+      {},
+      {},
+      fromRooms: true,
+    ).inbox("@me:x", rooms);
+    final List<ThreadRow> sorted = byPinOrder(rows, {
+      for (final r in rooms) r.id: r,
+    });
     check(sorted.map((r) => r.latest.roomId)).deepEquals([
       "!elisha:x",
       "!notes:x",
@@ -292,7 +304,7 @@ void main() {
       muted: false,
       archived: false,
     );
-    final rooms = [
+    final List<RoomSummary> rooms = [
       room("!homelab:matrix.example.org", 4),
       room("!eli-sms:beeper.local", 6, tel: "tel:+15550100"),
       room("!a:beeper.com", 0),
@@ -300,8 +312,15 @@ void main() {
       room("!eli-gv:ba_1.local-gvoice.localhost", 2, tel: "tel:+15550100"),
       room("!b:beeper.local", 8),
     ];
-    final rows = PeopleBook([], {}, {}, fromRooms: true).inbox("@me:x", rooms);
-    final sorted = byPinOrder(rows, {for (final r in rooms) r.id: r});
+    final List<ThreadRow> rows = PeopleBook(
+      [],
+      {},
+      {},
+      fromRooms: true,
+    ).inbox("@me:x", rooms);
+    final List<ThreadRow> sorted = byPinOrder(rows, {
+      for (final r in rooms) r.id: r,
+    });
     check(sorted.length, because: "Eli's two rooms are one tile").equals(5);
     check(sorted.map((r) => r.contact.routes.map((x) => x.roomId).toSet()))
         .deepEquals([

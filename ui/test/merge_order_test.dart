@@ -30,7 +30,7 @@ void main() {
     );
     final unthreaded = ReadReceipt(userId: "@parker:x", ts: BigInt.from(1));
     final main = ReadReceipt(userId: "@parker:x", ts: BigInt.from(2));
-    final seen = seenAt([
+    final Map<(String, String), List<ReadReceipt>> seen = seenAt([
       at("photo", Delivery.sent, const []),
       at("p1", Delivery.received, [unthreaded, main]),
       at("p2", Delivery.received, [main]),
@@ -42,7 +42,7 @@ void main() {
 
   // #100: a merged person's rooms interleave by time without a full sort.
   test("a person's rooms merge oldest first, earlier rooms first on a tie", () {
-    final merged = byTime([
+    final List<Event> merged = byTime([
       [e("a", "a1", 1), e("a", "a3", 3), e("a", "a5", 5)],
       [e("b", "b2", 2), e("b", "b3", 3), e("b", "b6", 6)],
     ]);
@@ -51,7 +51,7 @@ void main() {
   });
 
   test("a room that arrives out of time order is still ordered", () {
-    final merged = byTime([
+    final List<Event> merged = byTime([
       [e("a", "a4", 4), e("a", "a1", 1), e("a", "a1b", 1)],
       [e("b", "b2", 2)],
     ]);
@@ -61,7 +61,7 @@ void main() {
   // #460: after reconnecting, messages written earlier wait behind ones the
   // server has just dated.
   test("messages waiting to be sent stay after what their room has", () {
-    final merged = byTime([
+    final List<Event> merged = byTime([
       [
         e("a", "sent", 20, Delivery.sent),
         e("a", "theirs", 21),
@@ -99,8 +99,8 @@ void main() {
       readReceipts: receipts ?? [],
     );
     final events = RoomEvents("@me:x", "!r");
-    final first = events([entry("1"), entry("2"), entry("3")]);
-    final second = events([
+    final List<Event> first = events([entry("1"), entry("2"), entry("3")]);
+    final List<Event> second = events([
       entry("1"),
       entry(
         "2",
@@ -119,7 +119,7 @@ void main() {
     });
     check(second[2].readers.single.userId).equals("@b:x");
     // The next snapshot compares against the changed entries, not the first.
-    final third = events([entry("1"), entry("2"), entry("3")]);
+    final List<Event> third = events([entry("1"), entry("2"), entry("3")]);
     check(third[1].reactions).isEmpty();
     check(third[2].readers).isEmpty();
   });
@@ -144,7 +144,7 @@ void main() {
       readReceipts: [],
     );
     final events = RoomEvents("@me:x", "!r");
-    final before = events([emote(edited: false)]).single;
+    final Event before = events([emote(edited: false)]).single;
     check(before.kind).equals("emote");
     check(before.edited).isFalse();
     check(events([emote(edited: true)]).single.edited).isTrue();

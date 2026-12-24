@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
@@ -12,7 +13,9 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -20,7 +23,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
     final padded = "    ${person.name}     ";
     await t.enterText(field, padded);
     await t.pumpAndSettle();

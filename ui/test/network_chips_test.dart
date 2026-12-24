@@ -36,7 +36,7 @@ const Endpoint _telegram = Endpoint(
 
 void main() {
   late List<Endpoint> picked;
-  const row = ValueKey("row");
+  const ValueKey<String> row = ValueKey("row");
 
   Future<void> pump(
     WidgetTester t, {
@@ -45,7 +45,7 @@ void main() {
     bool still = false,
   }) async {
     picked = [];
-    var current = routes.first;
+    Endpoint current = routes.first;
     await t.pumpWidget(
       ProviderScope(
         overrides: [deviceSettingsProvider.overrideWithValue(null)],
@@ -96,9 +96,9 @@ void main() {
 
   testWidgets("press, hold and slide follows the finger and switches on "
       "release", (t) async {
-    final handle = t.ensureSemantics();
+    final SemanticsHandle handle = t.ensureSemantics();
     await pump(t);
-    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
 
     await g.moveTo(t.getCenter(chip(_signal)));
@@ -123,7 +123,7 @@ void main() {
     t,
   ) async {
     await pump(t);
-    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await g.moveTo(t.getTopRight(chip(_discord)) + const Offset(120, 10));
     await g.up();
@@ -134,9 +134,9 @@ void main() {
   testWidgets("letting go well off the row keeps the current network", (
     t,
   ) async {
-    final handle = t.ensureSemantics();
+    final SemanticsHandle handle = t.ensureSemantics();
     await pump(t);
-    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await g.moveTo(t.getCenter(chip(_signal)));
     await t.pumpAndSettle();
@@ -158,7 +158,7 @@ void main() {
       routes: const [_matrix, _signal, _discord, _slack, _telegram],
       width: 260,
     );
-    final before = t.getTopLeft(chip(_matrix)).dx;
+    final double before = t.getTopLeft(chip(_matrix)).dx;
     await t.drag(chip(_matrix), const Offset(-120, 0));
     await t.pumpAndSettle();
     check(t.getTopLeft(chip(_matrix)).dx).isLessThan(before - 60);
@@ -171,13 +171,16 @@ void main() {
       routes: const [_matrix, _signal, _discord, _slack, _telegram],
       width: 260,
     );
-    final row = t.getRect(find.byType(NetworkChips));
+    final Rect row = t.getRect(find.byType(NetworkChips));
     // The first chip whose right edge is past the row's.
-    final cut = const [_signal, _discord, _slack, _telegram].firstWhere(
-      (r) => t.getRect(chip(r)).right > row.right,
-    );
+    final Endpoint cut = const [
+      _signal,
+      _discord,
+      _slack,
+      _telegram,
+    ].firstWhere((r) => t.getRect(chip(r)).right > row.right);
     check(t.getRect(chip(cut)).left).isLessThan(row.right - 20);
-    final g = await t.startGesture(t.getCenter(chip(_matrix)));
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await g.moveTo(Offset(row.right - 18, row.center.dy));
     await t.pumpAndSettle();
@@ -189,8 +192,8 @@ void main() {
 
   testWidgets("a tap still picks a chip, and the fill fades across", (t) async {
     await pump(t);
-    final off = fill(t, _signal);
-    final on = fill(t, _matrix);
+    final Color off = fill(t, _signal);
+    final Color on = fill(t, _matrix);
     check(off).not((c) => c.equals(on));
 
     await t.tap(chip(_signal));
@@ -228,13 +231,15 @@ void main() {
         )
         .scale
         .value;
-    final g = await t.startGesture(t.getCenter(chip(_signal)));
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_signal)));
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await t.pumpAndSettle();
     check(scale()).isLessThan(1);
-    final sunk = drawn();
+    final double sunk = drawn();
     check(sunk).isLessThan(1);
-    final before = t.state(find.byType(AnimatedScale).at(1));
+    final State<StatefulWidget> before = t.state(
+      find.byType(AnimatedScale).at(1),
+    );
 
     // Something else in the chat changes (a message arrives).
     t.element(find.byKey(row)).markNeedsBuild();
@@ -255,8 +260,8 @@ void main() {
 
   testWidgets("with reduced motion the change is immediate", (t) async {
     await pump(t, still: true);
-    final off = fill(t, _signal);
-    final on = fill(t, _matrix);
+    final Color off = fill(t, _signal);
+    final Color on = fill(t, _matrix);
     await t.tap(chip(_signal));
     await t.pump();
     await t.pump();

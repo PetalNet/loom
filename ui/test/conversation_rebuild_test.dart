@@ -25,9 +25,13 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     final session = _Session();
     addTearDown(session.changes.close);
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final other = session.book.contacts.firstWhere((p) => p.id == "milo");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final Contact other = session.book.contacts.firstWhere(
+      (p) => p.id == "milo",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
@@ -41,7 +45,9 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final list = find.byWidgetPredicate((w) => w is ScrollView && w.reverse);
+    final Finder list = find.byWidgetPredicate(
+      (w) => w is ScrollView && w.reverse,
+    );
     // Each message row's outer widget, keyed by its GlobalKey: a new
     // instance means the row built again.
     Map<Key, Widget> rows() => {
@@ -59,9 +65,9 @@ void main() {
       (w) => w.runtimeType.toString() == "TypingBubble",
     );
     TextField composer() => t.widget<TextField>(find.byType(TextField));
-    final before = rows();
+    final Map<Key, Widget> before = rows();
     check(before).isNotEmpty();
-    final field = composer();
+    final TextField field = composer();
 
     // Someone starts typing: the header line and the typing bubble show it,
     // and neither the composer nor any row builds again.
@@ -98,7 +104,7 @@ void main() {
     );
     await t.pumpAndSettle();
     check(identical(composer(), field)).isTrue();
-    final settled = rows();
+    final Map<Key, Widget> settled = rows();
     for (final MapEntry(:key, :value) in settled.entries) {
       if (before[key] case final old?) check(identical(value, old)).isTrue();
     }
@@ -106,7 +112,9 @@ void main() {
     // Swiping the times into view (#400) only moves paint: no row rebuilds
     // while the finger drags or after it lifts.
     // From the start side, clear of your own bubbles' swipe to reply.
-    final drag = await t.startGesture(Offset(60, t.getCenter(list).dy));
+    final TestGesture drag = await t.startGesture(
+      Offset(60, t.getCenter(list).dy),
+    );
     for (var i = 0; i < 4; i++) {
       await drag.moveBy(const Offset(-30, 0));
       await t.pump();

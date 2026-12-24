@@ -25,7 +25,7 @@ extension ConfirmDialog on BuildContext {
         context: this,
         barrierColor: const Color(0x8c000000),
         builder: (c) {
-          final s = Theme.of(c).colorScheme;
+          final ColorScheme s = Theme.of(c).colorScheme;
           Widget pill(
             String label,
             Color bg,

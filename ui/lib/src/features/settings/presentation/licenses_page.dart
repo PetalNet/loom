@@ -27,9 +27,7 @@ void registerLicenses() {
     }
     // Downloaded on request, so it brings no file of its own.
     yield const LicenseEntryWithLineBreaks(
-      [
-        "Kroko ASR speech model",
-      ],
+      ["Kroko ASR speech model"],
       """
 Voice note transcripts can use the English streaming model by Kroko ASR (Banafo), https://huggingface.co/Banafo/Kroko-ASR, converted to ONNX by the sherpa-onnx project. It is used unchanged.
 
@@ -38,7 +36,7 @@ Creative Commons Attribution-ShareAlike, https://creativecommons.org/licenses/by
     final rust = jsonDecode(
       await rootBundle.loadString("assets/licenses/rust.json"),
     ) as Map<String, Object?>;
-    final texts = (rust["texts"]! as List).cast<String>();
+    final List<String> texts = (rust["texts"]! as List).cast<String>();
     for (final crate in rust["crates"]! as List) {
       final [name as String, version as String, spdx as String, uses as List] =
           crate as List;

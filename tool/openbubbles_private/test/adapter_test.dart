@@ -71,11 +71,16 @@ class _FailedLogin extends _Session {
 void main() {
   test("background restore cannot initialize an unapproved account", () async {
     var opened = false;
-    final adapter = OpenBubblesAdapter(backgroundAllowed: () async => false, open: () async {
-      opened = true;
-      throw StateError("must not open");
-    });
-    final result = jsonDecode(await adapter.request('{"type":"restore_background"}')) as Json;
+    final adapter = OpenBubblesAdapter(
+      backgroundAllowed: () async => false,
+      open: () async {
+        opened = true;
+        throw StateError("must not open");
+      },
+    );
+    final result = jsonDecode(
+      await adapter.request('{"type":"restore_background"}'),
+    ) as Json;
     expect(result["errorCode"], "background_disabled");
     expect(opened, isFalse);
   });
@@ -177,7 +182,7 @@ void main() {
       () => book.prepare(command),
       throwsA(isA<OpenBubblesSessionException>()),
     );
-    final alerts = <Map<String,Object?>>[];
+    final alerts = <Map<String, Object?>>[];
     final remote = DirectMessages(onIncoming: alerts.add)..handles = [peer];
     remote
       ..receive(msg)

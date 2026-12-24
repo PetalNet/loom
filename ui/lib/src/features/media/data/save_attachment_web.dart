@@ -11,7 +11,7 @@ Future<void> saveAttachment({
   required String filename,
   required String mimeType,
 }) async {
-  final url = web.URL.createObjectURL(
+  final String url = web.URL.createObjectURL(
     web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: mimeType)),
   );
   final link = web.HTMLAnchorElement()

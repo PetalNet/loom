@@ -22,7 +22,7 @@ Future<({String user, String device})?> readSavedIdentity(String dir) async {
   try {
     final file = File("$dir/session.json");
     if (await file.length() > 1024 * 1024) return null;
-    final record = jsonDecode(await file.readAsString());
+    final Object? record = jsonDecode(await file.readAsString());
     if (record
         case {
           "user_id": final String user,

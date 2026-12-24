@@ -210,7 +210,7 @@ final class ManualPeopleProvider
   }
 }
 
-String _$manualPeopleHash() => r'6e38677040ccef186edda40a6fc7ad10ee71273a';
+String _$manualPeopleHash() => r'b667dacf7aeeda9b63e24b7caa3a30cf53df6d1b';
 
 /// Contacts combined or split by hand (#111), cached so the inbox paints
 /// them merged before the account data loads.

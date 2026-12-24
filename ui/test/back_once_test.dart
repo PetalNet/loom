@@ -19,11 +19,11 @@ import "package:material_ui/material_ui.dart";
 // contact's page on the one already open. Each step back leaves a screen for
 // good.
 void main() {
-  final profile = find.byWidgetPredicate(
+  final Finder profile = find.byWidgetPredicate(
     (w) => w.runtimeType.toString() == "_Profile",
   );
-  final chat = find.byType(Conversation);
-  final inbox = find.byType(Inbox);
+  final Finder chat = find.byType(Conversation);
+  final Finder inbox = find.byType(Inbox);
 
   Future<(MockLoom, Contact)> open(
     WidgetTester t, {
@@ -37,7 +37,9 @@ void main() {
       addTearDown(t.view.reset);
     }
     final session = MockLoom();
-    final ines = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact ines = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     if (inRoom) {
       t.platformDispatcher.defaultRouteNameTestValue =
           "/room/${ines.routes.first.roomId}";
@@ -74,7 +76,7 @@ void main() {
   testWidgets("a chat opened from its own contact page is the same chat", (
     t,
   ) async {
-    final (_, ines) = await open(t, inRoom: true);
+    final (_, Contact ines) = await open(t, inRoom: true);
     check(chat).findsOne();
     await tapHeader(t, ines);
     check(profile).findsOne();
@@ -91,7 +93,7 @@ void main() {
     t,
   ) async {
     // The 23 December review: start on a contact, open a network's chat.
-    final (session, ines) = await open(t);
+    final (MockLoom session, Contact ines) = await open(t);
     openContactProfile(t.element(inbox), session, ines).ignore();
     await t.pumpAndSettle();
     check(profile).findsOne();
@@ -110,15 +112,14 @@ void main() {
   });
 
   String shown(WidgetTester t) => t.widget<Conversation>(chat).initialRoom!;
-  String address(WidgetTester t) => GoRouter.of(
-    t.element(chat),
-  ).routerDelegate.currentConfiguration.uri.path;
+  String address(WidgetTester t) =>
+      GoRouter.of(t.element(chat)).routerDelegate.currentConfiguration.uri.path;
 
   testWidgets("another network of the open chat leaves the contact page", (
     t,
   ) async {
-    final (session, ines) = await open(t, inRoom: true);
-    final other = ines.routes.last.roomId;
+    final (MockLoom session, Contact ines) = await open(t, inRoom: true);
+    final String other = ines.routes.last.roomId;
     check(other).not((r) => r.equals(ines.routes.first.roomId));
     await tapHeader(t, ines);
     check(profile).findsOne();
@@ -135,12 +136,16 @@ void main() {
   testWidgets("a wide window shows one chat however many are picked", (
     t,
   ) async {
-    final (session, ines) = await open(t, inRoom: true, desktop: true);
+    final (MockLoom session, Contact ines) = await open(
+      t,
+      inRoom: true,
+      desktop: true,
+    );
     check(inbox).findsOne();
     // The sidebar is the same one throughout, not a copy stacked on it.
-    final sidebar = t.element(inbox);
+    final Element sidebar = t.element(inbox);
     for (final id in ["milo", "theo", "iris"]) {
-      final p = session.book.contacts.firstWhere((p) => p.id == id);
+      final Contact p = session.book.contacts.firstWhere((p) => p.id == id);
       await t.tap(find.descendant(of: inbox, matching: find.text(p.name)));
       await t.pumpAndSettle();
       // One inbox, one chat, and the address is the chat on screen.
@@ -160,7 +165,7 @@ void main() {
   testWidgets("a wide window: Chat on the pane's contact page shows the chat", (
     t,
   ) async {
-    final (_, ines) = await open(t, inRoom: true, desktop: true);
+    final (_, Contact ines) = await open(t, inRoom: true, desktop: true);
     await tapHeader(t, ines);
     check(profile).findsOne();
     await tapChat(t);
@@ -171,8 +176,12 @@ void main() {
   testWidgets("a wide window: another network leaves the pane's contact page", (
     t,
   ) async {
-    final (session, ines) = await open(t, inRoom: true, desktop: true);
-    final other = ines.routes.last.roomId;
+    final (MockLoom session, Contact ines) = await open(
+      t,
+      inRoom: true,
+      desktop: true,
+    );
+    final String other = ines.routes.last.roomId;
     await tapHeader(t, ines);
     check(profile).findsOne();
     openChat(t.element(profile), session, ines, room: other);

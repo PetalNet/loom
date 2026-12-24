@@ -23,9 +23,8 @@ void main() {
         SignInStep.code,
       ),
     ).equals("Wrong or expired code");
-    check(
-      signInError("AnyhowException(something new)", SignInStep.requestCode),
-    ).equals("Couldn't send a code. Try again.");
+    check(signInError("AnyhowException(something new)", SignInStep.requestCode))
+        .equals("Couldn't send a code. Try again.");
     check(
       signInError(
         "[429 / M_LIMIT_EXCEEDED] Too Many Requests",

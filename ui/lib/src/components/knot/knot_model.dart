@@ -46,23 +46,25 @@ class LoomKnot {
 
   static double depth(double q) {
     q %= 1;
-    var i = order.lastIndexWhere((value) => value <= q);
+    int i = order.lastIndexWhere((value) => value <= q);
     if (i < 0) i = order.length - 1;
-    final a = order[i];
-    final b = order[(i + 1) % order.length];
-    final fraction = ((q - a + 1) % 1) / ((b - a + 1) % 1);
+    final double a = order[i];
+    final double b = order[(i + 1) % order.length];
+    final double fraction = ((q - a + 1) % 1) / ((b - a + 1) % 1);
     // A periodic C1 lift, with 0.13 separation at a crossing and no cut gaps.
     return (i.isEven ? 1 : -1) * .065 * math.cos(math.pi * fraction);
   }
 
   static KnotPoint point(double u) {
-    final q = (origin + direction * u) % 1;
-    final count = loomThread.length - 1;
-    final index = q * count;
-    final i = index.floor(), t = index - index.floor();
-    final a = loomThread[(i - 1) % count], b = loomThread[i % count];
-    final c = loomThread[(i + 1) % count], d = loomThread[(i + 2) % count];
-    final p =
+    final double q = (origin + direction * u) % 1;
+    final int count = loomThread.length - 1;
+    final double index = q * count;
+    final int i = index.floor();
+    final double t = index - i;
+    final Offset a = loomThread[(i - 1) % count], b = loomThread[i % count];
+    final Offset c = loomThread[(i + 1) % count],
+        d = loomThread[(i + 2) % count];
+    final Offset p =
         (b * 2 +
             (c - a) * t +
             (a * 2 - b * 5 + c * 4 - d) * t * t +

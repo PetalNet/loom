@@ -31,7 +31,7 @@ void main() {
     await t.pumpAndSettle();
 
     // The item's ink lands on the nearest Material above its InkWell.
-    final ink = t.widget<Material>(
+    final Material ink = t.widget<Material>(
       find
           .ancestor(
             of: find.text("Shared media"),

@@ -31,11 +31,11 @@ typedef _Group = ({
 /// "3 channels · Discord". Communities spans networks, so it names none. A
 /// space with nothing sent to Channels yet counts its chats instead.
 String _detail(_Group g, String label) {
-  final count = switch ((g.rows.length, g.waiting.length)) {
+  final String count = switch ((g.rows.length, g.waiting.length)) {
     (0, 1) => "1 chat",
-    (0, final n) => "$n chats",
+    (0, final int n) => "$n chats",
     (1, _) => "1 channel",
-    (final n, _) => "$n channels",
+    (final int n, _) => "$n channels",
   };
   return g.server ? "$count · $label" : count;
 }
@@ -52,12 +52,16 @@ class _ChannelsView extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(inboxSessionProvider);
-    final view = ref.watch(inboxViewProvider);
+    final LoomSession session = ref.watch(inboxSessionProvider);
+    final InboxView view = ref.watch(inboxViewProvider);
     // Every channel in the inbox, pinned ones included.
-    final rows = [for (final id in view.visible) view.entries[id]!.row];
-    final waiting = [for (final id in view.waiting) view.entries[id]!.row];
-    final servers = ref.watch(
+    final List<ThreadRow> rows = [
+      for (final id in view.visible) view.entries[id]!.row,
+    ];
+    final List<ThreadRow> waiting = [
+      for (final id in view.waiting) view.entries[id]!.row,
+    ];
+    final IMap<String, String?> servers = ref.watch(
       roomMapProvider(session).select(
         (rooms) => IMap({
           for (final r in [...rows, ...waiting])
@@ -65,9 +69,9 @@ class _ChannelsView extends HookConsumerWidget {
         }),
       ),
     );
-    final selectedId = _openChatId(c, ref);
+    final String? selectedId = _openChatId(c, ref);
     // Null is All. A server that has gone falls back to it below.
-    final picked = useState<String?>(null);
+    final ValueNotifier<String?> picked = useState<String?>(null);
 
     Endpoint routeOf(ThreadRow r) => r.contact.routes.firstWhere(
       (e) => e.roomId == r.latest.roomId,
@@ -82,10 +86,10 @@ class _ChannelsView extends HookConsumerWidget {
         >{};
     for (final (list, moved) in [(rows, true), (waiting, false)]) {
       for (final r in list) {
-        final server = servers[r.latest.roomId];
+        final String? server = servers[r.latest.roomId];
         // A chat without a server has nowhere to wait.
         if (server == null && !moved) continue;
-        final g =
+        final ({List<ThreadRow> rows, List<ThreadRow> waiting}) g =
             sorted[server == null ? null : (routeOf(r).network, server)] ??= (
               rows: [],
               waiting: [],
@@ -94,7 +98,7 @@ class _ChannelsView extends HookConsumerWidget {
       }
     }
     final named = <String, int>{_communities: 1};
-    for (final key in sorted.keys) {
+    for (final (Network, String)? key in sorted.keys) {
       if (key case (_, final name)) named[name] = (named[name] ?? 0) + 1;
     }
     int newest(ThreadRow a, ThreadRow b) =>
@@ -130,15 +134,15 @@ class _ChannelsView extends HookConsumerWidget {
     DateTime latest(_Group g) =>
         (g.rows.firstOrNull ?? g.waiting.first).latest.time;
     groups.sort((a, b) {
-      final by = rank(a) - rank(b);
+      final int by = rank(a) - rank(b);
       return by != 0 ? by : latest(b).compareTo(latest(a));
     });
     // All lists what is in Channels: a space still waiting has only a tile.
-    final listed = [
+    final List<int> listed = [
       for (final (i, g) in groups.indexed)
         if (g.rows.isNotEmpty) i,
     ];
-    final (:labels, :folds) = ref.watch(
+    final (:IList<String> labels, :IList<bool> folds) = ref.watch(
       controlProvider(session).select(
         (p) => (
           labels: [
@@ -152,8 +156,8 @@ class _ChannelsView extends HookConsumerWidget {
         ),
       ),
     );
-    final at = groups.indexWhere((g) => g.id == picked.value);
-    final active = [
+    final int at = groups.indexWhere((g) => g.id == picked.value);
+    final List<ThreadRow> active = [
       for (final r in rows)
         if (r.unread > 0 && !r.muted) r,
     ]..sort((a, b) => b.latest.time.compareTo(a.latest.time));
@@ -389,10 +393,10 @@ class _ChannelsView extends HookConsumerWidget {
           SliverList.builder(
             itemCount: listed.length,
             itemBuilder: (c, at) {
-              final i = listed[at];
-              final g = groups[i];
-              final folded = folds[i];
-              final body = card([
+              final int i = listed[at];
+              final _Group g = groups[i];
+              final bool folded = folds[i];
+              final Widget body = card([
                 Semantics(
                   button: true,
                   expanded: !folded,
@@ -473,10 +477,12 @@ class _ServerMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final ink = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final Color ink = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
     // One letter where two would run under the network mark.
-    final letters = network == null ? null : initials(name, size >= 48 ? 2 : 1);
+    final String? letters = network == null
+        ? null
+        : initials(name, size >= 48 ? 2 : 1);
     return SizedBox.square(
       dimension: size,
       child: Stack(
@@ -520,11 +526,7 @@ class _ServerMark extends StatelessWidget {
             Positioned(
               right: 0,
               bottom: 0,
-              child: MarkWrap(
-                size: 14,
-                ring: 1.5,
-                child: Mark(net, size: 14),
-              ),
+              child: MarkWrap(size: 14, ring: 1.5, child: Mark(net, size: 14)),
             ),
         ],
       ),
@@ -560,7 +562,7 @@ class _StripTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Semantics(
       button: true,
       selected: selected,
@@ -697,7 +699,7 @@ class _PinChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Semantics(
       selected: selected,
       child: Material(

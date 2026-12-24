@@ -89,7 +89,7 @@ void main() {
   test(
     "a pending receipt hides the badge immediately without mutating the room",
     () async {
-      final pending = mark();
+      final Future<void> pending = mark();
       check(badge()).equals(0);
       check(
         container.read(roomListProvider(session)).requireValue.single.unread,
@@ -101,7 +101,7 @@ void main() {
   );
 
   test("a failed receipt restores the unread badge", () async {
-    final pending = mark();
+    final Future<void> pending = mark();
     check(badge()).equals(0);
     session.receipt.completeError(StateError("offline"));
     await check(pending).throws<StateError>();
@@ -109,7 +109,7 @@ void main() {
   });
 
   test("a newer message survives completion of an older receipt", () async {
-    final pending = mark();
+    final Future<void> pending = mark();
     check(badge()).equals(0);
     final changed = Completer<void>();
     container.listen(roomListProvider(session), (_, next) {

@@ -56,10 +56,9 @@ class AccountMark extends ConsumerWidget {
   final double size;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (data, beeper) = ref.watch(
-      controlProvider(
-        session,
-      ).select((c) => (c.scopeMark(scope), c.scopeBeeperHosted(scope))),
+    final (String data, bool beeper) = ref.watch(
+      controlProvider(session)
+          .select((c) => (c.scopeMark(scope), c.scopeBeeperHosted(scope))),
     );
     return HostedMark(
       customMark(data, network, size),
@@ -90,9 +89,9 @@ Widget customMark(String data, Network network, double size) {
       ),
     );
   } else if (data.startsWith("symbol:")) {
-    final bits = data.split(":");
+    final List<String> bits = data.split(":");
     if (bits.length == 3) {
-      final icon = _symbols
+      final IconData? icon = _symbols
           .where((i) => i.codePoint == int.tryParse(bits[1]))
           .firstOrNull;
       if (icon != null) {
@@ -107,7 +106,7 @@ Widget customMark(String data, Network network, double size) {
     // per-widget cache with its account instead of retaining icons globally.
     art = HookBuilder(
       builder: (_) {
-        final bytes = useMemoized(() {
+        final Uint8List? bytes = useMemoized(() {
           try {
             return base64Decode(data.substring(6));
           } on FormatException {
@@ -126,7 +125,7 @@ Widget customMark(String data, Network network, double size) {
     art = Consumer(
       builder: (_, ref, _) => switch (ref.watch(accountProvider).value) {
         null => fallback,
-        final session => MatrixPhoto(
+        final LoomSession session => MatrixPhoto(
           session: session,
           source: data.substring(mediaMark.length),
           size: size,
@@ -143,9 +142,12 @@ Widget customMark(String data, Network network, double size) {
 }
 
 Control? currentControls(BuildContext context) {
-  final container = ProviderScope.containerOf(context, listen: false);
+  final ProviderContainer container = ProviderScope.containerOf(
+    context,
+    listen: false,
+  );
   if (!container.read(accountProvider.exists)) return null;
-  final session = container.read(accountProvider).value;
+  final LoomSession? session = container.read(accountProvider).value;
   return session == null ? null : container.read(controlProvider(session));
 }
 
@@ -166,22 +168,24 @@ Widget roomMark(Control? controls, String room, Network network, double size) =>
     );
 
 Future<String?> _picture(BuildContext c) async {
-  final input = await ImagePicker().pickImage(
+  final XFile? input = await ImagePicker().pickImage(
     source: ImageSource.gallery,
     maxWidth: 1200,
     maxHeight: 1200,
   );
   if (input == null || !c.mounted) return null;
   if (await input.length() > 12 * 1024 * 1024) throw const FormatException();
-  final codec = await ui.instantiateImageCodec(await input.readAsBytes());
-  final frame = await codec.getNextFrame();
+  final ui.Codec codec = await ui.instantiateImageCodec(
+    await input.readAsBytes(),
+  );
+  final ui.FrameInfo frame = await codec.getNextFrame();
   codec.dispose();
-  final image = frame.image;
+  final ui.Image image = frame.image;
   try {
     if (!c.mounted) return null;
     final offset = ValueNotifier<double>(.5);
     try {
-      final ok = await showDialog<bool>(
+      final bool? ok = await showDialog<bool>(
         context: c,
         builder: (ctx) => AlertDialog(
           title: const Text("Crop account icon"),
@@ -216,8 +220,8 @@ Future<String?> _picture(BuildContext c) async {
         ),
       );
       if (ok != true) return null;
-      final side = (image.width < image.height ? image.width : image.height)
-          .toDouble();
+      final double side =
+          (image.width < image.height ? image.width : image.height).toDouble();
       final rect = Rect.fromLTWH(
         (image.width - side) * offset.value,
         (image.height - side) * offset.value,
@@ -231,10 +235,12 @@ Future<String?> _picture(BuildContext c) async {
         const Rect.fromLTWH(0, 0, 144, 144),
         Paint()..filterQuality = FilterQuality.high,
       );
-      final picture = record.endRecording();
-      final crop = await picture.toImage(144, 144);
+      final ui.Picture picture = record.endRecording();
+      final ui.Image crop = await picture.toImage(144, 144);
       picture.dispose();
-      final bytes = await crop.toByteData(format: ui.ImageByteFormat.png);
+      final ByteData? bytes = await crop.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
       crop.dispose();
       return "image:${base64Encode(bytes!.buffer.asUint8List())}";
     } finally {
@@ -274,13 +280,13 @@ Future<void> editIdentity(
   String scope,
   Network network,
 ) async {
-  var name = prefs.value("name", "", scope: scope);
-  final original = prefs.value("iconData", "", scope: scope);
-  var kind =
+  String name = prefs.value("name", "", scope: scope);
+  final String original = prefs.value("iconData", "", scope: scope);
+  _Kind kind =
       _Kind.values.asNameMap()[original.split(":").first] ?? _Kind.original;
-  final parts = original.split(":");
-  var symbol = _symbols.first;
-  var color = _colors.first;
+  final List<String> parts = original.split(":");
+  IconData symbol = _symbols.first;
+  ui.Color color = _colors.first;
   var emoji = "";
   var photo = "";
   if (kind == _Kind.symbol && parts.length == 3) {
@@ -307,15 +313,15 @@ Future<void> editIdentity(
     constraints: const BoxConstraints(maxWidth: 540),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, update) {
-        final scheme = Theme.of(ctx).colorScheme;
-        final text = Theme.of(ctx).textTheme;
-        final icon = switch (kind) {
+        final ColorScheme scheme = Theme.of(ctx).colorScheme;
+        final TextTheme text = Theme.of(ctx).textTheme;
+        final String icon = switch (kind) {
           _Kind.original => "",
           _Kind.symbol => "symbol:${symbol.codePoint}:${color.toARGB32()}",
           _Kind.emoji => emoji.isEmpty ? "" : "emoji:$emoji",
           _Kind.image => photo,
         };
-        final valid = kind == _Kind.original || icon.isNotEmpty;
+        final bool valid = kind == _Kind.original || icon.isNotEmpty;
         void choose(_Kind next) {
           FocusScope.of(ctx).unfocus();
           update(() {
@@ -326,7 +332,7 @@ Future<void> editIdentity(
 
         Future<void> pick() async {
           try {
-            final result = await _picture(ctx);
+            final String? result = await _picture(ctx);
             if (result != null && ctx.mounted) {
               update(() {
                 photo = result;
@@ -480,7 +486,7 @@ Future<void> editIdentity(
                   label("Account icon"),
                   LayoutBuilder(
                     builder: (context, box) {
-                      final compact =
+                      final bool compact =
                           box.maxWidth <
                           MediaQuery.textScalerOf(ctx).scale(290);
                       return SegmentedButton<_Kind>(

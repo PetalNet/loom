@@ -86,10 +86,10 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.textContaining("Favorite"));
     await t.pumpAndSettle();
-    final panel = find.byType(EmojiPanel);
+    final Finder panel = find.byType(EmojiPanel);
     check(panel).findsOne();
     check(find.byType(Dialog)).findsNothing();
-    final sheet = t.widget<BottomSheet>(find.byType(BottomSheet));
+    final BottomSheet sheet = t.widget<BottomSheet>(find.byType(BottomSheet));
     check(sheet.shape).equals(const RoundedRectangleBorder());
     check(t.getRect(panel).bottom).equals(844);
     check(t.getRect(panel).width).equals(390);
@@ -101,7 +101,7 @@ void main() {
       final container = ProviderContainer.test(
         overrides: previewOverrides(session),
       );
-      final prefs = container.read(controlProvider(session));
+      final Control prefs = container.read(controlProvider(session));
       const scope = "account:discord:work";
       await t.pumpWidget(
         UncontrolledProviderScope(
@@ -116,9 +116,7 @@ void main() {
       await t.pumpAndSettle();
       check(prefs.local("reaction.quick", null)).isNull();
       check(
-        decodeShortcuts(
-          prefs.value("reaction.quick", "", scope: scope),
-        ).first,
+        decodeShortcuts(prefs.value("reaction.quick", "", scope: scope)).first,
       ).equals("😂");
       check(find.text("Only this account")).findsOne();
       await t.tap(find.text("Use the app setting"));
@@ -135,7 +133,7 @@ void main() {
     check(
       decodeShortcuts(jsonEncode(quickReactions), service: Network.imessage),
     ).deepEquals(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
-    final custom = quickReactions.reversed.toList();
+    final List<String> custom = quickReactions.reversed.toList();
     check(decodeShortcuts(jsonEncode(custom))).deepEquals(custom);
   });
   testWidgets("first swipe reveals the gear without invoking a chat action", (
@@ -199,8 +197,10 @@ void main() {
     t,
   ) async {
     final session = _Session();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),

@@ -25,12 +25,17 @@ void main() {
       isFalse,
     );
   });
-  const waits = [Duration.zero, Duration.zero, Duration.zero, Duration.zero];
+  const List<Duration> waits = [
+    Duration.zero,
+    Duration.zero,
+    Duration.zero,
+    Duration.zero,
+  ];
   const event = r"$one";
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test("concurrent live and distributor delivery post once", () async {
-    final dir = await Directory.systemTemp.createTemp("loom-push");
+    final Directory dir = await Directory.systemTemp.createTemp("loom-push");
     addTearDown(() => dir.delete(recursive: true));
     var posted = 0;
     Future<void> send() => postPushOnce(event, 0, () async {
@@ -45,7 +50,7 @@ void main() {
   test("restoration and delayed sync do not consume a push", () async {
     var attempt = 0;
     var posted = 0;
-    final done = await retryPush(
+    final bool done = await retryPush(
       current: () async => true,
       waits: waits,
       resolve: () async {
@@ -90,7 +95,7 @@ void main() {
     ) async {
       var attempt = 0;
       final posted = <String?>[];
-      final done = await retryPush(
+      final bool done = await retryPush(
         current: () async => true,
         waits: waits,
         resolve: () => resolve(++attempt),
@@ -100,14 +105,16 @@ void main() {
       return (attempt, posted);
     }
 
-    final late = await run((n) async => message(n < 3 ? null : "hi"));
+    final (int, List<String?>) late = await run(
+      (n) async => message(n < 3 ? null : "hi"),
+    );
     expect(late.$1, 3);
     expect(late.$2, ["hi"]);
-    final never = await run((_) async => message(null));
+    final (int, List<String?>) never = await run((_) async => message(null));
     expect(never.$1, 4);
     expect(never.$2, [null]);
     // Losing the network while waiting must not lose the alert.
-    final dropped = await run(
+    final (int, List<String?>) dropped = await run(
       (n) => n == 1 ? .syncValue(message(null)) : offline(),
     );
     expect(dropped.$1, 4);
@@ -116,7 +123,7 @@ void main() {
 
   test("bounded misses and failed delivery allow redelivery", () async {
     var attempt = 0;
-    final done = await retryPush(
+    final bool done = await retryPush(
       current: () async => true,
       waits: waits,
       resolve: () async {
@@ -161,7 +168,7 @@ void main() {
 
   test("logout fences both pending fetches and completed posts", () async {
     var current = true;
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     expect(
       await retryPush(
         current: () async => current,

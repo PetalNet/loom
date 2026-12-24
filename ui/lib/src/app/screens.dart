@@ -24,7 +24,7 @@ final lightboxLibrary = DeferredLibrary(lightbox.loadLibrary);
 /// each is there by the time it is asked for. A failure here is silent: the
 /// screen loads again when it is opened.
 void warmScreens() {
-  for (final library in [settingsLibrary, lightboxLibrary]) {
+  for (final DeferredLibrary library in [settingsLibrary, lightboxLibrary]) {
     unawaited(library.load().catchError((Object _) {}));
   }
 }

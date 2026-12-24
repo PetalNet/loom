@@ -83,9 +83,11 @@ class PlainBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
-    final rich = html == null
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final TextStyle style = bubbleText(
+      own ? s.onPrimaryContainer : s.onSurface,
+    );
+    final List<BodyBlock>? rich = html == null
         ? null
         : htmlBlocks(
             html!,
@@ -192,7 +194,7 @@ Future<MessageChoice?> showMessageMenu(
     MenuEntry(Symbols.info_rounded, "Info", MessageAction.info),
   ];
   if (at != null) {
-    final picked = await showContextMenu(
+    final MessageAction? picked = await showContextMenu(
       context,
       label: "Message menu",
       at: at,
@@ -239,10 +241,10 @@ Future<MessageChoice?> showMessageMenu(
 Future<void> showMessageInfo(BuildContext context, Event e) {
   final now = DateTime.now();
   String at(DateTime t) => "${dayLabel(t, now)} · ${clock(t)}";
-  final unsent =
+  final bool unsent =
       e.eventId == null &&
       (e.delivery == Delivery.queued || e.delivery == Delivery.failed);
-  final written = unsent ? e.time : e.written;
+  final DateTime? written = unsent ? e.time : e.written;
   return showLoomDialog<void>(
     context: context,
     constraints: const BoxConstraints(maxWidth: 400),
@@ -335,7 +337,7 @@ class _MessageMenuState extends State<_MessageMenu> {
   }
 
   void hold() {
-    final body = widget.event.body;
+    final String body = widget.event.body;
     if (isLong(body)) return Navigator.pop(context, MessageAction.selectLong);
     setState(
       () => select = TextEditingController(text: body)
@@ -345,8 +347,8 @@ class _MessageMenuState extends State<_MessageMenu> {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final own = widget.own;
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final bool own = widget.own;
     void pick(MessageChoice v) => Navigator.pop(c, v);
 
     MenuRow row(
@@ -371,7 +373,7 @@ class _MessageMenuState extends State<_MessageMenu> {
         switch (e.value) {
           null => null,
           MessageAction.copy => () => unawaited(copyAll()),
-          final action => () => pick(action),
+          final MessageAction action => () => pick(action),
         },
         danger: e.danger,
         onHold: copy ? hold : null,
@@ -555,7 +557,7 @@ class _HeldActionsState extends State<HeldActions> {
 
   @override
   Widget build(BuildContext c) {
-    final entries = widget.entries;
+    final List<HeldRow> entries = widget.entries;
     final space = _HeldSpace(
       MediaQuery.sizeOf(c),
       MediaQuery.viewPaddingOf(c),
@@ -563,17 +565,22 @@ class _HeldActionsState extends State<HeldActions> {
       item: widget.from.height,
       bar: widget.bar == null ? null : _HeldSpace.barHeight,
     );
-    final room = math.max(space.above, space.below);
-    final fits = (room - menuPadding.vertical) ~/ MenuRow.height;
-    final unfolded = _heightOf(
+    final double room = math.max(space.above, space.below);
+    final int fits = (room - menuPadding.vertical) ~/ MenuRow.height;
+    final double unfolded = _heightOf(
       entries.length + 1 + widget.more.length,
       divider: true,
     );
-    final paged = unfolded > room && fits >= _fewest;
-    final kept = paged ? math.min(entries.length, fits - 1) : entries.length;
-    final rest = [...entries.skip(kept), ...widget.more];
-    final closed = _heightOf(kept + 1);
-    final open = paged
+    final bool paged = unfolded > room && fits >= _fewest;
+    final int kept = paged
+        ? math.min(entries.length, fits - 1)
+        : entries.length;
+    final List<MenuRow Function({bool first, bool last})> rest = [
+      ...entries.skip(kept),
+      ...widget.more,
+    ];
+    final double closed = _heightOf(kept + 1);
+    final double open = paged
         ? math.min(
             room,
             math.max(closed, _heightOf(rest.length + 1, divider: true)),
@@ -581,7 +588,7 @@ class _HeldActionsState extends State<HeldActions> {
         : unfolded;
 
     void toggle() => setState(() => more = !more);
-    final first = [
+    final List<MenuRow> first = [
       for (final (i, e) in entries.take(kept).indexed) e(first: i == 0),
       MenuRow(
         Symbols.more_horiz_rounded,
@@ -595,7 +602,7 @@ class _HeldActionsState extends State<HeldActions> {
         last: paged || !more,
       ),
     ];
-    final others = [
+    final List<StatelessWidget> others = [
       const MenuDivider(),
       for (final (i, e) in rest.indexed) e(last: i == rest.length - 1),
     ];
@@ -803,9 +810,12 @@ class _HeldLayout extends MultiChildLayoutDelegate {
         )
         .toDouble();
 
-    final item = layoutChild(_Held.item, BoxConstraints(maxWidth: size.width));
+    final Size item = layoutChild(
+      _Held.item,
+      BoxConstraints(maxWidth: size.width),
+    );
     positionChild(_Held.item, Offset(left(item), from.top));
-    final bar = hasChild(_Held.bar)
+    final Size? bar = hasChild(_Held.bar)
         ? layoutChild(_Held.bar, BoxConstraints.loose(size))
         : null;
     final space = _HeldSpace(
@@ -826,15 +836,15 @@ class _HeldLayout extends MultiChildLayoutDelegate {
         maxHeight: math.max(0, space.bottom - top),
       ),
     );
-    final only = heights == null ? layoutMenu(space.top) : null;
-    final closed = heights?.closed ?? only!.height;
-    final open = heights?.open ?? only!.height;
-    final goesBelow =
+    final Size? only = heights == null ? layoutMenu(space.top) : null;
+    final double closed = heights?.closed ?? only!.height;
+    final double open = heights?.open ?? only!.height;
+    final bool goesBelow =
         open <= space.below ||
         open > space.above &&
             (closed <= space.below ||
                 closed > space.above && space.below >= space.above);
-    final menu = only ?? layoutMenu(goesBelow ? space.ceiling : space.top);
+    final Size menu = only ?? layoutMenu(goesBelow ? space.ceiling : space.top);
     positionChild(
       _Held.menu,
       Offset(
@@ -925,13 +935,13 @@ class MenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final fg = danger
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final Color fg = danger
         ? s.error
         : done
         ? s.onPrimaryContainer
         : s.onSurface;
-    final radius = menuItemRadius(first: first, last: last);
+    final BorderRadius radius = menuItemRadius(first: first, last: last);
     // Rows without a wired action yet stay visible, at disabled opacity.
     return Opacity(
       opacity: onTap == null ? .38 : 1,

@@ -1,3 +1,4 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -12,6 +13,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../people/application/address_book.dart";
+import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
@@ -44,7 +46,7 @@ class ReactionPills extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final members = loadMembers
+    final IList<Typer>? members = loadMembers
         ? ref.watch(shownMembersProvider((session, roomId)))
         : null;
     final byId = <String, ({String name, String? avatar})>{
@@ -52,12 +54,14 @@ class ReactionPills extends ConsumerWidget {
         for (final m in members)
           m.userId: (name: m.name.trim(), avatar: m.avatar),
     };
-    final profiles = ref.watch(profilesProvider(session));
-    final events = ref.read(timelineListProvider(session, personId));
+    final Profiles profiles = ref.watch(profilesProvider(session));
+    final IList<Event> events = ref.read(
+      timelineListProvider(session, personId),
+    );
     for (final row in events) {
-      final sender = row.sender;
+      final String? sender = row.sender;
       if (row.roomId != roomId || sender == null) continue;
-      final existing = byId[sender];
+      final ({String? avatar, String name})? existing = byId[sender];
       if (existing == null ||
           existing.name.isEmpty ||
           (existing.avatar == null && row.senderAvatar != null)) {
@@ -76,13 +80,13 @@ class ReactionPills extends ConsumerWidget {
       onInspect: onInspect,
       onToggle: onToggle,
       avatar: (id, size) {
-        final profile = profiles[id];
-        final info =
+        final AppProfile? profile = profiles[id];
+        final ({String? avatar, String name})? info =
             byId[id] ??
             (profile == null
                 ? null
                 : (name: profile.name, avatar: profile.avatar));
-        final display = id == session.userId()
+        final String display = id == session.userId()
             ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
             : (info?.name.isNotEmpty ?? false
                   ? info!.name

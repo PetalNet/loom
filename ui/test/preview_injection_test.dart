@@ -54,9 +54,8 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("Preview sign-in").evaluate()).isEmpty();
-    check(
-      find.text("Profile, sync, security and devices").evaluate(),
-    ).isNotEmpty();
+    check(find.text("Profile, sync, security and devices").evaluate())
+        .isNotEmpty();
     await t.tap(find.text("Account & devices"));
     await t.pumpAndSettle();
     check(find.byType(AccountDevices).evaluate()).isNotEmpty();
@@ -84,15 +83,17 @@ void main() {
 
   test("no screen asks whether it is the offline preview", () {
     final hits = <String>[];
-    for (final file in Directory("lib").listSync(recursive: true)) {
+    for (final FileSystemEntity file in Directory(
+      "lib",
+    ).listSync(recursive: true)) {
       if (file is! File || !file.path.endsWith(".dart")) continue;
-      final path = file.path.replaceAll(r"\", "/");
+      final String path = file.path.replaceAll(r"\", "/");
       if (!path.contains("/presentation/") &&
           !path.contains("/app/") &&
           !path.contains("/components/")) {
         continue;
       }
-      final lines = file.readAsLinesSync();
+      final List<String> lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         if (lines[i].trimLeft().startsWith("//")) continue;
         if (lines[i].contains("offlinePreviewProvider")) {

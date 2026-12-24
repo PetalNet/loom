@@ -18,16 +18,17 @@ Future<Uint8List> _png(int w, int h, {int? dpi}) async {
     Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
     Paint()..color = const Color(0xff3366cc),
   );
-  final image = await rec.endRecording().toImage(w, h);
-  final png = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
-      .asUint8List();
+  final ui.Image image = await rec.endRecording().toImage(w, h);
+  final Uint8List png = (await image.toByteData(
+    format: ui.ImageByteFormat.png,
+  ))!.buffer.asUint8List();
   if (dpi == null) return png;
-  final perMetre = (dpi / .0254).round();
+  final int perMetre = (dpi / .0254).round();
   final data = ByteData(9)
     ..setUint32(0, perMetre)
     ..setUint32(4, perMetre)
     ..setUint8(8, 1);
-  final body = [...ascii("pHYs"), ...data.buffer.asUint8List()];
+  final List<int> body = [...ascii("pHYs"), ...data.buffer.asUint8List()];
   final chunk = BytesBuilder()
     ..add((ByteData(4)..setUint32(0, 9)).buffer.asUint8List())
     ..add(body)
@@ -133,7 +134,7 @@ void main() {
   const androidViewport = Size(540, 800);
 
   test("a PNG's declared density becomes its scale", () async {
-    final retina = await _png(4, 4, dpi: 144);
+    final Uint8List retina = await _png(4, 4, dpi: 144);
     check(declaredScale(retina)).equals(2);
     check(declaredScale(await _png(4, 4, dpi: 72))).equals(1);
     check(declaredScale(await _png(4, 4))).isNull();
@@ -144,7 +145,7 @@ void main() {
   });
 
   test("an @2x source hint is a fallback for missing PNG density", () async {
-    final png = await _png(4, 4);
+    final Uint8List png = await _png(4, 4);
     check(imageScale(png, 3, source: "https://example.org/shot%402x.png?key=1"))
         .equals(2);
     check(
@@ -155,30 +156,29 @@ void main() {
   });
 
   test("invalid UTF-8 in a source hint falls back to device density", () {
-    check(
-      imageScale(Uint8List(0), 3, source: "https://example.org/%FF.png"),
-    ).equals(3);
+    check(imageScale(Uint8List(0), 3, source: "https://example.org/%FF.png"))
+        .equals(3);
   });
 
   testWidgets("a small image opens at its natural size, not upscaled", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(200, 150));
+    final Uint8List? png = await t.runAsync(() => _png(200, 150));
     check(await _shown(t, png!, 200, 150)).equals(const Size(200, 150));
   });
 
   testWidgets("a 2x screenshot on a 2x display shows at its 1x size", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(400, 800, dpi: 144));
+    final Uint8List? png = await t.runAsync(() => _png(400, 800, dpi: 144));
     check(await _shown(t, png!, 400, 800, dpr: 2)).equals(const Size(200, 400));
   });
 
   testWidgets("a tall screenshot narrower than the page is not stretched", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(300, 900));
-    final size = await _shown(t, png!, 300, 900);
+    final Uint8List? png = await t.runAsync(() => _png(300, 900));
+    final ui.Size size = await _shown(t, png!, 300, 900);
     check(size.width).equals(300);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
@@ -186,18 +186,18 @@ void main() {
     t,
   ) async {
     // Between the 64 dp header and the 88 dp the action pill takes.
-    final png = await t.runAsync(() => _png(1800, 1600));
+    final Uint8List? png = await t.runAsync(() => _png(1800, 1600));
     check(await _shown(t, png!, 1800, 1600)).equals(const Size(841.5, 748));
   });
 
   testWidgets("a photo is fitted between the controls, never under them", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(1600, 2400));
+    final Uint8List? png = await t.runAsync(() => _png(1600, 2400));
     await _shown(t, png!, 1600, 2400, multiple: true);
-    final photo = t.getRect(find.byType(Image).first);
-    final header = t.getRect(find.byTooltip("Close"));
-    final strip = t.getRect(find.byType(ListView));
+    final ui.Rect photo = t.getRect(find.byType(Image).first);
+    final ui.Rect header = t.getRect(find.byTooltip("Close"));
+    final ui.Rect strip = t.getRect(find.byType(ListView));
     check(photo.top).isGreaterOrEqual(header.bottom);
     check(photo.bottom).isLessOrEqual(strip.top);
     // Whole, at its own shape.
@@ -208,10 +208,10 @@ void main() {
     t,
   ) async {
     // The 780×232 screenshot from the report, as image two of two.
-    final png = await t.runAsync(() => _png(780, 232));
-    final size = await _shown(t, png!, 780, 232, multiple: true);
+    final Uint8List? png = await t.runAsync(() => _png(780, 232));
+    final ui.Size size = await _shown(t, png!, 780, 232, multiple: true);
     check(size).equals(const Size(780, 232));
-    final photo = t.getRect(find.byType(Image).first);
+    final ui.Rect photo = t.getRect(find.byType(Image).first);
     check(photo.left).isGreaterOrEqual(0);
     check(photo.right).isLessOrEqual(1200);
     check(photo.bottom).isLessOrEqual(t.getRect(find.byType(ListView)).top);
@@ -220,9 +220,9 @@ void main() {
   testWidgets("a long screenshot rests clear of the controls at both ends", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(300, 2000));
+    final Uint8List? png = await t.runAsync(() => _png(300, 2000));
     await _shown(t, png!, 300, 2000, multiple: true);
-    final photo = find.byType(Image).first;
+    final Finder photo = find.byType(Image).first;
     check(t.getRect(photo).top).equals(64);
     await t.dragFrom(const Offset(600, 450), const Offset(0, -3000));
     await t.pumpAndSettle();
@@ -230,8 +230,8 @@ void main() {
   });
 
   testWidgets("Android opens portrait screenshots at natural size", (t) async {
-    final png = await t.runAsync(() => _png(360, 800));
-    final size = await _shown(
+    final Uint8List? png = await t.runAsync(() => _png(360, 800));
+    final ui.Size size = await _shown(
       t,
       png!,
       360,
@@ -244,7 +244,7 @@ void main() {
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
   testWidgets("Android honors the @2x filename on a 3x screen", (t) async {
-    final png = await t.runAsync(() => _png(360, 760));
+    final Uint8List? png = await t.runAsync(() => _png(360, 760));
     check(await _shown(t, png!, 360, 760, dpr: 3, filename: "shot@2x.png"))
         .equals(const Size(180, 380));
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
@@ -252,8 +252,8 @@ void main() {
   testWidgets("one Android tap hides all photo controls and one shows them", (
     t,
   ) async {
-    final png = await t.runAsync(() => _png(360, 760));
-    final size = await _shown(
+    final Uint8List? png = await t.runAsync(() => _png(360, 760));
+    final ui.Size size = await _shown(
       t,
       png!,
       360,
@@ -262,9 +262,9 @@ void main() {
       viewport: androidViewport,
       multiple: true,
     );
-    final photo = find.byType(Image).first;
+    final Finder photo = find.byType(Image).first;
     check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.high);
-    final controls = [
+    final List<Finder> controls = [
       find.byTooltip("Close"),
       find.byType(ListView),
       for (final label in ["Reply", "React", "Share", "Save"]) find.text(label),

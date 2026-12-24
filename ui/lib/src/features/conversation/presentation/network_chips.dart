@@ -47,31 +47,36 @@ class NetworkChips extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final scroll = useScrollController();
-    final viewport = useMemoized(GlobalKey.new);
+    final ScrollController scroll = useScrollController();
+    final GlobalKey<State<StatefulWidget>> viewport = useMemoized(
+      GlobalKey.new,
+    );
     // One key per room for as long as the row lives. The chat hands over a
     // new list of the same networks every time it builds, and a chip that
     // got a new key then would be mounted afresh, its fade and its press
     // jumping to their ends.
-    final keys = useRef(<String, GlobalKey>{}).value
-      ..removeWhere((room, _) => routes.every((r) => r.roomId != room));
-    for (final r in routes) {
+    final Map<String, GlobalKey<State<StatefulWidget>>> keys = useRef(
+      <String, GlobalKey>{},
+    ).value..removeWhere((room, _) => routes.every((r) => r.roomId != room));
+    for (final Endpoint r in routes) {
       keys.putIfAbsent(r.roomId, GlobalKey.new);
     }
-    final peek = useState<(Endpoint, bool)?>(null);
+    final ValueNotifier<(Endpoint, bool)?> peek = useState<(Endpoint, bool)?>(
+      null,
+    );
     // A hold is in progress, and the room of the chip under the finger (null
     // once the finger has strayed off the row).
-    final holding = useState(false);
-    final aimed = useState<String?>(null);
+    final ValueNotifier<bool> holding = useState(false);
+    final ValueNotifier<String?> aimed = useState<String?>(null);
     void measure() {
       if (!c.mounted) return;
       final box = viewport.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
-      for (final r in typing) {
+      for (final Endpoint r in typing) {
         final chip =
             keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
         if (chip == null || !chip.hasSize) continue;
-        final x = chip.localToGlobal(Offset.zero, ancestor: box).dx;
+        final double x = chip.localToGlobal(Offset.zero, ancestor: box).dx;
         if (x < -1 || x + chip.size.width > box.size.width + 1) {
           peek.value = (r, x < 0);
           return;
@@ -90,17 +95,17 @@ class NetworkChips extends HookConsumerWidget {
     Endpoint? under(Offset global) {
       final box = viewport.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return null;
-      final at = box.globalToLocal(global);
+      final Offset at = box.globalToLocal(global);
       if (at.dy < -_reach || at.dy > box.size.height + _reach) return null;
       Endpoint? best;
-      var gap = double.infinity;
-      for (final r in routes) {
+      double gap = double.infinity;
+      for (final Endpoint r in routes) {
         final chip =
             keys[r.roomId]?.currentContext?.findRenderObject() as RenderBox?;
         if (chip == null || !chip.hasSize) continue;
-        final left = chip.localToGlobal(Offset.zero, ancestor: box).dx;
-        final right = left + chip.size.width;
-        final away = at.dx < left
+        final double left = chip.localToGlobal(Offset.zero, ancestor: box).dx;
+        final double right = left + chip.size.width;
+        final double away = at.dx < left
             ? left - at.dx
             : at.dx > right
             ? at.dx - right
@@ -113,18 +118,18 @@ class NetworkChips extends HookConsumerWidget {
       return best;
     }
 
-    final still = MediaQuery.disableAnimationsOf(c);
+    final bool still = MediaQuery.disableAnimationsOf(c);
     void aim(Offset global) {
-      final next = under(global);
+      final Endpoint? next = under(global);
       if (next?.roomId == aimed.value) return;
       aimed.value = next?.roomId;
       if (next == null) return;
       ref.read(preferencesProvider.notifier).tick();
       // A chip cut off by either end of the row slides fully into view, which
       // also brings the next one within reach.
-      final chip = keys[next.roomId]?.currentContext;
+      final BuildContext? chip = keys[next.roomId]?.currentContext;
       if (chip == null) return;
-      for (final edge in const [
+      for (final ScrollPositionAlignmentPolicy edge in const [
         ScrollPositionAlignmentPolicy.keepVisibleAtStart,
         ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
       ]) {
@@ -138,17 +143,21 @@ class NetworkChips extends HookConsumerWidget {
     }
 
     void release({required bool pick}) {
-      final chosen = aimed.value;
+      final String? chosen = aimed.value;
       holding.value = false;
       aimed.value = null;
       if (!pick || chosen == null || chosen == current.roomId) return;
-      final route = routes.where((r) => r.roomId == chosen).firstOrNull;
+      final Endpoint? route = routes
+          .where((r) => r.roomId == chosen)
+          .firstOrNull;
       if (route != null) onPick(route);
     }
 
-    final lit = holding.value ? aimed.value ?? current.roomId : current.roomId;
-    final colors = Theme.of(c).colorScheme;
-    final tint = colors.surfaceContainerHigh;
+    final String lit = holding.value
+        ? aimed.value ?? current.roomId
+        : current.roomId;
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final Color tint = colors.surfaceContainerHigh;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Material(
@@ -272,9 +281,9 @@ class _Chip extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final pressed = useState(false);
-    final still = MediaQuery.disableAnimationsOf(c);
-    final colors = Theme.of(c).colorScheme;
+    final ValueNotifier<bool> pressed = useState(false);
+    final bool still = MediaQuery.disableAnimationsOf(c);
+    final ColorScheme colors = Theme.of(c).colorScheme;
     return Semantics(
       button: true,
       selected: lit,

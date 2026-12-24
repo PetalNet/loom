@@ -31,7 +31,9 @@ void main() {
     (t) async {
       await t.pumpWidget(grid());
       await t.tap(find.text("B"));
-      final gesture = await t.startGesture(t.getCenter(find.text("A")));
+      final TestGesture gesture = await t.startGesture(
+        t.getCenter(find.text("A")),
+      );
       await t.pump(const Duration(milliseconds: 600));
       // Holding still (or minor thumb roll < 24dp) must not trigger grid drag.
       await gesture.moveBy(const Offset(12, 10));
@@ -46,7 +48,9 @@ void main() {
     "dragging after hold moves the source once without opening menu",
     (t) async {
       await t.pumpWidget(grid());
-      final gesture = await t.startGesture(t.getCenter(find.text("A")));
+      final TestGesture gesture = await t.startGesture(
+        t.getCenter(find.text("A")),
+      );
       await t.pump(const Duration(milliseconds: 600));
       await gesture.moveTo(t.getCenter(find.text("C")));
       await t.pump();
@@ -57,7 +61,9 @@ void main() {
   );
   testWidgets("a mouse drags without holding and clicks to open", (t) async {
     await t.pumpWidget(grid());
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(t.getCenter(find.text("A")));
     await t.pump();

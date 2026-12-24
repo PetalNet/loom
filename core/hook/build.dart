@@ -6,14 +6,14 @@ import "remap_paths.dart";
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
-    final repository = input.packageRoot.resolve("../");
+    final Uri repository = input.packageRoot.resolve("../");
     // Cargo's dep-info lists the path dependency's sources, not its manifest
     // or the workspace's, which holds the release profile and the patches.
     output.dependencies
       ..add(input.packageRoot.resolve("Cargo.toml"))
       ..add(repository.resolve("Cargo.toml"));
-    final root = repository.toFilePath();
-    final flags = remapPaths(
+    final String root = repository.toFilePath();
+    final List<String> flags = remapPaths(
       repository: root.substring(0, root.length - 1),
     );
     await FlutterRustBridgeNativeAssetsBuilder(

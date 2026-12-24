@@ -4,21 +4,21 @@ import "package:geolocator/geolocator.dart";
 typedef GeoPoint = ({double lat, double lon, double? accuracy});
 
 GeoPoint? parseGeo(String? uri) {
-  final m = RegExp(
+  final RegExpMatch? m = RegExp(
     r"^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,[^;]*)?((?:;[^;]*)*)$",
     caseSensitive: false,
   ).firstMatch(uri?.trim() ?? "");
   if (m == null) return null;
-  final lat = double.parse(m[1]!);
-  final lon = double.parse(m[2]!);
+  final double lat = double.parse(m[1]!);
+  final double lon = double.parse(m[2]!);
   if (lat.abs() > 90 || lon.abs() > 180) return null;
-  final u = RegExp(
+  final RegExpMatch? u = RegExp(
     r";u=(\d+(?:\.\d+)?)(?:;|$)",
     caseSensitive: false,
   ).firstMatch(m[3] ?? "");
   // An oversized decimal can parse as infinity, which cannot be rounded
   // for the location bubble. Keep the pin without an accuracy label.
-  final accuracy = u == null ? null : double.parse(u[1]!);
+  final double? accuracy = u == null ? null : double.parse(u[1]!);
   return (
     lat: lat,
     lon: lon,
@@ -40,7 +40,7 @@ Future<GeoPoint> currentLocation() async {
   if (!await Geolocator.isLocationServiceEnabled()) {
     throw const LocationUnavailable("Location is turned off on this device.");
   }
-  var perm = await Geolocator.checkPermission();
+  LocationPermission perm = await Geolocator.checkPermission();
   if (perm == LocationPermission.denied) {
     perm = await Geolocator.requestPermission();
   }
@@ -48,10 +48,8 @@ Future<GeoPoint> currentLocation() async {
       perm == LocationPermission.deniedForever) {
     throw const LocationUnavailable(LocationUnavailable.blocked);
   }
-  final p = await Geolocator.getCurrentPosition(
-    locationSettings: const LocationSettings(
-      timeLimit: Duration(seconds: 20),
-    ),
+  final Position p = await Geolocator.getCurrentPosition(
+    locationSettings: const LocationSettings(timeLimit: Duration(seconds: 20)),
   );
   return (lat: p.latitude, lon: p.longitude, accuracy: p.accuracy);
 }

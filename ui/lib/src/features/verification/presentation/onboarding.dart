@@ -8,6 +8,7 @@ import "package:flutter/foundation.dart"
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/splash.dart";
 import "../../../app/theme.dart";
@@ -42,14 +43,14 @@ class VerifyGate extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final s = session;
-    final store = ref.watch(deviceSettingsProvider);
-    final dismissed = useState<LoomSession?>(null);
-    final checked = useMemoized(
+    final LoomSession s = session;
+    final SharedPreferences? store = ref.watch(deviceSettingsProvider);
+    final ValueNotifier<LoomSession?> dismissed = useState<LoomSession?>(null);
+    final Future<E2eeStatus>? checked = useMemoized(
       () => s.verification != null ? s.e2EeStatus() : null,
       [s],
     );
-    final status = useFuture(
+    final AsyncSnapshot<E2eeStatus> status = useFuture(
       checked,
       initialData: _signedIn[s],
       preserveState: false,
@@ -57,12 +58,12 @@ class VerifyGate extends HookConsumerWidget {
     // The saved session record names this device before the core answers,
     // so a device already verified or skipped opens straight to the inbox
     // (#13).
-    final saved = switch (s) {
+    final String? saved = switch (s) {
       RestoringDevice(:final restoringDeviceId) => restoringDeviceId,
       _ => null,
     };
-    final device = status.data?.deviceId ?? saved;
-    final key = device == null || device.isEmpty
+    final String? device = status.data?.deviceId ?? saved;
+    final String? key = device == null || device.isEmpty
         ? null
         : "onboarding.verify.${s.userId()}.$device";
     Future<void> remember() async {
@@ -83,13 +84,13 @@ class VerifyGate extends HookConsumerWidget {
       // reads, so they stay.
       // ignore_keys: remember, key, store
     }, [s, key, store, status.data, dismissed.value]);
-    final verification = s.verification;
+    final DeviceVerification? verification = s.verification;
     if (verification == null) return child;
     Future<void> finish() async {
       if (c.mounted) dismissed.value = s;
     }
 
-    final skip =
+    final bool skip =
         dismissed.value == s ||
         status.hasError ||
         status.data?.deviceVerified == true ||
@@ -135,15 +136,15 @@ class _VerifyStep extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final useKey = useState(false);
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final ValueNotifier<bool> useKey = useState(false);
     // Another app made this account's recovery key: setup found its backup
     // and made nothing, so the key is entered instead.
-    final hasKey = useState(false);
-    final setup = fresh && !hasKey.value;
-    final keyField = useTextEditingController();
-    final busy = useState(false);
-    final error = useState<String?>(null);
+    final ValueNotifier<bool> hasKey = useState(false);
+    final bool setup = fresh && !hasKey.value;
+    final TextEditingController keyField = useTextEditingController();
+    final ValueNotifier<bool> busy = useState(false);
+    final ValueNotifier<String?> error = useState<String?>(null);
 
     Future<void> recover() async {
       if (busy.value || keyField.text.trim().isEmpty) return;
@@ -170,7 +171,7 @@ class _VerifyStep extends HookWidget {
         children: children,
       ),
     );
-    final stadium = FilledButton.styleFrom(
+    final ButtonStyle stadium = FilledButton.styleFrom(
       shape: const StadiumBorder(),
       minimumSize: const Size(0, 48),
     );
@@ -209,7 +210,8 @@ class _VerifyStep extends HookWidget {
                       FilledButton(
                         style: stadium,
                         onPressed: () async {
-                          final made = await c.showRecoverySetup(session);
+                          final RecoverySetupResult made = await c
+                              .showRecoverySetup(session);
                           if (!c.mounted) return;
                           if (made == RecoverySetupResult.done) await onDone();
                           if (made == RecoverySetupResult.hasKey) {

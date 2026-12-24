@@ -79,7 +79,7 @@ final class TimelineListProvider
   }
 }
 
-String _$timelineListHash() => r'bad16f5ac4d14e09790edc0bf8cefaf5600a3149';
+String _$timelineListHash() => r'b722a4fd9146688bf5e691cf2d44639647eb4bc1';
 
 /// What a chat derives from its snapshot once, for every row to select
 /// from (#291 PR 2): a jump's flash reuses them.
@@ -185,7 +185,7 @@ final class ChipOrderProvider
   }
 }
 
-String _$chipOrderHash() => r'329e967a723870ec320072272bd24f594e88b891';
+String _$chipOrderHash() => r'd1cc2954b364815c5c96fb09d657b0046c09305d';
 
 /// D4 chip order: the network with the newest message first. Typing never
 /// reorders; only a message does.
@@ -269,7 +269,7 @@ final class TimelineReadersProvider
   }
 }
 
-String _$timelineReadersHash() => r'2f38bf793c8c8a44ec30356053a594c9ae76c5c9';
+String _$timelineReadersHash() => r'f8a3a27c7d8ae2e338c89d56c034595308faa6bc';
 
 final class TimelineReadersFamily extends $Family
     with
@@ -362,7 +362,7 @@ final class ReplyLinesProvider
   }
 }
 
-String _$replyLinesHash() => r'f2d0e6f66371ea8462df0e7ef7eeb7e40553f176';
+String _$replyLinesHash() => r'789f7d88890978fa81fedcb3638b432989098703';
 
 final class ReplyLinesFamily extends $Family
     with

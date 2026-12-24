@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/widgets.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
@@ -39,7 +40,7 @@ class Receipts extends _$Receipts {
   /// scrolled to its [newest] message or away. Coming back sends the
   /// receipts held meanwhile.
   void look({bool? current, bool? newest}) {
-    final back =
+    final bool back =
         (current ?? false) && !_current || (newest ?? false) && !_newest;
     _current = current ?? _current;
     _newest = newest ?? _newest;
@@ -66,7 +67,7 @@ class Receipts extends _$Receipts {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
       if (!ref.mounted || !_current || !_newest || tabInBackground) return;
-      final state = WidgetsBinding.instance.lifecycleState;
+      final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
       if (state != null && state != AppLifecycleState.resumed) return;
       _send();
     });
@@ -74,17 +75,21 @@ class Receipts extends _$Receipts {
   }
 
   void _send() {
-    final (:session, :person, room: _) = ref.read(currentChatProvider);
-    final (room: shown, :events) = ref.read(shownTimelineProvider);
-    final policy = ref.read(controlProvider(session));
-    final ghost = ref.read(ghostProvider(session));
+    final (:LoomSession session, :Contact person, room: _) = ref.read(
+      currentChatProvider,
+    );
+    final (room: String? shown, :IList<Event> events) = ref.read(
+      shownTimelineProvider,
+    );
+    final Control policy = ref.read(controlProvider(session));
+    final GhostController ghost = ref.read(ghostProvider(session));
     final incoming = <String, String>{};
     final newest = <String, String>{};
-    final routes = person.routes;
-    final watch =
+    final List<Endpoint> routes = person.routes;
+    final bool watch =
         _peeked.isNotEmpty ||
         routes.any((r) => ghost.isRoomProtected(r.roomId));
-    for (final e in events.unlockView.reversed) {
+    for (final Event e in events.unlockView.reversed) {
       newest.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
       if (e.delivery == Delivery.received) {
         incoming.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
@@ -95,7 +100,7 @@ class Receipts extends _$Receipts {
       }
     }
     for (final route in routes) {
-      final room = route.roomId;
+      final String room = route.roomId;
       if (shown != null && room != shown) continue;
       if (ghost.isRoomProtected(room)) {
         _peeked[room] = incoming[room];
@@ -103,14 +108,14 @@ class Receipts extends _$Receipts {
         continue;
       }
       if (_peeked.containsKey(room)) {
-        final fresh = incoming[room];
+        final String? fresh = incoming[room];
         if (fresh == null || fresh == _peeked[room]) {
           policy.record(room, "Waiting for a new incoming message");
           continue;
         }
         _peeked.remove(room);
       }
-      final id = newest[room];
+      final String? id = newest[room];
       if (id == null || id == _readUpTo[room] || !_reading.add(room)) {
         continue;
       }
@@ -128,7 +133,7 @@ class Receipts extends _$Receipts {
       _schedule();
     } on Object {
       if (!ref.mounted) return;
-      final tries = _tries.update(room, (n) => n + 1, ifAbsent: () => 1);
+      final int tries = _tries.update(room, (n) => n + 1, ifAbsent: () => 1);
       if (tries <= 3 && !(_retry?.isActive ?? false)) {
         _retry = Timer(Duration(seconds: 1 << (tries - 1)), _schedule);
       }

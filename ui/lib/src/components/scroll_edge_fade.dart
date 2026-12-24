@@ -32,7 +32,7 @@ class UnfadedScrollbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
+    final MediaQueryData media = MediaQuery.of(context);
     // The scrollbar takes its insets from the media padding.
     return MediaQuery(
       data: media.copyWith(
@@ -88,9 +88,9 @@ class ScrollEdgeFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surface = Theme.of(context).scaffoldBackgroundColor;
-    final bottom = this.bottom || clearance > 0 || overhang > 0;
-    final solid = extent <= 0 ? 0.0 : clearance / extent;
+    final Color surface = Theme.of(context).scaffoldBackgroundColor;
+    final bool bottom = this.bottom || clearance > 0 || overhang > 0;
+    final double solid = extent <= 0 ? 0.0 : clearance / extent;
     return Positioned(
       top: bottom ? null : 0,
       bottom: bottom ? -overhang : null,

@@ -15,16 +15,16 @@ class KnotLoader extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final still = MediaQuery.disableAnimationsOf(c);
-    final pulse = useAnimationController(
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final bool still = MediaQuery.disableAnimationsOf(c);
+    final AnimationController pulse = useAnimationController(
       duration: const Duration(milliseconds: 1400),
     );
     useEffect(() {
       if (!still) pulse.repeat(reverse: true);
       return null;
     }, [still]);
-    final counted = done != null && total != null && total! > 0;
+    final bool counted = done != null && total != null && total! > 0;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

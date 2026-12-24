@@ -44,7 +44,7 @@ void main() {
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
     );
-    final dir = Directory.systemTemp.createTempSync("loom-92");
+    final Directory dir = Directory.systemTemp.createTempSync("loom-92");
     addTearDown(() => dir.deleteSync(recursive: true));
     String? suggested;
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -56,10 +56,12 @@ void main() {
       },
     );
     final session = _Files();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     const source = '{"url":"mxc://example.test/audit"}';
-    final Event file = Event(
+    final file = Event(
       id: "file",
       roomId: room,
       eventId: "file",

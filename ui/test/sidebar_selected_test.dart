@@ -26,10 +26,10 @@ void main() {
         t.view.resetDevicePixelRatio();
       });
       final session = MockLoom();
-      final pinned = session.book.contacts.firstWhere(
+      final Contact pinned = session.book.contacts.firstWhere(
         (p) => session.book.pins.contains(p.id),
       );
-      final recent = session.book.contacts.firstWhere(
+      final Contact recent = session.book.contacts.firstWhere(
         (p) =>
             !session.book.pins.contains(p.id) &&
             !session.book.folders.containsKey(p.id) &&
@@ -44,19 +44,19 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+      final Color hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
 
       Color? rowColor(String id) {
-        final row = find.byKey(ValueKey(id));
+        final Finder row = find.byKey(ValueKey(id));
         // The fill sits still under the swipe, not on the sliding row.
-        final fill = find.descendant(
+        final Finder fill = find.descendant(
           of: row,
           matching: find.byKey(const ValueKey("row fill")),
         );
         return t.widget<ColoredBox>(fill).color;
       }
 
-      final pin = find.descendant(
+      final Finder pin = find.descendant(
         of: find.byKey(ValueKey(pinned.id)),
         matching: find.byType(PinDrag),
       );
@@ -74,9 +74,9 @@ void main() {
       await t.tap(find.byKey(ValueKey(pinned.id)));
       await t.pumpAndSettle();
       check(rowColor(recent.id)).equals(Colors.transparent);
-      final pinWidget = t.widget<PinDrag>(pin);
+      final PinDrag pinWidget = t.widget<PinDrag>(pin);
       check(pinWidget.selected).isTrue();
-      final pinMaterial = find.descendant(
+      final Finder pinMaterial = find.descendant(
         of: find.byKey(ValueKey(pinned.id)),
         matching: find.byType(Material),
       );
@@ -95,7 +95,7 @@ void main() {
       t.view.resetDevicePixelRatio();
     });
     final session = MockLoom();
-    final recent = session.book.contacts.firstWhere(
+    final Contact recent = session.book.contacts.firstWhere(
       (p) =>
           !session.book.pins.contains(p.id) &&
           !session.book.folders.containsKey(p.id) &&
@@ -112,8 +112,8 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
-    final fill = find.descendant(
+    final Color hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+    final Finder fill = find.descendant(
       of: find.byKey(ValueKey(recent.id)),
       matching: find.byKey(const ValueKey("row fill")),
     );
@@ -154,7 +154,7 @@ void main() {
         "${inboxReadable ? "leaves it to" : "hides it from"} screen readers", (
       t,
     ) async {
-      final semantics = t.ensureSemantics();
+      final SemanticsHandle semantics = t.ensureSemantics();
       SharedPreferences.setMockInitialValues({});
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = size;
@@ -166,7 +166,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final row = find.semantics.byLabel(RegExp("Lev Novak"));
+      final SemanticsFinder row = find.semantics.byLabel(RegExp("Lev Novak"));
       check(row.evaluate()).isNotEmpty();
 
       await t.tap(find.text("Remy Diaz").hitTestable().first);
@@ -200,8 +200,8 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    for (final row in t.widgetList<SwipeRow>(find.byType(SwipeRow))) {
-      final fill = find.descendant(
+    for (final SwipeRow row in t.widgetList<SwipeRow>(find.byType(SwipeRow))) {
+      final Finder fill = find.descendant(
         of: find.byWidget(row),
         matching: find.byKey(const ValueKey("row fill")),
       );

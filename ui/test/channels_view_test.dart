@@ -43,7 +43,7 @@ void main() {
   Future<void> send(WidgetTester t, String name) async {
     await t.tap(find.byTooltip("Chats"));
     await t.pumpAndSettle();
-    final chat = find.text(name).first;
+    final Finder chat = find.text(name).first;
     await t.ensureVisible(chat);
     await t.pumpAndSettle();
     await t.longPress(chat);
@@ -59,7 +59,7 @@ void main() {
   String room(MockLoom session, String id) =>
       session.book.contacts.firstWhere((p) => p.id == id).routes.first.roomId;
   Finder key(String name) => find.byKey(ValueKey(name));
-  final dimmed = find.byWidgetPredicate(
+  final Finder dimmed = find.byWidgetPredicate(
     (w) => w is Opacity && w.opacity == .56,
   );
 
@@ -71,9 +71,9 @@ void main() {
     }
     check(find.text("Servers & communities")).findsOne();
     check(key("card edits")).findsOne();
-    check(
-      t.getSemantics(find.byTooltip("All")),
-    ).has((n) => n.label, "label").equals("All");
+    check(t.getSemantics(find.byTooltip("All")))
+        .has((n) => n.label, "label")
+        .equals("All");
 
     await t.tap(find.byTooltip("Field Notes"));
     await t.pumpAndSettle();
@@ -163,25 +163,22 @@ void main() {
     );
     await send(t, "Remy Diaz");
     check(find.byTooltip("Field Notes")).findsExactly(2);
-    final discord = key("server discord/Field Notes");
-    final space = key("server chat/Field Notes");
+    final Finder discord = key("server discord/Field Notes");
+    final Finder space = key("server chat/Field Notes");
     check(
       find.descendant(of: discord, matching: find.text("3 channels · Discord")),
     ).findsOne();
     check(
       find.descendant(of: space, matching: find.textContaining("1 channel · ")),
     ).findsOne();
-    check(
-      find.descendant(of: space, matching: key("card remy")),
-    ).findsOne();
-    check(
-      find.descendant(of: discord, matching: key("card remy")),
-    ).findsNothing();
+    check(find.descendant(of: space, matching: key("card remy"))).findsOne();
+    check(find.descendant(of: discord, matching: key("card remy")))
+        .findsNothing();
 
     // Each tile filters to its own.
     await t.tap(find.byTooltip("Field Notes").last);
     await t.pumpAndSettle();
-    final one = find.textContaining("1 channel · ").evaluate().isNotEmpty;
+    final bool one = find.textContaining("1 channel · ").evaluate().isNotEmpty;
     check(key("card remy").evaluate().isNotEmpty).equals(one);
     check(key("card gear").evaluate().isNotEmpty).equals(!one);
   });
@@ -191,9 +188,11 @@ void main() {
   ) async {
     final session = MockLoom();
     await channels(t, session);
-    final container = ProviderScope.containerOf(t.element(find.byType(Inbox)));
-    final prefs = container.read(controlProvider(session));
-    final header = find.descendant(
+    final ProviderContainer container = ProviderScope.containerOf(
+      t.element(find.byType(Inbox)),
+    );
+    final Control prefs = container.read(controlProvider(session));
+    final Finder header = find.descendant(
       of: key("server Cutting Room"),
       matching: find.text("Cutting Room"),
     );
@@ -226,12 +225,10 @@ void main() {
     await session.setMuted(roomId: room(session, "edits"), on: true);
     await channels(t, session);
     check(key("card edits")).findsNothing();
-    check(
-      find.descendant(of: key("server Cutting Room"), matching: dimmed),
-    ).findsOne();
-    check(
-      find.descendant(of: key("server Field Notes"), matching: dimmed),
-    ).findsNothing();
+    check(find.descendant(of: key("server Cutting Room"), matching: dimmed))
+        .findsOne();
+    check(find.descendant(of: key("server Field Notes"), matching: dimmed))
+        .findsNothing();
   });
 
   testWidgets("pinned channels are one line of chips, and stay listed", (
@@ -255,11 +252,10 @@ void main() {
     await t.pumpAndSettle();
 
     check(find.byType(SliverGrid)).findsNothing();
-    final strip = key("channel pins");
+    final Finder strip = key("channel pins");
     check(strip).findsOne();
-    check(
-      find.descendant(of: strip, matching: find.text("Darkroom")),
-    ).findsOne();
+    check(find.descendant(of: strip, matching: find.text("Darkroom")))
+        .findsOne();
     check(
       t.getTopLeft(key("pin darkroom")).dy,
       because: "one line",
@@ -306,9 +302,8 @@ void main() {
       t.getTopLeft(key("active studio")).dy,
       because: "newest first",
     ).isLessThan(t.getTopLeft(key("active darkroom")).dy);
-    check(
-      t.getTopLeft(key("active darkroom")).dy,
-    ).isLessThan(t.getTopLeft(find.text("Servers & communities")).dy);
+    check(t.getTopLeft(key("active darkroom")).dy)
+        .isLessThan(t.getTopLeft(find.text("Servers & communities")).dy);
 
     // A muted channel does not ask for attention.
     await session.setMuted(roomId: room(session, "studio"), on: true);
@@ -332,13 +327,12 @@ void main() {
     await session.setMuted(roomId: room(session, "gear"), on: true);
     await t.pumpAndSettle();
     check(find.text("Muted")).findsOne();
-    final muted = t.getTopLeft(find.text("Muted")).dy;
+    final double muted = t.getTopLeft(find.text("Muted")).dy;
     check(t.getTopLeft(key("card darkroom")).dy).isLessThan(muted);
     check(t.getTopLeft(key("card gear")).dy).isGreaterThan(muted);
     check(find.ancestor(of: key("card gear"), matching: dimmed)).findsOne();
-    check(
-      find.ancestor(of: key("card darkroom"), matching: dimmed),
-    ).findsNothing();
+    check(find.ancestor(of: key("card darkroom"), matching: dimmed))
+        .findsNothing();
   });
 
   testWidgets("the wide layout highlights the open channel", (t) async {
@@ -356,7 +350,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
-    final hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
+    final Color hover = Theme.of(t.element(find.byType(Inbox))).hoverColor;
     // A row's fill sits still under its swipe, not on the sliding row.
     Color? fill(String name) => t
         .widget<ColoredBox>(

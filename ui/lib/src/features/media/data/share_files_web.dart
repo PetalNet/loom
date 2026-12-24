@@ -6,7 +6,7 @@ import "package:web/web.dart" as web;
 /// Whether the browser can share files. Desktop Firefox has no Web Share API,
 /// and some browsers share only links and text.
 final bool canShareFiles = () {
-  final navigator = web.window.navigator;
+  final web.Navigator navigator = web.window.navigator;
   if (!navigator.has("canShare")) return false;
   final probe = web.File(
     <JSAny>[].toJS,

@@ -86,19 +86,20 @@ class _VerificationState extends State<VerificationPage> {
           if (!s.hasData) {
             return const KnotLoader();
           }
-          final data = s.requireData;
-          final verification = widget.session.verification;
+          final E2eeStatus data = s.requireData;
+          final DeviceVerification? verification = widget.session.verification;
           final canVerify = verification != null;
           // Nobody has set encryption up for this account, so there is no
           // other device to ask and no recovery key to enter: only making
           // one can work. A verified device whose account has keys but no
           // recovery can add it too.
-          final fresh = !data.hasIdentity;
-          final noRecovery = !hasKey && (fresh || data.recovery == "Disabled");
-          final canSetUp =
+          final bool fresh = !data.hasIdentity;
+          final bool noRecovery =
+              !hasKey && (fresh || data.recovery == "Disabled");
+          final bool canSetUp =
               !hasKey &&
               (fresh || (data.recovery == "Disabled" && data.deviceVerified));
-          final cs = Theme.of(c).colorScheme;
+          final ColorScheme cs = Theme.of(c).colorScheme;
           // Fields inside a tonal card sit one tone up from it.
           InputDecoration field(String hint, {String? errorText}) =>
               InputDecoration(
@@ -181,9 +182,8 @@ class _VerificationState extends State<VerificationPage> {
                       onPressed: busy
                           ? null
                           : () async {
-                              final made = await c.showRecoverySetup(
-                                widget.session,
-                              );
+                              final RecoverySetupResult made = await c
+                                  .showRecoverySetup(widget.session);
                               // A setup that stopped halfway may still
                               // have made the account's keys.
                               if (!mounted) return;
@@ -213,9 +213,7 @@ class _VerificationState extends State<VerificationPage> {
                         onPressed: busy
                             ? null
                             : () async {
-                                if (await c.showVerification(
-                                      verification,
-                                    ) &&
+                                if (await c.showVerification(verification) &&
                                     mounted) {
                                   setState(() {
                                     status = widget.session.e2EeStatus();

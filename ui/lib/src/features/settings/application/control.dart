@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/legacy.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -40,7 +41,7 @@ final ChangeNotifierProviderFamily<Control, LoomSession> controlProvider =
       );
       ref
         ..listen(roomListProvider(session), (_, next) {
-          final rooms = next.value;
+          final IList<RoomSummary>? rooms = next.value;
           if (rooms != null) control.updateRooms(rooms);
         }, fireImmediately: true)
         ..listen(syncStatusProvider(session), (_, next) {
@@ -55,8 +56,8 @@ const _legacyFlags = {
 };
 
 Future<void> purgeSettings(String userId) async {
-  final store = await SharedPreferences.getInstance();
-  for (final key in store.getKeys().where(
+  final SharedPreferences store = await SharedPreferences.getInstance();
+  for (final String key in store.getKeys().where(
     (k) =>
         _legacyFlags.containsKey(k) ||
         k.startsWith(_prefix(userId)) ||
@@ -94,18 +95,18 @@ class Control extends ChangeNotifier {
   // Claim the old device-wide preferences once, for the current login.
   // Never overwrite an explicit setting or delete the only copy on failure.
   Future<void> _carryForwardFlags(SharedPreferences prefs) async {
-    final legacy = {
+    final Map<String, bool> legacy = {
       for (final key in _legacyFlags.keys)
         if (prefs.get(key) case final bool value) key: value,
     };
     if (legacy.isEmpty) return;
-    final global = _values.putIfAbsent("global", () => {});
-    for (final entry in legacy.entries) {
+    final Map<String, Object> global = _values.putIfAbsent("global", () => {});
+    for (final MapEntry<String, bool> entry in legacy.entries) {
       global.putIfAbsent(_legacyFlags[entry.key]!, () => entry.value);
     }
     try {
       if (await prefs.setString(_key("global"), jsonEncode(global))) {
-        for (final key in legacy.keys) {
+        for (final String key in legacy.keys) {
           await prefs.remove(key);
         }
       }
@@ -161,29 +162,29 @@ class Control extends ChangeNotifier {
   bool _disposed = false;
   static final _live = Expando<Control>();
   static Future<Control> forSession(LoomSession session) async {
-    final current = _live[session];
+    final Control? current = _live[session];
     if (current != null && !current._disposed) return current;
     return await load(session.userId());
   }
 
   static Future<Control> load(String userId) async {
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     return Control(userId, prefs);
   }
 
   String _key(String scope) => "${_prefix(user)}$scope";
   void _readStore() {
-    final prefix = _prefix(user);
-    for (final key in store?.getKeys() ?? const <String>{}) {
+    final String prefix = _prefix(user);
+    for (final String key in store?.getKeys() ?? const <String>{}) {
       if (!key.startsWith(prefix)) continue;
       try {
-        final data = (jsonDecode(store!.getString(key)!) as Map)
-            .cast<String, Object>();
-        final scope = key.substring(prefix.length);
+        final Map<String, Object> data =
+            (jsonDecode(store!.getString(key)!) as Map).cast<String, Object>();
+        final String scope = key.substring(prefix.length);
         if (scope == "registry") {
-          for (final entry in data.entries) {
-            final pair = (entry.value as List).cast<String>();
+          for (final MapEntry<String, Object> entry in data.entries) {
+            final List<String> pair = (entry.value as List).cast<String>();
             _services[entry.key] = pair.first;
             _rooms[entry.key] = pair.last;
           }
@@ -197,23 +198,23 @@ class Control extends ChangeNotifier {
   }
 
   void observe(RoomSummary room) {
-    final id = room.bridgeAccount;
+    final String? id = room.bridgeAccount;
     // A bridge bot's management chat is a Matrix chat with the bot, whatever
     // network the bot bridges: it belongs to the Matrix account, not to an
     // account on that network waiting to be assigned.
-    final n = room.isBridgeBot && id == null
+    final String n = room.isBridgeBot && id == null
         ? Network.matrix.name
         : networkOf(room.network).name;
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
     switch (room.bridgeHost) {
-      case final host? when !room.isBridgeBot:
+      case final String host? when !room.isBridgeBot:
         _hosts[room.id] = (host: host, bridge: _bridgeOf(id));
       case _:
         _hosts.remove(room.id);
     }
-    final before = _rooms[room.id];
-    final scope = _rooms[room.id] = id != null
+    final String? before = _rooms[room.id];
+    final String scope = _rooms[room.id] = id != null
         ? "account:$n:$id"
         : n == "matrix"
         ? "account:matrix:home"
@@ -231,8 +232,8 @@ class Control extends ChangeNotifier {
   /// A chat assigned by hand to an account that was renamed (see
   /// [_renameAccount]) follows it to the new name.
   void _followAccount(String id) {
-    final n = _services[id];
-    final manual = assigned(id);
+    final String? n = _services[id];
+    final String? manual = assigned(id);
     if (n == null ||
         manual == null ||
         !manual.startsWith("account:") ||
@@ -254,7 +255,7 @@ class Control extends ChangeNotifier {
   /// for the account move with it; anything already saved under the new
   /// name wins.
   void _renameAccount(String from, String to) {
-    final old = _values.remove(from);
+    final Map<String, Object>? old = _values.remove(from);
     if (old == null) return;
     _values[to] = {...old, ...?_values[to]};
     _moved = true;
@@ -266,7 +267,7 @@ class Control extends ChangeNotifier {
   bool _moved = false;
 
   void _save(String scope) {
-    final items = _values[scope];
+    final Map<String, Object>? items = _values[scope];
     unawaited(
       items == null || items.isEmpty
           ? store?.remove(_key(scope))
@@ -291,9 +292,10 @@ class Control extends ChangeNotifier {
     final present = <String>{};
     for (final room in rooms) {
       present.add(room.id);
-      final previous = _rooms[room.id];
-      final service = _services[room.id];
-      final bridge = _bridges[room.id] ?? (name: null, icon: null);
+      final String? previous = _rooms[room.id];
+      final String? service = _services[room.id];
+      final ({String? icon, String? name}) bridge =
+          _bridges[room.id] ?? (name: null, icon: null);
       observe(room);
       if (networkOf(room.network).generic && bridge != _bridges[room.id]) {
         redraw = true;
@@ -321,16 +323,16 @@ class Control extends ChangeNotifier {
     final hosts = <String, Map<String, Set<String>>>{};
     for (final MapEntry(:key, :value) in _hosts.entries) {
       if (_services[key] case final service?) {
-        final names = (hosts[service] ??= {})[value.host] ??= {};
+        final Set<String> names = (hosts[service] ??= {})[value.host] ??= {};
         if (value.bridge case final name?) names.add(name);
       }
     }
-    final named = {
+    final Set<String> named = {
       for (final MapEntry(key: service, value: by) in hosts.entries)
         for (final MapEntry(key: host, value: names) in by.entries)
           if (names.length > 1) "$service $host",
     };
-    final shared = {
+    final Set<String> shared = {
       for (final MapEntry(:key, :value) in hosts.entries)
         if (value.length > 1 || named.any((n) => n.startsWith("$key "))) key,
     };
@@ -350,7 +352,7 @@ class Control extends ChangeNotifier {
   /// [label] for a room, with who runs its bridge when another bridge
   /// reaches the same network: two "Google Messages" would look alike (#43).
   String _hosted(String id, String label) => switch (_by(id)) {
-    final by? => "$label · $by",
+    final String by? => "$label · $by",
     null => label,
   };
 
@@ -358,10 +360,10 @@ class Control extends ChangeNotifier {
   /// reaches the same network; with the bridge's own name, "Self-hosted
   /// (sh-gmessages2)", when that other bridge has the same host.
   String? _by(String id) {
-    final service = _services[id];
-    final bridge = _hosts[id];
+    final String? service = _services[id];
+    final ({String? bridge, String host})? bridge = _hosts[id];
     if (bridge == null || !_shared.contains(service)) return null;
-    final by = hostLabel(bridge.host);
+    final String? by = hostLabel(bridge.host);
     return by != null &&
             bridge.bridge != null &&
             _named.contains("$service ${bridge.host}")
@@ -371,14 +373,11 @@ class Control extends ChangeNotifier {
 
   /// An account's name: the one chosen for it, else its network, with who
   /// runs the bridge when two bridges reach that network.
-  String scopeName(String scope, Network network) => value(
-    "name",
-    switch (scopeHost(scope, network)) {
-      final by? => "${network.label} · $by",
-      null => network.label,
-    },
-    scope: scope,
-  );
+  String scopeName(String scope, Network network) =>
+      value("name", switch (scopeHost(scope, network)) {
+        final String by? => "${network.label} · $by",
+        null => network.label,
+      }, scope: scope);
 
   /// Who runs an account's bridge, as [_by] words it, only when two bridges
   /// reach [network].
@@ -409,11 +408,11 @@ class Control extends ChangeNotifier {
   String? assigned(String id) => local("assignment", roomScope(id)) as String?;
   String? account(String id) {
     if (id.startsWith("local:")) {
-      final end = id.indexOf(":", 6);
+      final int end = id.indexOf(":", 6);
       return end < 0 ? id : id.substring(0, end);
     }
-    final auto = detected(id);
-    final manual = assigned(id);
+    final String? auto = detected(id);
+    final String? manual = assigned(id);
     if (auto != null && manual != null && auto != manual) return null;
     return auto ??
         (manual != null && manual.startsWith("account:${service(id)}:")
@@ -426,8 +425,8 @@ class Control extends ChangeNotifier {
   Network? scopeNetwork(String? scope) {
     if (scope == null) return null;
     if (scope.startsWith("room:")) {
-      final id = scope.substring(5);
-      final serviceName = service(id);
+      final String id = scope.substring(5);
+      final String? serviceName = service(id);
       if (serviceName != null) return Network.values.asNameMap()[serviceName];
       return scopeNetwork(account(id));
     }
@@ -438,7 +437,7 @@ class Control extends ChangeNotifier {
   }
 
   Iterable<String> get mutedAppleRooms {
-    final prefix = roomScope("$localApple:");
+    final String prefix = roomScope("$localApple:");
     return _values.keys
         .where(
           (scope) => scope.startsWith(prefix) && local("muted", scope) == true,
@@ -456,7 +455,7 @@ class Control extends ChangeNotifier {
   SettingSource source(String key, String scope) {
     if (local(key, scope) != null) return SettingSource.here;
     if (scope.startsWith("room:")) {
-      final owner = account(scope.substring(5));
+      final String? owner = account(scope.substring(5));
       if (owner != null && local(key, owner) != null) {
         return SettingSource.account;
       }
@@ -467,23 +466,23 @@ class Control extends ChangeNotifier {
   T value<T extends Object>(String key, T fallback, {String? scope}) {
     // Carry forward an older service-wide preference only as the default.
     // Each account or chat can then override it independently.
-    final v = local(key, scope);
+    final Object? v = local(key, scope);
     if (v is T) return v;
     if (scope != null && scope.startsWith("room:")) {
-      final owner = account(scope.substring(5));
+      final String? owner = account(scope.substring(5));
       if (owner != null) {
-        final item = local(key, owner);
+        final Object? item = local(key, owner);
         if (item is T) return item;
       }
     }
-    final global = local(key, null);
+    final Object? global = local(key, null);
     if (global is T) return global;
     // Before per-account settings, these booleans were stored by service.
     // Read them only when no global, account or room override exists.
     if (_networkKeys.contains(key)) {
-      final service = scopeNetwork(scope);
+      final Network? service = scopeNetwork(scope);
       if (service != null) {
-        final old = store?.get("network.$user.${service.name}.$key");
+        final Object? old = store?.get("network.$user.${service.name}.$key");
         if (old is T) return old;
       }
     }
@@ -506,7 +505,7 @@ class Control extends ChangeNotifier {
 
   /// [mark] for an account or room [scope].
   String scopeMark(String scope) {
-    final chosen = value("iconData", "", scope: scope);
+    final String chosen = value("iconData", "", scope: scope);
     if (chosen.isNotEmpty) return chosen;
     if (scope.startsWith("room:")) return _bridgeMark(scope.substring(5)) ?? "";
     return _bridges.keys
@@ -518,15 +517,15 @@ class Control extends ChangeNotifier {
   }
 
   String? _bridgeMark(String id) {
-    final icon = _bridges[id]?.icon;
+    final String? icon = _bridges[id]?.icon;
     if (icon == null) return null;
-    final net = Network.values.asNameMap()[_services[id]];
+    final Network? net = Network.values.asNameMap()[_services[id]];
     return net != null && net.generic ? "$mediaMark$icon" : null;
   }
 
   Future<void> set(String key, Object? value, {String? scope}) async {
-    final s = scope ?? "global";
-    final items = _values.putIfAbsent(s, () => {});
+    final String s = scope ?? "global";
+    final Map<String, Object> items = _values.putIfAbsent(s, () => {});
     if (value == null) {
       items.remove(key);
     } else {
@@ -552,7 +551,7 @@ class Control extends ChangeNotifier {
         localRoomsRevision++;
       }
     }
-    final write = items.isEmpty
+    final Future<bool>? write = items.isEmpty
         ? store?.remove(_key(s))
         : store?.setString(_key(s), jsonEncode(items));
     if (!_disposed) notifyListeners();

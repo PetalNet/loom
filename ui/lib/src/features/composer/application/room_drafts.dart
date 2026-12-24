@@ -36,7 +36,7 @@ class RoomDrafts {
   static final _pushing = <String, Future<void>>{};
 
   _Entry? _entry(String room) {
-    final raw = prefs?.getString(_key(room));
+    final String? raw = prefs?.getString(_key(room));
     return raw == null
         ? null
         : _decode(jsonDecode(raw) as Map<String, Object?>);
@@ -73,27 +73,27 @@ class RoomDrafts {
   );
 
   void _remove(String room) {
-    final key = _key(room);
+    final String key = _key(room);
     if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
   }
 
   static bool _empty(_Entry e) => e.text.isEmpty && e.reply == null;
 
   ({String text, Event? reply}) read(String room) {
-    final e = _entry(room);
+    final _Entry? e = _entry(room);
     return (text: e?.text ?? "", reply: e?.reply);
   }
 
   void write(String room, String text, Event? reply) {
-    final old = _entry(room);
-    final remote = old?.remote ?? false;
+    final _Entry? old = _entry(room);
+    final bool remote = old?.remote ?? false;
     if (text.isEmpty && reply == null && !remote) return _remove(room);
     if (old != null &&
         old.text == text &&
         old.reply?.eventId == reply?.eventId) {
       return;
     }
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final int now = DateTime.now().millisecondsSinceEpoch;
     _store(room, (
       text: text,
       reply: reply,
@@ -108,9 +108,9 @@ class RoomDrafts {
   /// time. Throws where the account can't take it (offline, or a device that
   /// hasn't been verified); the draft then stays here and is retried.
   Future<void> push(LoomSession session, String room) async {
-    final key = _key(room);
+    final String key = _key(room);
     // One upload per room at a time; it picks up whatever is newest.
-    final running = _pushing[key] ??= _push(session, room);
+    final Future<void> running = _pushing[key] ??= _push(session, room);
     try {
       await running;
     } finally {
@@ -120,7 +120,7 @@ class RoomDrafts {
 
   Future<void> _push(LoomSession session, String room) async {
     while (true) {
-      final e = _entry(room);
+      final _Entry? e = _entry(room);
       if (e == null || e.synced) return;
       // From here the account may hold it, even if the reply is lost.
       if (!e.remote) {
@@ -133,7 +133,7 @@ class RoomDrafts {
         ));
       }
       await session.writeDraft(roomId: room, data: jsonEncode(_encode(e)));
-      final now = _entry(room);
+      final _Entry? now = _entry(room);
       if (now == null) return;
       if (now.ts != e.ts) continue;
       if (_empty(e)) return _remove(room);
@@ -157,26 +157,26 @@ class RoomDrafts {
   ) async {
     _Entry? theirs;
     try {
-      final raw = await session.readDraft(roomId: room);
+      final String? raw = await session.readDraft(roomId: room);
       if (raw != null) {
         theirs = _decode(jsonDecode(raw) as Map<String, Object?>);
       }
     } on Object {
       // Not readable on this device: keep working from the copy here.
     }
-    final mine = _entry(room);
+    final _Entry? mine = _entry(room);
     if (theirs == null || theirs.ts <= (mine?.ts ?? -1)) return read(room);
     if (mine != null && !mine.synced && !_empty(mine)) {
       // What was typed here never reached the account, so the account's
       // copy was written without knowing about it and can't stand in for
       // it. Keep this text, add theirs after it if it says something else,
       // and date the result after both so it goes out as the newest.
-      final text = _empty(theirs) || mine.text.contains(theirs.text)
+      final String text = _empty(theirs) || mine.text.contains(theirs.text)
           ? mine.text
           : mine.text.isEmpty
           ? theirs.text
           : "${mine.text}\n${theirs.text}";
-      final reply = mine.reply ?? theirs.reply;
+      final Event? reply = mine.reply ?? theirs.reply;
       _store(room, (
         text: text,
         reply: reply,
@@ -203,7 +203,7 @@ class RoomDrafts {
   /// Sends every draft the account doesn't have yet, then counts the ones
   /// that still exist only on this device.
   Future<int> flush(LoomSession session) async {
-    final rooms = [
+    final List<String> rooms = [
       for (final key in prefs?.getKeys() ?? const <String>{})
         if (isAccountDraft(key, user))
           (jsonDecode(key.substring("draft.".length)) as List<Object?>)[1]!
@@ -222,9 +222,9 @@ class RoomDrafts {
   /// How many drafts exist only on this device.
   int get unsynced {
     var n = 0;
-    for (final key in prefs?.getKeys() ?? const <String>{}) {
+    for (final String key in prefs?.getKeys() ?? const <String>{}) {
       if (!isAccountDraft(key, user)) continue;
-      final e = _decode(
+      final _Entry e = _decode(
         jsonDecode(prefs!.getString(key)!) as Map<String, Object?>,
       );
       if (!e.synced && !_empty(e)) n++;

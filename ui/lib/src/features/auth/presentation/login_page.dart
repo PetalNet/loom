@@ -24,7 +24,7 @@ enum SignInStep { password, requestCode, code }
 /// error (anyhow chains, HTTP bodies) never reaches the screen; it goes to
 /// the debug log instead.
 String signInError(Object e, SignInStep step) {
-  final s = e.toString().toLowerCase();
+  final String s = e.toString().toLowerCase();
   bool any(List<String> words) => words.any(s.contains);
   if (any(["m_forbidden", "invalid username or password"])) {
     // Servers don't say whether the account exists.
@@ -102,30 +102,31 @@ class LoginPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final signIn = ref.watch(signInProvider);
-    final beeper = useState(!signIn.passwords);
-    final server = useTextEditingController();
-    final user = useTextEditingController();
-    final password = useTextEditingController();
-    final email = useTextEditingController();
-    final code = useTextEditingController();
-    final request = useState<String?>(null);
+    final SignIn signIn = ref.watch(signInProvider);
+    final ValueNotifier<bool> beeper = useState(!signIn.passwords);
+    final TextEditingController server = useTextEditingController();
+    final TextEditingController user = useTextEditingController();
+    final TextEditingController password = useTextEditingController();
+    final TextEditingController email = useTextEditingController();
+    final TextEditingController code = useTextEditingController();
+    final ValueNotifier<String?> request = useState<String?>(null);
     // Shown on the field it is about.
-    final error = useState<({TextEditingController field, String text})?>(null);
-    final busy = useState(false);
-    final showPassword = useState(false);
-    final verify = beeper.value && request.value != null;
+    final ValueNotifier<({TextEditingController field, String text})?> error =
+        useState<({TextEditingController field, String text})?>(null);
+    final ValueNotifier<bool> busy = useState(false);
+    final ValueNotifier<bool> showPassword = useState(false);
+    final bool verify = beeper.value && request.value != null;
 
     // A full Matrix ID names its homeserver. The field is for a bare username
     // and for an ID whose lookup failed.
-    final typed = useValueListenable(user).text.trim();
-    final lookupFailed = useState<String?>(null);
-    final askServer =
+    final String typed = useValueListenable(user).text.trim();
+    final ValueNotifier<String?> lookupFailed = useState<String?>(null);
+    final bool askServer =
         typed.isNotEmpty &&
         (!typed.startsWith("@") || lookupFailed.value == typed);
-    final serverText = useValueListenable(server).text.trim();
+    final String serverText = useValueListenable(server).text.trim();
     final typedServer = askServer ? serverText : "";
-    final offerBeeper =
+    final bool offerBeeper =
         _email.hasMatch(typed) ||
         _beeperServer.hasMatch(
           typedServer.isEmpty && typed.startsWith("@")
@@ -136,7 +137,7 @@ class LoginPage extends HookConsumerWidget {
     /// The homeserver URL to sign [account] in to. A server typed in the
     /// visible homeserver field wins over the Matrix ID's.
     Future<String> discover(String account) async {
-      final found = await signIn
+      final ({String homeserver, bool password}) found = await signIn
           .discover(
             user: typedServer.isEmpty ? account : "",
             homeserver: typedServer,
@@ -166,19 +167,19 @@ class LoginPage extends HookConsumerWidget {
       if (busy.value) return;
       error.value = null;
       busy.value = true;
-      final step = !beeper.value
+      final SignInStep step = !beeper.value
           ? SignInStep.password
           : request.value == null
           ? SignInStep.requestCode
           : SignInStep.code;
-      var field = switch (step) {
+      TextEditingController field = switch (step) {
         SignInStep.password => user,
         SignInStep.requestCode => email,
         SignInStep.code => code,
       };
       try {
         if (!beeper.value) {
-          final account = user.text.trim();
+          final String account = user.text.trim();
           if (account.isEmpty) {
             throw const FormatException("Enter your Matrix ID");
           }
@@ -190,7 +191,7 @@ class LoginPage extends HookConsumerWidget {
             throw const FormatException("Enter your password");
           }
           if (typedServer.isNotEmpty) field = server;
-          final homeserver = await discover(account);
+          final String homeserver = await discover(account);
           if (!c.mounted) return;
           field = password;
           await done(
@@ -204,17 +205,14 @@ class LoginPage extends HookConsumerWidget {
           if (!_email.hasMatch(email.text.trim())) {
             throw const FormatException("Enter an email address");
           }
-          final id = await signIn.requestCode(email.text.trim());
+          final String id = await signIn.requestCode(email.text.trim());
           if (c.mounted) {
             FocusScope.of(c).unfocus();
             request.value = id;
           }
         } else {
           await done(
-            await signIn.code(
-              request: request.value!,
-              code: code.text.trim(),
-            ),
+            await signIn.code(request: request.value!, code: code.text.trim()),
           );
         }
       } on FormatException catch (e) {
@@ -487,8 +485,12 @@ class _EmailCodeInfo extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final tooltip = useMemoized(GlobalKey<TooltipState>.new);
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(c);
+    final GlobalKey<TooltipState> tooltip = useMemoized(
+      GlobalKey<TooltipState>.new,
+    );
+    final ThemeData(:ColorScheme colorScheme, :TextTheme textTheme) = Theme.of(
+      c,
+    );
     return Tooltip(
       key: tooltip,
       richMessage: TextSpan(

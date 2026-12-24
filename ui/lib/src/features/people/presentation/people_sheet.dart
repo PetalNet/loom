@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -156,48 +157,48 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final session = widget.session;
-    final room = widget.room;
-    final members = session == null || room == null
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final LoomSession? session = widget.session;
+    final String? room = widget.room;
+    final IList<Typer>? members = session == null || room == null
         ? null
         : ref.watch(shownMembersProvider((session, room)));
-    final profiles = session == null
+    final Profiles profiles = session == null
         ? Profiles.none
         : ref.watch(profilesProvider(session));
-    final byId = {
+    final Map<String, Typer> byId = {
       if (members != null)
         for (final m in members) m.userId: m,
     };
 
     String nameOf(String id) {
-      for (final raw in [
+      for (final String? raw in [
         byId[id]?.name,
         profiles[id]?.name,
         widget.known[id]?.name,
       ]) {
-        final name = raw?.trim() ?? "";
+        final String name = raw?.trim() ?? "";
         if (name.isNotEmpty) return name;
       }
-      final formatted = formatSenderId(id);
+      final String formatted = formatSenderId(id);
       return formatted.isEmpty ? id : formatted;
     }
 
     String? avatarOf(String id) =>
         byId[id]?.avatar ?? profiles[id]?.avatar ?? widget.known[id]?.avatar;
 
-    final rows = _rows();
+    final List<_Row> rows = _rows();
     // A raw ID only appears when two different people share a name.
     final sameName = <String, Set<String>>{};
     for (final r in rows) {
       (sameName[nameOf(r.person.userId)] ??= {}).add(r.person.userId);
     }
-    final tabs = widget.groups.length > 1;
-    final all = widget.groups.fold<int>(0, (n, g) => n + _unique(g).length);
-    final open = widget.onOpen;
+    final bool tabs = widget.groups.length > 1;
+    final int all = widget.groups.fold<int>(0, (n, g) => n + _unique(g).length);
+    final OpenPerson? open = widget.onOpen;
 
     void openPerson(String id) {
-      final name = nameOf(id);
+      final String name = nameOf(id);
       if (open != null) return open(context, id, name);
       if (session == null) return;
       unawaited(
@@ -211,7 +212,7 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
       );
     }
 
-    final single = !tabs ? widget.groups.firstOrNull?.label ?? "" : "";
+    final String single = !tabs ? widget.groups.firstOrNull?.label ?? "" : "";
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -285,13 +286,14 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                       padding: const EdgeInsets.only(bottom: 16),
                       itemCount: rows.length,
                       itemBuilder: (c, i) {
-                        final row = rows[i];
-                        final id = row.person.userId;
-                        final name = nameOf(id);
-                        final shared =
+                        final _Row row = rows[i];
+                        final String id = row.person.userId;
+                        final String name = nameOf(id);
+                        final bool shared =
                             (sameName[name]?.length ?? 0) > 1 && name != id;
-                        final second = row.person.note ?? (shared ? id : null);
-                        final end = widget.trailing?.call(c, id, name);
+                        final String? second =
+                            row.person.note ?? (shared ? id : null);
+                        final Widget? end = widget.trailing?.call(c, id, name);
                         return ListTile(
                           key: ValueKey("${row.group}/$id"),
                           // A control at the end brings its own space.
@@ -362,7 +364,7 @@ class _TabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
+    final ColorScheme cs = Theme.of(c).colorScheme;
     return Semantics(
       selected: selected,
       button: true,
@@ -436,8 +438,8 @@ class _PersonPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final clean = name.replaceFirst("@", "").trim();
-    final letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
+    final String clean = name.replaceFirst("@", "").trim();
+    final String letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
     final fallback = Container(
       width: _size,
       height: _size,
@@ -453,9 +455,9 @@ class _PersonPhoto extends StatelessWidget {
         ),
       ),
     );
-    final session = this.session;
+    final LoomSession? session = this.session;
     if (session == null) return fallback;
-    final source = avatar;
+    final String? source = avatar;
     if (source == null || source.isEmpty) {
       return own ? AccountPhoto(session: session, size: _size) : fallback;
     }

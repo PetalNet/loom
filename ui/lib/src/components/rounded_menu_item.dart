@@ -16,10 +16,7 @@ class RoundedMenuItem<T> extends PopupMenuItem<T> {
     this.first = false,
     this.last = false,
     super.key,
-  }) : super(
-         height: 44,
-         padding: const EdgeInsets.symmetric(horizontal: 12),
-       );
+  }) : super(height: 44, padding: const EdgeInsets.symmetric(horizontal: 12));
 
   /// An action with its icon, in the error colour when [danger].
   new icon(
@@ -35,7 +32,7 @@ class RoundedMenuItem<T> extends PopupMenuItem<T> {
          padding: const EdgeInsets.symmetric(horizontal: 12),
          child: Builder(
            builder: (c) {
-             final color = danger ? Theme.of(c).colorScheme.error : null;
+             final Color? color = danger ? Theme.of(c).colorScheme.error : null;
              return Row(
                spacing: 8,
                children: [

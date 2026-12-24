@@ -19,9 +19,9 @@ List<String> missingFeatures(Iterable<RoomSummary> rooms) {
 /// One sentence naming what [network] cannot carry, or null when it carries
 /// everything Loom offers.
 String? limitsNotice(String network, Iterable<RoomSummary> rooms) {
-  final missing = missingFeatures(rooms);
+  final List<String> missing = missingFeatures(rooms);
   if (missing.isEmpty) return null;
-  final list = missing.length == 1
+  final String list = missing.length == 1
       ? missing.single
       : "${missing.take(missing.length - 1).join(", ")} or ${missing.last}";
   return [

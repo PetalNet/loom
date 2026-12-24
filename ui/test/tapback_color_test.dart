@@ -10,7 +10,7 @@ void main() {
   const me = "@me:example.org";
   const ines = "@ines:example.org";
   const theo = "@theo:example.org";
-  final cs = theme(night: true).colorScheme;
+  final ColorScheme cs = theme(night: true).colorScheme;
 
   Event on({
     required bool own,
@@ -38,7 +38,7 @@ void main() {
       tapbackFill(cs, tapbacksOf(e).firstWhere((t) => t.key == key));
 
   test("someone else's reaction uses neutral tonal surface, never mine", () {
-    final e = on(
+    final Event e = on(
       own: true,
       reactions: {
         "❤️": [ines],
@@ -50,7 +50,7 @@ void main() {
   });
 
   test("my reaction uses primaryContainer, failed uses errorContainer", () {
-    final ok = on(
+    final Event ok = on(
       own: false,
       reactions: {
         "👍": [me],
@@ -59,7 +59,7 @@ void main() {
     );
     check(fill(ok, "👍")).equals(cs.primaryContainer);
 
-    final bad = on(
+    final Event bad = on(
       own: false,
       reactions: {
         "👍": [me],
@@ -70,7 +70,7 @@ void main() {
   });
 
   test("several reactors stay neutral until mine is among them", () {
-    final e = on(
+    final Event e = on(
       own: true,
       reactions: {
         "😂": [theo, ines],
@@ -85,7 +85,7 @@ void main() {
   test(
     "group seenAt attaches receipts to incoming messages & skips sender/self",
     () {
-      final list = [
+      final List<Event> list = [
         on(
           own: false,
           id: "m1",
@@ -110,13 +110,17 @@ void main() {
         ),
       ];
 
-      final at = seenAt(list, groupRooms: const {"grp"}, self: me);
-      check(
-        at[("grp", "m1")]?.map((r) => r.userId).toList(),
-      ).isNotNull().deepEquals([theo]);
-      check(
-        at[("grp", "m2")]?.map((r) => r.userId).toList(),
-      ).isNotNull().deepEquals([ines, "@cora:example.org"]);
+      final Map<(String, String), List<ReadReceipt>> at = seenAt(
+        list,
+        groupRooms: const {"grp"},
+        self: me,
+      );
+      check(at[("grp", "m1")]?.map((r) => r.userId).toList())
+          .isNotNull()
+          .deepEquals([theo]);
+      check(at[("grp", "m2")]?.map((r) => r.userId).toList())
+          .isNotNull()
+          .deepEquals([ines, "@cora:example.org"]);
     },
   );
 }

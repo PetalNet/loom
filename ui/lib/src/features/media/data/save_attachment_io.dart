@@ -20,7 +20,7 @@ Future<void> saveAttachment({
     );
     return;
   }
-  final destination = await getSaveLocation(
+  final FileSaveLocation? destination = await getSaveLocation(
     suggestedName: downloadName(filename),
   );
   if (destination != null) {

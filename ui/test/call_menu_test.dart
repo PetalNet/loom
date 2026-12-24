@@ -61,20 +61,18 @@ void main() {
         handle: "tel:+15550100300",
       ),
     ];
-    final all = callOptions(
+    final IList<CallOption> all = callOptions(
       dialer: true,
       handles: const ["tel:+1 (555) 010-0200", "mailto:wren@example.org"],
       routes: routes,
       labels: const {"tel:+15550100200": "work"},
     );
-    check(all.map((o) => o.uri).toList()).deepEquals([
-      "tel:+1 (555) 010-0200",
-      "tel:+15550100300",
-    ]);
+    check(all.map((o) => o.uri).toList())
+        .deepEquals(["tel:+1 (555) 010-0200", "tel:+15550100300"]);
     check(all.first.number).equals("+1 (555) 010-0200");
     check(all.map((o) => o.label).toList()).deepEquals(["Work", "Mobile"]);
 
-    final inChat = callOptions(
+    final IList<CallOption> inChat = callOptions(
       dialer: true,
       handles: const ["tel:+1 (555) 010-0200"],
       routes: routes,
@@ -176,7 +174,7 @@ void main() {
   });
 
   testWidgets("one number goes straight to the dialer", (t) async {
-    final dialled = _dialled(t);
+    final List<String> dialled = _dialled(t);
     await t.pumpWidget(
       _host(
         const IListConst([
@@ -191,7 +189,7 @@ void main() {
   });
 
   testWidgets("several numbers open the picker on the press itself", (t) async {
-    final dialled = _dialled(t);
+    final List<String> dialled = _dialled(t);
     await t.pumpWidget(
       _host(
         const IListConst([
@@ -207,9 +205,8 @@ void main() {
     check(find.byType(MenuItemButton)).findsExactly(2);
     check(find.text("+15550100300")).findsOne();
     check(find.text("Work")).findsOne();
-    check(
-      t.getTopLeft(find.text("+15550100300")).dy,
-    ).isLessThan(t.getTopLeft(find.text("+15550100200")).dy);
+    check(t.getTopLeft(find.text("+15550100300")).dy)
+        .isLessThan(t.getTopLeft(find.text("+15550100200")).dy);
 
     await t.tap(find.text("+15550100200"));
     await t.pump();

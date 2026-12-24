@@ -15,7 +15,7 @@ class _Session extends MockLoom {
     bool private = false,
     String? upTo,
   }) async {
-    final count = attempts.update(roomId, (n) => n + 1, ifAbsent: () => 1);
+    final int count = attempts.update(roomId, (n) => n + 1, ifAbsent: () => 1);
     if (count == 1) throw StateError("not synced yet");
   }
 
@@ -46,8 +46,10 @@ void main() {
     t,
   ) async {
     final session = _Session();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-    final room = person.routes.first.roomId;
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    final String room = person.routes.first.roomId;
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),

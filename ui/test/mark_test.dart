@@ -21,7 +21,7 @@ Widget _app(Widget child, {bool night = false, bool still = false}) =>
     );
 
 double _scale(WidgetTester t, Finder of) {
-  final box = t.renderObject<RenderBox>(of);
+  final RenderBox box = t.renderObject<RenderBox>(of);
   return box.getTransformTo(null).getMaxScaleOnAxis();
 }
 
@@ -30,7 +30,9 @@ void main() {
     await t.pumpWidget(_app(const Mark(Network.matrix), night: night));
     // MaterialApp animates between themes.
     await t.pumpAndSettle();
-    final loader = t.widget<SvgPicture>(find.byType(SvgPicture)).bytesLoader;
+    final BytesLoader loader = t
+        .widget<SvgPicture>(find.byType(SvgPicture))
+        .bytesLoader;
     return (loader as SvgAssetLoader).assetName;
   }
 
@@ -42,24 +44,24 @@ void main() {
   // #99: one rounded square for every network, whatever its art file is.
   testWidgets("every network's mark is the same rounded square", (t) async {
     await t.pumpWidget(
-      _app(
-        Wrap(children: [for (final n in Network.values) Mark(n, size: 40)]),
-      ),
+      _app(Wrap(children: [for (final n in Network.values) Mark(n, size: 40)])),
     );
-    final clips = t.widgetList<ClipRRect>(find.byType(ClipRRect)).toList();
+    final List<ClipRRect> clips = t
+        .widgetList<ClipRRect>(find.byType(ClipRRect))
+        .toList();
     check(clips).length.equals(Network.values.length);
     for (final clip in clips) {
       check(clip.borderRadius).equals(BorderRadius.circular(markRadius(40)));
     }
-    for (final m in find.byType(Mark).evaluate()) {
+    for (final Element m in find.byType(Mark).evaluate()) {
       check(m.size).equals(const Size.square(40));
     }
   });
 
   testWidgets("every mark's art is bundled, dark variants too", (t) async {
-    for (final n in Network.values) {
-      for (final file in {n.badge, ?n.darkBadge}) {
-        final art = await rootBundle.load("assets/badges/$file");
+    for (final Network n in Network.values) {
+      for (final String file in {n.badge, ?n.darkBadge}) {
+        final ByteData art = await rootBundle.load("assets/badges/$file");
         check(because: "${n.label}: $file", art.lengthInBytes).isGreaterThan(0);
       }
     }
@@ -69,11 +71,8 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(_app(const Mark(Network.bluesky, size: 40)));
-    final tile = t.widget<ColoredBox>(
-      find.descendant(
-        of: find.byType(Mark),
-        matching: find.byType(ColoredBox),
-      ),
+    final ColoredBox tile = t.widget<ColoredBox>(
+      find.descendant(of: find.byType(Mark), matching: find.byType(ColoredBox)),
     );
     check(tile.color).equals(const Color(0xffffffff));
     // The glyph keeps clear of the rounded corners.
@@ -97,7 +96,7 @@ void main() {
     Future<Color> edge({required bool night}) async {
       await t.pumpWidget(_app(const Mark(Network.twitter), night: night));
       await t.pumpAndSettle();
-      final box = t.widget<DecoratedBox>(
+      final DecoratedBox box = t.widget<DecoratedBox>(
         find.descendant(
           of: find.byType(Mark),
           matching: find.byType(DecoratedBox),
@@ -107,8 +106,8 @@ void main() {
       return (box.decoration as BoxDecoration).border!.top.color;
     }
 
-    final night = await edge(night: true);
-    final day = await edge(night: false);
+    final Color night = await edge(night: true);
+    final Color day = await edge(night: false);
     // Light on dark and dark on light, both faint.
     check(night.computeLuminance()).isGreaterThan(.9);
     check(day.computeLuminance()).isLessThan(.1);
@@ -121,7 +120,7 @@ void main() {
     await t.pumpWidget(_app(const Mark(Network.telegram)));
     await t.pump(const Duration(milliseconds: 60));
     // Both are there mid-way, in the same square.
-    final both = find.byType(SvgPicture);
+    final Finder both = find.byType(SvgPicture);
     check(both.evaluate()).length.equals(2);
     check(t.getRect(both.first)).equals(t.getRect(both.last));
     check(t.getSize(find.byType(Mark))).equals(const Size.square(20));
@@ -140,10 +139,12 @@ void main() {
 
   testWidgets("a mark lifts under the pointer and settles back", (t) async {
     await t.pumpWidget(_app(const Mark(Network.signal, size: 40)));
-    final art = find.byType(SvgPicture);
+    final Finder art = find.byType(SvgPicture);
     check(_scale(t, art)).equals(1);
 
-    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
     await mouse.moveTo(t.getCenter(find.byType(Mark)));
@@ -170,7 +171,7 @@ void main() {
       MarkBump(count: unread, child: const Mark(Network.signal, size: 40)),
       still: still,
     );
-    final art = find.byType(SvgPicture);
+    final Finder art = find.byType(SvgPicture);
     await t.pumpWidget(row(0));
     check(_scale(t, art)).equals(1);
 
@@ -194,9 +195,7 @@ void main() {
     check(t.hasRunningAnimations).isFalse();
   });
 
-  testWidgets("a mark a chat gains grows in beside the ones it had", (
-    t,
-  ) async {
+  testWidgets("a mark a chat gains grows in beside the ones it had", (t) async {
     Contact chat(List<Network> nets) => Contact(
       id: "tide",
       name: "Tide Pool",
@@ -206,9 +205,8 @@ void main() {
           Endpoint(roomId: "!${n.name}:x", network: n, handle: ""),
       ],
     );
-    Widget row(List<Network> nets, {bool still = false}) => ProviderScope(
-      child: _app(Avatar(chat(nets), size: 40), still: still),
-    );
+    Widget row(List<Network> nets, {bool still = false}) =>
+        ProviderScope(child: _app(Avatar(chat(nets), size: 40), still: still));
     Finder mark(Network n) =>
         find.byWidgetPredicate((w) => w is Mark && w.net == n);
 
@@ -219,7 +217,7 @@ void main() {
     await t.pumpWidget(row([Network.signal]));
     check(t.hasRunningAnimations).isFalse();
     check(drawn(Network.signal)).equals(14);
-    final rest = t.getTopLeft(mark(Network.signal));
+    final Offset rest = t.getTopLeft(mark(Network.signal));
 
     // The chat gains a network: the new mark takes the corner and the one
     // it had slides over, both under way in the same frame.
@@ -229,11 +227,11 @@ void main() {
       ..isGreaterThan(0)
       ..isLessThan(14);
     check(drawn(Network.signal)).equals(14);
-    final moving = t.getTopLeft(mark(Network.signal)).dx;
+    final double moving = t.getTopLeft(mark(Network.signal)).dx;
     await t.pumpAndSettle();
     check(drawn(Network.whatsapp)).equals(14);
     check(t.getTopLeft(mark(Network.whatsapp))).equals(rest);
-    final moved = t.getTopLeft(mark(Network.signal)).dx;
+    final double moved = t.getTopLeft(mark(Network.signal)).dx;
     check(moved).isLessThan(rest.dx);
     check(moving)
       ..isLessThan(rest.dx)
@@ -270,7 +268,7 @@ void main() {
       ),
     );
     check(t.getSize(find.byType(MarkWrap))).equals(const Size.square(17));
-    final wrap = t.widget<DecoratedBox>(
+    final DecoratedBox wrap = t.widget<DecoratedBox>(
       find.descendant(
         of: find.byType(MarkWrap),
         matching: find.byWidgetPredicate(
@@ -283,7 +281,7 @@ void main() {
     // No fill and no border: only the page's colour, fading out.
     check(decoration.color).isNull();
     check(decoration.border).isNull();
-    final fade = decoration.boxShadow!.single;
+    final BoxShadow fade = decoration.boxShadow!.single;
     check(fade.color).equals(theme(night: true).scaffoldBackgroundColor);
     check(fade.blurRadius).isGreaterThan(0);
   });

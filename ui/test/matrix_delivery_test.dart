@@ -14,7 +14,7 @@ class _Session extends Fake implements rust.LoomSession {
 
 void main() {
   test("delivery belongs to both the login and its device", () {
-    final id = matrixDeliveryScope("@one:example.org", "A");
+    final String id = matrixDeliveryScope("@one:example.org", "A");
     check(id).equals(matrixDeliveryScope("@one:example.org", "A"));
     check(id == matrixDeliveryScope("@two:example.org", "A")).isFalse();
     check(id == matrixDeliveryScope("@one:example.org", "B")).isFalse();
@@ -24,7 +24,8 @@ void main() {
     "stale readiness never suppresses fallback and explicit off stops Android",
     (t) async {
       const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
-      final messenger = t.binding.defaultBinaryMessenger;
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
       var stopped = false;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == "disable") {
@@ -44,7 +45,8 @@ void main() {
   ) async {
     const service = MethodChannel("dev.petalnet.loom/matrix_delivery");
     const paths = MethodChannel("plugins.flutter.io/path_provider");
-    final messenger = t.binding.defaultBinaryMessenger;
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add(call);
@@ -56,7 +58,7 @@ void main() {
         ..setMockMethodCallHandler(paths, null);
     });
     await t.runAsync(() async {
-      final dir = await Directory.systemTemp.createTemp("delivery");
+      final Directory dir = await Directory.systemTemp.createTemp("delivery");
       try {
         messenger.setMockMethodCallHandler(paths, (_) async => dir.path);
         await Directory("${dir.path}/loom").create();

@@ -41,19 +41,21 @@ class _RecoverySetup extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
-    final cs = Theme.of(c).colorScheme;
-    final step = useState(_Step.intro);
-    final busy = useState(false);
-    final key = useState<String?>(null);
-    final wrong = useState(false);
-    final copied = useState(false);
-    final password = useTextEditingController();
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final ValueNotifier<_Step> step = useState(_Step.intro);
+    final ValueNotifier<bool> busy = useState(false);
+    final ValueNotifier<String?> key = useState<String?>(null);
+    final ValueNotifier<bool> wrong = useState(false);
+    final ValueNotifier<bool> copied = useState(false);
+    final TextEditingController password = useTextEditingController();
 
     Future<void> run({String? withPassword}) async {
       if (busy.value) return;
       busy.value = true;
       try {
-        final r = await session.setupRecovery(password: withPassword);
+        final RecoverySetup r = await session.setupRecovery(
+          password: withPassword,
+        );
         if (!c.mounted) return;
         switch (r.state) {
           case RecoverySetupState.done:
@@ -84,7 +86,7 @@ class _RecoverySetup extends HookWidget {
           : RecoverySetupResult.none,
     );
 
-    final body = switch (step.value) {
+    final List<Widget> body = switch (step.value) {
       _Step.intro => [
         verifyHeader(
           cs,

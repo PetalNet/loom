@@ -71,16 +71,21 @@ Future<void> openAccountProfile(
   required String name,
   String? avatar,
 }) async {
-  final scope = ProviderScope.containerOf(context, listen: false);
-  final book = scope.read(addressBookProvider(session));
-  final owner = scope.read(profilesProvider(session))[userId]?.contactId;
-  var card = owner == null
+  final ProviderContainer scope = ProviderScope.containerOf(
+    context,
+    listen: false,
+  );
+  final AddressBook book = scope.read(addressBookProvider(session));
+  final String? owner = scope
+      .read(profilesProvider(session))[userId]
+      ?.contactId;
+  Contact? card = owner == null
       ? null
       : book.cards.where((c) => c.id == owner).firstOrNull;
   if (card == null && userId != session.userId()) {
     // The profiles leave out a card with no name of its own to give, such
     // as an unsaved number. The chat with them is still their card.
-    final chats = {
+    final Set<String> chats = {
       for (final r in book.rooms)
         if (r.isDirect && !r.isBridgeBot && r.dmUser == userId) r.id,
     };
@@ -97,12 +102,7 @@ Future<void> openAccountProfile(
         ? _Profile(session, card)
         : _Profile(
             session,
-            Contact(
-              id: userId,
-              name: name,
-              routes: const [],
-              kind: Kind.chats,
-            ),
+            Contact(id: userId, name: name, routes: const [], kind: Kind.chats),
             account: (userId: userId, avatar: avatar),
           ),
     screen: Screen("profile", card != null ? screenIds(card) : {userId}),
@@ -221,7 +221,7 @@ class _ProfileState extends ConsumerState<_Profile> {
       s.isEmpty ? s : "${s[0].toUpperCase()}${s.substring(1)}";
 
   static DateTime? _roomTime(RoomSummary? room) {
-    final ts = room?.lastTs?.toInt();
+    final int? ts = room?.lastTs?.toInt();
     if (ts == null || ts <= 0) return null;
     return DateTime.fromMillisecondsSinceEpoch(ts);
   }
@@ -249,8 +249,8 @@ class _ProfileState extends ConsumerState<_Profile> {
 
     for (final h in handles) {
       if (h.startsWith("tel:")) {
-        final display = h.substring(4).trim();
-        final mk = mergeKey(h) ?? h.toLowerCase();
+        final String display = h.substring(4).trim();
+        final String mk = mergeKey(h) ?? h.toLowerCase();
         if (display.isEmpty) continue;
         if (!phoneDisplay.containsKey(mk)) {
           phoneOrder.add(mk);
@@ -262,8 +262,8 @@ class _ProfileState extends ConsumerState<_Profile> {
           phoneRoutes[mk] = [];
         }
       } else if (h.startsWith("mailto:")) {
-        final display = h.substring(7).trim();
-        final mk = mergeKey(h) ?? h.toLowerCase();
+        final String display = h.substring(7).trim();
+        final String mk = mergeKey(h) ?? h.toLowerCase();
         if (display.isEmpty) continue;
         if (!emailDisplay.containsKey(mk)) {
           emailOrder.add(mk);
@@ -286,17 +286,20 @@ class _ProfileState extends ConsumerState<_Profile> {
     final handleRoutes = <String, List<_ChannelRoute>>{};
 
     for (final (i, route) in p.routes.indexed) {
-      final room = rooms[route.roomId];
-      final entry = (
+      final RoomSummary? room = rooms[route.roomId];
+      final ({String label, DateTime? lastTime, Endpoint route}) entry = (
         route: route,
         label: routeLabels[i],
         lastTime: _roomTime(room),
       );
-      final routeIdentifiers = [route.handle, ...?room?.dmIdentifiers];
+      final List<String> routeIdentifiers = [
+        route.handle,
+        ...?room?.dmIdentifiers,
+      ];
       String? matchedPhone;
       String? matchedEmail;
       for (final ident in routeIdentifiers) {
-        final mk = mergeKey(ident);
+        final String? mk = mergeKey(ident);
         if (mk == null) continue;
         if (phoneRoutes.containsKey(mk)) {
           matchedPhone = mk;
@@ -317,7 +320,7 @@ class _ProfileState extends ConsumerState<_Profile> {
       }
       // If a route carries a tel:/mailto: handle that wasn't in book.handles
       // (e.g. preview fixtures), create its phone/email card on the fly.
-      final routeMk = mergeKey(route.handle);
+      final String? routeMk = mergeKey(route.handle);
       if (routeMk != null && routeMk.startsWith("tel:")) {
         phoneOrder.add(routeMk);
         phoneDisplay[routeMk] = _stripScheme(route.handle);
@@ -335,8 +338,8 @@ class _ProfileState extends ConsumerState<_Profile> {
         continue;
       }
 
-      final display = _stripScheme(route.handle);
-      final hKey = display.toLowerCase();
+      final String display = _stripScheme(route.handle);
+      final String hKey = display.toLowerCase();
       if (!handleDisplay.containsKey(hKey)) {
         handleOrder.add(hKey);
         handleDisplay[hKey] = display;
@@ -348,14 +351,14 @@ class _ProfileState extends ConsumerState<_Profile> {
     }
 
     for (final extra in extraHandles) {
-      final display = _stripScheme(extra);
-      final hKey = display.toLowerCase();
+      final String display = _stripScheme(extra);
+      final String hKey = display.toLowerCase();
       if (handleDisplay.containsKey(hKey)) continue;
       handleOrder.add(hKey);
       handleDisplay[hKey] = display;
       handleRaw[hKey] = extra;
       // A Matrix ID is "@name:server", not a "scheme:value" handle.
-      final prefix = extra.startsWith("@")
+      final String prefix = extra.startsWith("@")
           ? "Matrix"
           : extra.contains(":")
           ? _titleCase(extra.split(":").first)
@@ -405,8 +408,8 @@ class _ProfileState extends ConsumerState<_Profile> {
     required AddressBook book,
     required List<String> handles,
   }) {
-    final me = widget.session.userId().toLowerCase();
-    final targetName = p.name.trim().toLowerCase();
+    final String me = widget.session.userId().toLowerCase();
+    final String targetName = p.name.trim().toLowerCase();
     final targetIds = <String>{
       for (final h in handles) h.trim().toLowerCase(),
       for (final h in handles) _stripScheme(h).trim().toLowerCase(),
@@ -417,12 +420,12 @@ class _ProfileState extends ConsumerState<_Profile> {
     }..removeWhere((s) => s.isEmpty);
 
     final matches = <RoomSummary>[];
-    for (final r in book.rooms) {
+    for (final RoomSummary r in book.rooms) {
       if (r.isDirect || r.isSpace || r.isChannel || r.isBridgeBot) continue;
-      final hit = r.faces.any((f) {
-        final uid = f.userId.trim().toLowerCase();
+      final bool hit = r.faces.any((f) {
+        final String uid = f.userId.trim().toLowerCase();
         if (uid == me) return false;
-        final fname = f.name.trim().toLowerCase();
+        final String fname = f.name.trim().toLowerCase();
         if (uid.isNotEmpty && targetIds.contains(uid)) return true;
         if (targetName.isNotEmpty && fname == targetName) return true;
         return false;
@@ -437,13 +440,13 @@ class _ProfileState extends ConsumerState<_Profile> {
     String contactId,
     _ChannelRoute item,
   ) async {
-    final source = book.sources[item.route.roomId];
+    final String? source = book.sources[item.route.roomId];
     if (source == null) return;
-    final displayHandle = _stripScheme(item.route.handle);
-    final ok = await showDialog<bool>(
+    final String displayHandle = _stripScheme(item.route.handle);
+    final bool? ok = await showDialog<bool>(
       context: context,
       builder: (c) {
-        final cs = Theme.of(c).colorScheme;
+        final ColorScheme cs = Theme.of(c).colorScheme;
         return AlertDialog(
           title: Text("Unlink ${item.label}?"),
           content: Text(
@@ -472,10 +475,10 @@ class _ProfileState extends ConsumerState<_Profile> {
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
-    final ok = await showDialog<bool>(
+    final bool? ok = await showDialog<bool>(
       context: context,
       builder: (c) {
-        final cs = Theme.of(c).colorScheme;
+        final ColorScheme cs = Theme.of(c).colorScheme;
         return AlertDialog(
           title: const Text("Remove from Loom?"),
           content: Text(
@@ -526,8 +529,8 @@ class _ProfileState extends ConsumerState<_Profile> {
     required bool canUnlink,
     required void Function(Endpoint) onOpenChat,
   }) async {
-    final displayHandle = _stripScheme(item.route.handle);
-    final entries = [
+    final String displayHandle = _stripScheme(item.route.handle);
+    final List<MenuEntry<String>> entries = [
       MenuEntry(Symbols.chat_bubble_rounded, "Open ${item.label}", "open"),
       MenuEntry(Symbols.content_copy_rounded, "Copy $displayHandle", "copy"),
       if (canUnlink)
@@ -589,13 +592,15 @@ class _ProfileState extends ConsumerState<_Profile> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final book = ref.watch(addressBookProvider(widget.session));
-    final rooms = ref.watch(roomMapProvider(widget.session));
-    final id = book.store.root(widget.initial.id);
-    final p =
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final Map<String, RoomSummary> rooms = ref.watch(
+      roomMapProvider(widget.session),
+    );
+    final String id = book.store.root(widget.initial.id);
+    final Contact p =
         book.cards.where((card) => card.id == id).firstOrNull ?? widget.initial;
-    final labels = ref.watch(
+    final IList<String> labels = ref.watch(
       controlProvider(widget.session).select(
         (policy) => [
           for (final route in p.routes)
@@ -603,35 +608,38 @@ class _ProfileState extends ConsumerState<_Profile> {
         ].lock,
       ),
     );
-    final stored = book.handles(id);
-    final handles = stored.isEmpty && widget.account != null
+    final List<String> stored = book.handles(id);
+    final List<String> handles = stored.isEmpty && widget.account != null
         ? [widget.account!.userId]
         : stored;
     // An account on no card has nothing to pin, edit, link or save: the
     // page shows what is known and only the controls that work (#401).
-    final bare =
+    final bool bare =
         widget.account != null && !book.cards.any((card) => card.id == id);
-    final pinned = book.pinIds.contains(id);
-    final saved = book.store.saved(id);
-    final bannerBytes = book.banner(id);
+    final bool pinned = book.pinIds.contains(id);
+    final bool saved = book.store.saved(id);
+    final Uint8List? bannerBytes = book.banner(id);
     final hasBanner = bannerBytes != null;
-    final targets = ref
+    final List<NewChatTarget> targets = ref
         .watch(networkRegistryProvider(widget.session))
         .destinations(handles)
         .toList();
 
-    final direct = book.rooms.where((r) => r.isDirect).map((r) => r.id).toSet();
-    final person =
+    final Set<String> direct = book.rooms
+        .where((r) => r.isDirect)
+        .map((r) => r.id)
+        .toSet();
+    final bool person =
         p.routes.isEmpty || p.routes.every((r) => direct.contains(r.roomId));
-    final canUnlink = person && (book.members[id]?.length ?? 0) >= 2;
+    final bool canUnlink = person && (book.members[id]?.length ?? 0) >= 2;
     // Only someone on Matrix itself has keys to compare, and only their own
     // Matrix account can go on the ignore list; a bridged person's account
     // belongs to the bridge.
-    final matrixUser = person ? matrixUserOf(p, rooms) : null;
+    final String? matrixUser = person ? matrixUserOf(p, rooms) : null;
 
-    final canChat = p.routes.isNotEmpty || targets.isNotEmpty;
+    final bool canChat = p.routes.isNotEmpty || targets.isNotEmpty;
 
-    final channels = _buildChannels(
+    final List<_ChannelCard> channels = _buildChannels(
       p: p,
       handles: handles,
       savedLabels: book.handleLabels(id),
@@ -639,14 +647,15 @@ class _ProfileState extends ConsumerState<_Profile> {
       rooms: rooms,
     );
 
-    final calls = callOptions(
+    final IList<CallOption> calls = callOptions(
       dialer: ref.watch(dialerProvider),
       handles: handles,
       routes: p.routes,
       labels: book.handleLabels(id),
     );
 
-    final sortedRoutes =
+    final List<({String label, DateTime? lastTime, Endpoint route})>
+    sortedRoutes =
         [
           for (final (i, route) in p.routes.indexed)
             (
@@ -659,19 +668,20 @@ class _ProfileState extends ConsumerState<_Profile> {
             a.lastTime?.millisecondsSinceEpoch ?? 0,
           ),
         );
-    final newestRoute = sortedRoutes.firstOrNull;
+    final ({String label, DateTime? lastTime, Endpoint route})? newestRoute =
+        sortedRoutes.firstOrNull;
 
     void openRoute(Endpoint route) {
       openChat(context, widget.session, p, room: route.roomId);
     }
 
     Future<void> startTarget(NewChatTarget target) async {
-      final room = target.begin();
+      final String? room = target.begin();
       if (room == null) return;
       try {
         await WidgetsBinding.instance.endOfFrame;
         if (!context.mounted) return;
-        final created = ref
+        final Contact? created = ref
             .read(contactsProvider(widget.session))
             .where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
@@ -714,7 +724,7 @@ class _ProfileState extends ConsumerState<_Profile> {
       );
     }
 
-    final isIgnored =
+    final bool isIgnored =
         matrixUser != null &&
         (ref
                 .watch(ignoredUsersProvider(widget.session))
@@ -722,11 +732,11 @@ class _ProfileState extends ConsumerState<_Profile> {
                 ?.contains(matrixUser) ??
             false);
 
-    final commonGroups = person
+    final List<RoomSummary> commonGroups = person
         ? _commonGroups(p: p, book: book, handles: handles)
         : const <RoomSummary>[];
 
-    final groupMemberCount = !person && newestRoute != null
+    final int? groupMemberCount = !person && newestRoute != null
         ? ref
               .watch(
                 roomMembersProvider(widget.session, newestRoute.route.roomId),
@@ -735,7 +745,7 @@ class _ProfileState extends ConsumerState<_Profile> {
               ?.length
         : null;
 
-    final topInset = MediaQuery.paddingOf(context).top;
+    final double topInset = MediaQuery.paddingOf(context).top;
     Widget frostedCircle(Widget child) {
       if (!hasBanner) return child;
       return ClipOval(
@@ -1080,10 +1090,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                   // Media beside the Ghost toggle. Chat settings is the gear up top.
                   if (p.routes.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    _ContactBentoGrid(
-                      session: widget.session,
-                      person: p,
-                    ),
+                    _ContactBentoGrid(session: widget.session, person: p),
                   ],
 
                   // Groups in common (only shown when > 0 real groups match).
@@ -1130,8 +1137,8 @@ class _ProfileState extends ConsumerState<_Profile> {
                             isFirst: i == 0,
                             isLast: i == commonGroups.length - 1,
                             onTap: () {
-                              final g = commonGroups[i];
-                              final groupContact =
+                              final RoomSummary g = commonGroups[i];
+                              final Contact groupContact =
                                   book.cards
                                       .where(
                                         (c) => c.routes.any(
@@ -1254,8 +1261,8 @@ class _ProfileState extends ConsumerState<_Profile> {
                     itemBuilder: (_) {
                       final banner = hasBanner ? "Edit banner" : "Add banner";
                       if (!person) {
-                        final people = (groupMemberCount ?? 0) > 0;
-                        final media = p.routes.isNotEmpty;
+                        final bool people = (groupMemberCount ?? 0) > 0;
+                        final bool media = p.routes.isNotEmpty;
                         return [
                           RoundedMenuItem.icon(
                             Symbols.panorama_rounded,
@@ -1371,11 +1378,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         ],
       ),
     );
-    return ContactBackdrop(
-      session: widget.session,
-      contact: p,
-      child: page,
-    );
+    return ContactBackdrop(session: widget.session, contact: p, child: page);
   }
 }
 
@@ -1392,18 +1395,18 @@ class _HeroSubtitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final style = type(13, FontWeight.w400, cs.onSurfaceVariant);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final TextStyle style = type(13, FontWeight.w400, cs.onSurfaceVariant);
 
     if (!person) {
-      final net = newest?.label ?? "Group";
+      final String net = newest?.label ?? "Group";
       final suffix = groupMemberCount != null && groupMemberCount! > 0
           ? "$groupMemberCount people"
           : "Group";
       return Text("$net · $suffix", style: style);
     }
 
-    final latest = newest;
+    final _ChannelRoute? latest = newest;
     if (latest == null) {
       return Text("In Contacts", style: style);
     }
@@ -1450,7 +1453,7 @@ class _ChannelCardWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     final radius = BorderRadius.vertical(
       top: Radius.circular(isFirst ? 22 : 8),
       bottom: Radius.circular(isLast ? 22 : 8),
@@ -1525,35 +1528,36 @@ class _ChannelCardWidget extends StatelessWidget {
                     } else if (value == "edit") {
                       onEdit();
                     } else if (value.startsWith("unlink:")) {
-                      final roomId = value.substring(7);
-                      final match = card.routes
+                      final String roomId = value.substring(7);
+                      final _ChannelRoute? match = card.routes
                           .where((r) => r.route.roomId == roomId)
                           .firstOrNull;
                       if (match != null) onUnlinkRoute(match);
                     }
                   },
                   itemBuilder: (_) {
-                    final unlinks = canUnlink
+                    final List<_ChannelRoute> unlinks = canUnlink
                         ? card.routes
                         : const <_ChannelRoute>[];
-                    final action = switch (card.kind) {
-                      _ChannelKind.phone => (
-                        Symbols.call_rounded,
-                        "Call",
-                        "call",
-                      ),
-                      _ChannelKind.email => (
-                        Symbols.mail_rounded,
-                        "Send email",
-                        "email",
-                      ),
-                      _ChannelKind.handle => (
-                        Symbols.chat_bubble_rounded,
-                        "Open chat",
-                        "open",
-                      ),
-                    };
-                    final entries = [
+                    final (IconData, String, String) action =
+                        switch (card.kind) {
+                          _ChannelKind.phone => (
+                            Symbols.call_rounded,
+                            "Call",
+                            "call",
+                          ),
+                          _ChannelKind.email => (
+                            Symbols.mail_rounded,
+                            "Send email",
+                            "email",
+                          ),
+                          _ChannelKind.handle => (
+                            Symbols.chat_bubble_rounded,
+                            "Open chat",
+                            "open",
+                          ),
+                        };
+                    final List<(IconData, String, String)> entries = [
                       (
                         Symbols.content_copy_rounded,
                         switch (card.kind) {
@@ -1665,7 +1669,7 @@ class _NetworkRouteChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Builder(
       builder: (chipCtx) => GestureDetector(
         onSecondaryTapDown: (_) => skipBrowserMenu(),
@@ -1727,31 +1731,28 @@ class _NetworkRouteChip extends StatelessWidget {
 }
 
 class _ContactBentoGrid extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.person,
-  });
+  const new({required this.session, required this.person});
 
   final LoomSession session;
   final Contact person;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
-    final previewPhotos = ref
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final List<MapEntry<String, String>>? previewPhotos = ref
         .watch(sharedPhotosProvider(person.id))
         ?.entries
         .toList();
-    final timeline = previewPhotos == null
+    final AsyncValue<IList<Event>>? timeline = previewPhotos == null
         ? ref.watch(mergedConversationProvider(session, person.id))
         : null;
     // The same photos and videos the shared media page opens on.
-    final liveMedia = [
+    final List<MediaInfo> liveMedia = [
       for (final e in sharedMedia(timeline?.value?.unlockView)) e.media!,
     ];
-    final mediaCount = previewPhotos?.length ?? liveMedia.length;
+    final int mediaCount = previewPhotos?.length ?? liveMedia.length;
 
-    final (:chatGhost, :globalGhost) = ref.watch(
+    final (:bool chatGhost, :bool globalGhost) = ref.watch(
       ghostProvider(session).select(
         (g) => (
           chatGhost: contactGhosted(g, person),
@@ -1759,7 +1760,7 @@ class _ContactBentoGrid extends ConsumerWidget {
         ),
       ),
     );
-    final ghostHighlight = chatGhost || globalGhost;
+    final bool ghostHighlight = chatGhost || globalGhost;
 
     return IntrinsicHeight(
       child: Row(
@@ -2002,7 +2003,7 @@ class _MediaMosaic extends StatelessWidget {
   final List<MediaInfo> liveMedia;
 
   Widget _slot(BuildContext context, int index) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     Widget child;
     if (previewIds != null) {
       if (index < previewIds!.length) {
@@ -2080,8 +2081,8 @@ class _CommonGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final net = networkOf(room.network);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Network net = networkOf(room.network);
     final groupContact = Contact(
       id: room.id,
       name: room.name,

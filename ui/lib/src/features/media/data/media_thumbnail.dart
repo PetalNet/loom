@@ -56,10 +56,10 @@ Future<MediaThumbnail?> mediaThumbnail(
   Duration limit = const Duration(seconds: 8),
 }) async {
   if (!wantsThumbnail(mimetype, width, height)) return null;
-  final video = mimetype.startsWith("video/");
-  final output = thumbnailMime(mimetype);
+  final bool video = mimetype.startsWith("video/");
+  final String output = thumbnailMime(mimetype);
   try {
-    final made = await render(
+    final (Uint8List, int, int)? made = await render(
       bytes,
       mimetype,
       name,
@@ -69,7 +69,7 @@ Future<MediaThumbnail?> mediaThumbnail(
       maxHeight: thumbnailHeight,
     ).timeout(limit);
     if (made == null) return null;
-    final (data, w, h) = made;
+    final (Uint8List data, int w, int h) = made;
     if (data.isEmpty || w <= 0 || h <= 0) return null;
     // A preview no smaller than the photo saves nobody a download.
     if (!video && data.length >= bytes.length) return null;

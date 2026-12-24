@@ -20,9 +20,8 @@ class FakeRun {
   bool stopped = false;
   late final out = StreamController<SpeechPart>(onCancel: () => stopped = true);
 
-  void say(String text, {Levels? levels}) => out.add(
-    (words: said(text, at: from), levels: levels, timing: null),
-  );
+  void say(String text, {Levels? levels}) =>
+      out.add((words: said(text, at: from), levels: levels, timing: null));
 
   void finish([String? text, Levels? levels]) {
     if (text != null) say(text);

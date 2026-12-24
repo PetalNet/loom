@@ -7,7 +7,7 @@ final _handleScheme = RegExp("^(?:tel:|mailto:)", caseSensitive: false);
 /// Strips `tel:` / `mailto:` URI schemes from a display string if present,
 /// leaving real display names (including `@handles`) untouched.
 String _stripHandleScheme(String? raw) {
-  final trimmed = raw?.trim() ?? "";
+  final String trimmed = raw?.trim() ?? "";
   if (trimmed.isEmpty) return "";
   return trimmed.replaceFirst(_handleScheme, "").trim();
 }
@@ -16,7 +16,7 @@ String _stripHandleScheme(String? raw) {
 /// schemes, or extracts the localpart of a Matrix user ID (`@user:server`).
 /// Never collapses `tel:+1...` or `mailto:...` down to `"tel"` or `"mailto"`.
 String formatSenderId(String? id) {
-  final trimmed = id?.trim() ?? "";
+  final String trimmed = id?.trim() ?? "";
   if (trimmed.isEmpty) return "";
   if (_handleScheme.hasMatch(trimmed)) {
     return trimmed.replaceFirst(_handleScheme, "").trim();
@@ -32,9 +32,9 @@ String eventSenderLabel(Event e) => senderLabel(e.senderName, e.sender);
 
 /// A sender's display [name], or a readable form of their [id].
 String senderLabel(String? name, String? id) {
-  final named = _stripHandleScheme(name);
+  final String named = _stripHandleScheme(name);
   if (named.isNotEmpty) return named;
-  final fromId = formatSenderId(id);
+  final String fromId = formatSenderId(id);
   return fromId.isNotEmpty ? fromId : "?";
 }
 
@@ -45,7 +45,7 @@ String emoteLine(String name, String body) => "* $name $body";
 /// so the two stay on one line.
 String emoteHtml(String name, String html) {
   final lead = "* ${const HtmlEscape(HtmlEscapeMode.element).convert(name)} ";
-  final p = _leadingParagraph.matchAsPrefix(html);
+  final Match? p = _leadingParagraph.matchAsPrefix(html);
   return p == null
       ? "$lead$html"
       : "${html.substring(0, p.end)}$lead${html.substring(p.end)}";
@@ -54,7 +54,7 @@ String emoteHtml(String name, String html) {
 /// An [emoteLine] that names [was], naming [now] instead: a contact's name
 /// replaces the room's after the line is built (#233).
 String emoteLineAs(String line, String was, String now) {
-  final lead = emoteLine(was, "");
+  final String lead = emoteLine(was, "");
   return was == now || !line.startsWith(lead)
       ? line
       : emoteLine(now, line.substring(lead.length));
@@ -64,8 +64,8 @@ String emoteLineAs(String line, String was, String now) {
 String emoteHtmlAs(String html, String was, String now) {
   String lead(String name) =>
       "* ${const HtmlEscape(HtmlEscapeMode.element).convert(name)} ";
-  final at = _leadingParagraph.matchAsPrefix(html)?.end ?? 0;
-  final old = lead(was);
+  final int at = _leadingParagraph.matchAsPrefix(html)?.end ?? 0;
+  final String old = lead(was);
   return was == now || !html.startsWith(old, at)
       ? html
       : "${html.substring(0, at)}${lead(now)}"
@@ -91,24 +91,24 @@ String? replyQuoteSenderName(
   Event? original,
   String? peerName,
 }) {
-  final sender = quote.sender ?? original?.sender;
-  final mine =
+  final String? sender = quote.sender ?? original?.sender;
+  final bool mine =
       (quote.sender != null && quote.sender == me) ||
       (quote.sender == null && original?.sender == me);
   if (mine) return null;
 
-  final hasKnownSender =
+  final bool hasKnownSender =
       quote.sender != null ||
       _stripHandleScheme(quote.senderName).isNotEmpty ||
       (original != null && original.delivery == Delivery.received);
   if (!hasKnownSender) return null;
 
   if (!groupRoom) {
-    final contact = _stripHandleScheme(peerName);
+    final String contact = _stripHandleScheme(peerName);
     if (contact.isNotEmpty) return contact;
   }
 
-  for (final candidate in [
+  for (final String candidate in [
     _stripHandleScheme(quote.senderName),
     _stripHandleScheme(original?.senderName),
     formatSenderId(sender),
@@ -130,13 +130,13 @@ String? replyBarSenderName(
   String? peerName,
 }) {
   if (target.delivery != Delivery.received) return "You";
-  final named = _stripHandleScheme(target.senderName);
+  final String named = _stripHandleScheme(target.senderName);
   if (named.isEmpty) return null;
   if (!groupRoom &&
       target.sender != null &&
       _handleScheme.hasMatch(target.sender!.trim()) &&
       named == formatSenderId(target.sender)) {
-    final contact = _stripHandleScheme(peerName);
+    final String contact = _stripHandleScheme(peerName);
     if (contact.isNotEmpty) return contact;
   }
   return named;

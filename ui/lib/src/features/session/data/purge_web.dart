@@ -3,12 +3,12 @@ import "dart:convert";
 import "package:web/web.dart" as web;
 
 Future<void> purgeStore(String user) async {
-  final storage = web.window.localStorage;
+  final web.Storage storage = web.window.localStorage;
   const key = "loom/session.json";
-  final raw = storage.getItem(key);
+  final String? raw = storage.getItem(key);
   if (raw == null) return;
   final record = jsonDecode(raw) as Map<String, Object?>;
-  final prefix = record["store"];
+  final Object? prefix = record["store"];
   if (record["user_id"] != user ||
       prefix is! String ||
       !RegExp(r"^loom-[0-9]+$").hasMatch(prefix)) {

@@ -72,7 +72,7 @@ Future<void> _tap(WidgetTester tester, String text) async {
   }
   // Built, but its title is under the fold.
   if (find.text(text).hitTestable().evaluate().isEmpty) {
-    final under =
+    final double under =
         tester.getCenter(find.text(text).first).dy -
         tester.view.physicalSize.height / tester.view.devicePixelRatio;
     await tester.drag(find.byType(Scrollable).first, Offset(0, -under - 48));
@@ -86,12 +86,16 @@ void main() {
   testWidgets("Search opens Background delivery on Android", (t) async {
     const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
     const system = MethodChannel("dev.petalnet.loom/alerts");
-    final messenger = t.binding.defaultBinaryMessenger
-      ..setMockMethodCallHandler(system, (call) async => {"permission": true})
-      ..setMockMethodCallHandler(
-        channel,
-        (call) async => call.method == "globalEnabled",
-      );
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(
+            system,
+            (call) async => {"permission": true},
+          )
+          ..setMockMethodCallHandler(
+            channel,
+            (call) async => call.method == "globalEnabled",
+          );
     addTearDown(() {
       messenger
         ..setMockMethodCallHandler(system, null)
@@ -130,7 +134,7 @@ void main() {
     "Settings search uses feature aliases and services, never messages",
     (t) async {
       await _settings(t);
-      for (final entry in {
+      for (final MapEntry<String, String> entry in {
         "invisible": "Privacy & security",
         "read receipts": "Privacy & security",
         "Tapback": "Reactions",
@@ -187,12 +191,10 @@ void main() {
       check(find.text("Discord · work").evaluate()).isNotEmpty();
       check(find.text("Discord · personal").evaluate()).isNotEmpty();
       // Every entry on the page is the one shared tile (#416).
-      check(
-        find.widgetWithText(SettingsRow, "Discord · work").evaluate(),
-      ).isNotEmpty();
-      check(
-        find.widgetWithText(SettingsRow, "Snapchat").evaluate(),
-      ).isNotEmpty();
+      check(find.widgetWithText(SettingsRow, "Discord · work").evaluate())
+          .isNotEmpty();
+      check(find.widgetWithText(SettingsRow, "Snapchat").evaluate())
+          .isNotEmpty();
       check(
         find
             .ancestor(
@@ -205,9 +207,8 @@ void main() {
       check(find.text("Unassigned chats").evaluate()).isEmpty();
       check(find.text("Chats with no account").evaluate()).isNotEmpty();
       check(find.text("1 chat · Choose an account").evaluate()).isNotEmpty();
-      check(
-        find.textContaining("can’t tell which login").evaluate(),
-      ).isNotEmpty();
+      check(find.textContaining("can’t tell which login").evaluate())
+          .isNotEmpty();
       await _tap(t, "Discord · work");
       check(find.text("Edit name and icon").evaluate()).isNotEmpty();
       check(find.text("Discord · personal").evaluate()).isEmpty();
@@ -328,7 +329,7 @@ void main() {
       );
       await _tap(t, "Open settings");
       await _tap(t, "Chat accounts");
-      final accounts = find.widgetWithText(AppBar, "Chat accounts");
+      final Finder accounts = find.widgetWithText(AppBar, "Chat accounts");
       check(accounts.evaluate()).isNotEmpty();
       await t.tap(find.byType(SettingsRow).first);
       await t.pumpAndSettle();
@@ -486,10 +487,10 @@ void main() {
   testWidgets("Appearance can follow the system theme", (t) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    final dark = find.widgetWithText(SettingsRow, "Dark appearance");
+    final Finder dark = find.widgetWithText(SettingsRow, "Dark appearance");
     check(dark.evaluate()).isNotEmpty();
     await _tap(t, "Use system setting");
-    final scope = ProviderScope.containerOf(
+    final ProviderContainer scope = ProviderScope.containerOf(
       t.element(find.byType(SettingsPage)),
     );
     check(scope.read(preferencesProvider).system).isTrue();
@@ -511,10 +512,10 @@ void main() {
   testWidgets("Dark appearance slides shut with the rows below it", (t) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    final dark = find.widgetWithText(SettingsRow, "Dark appearance");
-    final haptics = find.widgetWithText(SettingsRow, "Haptic feedback");
-    final open = t.getTopLeft(haptics).dy;
-    final height = t.getSize(dark).height;
+    final Finder dark = find.widgetWithText(SettingsRow, "Dark appearance");
+    final Finder haptics = find.widgetWithText(SettingsRow, "Haptic feedback");
+    final double open = t.getTopLeft(haptics).dy;
+    final double height = t.getSize(dark).height;
     await t.tap(find.text("Use system setting"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
@@ -535,9 +536,8 @@ void main() {
       "looks, and Back returns to it", (t) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    check(
-      find.widgetWithText(SettingsRow, "Account icons").evaluate(),
-    ).isNotEmpty();
+    check(find.widgetWithText(SettingsRow, "Account icons").evaluate())
+        .isNotEmpty();
     check(find.text("Chats · Combined").evaluate()).isNotEmpty();
     check(find.text("Notifications · Full previews").evaluate()).isNotEmpty();
     for (final (link, page) in [
@@ -567,61 +567,57 @@ void main() {
 
   testWidgets("A link to a setting tints that row, then lets it go", (t) async {
     await _settings(t);
-    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
+        .colorScheme;
     await _tap(t, "Chats");
     await t.tap(find.text("Read receipts"));
     await t.pump();
     // It arrives tinted with the page: no fade in after the slide.
     await t.pump(const Duration(milliseconds: 60));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.secondaryContainer);
-    check(
-      surface(t, "Share typing activity"),
-    ).equals(colors.surfaceContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.secondaryContainer);
+    check(surface(t, "Share typing activity")).equals(colors.surfaceContainer);
     await t.pump(const Duration(milliseconds: 2000));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.secondaryContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.secondaryContainer);
     // Then one fade, part-way between the two colours.
     await t.pump(const Duration(milliseconds: 640));
-    final mid = surface(t, "Private Matrix receipts");
+    final Color mid = surface(t, "Private Matrix receipts");
     check(mid).not((c) => c.equals(colors.secondaryContainer));
     check(mid).not((c) => c.equals(colors.surfaceContainer));
     await t.pumpAndSettle();
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.surfaceContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.surfaceContainer);
     // Following the link again points it out again.
     await t.pageBack();
     await t.pumpAndSettle();
     await t.tap(find.text("Read receipts"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.secondaryContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.secondaryContainer);
     await t.pumpAndSettle();
   });
 
   testWidgets("A page picked from the Settings list tints nothing", (t) async {
     await _settings(t);
-    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
+        .colorScheme;
     // Its row starts under the fold on a phone this size.
     await t.drag(find.byType(Scrollable).first, const Offset(0, -80));
     await t.pumpAndSettle();
     await t.tap(find.text("Privacy & security"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.surfaceContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.surfaceContainer);
     await t.pumpAndSettle();
   });
 
   testWidgets("The links on Appearance tint what they are about", (t) async {
     await _settings(t);
-    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
+        .colorScheme;
     await _tap(t, "Appearance");
     await t.tap(find.text("Combine networks"));
     await t.pump();
@@ -654,18 +650,17 @@ void main() {
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await _settings(t);
-    final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
+        .colorScheme;
     await _tap(t, "Chats");
     await t.tap(find.text("Read receipts"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 2900));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.secondaryContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.secondaryContainer);
     await t.pump(const Duration(milliseconds: 200));
-    check(
-      surface(t, "Private Matrix receipts"),
-    ).equals(colors.surfaceContainer);
+    check(surface(t, "Private Matrix receipts"))
+        .equals(colors.surfaceContainer);
   });
 
   testWidgets("A linked setting below the fold is scrolled into view", (
@@ -695,9 +690,8 @@ void main() {
     check(t.getRect(find.text("Whistle")).bottom).isGreaterThan(300);
     await t.pumpWidget(page("Whistle"));
     await t.pumpAndSettle();
-    check(
-      t.getRect(find.widgetWithText(SettingsRow, "Whistle")).bottom,
-    ).isLessOrEqual(300);
+    check(t.getRect(find.widgetWithText(SettingsRow, "Whistle")).bottom)
+        .isLessOrEqual(300);
     // The rows above stay where they can still be seen: no jump to the top.
     check(t.getRect(find.text("Hum")).top).isGreaterOrEqual(0);
   });

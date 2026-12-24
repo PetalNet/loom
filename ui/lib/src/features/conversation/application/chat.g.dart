@@ -155,7 +155,7 @@ final class PickedRouteProvider
   }
 }
 
-String _$pickedRouteHash() => r'4ef516c77b5f9ef90cfa3f098e5830d0600f6c26';
+String _$pickedRouteHash() => r'628559740e0fa3c63ae83371197a3d68a535a876';
 
 /// The network picked to send on.
 
@@ -230,7 +230,7 @@ final class ChatRouteProvider
   }
 }
 
-String _$chatRouteHash() => r'e718140903076216acf797b668de8a56860b908e';
+String _$chatRouteHash() => r'efa7d549b3766ece51307b33b11036ab3973941b';
 
 /// The one room the chat shows, or null when it shows all of the person's.
 
@@ -288,7 +288,7 @@ final class ShownRoomProvider
   }
 }
 
-String _$shownRoomHash() => r'b4e3d344add2af41bdc841415635430fda027053';
+String _$shownRoomHash() => r'ac6d9efcbc6c5fa20213f05a85432865af792890';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -352,7 +352,7 @@ final class ShownTimelineProvider
   }
 }
 
-String _$shownTimelineHash() => r'08cf10c94dd1501d7e29be3f0a738ff332ebaea1';
+String _$shownTimelineHash() => r'0cef9f204d591c900e17e9575f6bcda2c1c2449b';
 
 /// Whether the network the chat sends on has lost its connection.
 
@@ -409,7 +409,7 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatOfflineHash() => r'3afb13e713995e61df70c0189d935bc7f649af92';
+String _$chatOfflineHash() => r'5177926945cf3db10fe263e5dffbb3aba6a3c4d0';
 
 /// Whether that network's last status was a failure, lasting or not.
 
@@ -466,7 +466,7 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatFailingHash() => r'11d1a94e4f1231a4076b491050be32a7e99c2e75';
+String _$chatFailingHash() => r'5e2699f7e720e889a5eeb7090cc0cbaa789d7441';
 
 /// Another room's update (a message elsewhere, its unread count) leaves this
 /// as it was.
@@ -527,7 +527,7 @@ final class ChatRoomsProvider
   }
 }
 
-String _$chatRoomsHash() => r'1edb7fd4563038e2ba1c6d4dcfcce5529123b3bc';
+String _$chatRoomsHash() => r'44cdc4cde1203eeeac75671582d91fe6025a3fe2';
 
 /// Each of the chat's networks by the name to show, by room.
 
@@ -583,7 +583,7 @@ final class NetworkNamesProvider
   }
 }
 
-String _$networkNamesHash() => r'52d2d65cb4ca8d5893d29bd8923419bbafbda618';
+String _$networkNamesHash() => r'00a83746b80022bbb24d168a3d22c9b02f52d65a';
 
 /// Their latest message here.
 
@@ -643,7 +643,7 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
   }
 }
 
-String _$heardHash() => r'68887e0341b72f43fd1acc8e061230c05e805f41';
+String _$heardHash() => r'6496dca6a97fe276ec7657c12044614787e71231';
 
 /// How the network the chat sends on talks to it.
 
@@ -701,4 +701,4 @@ final class ChatAdapterProvider
   }
 }
 
-String _$chatAdapterHash() => r'ce91269107c0238aa3c8948492b12d2f9d64c33f';
+String _$chatAdapterHash() => r'746e13915f959037931dbf9ff7de8eff92fa90bd';

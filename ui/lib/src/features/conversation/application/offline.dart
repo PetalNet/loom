@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:ui";
 
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
@@ -19,7 +20,7 @@ class Connection extends _$Connection {
 
   @override
   RoomConnection build(LoomSession session, String roomId) {
-    var now = (failing: false, offline: false);
+    ({bool failing, bool offline}) now = (failing: false, offline: false);
     var built = false;
     void set(RoomConnection next) {
       // The current status is reported before build returns.
@@ -27,7 +28,7 @@ class Connection extends _$Connection {
       now = next;
     }
 
-    final stop = ref
+    final VoidCallback stop = ref
         .watch(networkRegistryProvider(session))
         .forRoom(roomId)
         .chat

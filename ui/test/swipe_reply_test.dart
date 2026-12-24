@@ -11,7 +11,7 @@ void main() {
     ) async {
       var replies = 0;
       var parentDrags = 0;
-      const body = ValueKey("body");
+      const ValueKey<String> body = ValueKey("body");
       await t.pumpWidget(
         MaterialApp(
           home: Center(
@@ -31,19 +31,19 @@ void main() {
           ),
         ),
       );
-      final bubble = find.byKey(body);
-      final rest = t.getRect(bubble);
+      final Finder bubble = find.byKey(body);
+      final Rect rest = t.getRect(bubble);
       final sign = own ? -1.0 : 1.0;
       await t.drag(bubble, Offset(-sign * 90, 10));
       await t.pumpAndSettle();
       check(parentDrags).equals(1);
       check(replies).equals(0);
-      final drag = await t.startGesture(rest.center);
+      final TestGesture drag = await t.startGesture(rest.center);
       await drag.moveBy(Offset(sign * 25, 0));
       await drag.moveBy(Offset(sign * 18, 0));
       await t.pump();
-      final arrow = t.getRect(find.byIcon(Icons.reply_rounded));
-      final moving = t.getRect(bubble);
+      final Rect arrow = t.getRect(find.byIcon(Icons.reply_rounded));
+      final Rect moving = t.getRect(bubble);
       check(arrow.left).isGreaterOrEqual(own ? moving.right : rest.left);
       check(arrow.right).isLessOrEqual(own ? rest.right : moving.left);
       await drag.moveBy(Offset(sign * 50, 0));
@@ -58,7 +58,7 @@ void main() {
       t,
     ) async {
       var replies = 0;
-      const body = ValueKey("body");
+      const ValueKey<String> body = ValueKey("body");
       await t.pumpWidget(
         MaterialApp(
           home: Center(
@@ -75,7 +75,7 @@ void main() {
           ),
         ),
       );
-      final at = t.getCenter(find.byKey(body));
+      final Offset at = t.getCenter(find.byKey(body));
       final sign = own ? -1.0 : 1.0;
       await t.dragFrom(
         at,

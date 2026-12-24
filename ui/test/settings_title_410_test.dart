@@ -45,11 +45,7 @@ TextStyle _style(WidgetTester t) => t.widget<Text>(_title).style!;
 
 Future<void> _drag(WidgetTester t, double up) async {
   // Slow enough that the list is left where the finger let go.
-  await t.timedDrag(
-    _list,
-    Offset(0, -up),
-    const Duration(seconds: 1),
-  );
+  await t.timedDrag(_list, Offset(0, -up), const Duration(seconds: 1));
 }
 
 void main() {
@@ -75,17 +71,17 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    final open = t.getTopLeft(_title).dy;
-    final g = await t.startGesture(t.getCenter(_list));
+    final double open = t.getTopLeft(_title).dy;
+    final TestGesture g = await t.startGesture(t.getCenter(_list));
     // Past the touch slop, then to the middle of the bar's travel.
     await g.moveBy(const Offset(0, -30));
     await t.pump();
     await g.moveBy(const Offset(0, -24));
     await t.pump();
-    final offset = _offset(t);
+    final double offset = _offset(t);
     check(offset).isGreaterThan(0);
     check(offset).isLessThan(_travel);
-    final part = t.getTopLeft(_title).dy;
+    final double part = t.getTopLeft(_title).dy;
     check(part).isLessThan(open);
     // No time passes: where it is depends on the scroll alone.
     await t.pump(const Duration(seconds: 2));
@@ -97,15 +93,13 @@ void main() {
     await g.up();
     // Once the stretch past the end has let go.
     await t.pumpAndSettle();
-    final bar = t.getRect(_title);
+    final Rect bar = t.getRect(_title);
     check(bar.center.dy).isCloseTo(CollapsingTitleScrollView.collapsed / 2, 1);
   });
 
   testWidgets(
     "A page too short to scroll still collapses the bar all the way",
-    (
-      t,
-    ) async {
+    (t) async {
       // Tall enough that every row fits with room to spare.
       await _settings(t, height: 1600);
       await _drag(t, 300);

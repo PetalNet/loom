@@ -42,15 +42,17 @@ class NativeCursors extends BinaryMessenger {
     if (channel != SystemChannels.mouseCursor.name || message == null) {
       return inner.send(channel, message);
     }
-    final call = _codec.decodeMethodCall(message);
-    final args = call.arguments;
+    final MethodCall call = _codec.decodeMethodCall(message);
+    final Object? args = call.arguments;
     if (call.method != "activateSystemCursor" || args is! Map) {
       return inner.send(channel, message);
     }
     // A link keeps the hand; any other hand becomes the arrow. The marker
     // is Loom's own, so it stops here.
     final link = args["link"] == true;
-    final kind = args["kind"] == "click" && !link ? "basic" : args["kind"];
+    final Object? kind = args["kind"] == "click" && !link
+        ? "basic"
+        : args["kind"];
     return inner.send(
       channel,
       _codec.encodeMethodCall(

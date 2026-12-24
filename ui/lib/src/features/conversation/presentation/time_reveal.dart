@@ -141,9 +141,7 @@ class _TimeRevealScope extends InheritedWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(
-      DiagnosticsProperty<ValueListenable<double>>("pull", pull),
-    );
+    properties.add(DiagnosticsProperty<ValueListenable<double>>("pull", pull));
   }
 
   @override
@@ -175,7 +173,7 @@ class TimeShift extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final pull = TimeReveal.of(c);
+    final ValueListenable<double> pull = TimeReveal.of(c);
     final sign = Directionality.of(c) == TextDirection.rtl ? 1.0 : -1.0;
     return AnimatedBuilder(
       animation: pull,
@@ -192,8 +190,8 @@ class TimeShift extends StatelessWidget {
 /// the day it was sent, which the divider above names (#461).
 String writtenClock(Event e) => switch (e.written) {
   null => clock(e.time),
-  final t when DateUtils.isSameDay(t, e.time) => clock(t),
-  final t => "${dayLabel(t, DateTime.now())} ${clock(t)}",
+  final DateTime t when DateUtils.isSameDay(t, e.time) => clock(t),
+  final DateTime t => "${dayLabel(t, DateTime.now())} ${clock(t)}",
 };
 
 /// A message's bubble with its time, and what became of one you sent,

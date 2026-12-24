@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, IntProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -24,22 +25,22 @@ class BackupHistory extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final session = ref.watch(accountProvider).value;
+    final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    final people = ref.watch(contactsProvider(session));
-    final field = useTextEditingController();
-    final query = useState("");
-    final delayed = useDebounced(
+    final IList<Contact> people = ref.watch(contactsProvider(session));
+    final TextEditingController field = useTextEditingController();
+    final ValueNotifier<String> query = useState("");
+    final String? delayed = useDebounced(
       query.value,
       const Duration(milliseconds: 180),
     );
-    final term = query.value.isEmpty ? "" : delayed ?? "";
-    final results = useMemoized(
+    final String term = query.value.isEmpty ? "" : delayed ?? "";
+    final List<(BackupChat, List<int>)> results = useMemoized(
       () => _search(backup, term).toList(),
       [backup, term],
     );
-    final dates = MaterialLocalizations.of(c);
-    final skipped = backup.skipped;
+    final MaterialLocalizations dates = MaterialLocalizations.of(c);
+    final int skipped = backup.skipped;
     return Scaffold(
       appBar: AppBar(title: const Text("iMessage history"), centerTitle: true),
       body: SafeArea(
@@ -115,13 +116,14 @@ class BackupHistory extends HookConsumerWidget {
                               ScrollViewKeyboardDismissBehavior.onDrag,
                           itemCount: results.length,
                           itemBuilder: (context, index) {
-                            final (chat, hits) = results[index];
-                            final preview = hits.isEmpty
+                            final (BackupChat chat, List<int> hits) =
+                                results[index];
+                            final BackupMessage? preview = hits.isEmpty
                                 ? chat.messages.lastOrNull
                                 : chat.messages[hits.first];
-                            final title = chat.title;
-                            final room = archiveRoomId(chat);
-                            final person = people
+                            final String title = chat.title;
+                            final String room = archiveRoomId(chat);
+                            final Contact? person = people
                                 .where(
                                   (p) => p.routes.any((r) => r.roomId == room),
                                 )
@@ -228,14 +230,14 @@ class BackupHistory extends HookConsumerWidget {
 
 // Newest hit first. Store only positions, keeping message text in one place.
 Iterable<(BackupChat, List<int>)> _search(Backup backup, String term) sync* {
-  for (final chat in backup.chats) {
+  for (final BackupChat chat in backup.chats) {
     if (term.isEmpty) {
       yield (chat, const <int>[]);
       continue;
     }
     final hits = <int>[];
-    for (var i = chat.messages.length - 1; i >= 0; i--) {
-      final m = chat.messages[i];
+    for (int i = chat.messages.length - 1; i >= 0; i--) {
+      final BackupMessage m = chat.messages[i];
       if (m.sender.toLowerCase().contains(term) ||
           m.text.toLowerCase().contains(term)) {
         hits.add(i);

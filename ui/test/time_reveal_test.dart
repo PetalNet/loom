@@ -18,8 +18,10 @@ import "package:material_ui/material_ui.dart";
 /// times of every message, photos included.
 void main() {
   final session = MockLoom();
-  final person = session.book.contacts.firstWhere((p) => p.id == "ines");
-  final room = person.routes.first.roomId;
+  final Contact person = session.book.contacts.firstWhere(
+    (p) => p.id == "ines",
+  );
+  final String room = person.routes.first.roomId;
   Event event(
     String id, {
     MediaInfo? media,
@@ -75,7 +77,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
   }
 
-  final times = find.byKey(TimeSlot.label, skipOffstage: false);
+  final Finder times = find.byKey(TimeSlot.label, skipOffstage: false);
   double screen(WidgetTester t) =>
       t.view.physicalSize.width / t.view.devicePixelRatio;
 
@@ -85,14 +87,14 @@ void main() {
       for (final id in ["first", "second", "mine"])
         id: t.getRect(find.text(id)),
     };
-    final before = places();
+    final Map<String, Rect> before = places();
     for (final id in ["first", "mine"]) {
       await t.tap(find.text(id));
       await t.pump();
       await t.pump(const Duration(milliseconds: 600));
       check(places()).deepEquals(before);
       // Every time still waits past the end edge.
-      for (final e in times.evaluate()) {
+      for (final Element e in times.evaluate()) {
         check(t.getRect(find.byElementPredicate((x) => x == e)).left)
             .isGreaterOrEqual(screen(t));
       }
@@ -106,8 +108,10 @@ void main() {
       event("today", own: true, written: DateTime(2026, 1, 5, 7, 5)),
       event("before", written: DateTime(2026, 1, 4, 23, 50)),
     ]);
-    final shown = {for (final e in times.evaluate()) (e.widget as Text).data!};
-    final day = dayLabel(DateTime(2026, 1, 4), DateTime.now());
+    final Set<String> shown = {
+      for (final e in times.evaluate()) (e.widget as Text).data!,
+    };
+    final String day = dayLabel(DateTime(2026, 1, 4), DateTime.now());
     check(shown).unorderedEquals({"9:41", "7:05", "$day 11:50"});
 
     await t.longPress(find.text("today"));
@@ -132,13 +136,15 @@ void main() {
       for (final e in times.evaluate())
         t.getRect(find.byElementPredicate((x) => x == e)),
     ];
-    final rest = (
+    final ({Rect first, Rect mine, Rect photo}) rest = (
       first: t.getRect(find.text("first")),
       photo: t.getRect(find.byType(MediaView)),
       mine: t.getRect(find.text("mine")),
     );
-    final restStamps = stamps();
-    final drag = await t.startGesture(t.getCenter(find.text("first")));
+    final List<Rect> restStamps = stamps();
+    final TestGesture drag = await t.startGesture(
+      t.getCenter(find.text("first")),
+    );
     for (var i = 0; i < 6; i++) {
       await drag.moveBy(const Offset(-30, 0));
       await t.pump();
@@ -149,40 +155,37 @@ void main() {
     check(t.getRect(find.text("first"))).equals(rest.first.shift(over));
     check(t.getRect(find.byType(MediaView))).equals(rest.photo.shift(over));
     check(t.getRect(find.text("mine"))).equals(rest.mine.shift(over));
-    final open = stamps();
+    final List<Rect> open = stamps();
     for (final (i, r) in open.indexed) {
       check(r).equals(restStamps[i].shift(over));
       check(r.right).isLessOrEqual(screen(t));
     }
     // Each time is level with its own message.
-    final levels = [for (final r in open) r.center.dy]..sort();
+    final List<double> levels = [for (final r in open) r.center.dy]..sort();
     check(levels[0]).isCloseTo(rest.first.center.dy, 1);
     check(levels[1]).isCloseTo(rest.photo.center.dy, 1);
     // Yours has what became of it under its time; the pair is level.
-    final status = find.byKey(TimeSlot.statusLabel);
-    final sent = t.getRect(status);
-    final at = t.getRect(
+    final Finder status = find.byKey(TimeSlot.statusLabel);
+    final Rect sent = t.getRect(status);
+    final Rect at = t.getRect(
       find.descendant(
         of: find.ancestor(of: status, matching: find.byType(TimeSlot)),
         matching: times,
       ),
     );
     check(sent.top).isGreaterOrEqual(at.bottom - .01);
-    check(
-      at.expandToInclude(sent).center.dy,
-    ).isCloseTo(rest.mine.center.dy, 1);
+    check(at.expandToInclude(sent).center.dy).isCloseTo(rest.mine.center.dy, 1);
     check(find.text("9:41", skipOffstage: false)).findsExactly(3);
 
     // Letting go slides everything back to where it was.
     await drag.up();
     await t.pump();
     await t.pump(const Duration(milliseconds: 90));
-    final mid = t.getRect(find.text("first")).left - rest.first.left;
+    final double mid = t.getRect(find.text("first")).left - rest.first.left;
     check(mid).isLessThan(0);
     check(mid).isGreaterThan(-TimeReveal.width);
-    check(
-      t.getRect(find.text("mine")).left - rest.mine.left,
-    ).isCloseTo(mid, 1e-6);
+    check(t.getRect(find.text("mine")).left - rest.mine.left)
+        .isCloseTo(mid, 1e-6);
     await t.pumpAndSettle();
     check(t.getRect(find.text("first"))).equals(rest.first);
     check(t.getRect(find.text("mine"))).equals(rest.mine);
@@ -204,7 +207,7 @@ void main() {
       ),
       event("waiting", delivery: Delivery.queued),
     ]);
-    final shown = [
+    final List<String?> shown = [
       for (final slot in t.widgetList<TimeSlot>(
         find.byType(TimeSlot, skipOffstage: false),
       ))
@@ -212,24 +215,21 @@ void main() {
     ];
     // A received message has only its time, and one still sending says so
     // under its bubble.
-    check(shown).unorderedEquals([
-      null,
-      "Sent",
-      "Delivered",
-      "Read",
-      "Read 9:47",
-      null,
-    ]);
+    check(
+      shown,
+    ).unorderedEquals([null, "Sent", "Delivered", "Read", "Read 9:47", null]);
     // Each fits in the column the swipe opens.
-    final drag = await t.startGesture(t.getCenter(find.text("theirs")));
+    final TestGesture drag = await t.startGesture(
+      t.getCenter(find.text("theirs")),
+    );
     for (var i = 0; i < 6; i++) {
       await drag.moveBy(const Offset(-30, 0));
       await t.pump();
     }
-    final labels = find.byKey(TimeSlot.statusLabel, skipOffstage: false);
+    final Finder labels = find.byKey(TimeSlot.statusLabel, skipOffstage: false);
     check(labels).findsExactly(4);
-    for (final e in labels.evaluate()) {
-      final r = t.getRect(find.byElementPredicate((x) => x == e));
+    for (final Element e in labels.evaluate()) {
+      final Rect r = t.getRect(find.byElementPredicate((x) => x == e));
       check(r.left).isGreaterOrEqual(screen(t) - TimeReveal.width);
       check(r.right).isLessOrEqual(screen(t));
     }
@@ -239,9 +239,9 @@ void main() {
 
   testWidgets("a swipe the other way shows no times", (t) async {
     await show(t, [event("mine", own: true)]);
-    final rest = t.getRect(find.text("mine"));
+    final Rect rest = t.getRect(find.text("mine"));
     // On the blank start side, clear of the bubble's own swipe to reply.
-    final drag = await t.startGesture(Offset(60, rest.center.dy));
+    final TestGesture drag = await t.startGesture(Offset(60, rest.center.dy));
     for (var i = 0; i < 4; i++) {
       await drag.moveBy(const Offset(30, 0));
       await t.pump();
@@ -269,8 +269,8 @@ void main() {
         ),
       ),
     );
-    final rest = t.getRect(find.text("hi"));
-    final drag = await t.startGesture(const Offset(300, 300));
+    final Rect rest = t.getRect(find.text("hi"));
+    final TestGesture drag = await t.startGesture(const Offset(300, 300));
     for (var i = 0; i < 4; i++) {
       await drag.moveBy(const Offset(-30, 0));
       await t.pump();

@@ -1,5 +1,6 @@
 import "dart:async";
 import "dart:convert";
+import "dart:ui";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
@@ -77,7 +78,7 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
   Map<String, PendingRead> build() {
     ref.onDispose(() {
       _flushing?.cancel();
-      for (final timer in _deadlines.values) {
+      for (final Timer timer in _deadlines.values) {
         timer.cancel();
       }
     });
@@ -89,12 +90,12 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
       if (next.value case final rooms? when _settle(rooms)) _changed();
     });
     var built = false;
-    final matrix = ref
+    final NetworkAdapter matrix = ref
         .read(networkRegistryProvider(_session))
         .adapters
         .firstWhere((a) => !a.deviceOnly);
-    final stop = matrix.chat.listenConnection(ref, (connected) {
-      final before = _connected;
+    final VoidCallback stop = matrix.chat.listenConnection(ref, (connected) {
+      final bool before = _connected;
       _connected = connected;
       if (connected) _flushIn(const Duration(seconds: 1));
       // The current status is reported before build returns.
@@ -115,7 +116,7 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
   void _changed() {
     if (!ref.mounted) return;
     state = _state();
-    final storage = _storage;
+    final Storage<String, String>? storage = _storage;
     if (storage == null) return;
     unawaited(
       Future.sync(
@@ -143,7 +144,14 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
       for (final MapEntry(:key, :value)
           in (jsonDecode(saved.data) as Map<String, Object?>).entries) {
         final m = value! as Map<String, Object?>;
-        final seen = (
+        final ({
+          bool marked,
+          String? message,
+          String? sender,
+          int? ts,
+          int unread,
+        })
+        seen = (
           ts: m["ts"] as int?,
           sender: m["s"] as String?,
           message: m["m"] as String?,
@@ -159,12 +167,14 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
   /// Drops what the room list has overtaken. Returns whether that was any.
   bool _settle(IList<RoomSummary> list) {
     if (_hidden.isEmpty && _queue.isEmpty) return false;
-    final rooms = {for (final room in list) room.id: _seen(room)};
-    final count = _hidden.length + _queue.length;
+    final Map<String, _Seen> rooms = {
+      for (final room in list) room.id: _seen(room),
+    };
+    final int count = _hidden.length + _queue.length;
     bool read(_Seen now) => now.unread == 0 && !now.marked;
     _hidden.removeWhere((id, before) {
-      final now = rooms[id];
-      final done =
+      final _Seen? now = rooms[id];
+      final bool done =
           now == null ||
           read(now) ||
           now.ts != before.ts ||
@@ -178,7 +188,7 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
     // A new message leaves the older ones read. Reading the room on another
     // device, or marking it unread there, is later news than this read.
     _queue.removeWhere((id, before) {
-      final now = rooms[id];
+      final _Seen? now = rooms[id];
       return now != null && (read(now) || (now.marked && !before.seen.marked));
     });
     return _hidden.length + _queue.length != count;
@@ -191,22 +201,24 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
   }
 
   Future<void> mark(String id) async {
-    final prefs = ref.read(controlProvider(_session));
+    final Control prefs = ref.read(controlProvider(_session));
     if (ref.read(ghostProvider(_session)).isRoomProtected(id)) {
       prefs.record(id, "Skipped · Ghost Mode");
       return;
     }
     prefs.record(id, "Pending");
-    final adapter = ref.read(networkRegistryProvider(_session)).forRoom(id);
-    final started = DateTime.now().millisecondsSinceEpoch;
-    final room = ref
+    final NetworkAdapter adapter = ref
+        .read(networkRegistryProvider(_session))
+        .forRoom(id);
+    final int started = DateTime.now().millisecondsSinceEpoch;
+    final RoomSummary? room = ref
         .read(unifiedRoomsProvider(_session))
         .value
         ?.where((r) => r.id == id)
         .firstOrNull;
     if (room != null && (room.unread > BigInt.zero || room.markedUnread)) {
       _deadlines.remove(id)?.cancel();
-      final seen = _hidden[id] = _seen(room);
+      final _Seen seen = _hidden[id] = _seen(room);
       if (!adapter.deviceOnly) _queue[id] = (seen: seen, upTo: null);
     }
     if (_queue[id] case final read?) {
@@ -257,10 +269,12 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
   /// Sends a queued read. Throws, and gives the badge back, if the server
   /// refuses it.
   Future<void> _send(String id) async {
-    final read = _queue[id];
+    final _Read? read = _queue[id];
     if (read == null) return;
-    final prefs = ref.read(controlProvider(_session));
-    final adapter = ref.read(networkRegistryProvider(_session)).forRoom(id);
+    final Control prefs = ref.read(controlProvider(_session));
+    final NetworkAdapter adapter = ref
+        .read(networkRegistryProvider(_session))
+        .forRoom(id);
     _sending.add(id);
     _changed();
     try {
@@ -291,7 +305,7 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
 
   void _flush() {
     if (!_connected) return;
-    final ghost = ref.read(ghostProvider(_session));
+    final GhostController ghost = ref.read(ghostProvider(_session));
     for (final MapEntry(key: id, value: read) in {..._queue}.entries) {
       if (_sending.contains(id)) continue;
       if (ghost.isRoomProtected(id)) {

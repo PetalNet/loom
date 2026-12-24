@@ -50,7 +50,7 @@ final class WebNotificationsProvider
   }
 }
 
-String _$webNotificationsHash() => r'5e373dc98a94fd04e8f59672caba80793aa4da18';
+String _$webNotificationsHash() => r'0c07ef4ce7e7aa9b11a0744c1fec2974013522fb';
 
 /// Browser notifications for new messages while the tab is in the
 /// background (#95). Off until the user turns them on in Settings, which

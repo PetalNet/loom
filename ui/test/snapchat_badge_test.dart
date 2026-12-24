@@ -18,7 +18,7 @@ void main() {
       final container = ProviderContainer.test(
         overrides: previewOverrides(session),
       );
-      final net = networkOf("go.mau.fi/mautrix-snapchat");
+      final Network net = networkOf("go.mau.fi/mautrix-snapchat");
       check(net).equals(Network.snapchat);
       await t.pumpWidget(
         UncontrolledProviderScope(
@@ -44,16 +44,16 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final badge = find.byWidgetPredicate(
+      final Finder badge = find.byWidgetPredicate(
         (w) => w is Mark && w.net == Network.snapchat,
       );
-      final grey = find.ancestor(
+      final Finder grey = find.ancestor(
         of: badge,
         matching: find.byType(ColorFiltered),
       );
       check(badge).findsOne();
       check(grey).findsNothing();
-      final options = container.read(controlProvider(session));
+      final Control options = container.read(controlProvider(session));
       const scope = "room:!snap:example.test";
       await options.set("colour", false, scope: scope);
       await t.pump();

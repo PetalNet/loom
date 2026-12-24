@@ -33,7 +33,7 @@ class BarGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surfaceContainer;
+    final ui.Color surface = Theme.of(context).colorScheme.surfaceContainer;
     // High contrast asks for solid surfaces.
     if (MediaQuery.highContrastOf(context)) {
       return ColoredBox(color: surface, child: child);

@@ -27,7 +27,7 @@ class JumpControls extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final jump = ref.watch(
+    final ({int count, bool up}) jump = ref.watch(
       timelineViewProvider(session, personId).select((v) => v.jump),
     );
     return IgnorePointer(
@@ -70,7 +70,7 @@ class JumpDown extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Tooltip(
       message: "Jump to latest",
       child: Stack(
@@ -139,7 +139,7 @@ class JumpPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     return Material(
       color: s.surfaceContainerHigh,
       shape: const StadiumBorder(),

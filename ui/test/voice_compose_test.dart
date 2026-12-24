@@ -14,7 +14,7 @@ import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
-    show MediaThumbnail;
+    show Contact, MediaThumbnail;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -54,7 +54,9 @@ void main() {
       (_) async => null,
     );
     final session = _Sends();
-    final person = session.book.contacts.firstWhere((p) => p.id == "ines");
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
     await t.pumpWidget(
       ProviderScope(
         overrides: [
@@ -74,7 +76,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final barSize = t.getSize(find.byType(VoiceBar));
+    final Size barSize = t.getSize(find.byType(VoiceBar));
     // What stopping a recording leaves behind.
     chatContainer(t)
         .read(composerProvider.notifier)

@@ -32,12 +32,12 @@ Future<_Seal?> _seal() async {
 /// saved, with its access token unsealed; null when there is none.
 Future<String?> readSessionRecord(String dir) async {
   final key = "$dir/session.json";
-  final raw = web.window.localStorage.getItem(key);
+  final String? raw = web.window.localStorage.getItem(key);
   if (raw == null) return null;
   final record = jsonDecode(raw) as Map<String, Object?>;
-  final token = record["access_token"];
+  final Object? token = record["access_token"];
   if (token is! String) return raw;
-  final seal = await _seal();
+  final _Seal? seal = await _seal();
   if (token.startsWith("e1:")) {
     if (seal == null) throw StateError("The saved session can't be unsealed");
     record["access_token"] = (await seal.open(key, token).toDart).toDart;
@@ -46,7 +46,7 @@ Future<String?> readSessionRecord(String dir) async {
   // An older build saved the token in plaintext: seal it in place, unless
   // another tab changed the record meanwhile.
   if (seal != null) {
-    final sealed = await _sealToken(seal, key, raw);
+    final String sealed = await _sealToken(seal, key, raw);
     if (web.window.localStorage.getItem(key) == raw) {
       web.window.localStorage.setItem(key, sealed);
     }
@@ -61,7 +61,7 @@ Future<String?> readSessionRecord(String dir) async {
 /// session lasts until the tab closes.
 Future<void> writeSessionRecord(String dir, String record) async {
   final key = "$dir/session.json";
-  final seal = await _seal();
+  final _Seal? seal = await _seal();
   if (seal == null) return;
   web.window.localStorage.setItem(key, await _sealToken(seal, key, record));
 }
@@ -76,7 +76,7 @@ Future<String> _sealToken(_Seal seal, String key, String record) async {
 
 Map<String, Object?>? _saved() {
   try {
-    final raw = web.window.localStorage.getItem("loom/session.json");
+    final String? raw = web.window.localStorage.getItem("loom/session.json");
     return raw == null ? null : jsonDecode(raw) as Map<String, Object?>;
   } on Object {
     return null;
@@ -93,10 +93,13 @@ Future<({String user, String device})?> readSavedIdentity(String dir) async {
 }
 
 void Function() onPageExit(void Function() save) {
-  final hide = ((web.Event _) => save()).toJS;
-  final visibility = ((web.Event _) {
-    if (web.document.hidden) save();
-  }).toJS;
+  final JSExportedDartFunction<void Function(web.Event _)> hide = ((
+    web.Event _,
+  ) => save()).toJS;
+  final JSExportedDartFunction<Null Function(web.Event _)> visibility =
+      ((web.Event _) {
+        if (web.document.hidden) save();
+      }).toJS;
   web.window.addEventListener("pagehide", hide);
   web.document.addEventListener("visibilitychange", visibility);
   return () {
