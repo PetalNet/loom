@@ -11,6 +11,7 @@ import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../session/domain/session.dart";
 import "../application/pins.dart";
+import "pinned_banner.dart" as prefix0;
 
 /// A pinned message and the room it is pinned in.
 typedef RoomPin = ({String room, PinnedMessage message});
@@ -57,17 +58,17 @@ class PinnedBanner extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final now = pinsOf(ref, session, rooms);
+    final List<prefix0.RoomPin> now = pinsOf(ref, session, rooms);
     // What it showed stays drawn while it folds away.
-    final kept = useRef(const <RoomPin>[]);
+    final ObjectRef<List<prefix0.RoomPin>> kept = useRef(const <RoomPin>[]);
     if (now.isNotEmpty) kept.value = now;
-    final pins = kept.value;
+    final List<prefix0.RoomPin> pins = kept.value;
     // The message shown, by ID: pinning or unpinning another keeps it.
-    final shown = useState<String?>(null);
-    final found = pins.indexWhere((p) => p.message.eventId == shown.value);
-    final at = found < 0 ? pins.length - 1 : found;
+    final ValueNotifier<String?> shown = useState<String?>(null);
+    final int found = pins.indexWhere((p) => p.message.eventId == shown.value);
+    final int at = found < 0 ? pins.length - 1 : found;
     // Cycling goes to older messages, which come in from above.
-    final older = useRef(true);
+    final ObjectRef<bool> older = useRef(true);
     return Unfold(
       open: now.isNotEmpty,
       child: pins.isEmpty
@@ -79,7 +80,7 @@ class PinnedBanner extends HookConsumerWidget {
               older: older.value,
               seeking: seeking,
               onTap: () {
-                final pin = pins[at];
+                final prefix0.RoomPin pin = pins[at];
                 older.value = at > 0;
                 shown.value =
                     pins[(at - 1 + pins.length) % pins.length].message.eventId;
@@ -123,8 +124,8 @@ class _Strip extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final m = pin.message;
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final PinnedMessage m = pin.message;
     final title = count > 1
         ? "Pinned message ${at + 1} of $count"
         : "Pinned message";
@@ -254,9 +255,11 @@ class _Ticks extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final marks = math.min(count, _most);
-    final lit = count <= _most ? at : (at * (_most - 1) / (count - 1)).round();
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final int marks = math.min(count, _most);
+    final int lit = count <= _most
+        ? at
+        : (at * (_most - 1) / (count - 1)).round();
     return SizedBox(
       width: 3,
       height: 36,

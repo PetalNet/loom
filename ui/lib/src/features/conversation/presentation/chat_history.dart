@@ -516,16 +516,16 @@ class ChatHistory extends _$ChatHistory {
     Event? find() => _events
         .where((e) => e.roomId == room && e.eventId == eventId)
         .firstOrNull;
-    final seq = ++_pinSeq;
-    final version = _generation;
+    final int seq = ++_pinSeq;
+    final int version = _generation;
     // Another pin was tapped, or another room shows: this one is dropped.
     bool dropped() => !ref.mounted || seq != _pinSeq || version != _generation;
-    var event = find();
+    Event? event = find();
     try {
       for (var page = 0; event == null && page < _pinPages; page++) {
         if (state.atStart && !state.paging) break;
         state = state.copyWith(seekingPin: true);
-        final had = _events.length;
+        final int had = _events.length;
         if (!state.paging) await _older();
         // The page reaches the list a moment after the request returns.
         for (var i = 0; i < 10; i++) {
@@ -541,7 +541,9 @@ class ChatHistory extends _$ChatHistory {
       }
     }
     if (dropped()) return true;
-    final key = event == null ? null : (event.roomId, event.id);
+    final (String, String)? key = event == null
+        ? null
+        : (event.roomId, event.id);
     if (event == null || !anchors.rows.containsKey(key)) return false;
     // It may be on either side of what is on screen.
     await jumpTo(event, older: true);

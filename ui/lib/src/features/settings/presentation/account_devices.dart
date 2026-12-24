@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:typed_data";
 
 import "package:flutter/foundation.dart"
     show
@@ -260,7 +261,7 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Future<void> avatar() => run(() async {
-    final (:bytes, :wrong) = await context.pickPhoto(
+    final (:Uint8List? bytes, :String? wrong) = await context.pickPhoto(
       note: "People you chat with on Matrix can see it.",
     );
     if (wrong != null) _info = wrong;

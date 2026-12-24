@@ -331,16 +331,16 @@ class _HeaderStatus extends ConsumerWidget {
     // Their server's word on them (#251), in a chat with one person on
     // Matrix itself: online now, or when they were last active if that is
     // later than their last message here.
-    final who = direct && !inGroup
+    final ({String roomId, String userId})? who = direct && !inGroup
         ? ref.watch(
             roomMapProvider(session).select((rooms) => presenceOf(p, rooms)),
           )
         : null;
-    final presence = who == null
+    final PersonPresence? presence = who == null
         ? null
         : ref.watch(presenceProvider((session, who.userId))).value;
     if (who != null && presence != null) {
-      final on = p.routes.length == 1
+      final String on = p.routes.length == 1
           ? labels.route
           : ref.watch(networkNamesProvider)[who.roomId] ?? Network.matrix.label;
       if (presence.online) {
@@ -353,7 +353,7 @@ class _HeaderStatus extends ConsumerWidget {
       }
       if (presence.lastActive case final ms?) {
         final at = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
-        final last = labels.heard == null ? null : heard?.time;
+        final DateTime? last = labels.heard == null ? null : heard?.time;
         if (last == null || at.isAfter(last)) {
           return Ago(at, prefix: "Active on $on · ", style: style);
         }

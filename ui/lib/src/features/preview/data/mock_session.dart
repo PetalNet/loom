@@ -1205,7 +1205,7 @@ echo "$sheets sheets written to $out"''';
   /// bundled pictures, so it has no room photo to change.
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
-    final group = _people.any(
+    final bool group = _people.any(
       (p) => p.kind != Kind.chats && p.routes.any((r) => r.roomId == roomId),
     );
     return RoomDetails(
@@ -1221,10 +1221,10 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required String name,
   }) async {
-    final i = _people.indexWhere(
+    final int i = _people.indexWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
     );
-    final p = _people[i];
+    final Contact p = _people[i];
     _people[i] = p.copyWith(name: name.trim());
     _updates.add(null);
   }
@@ -1247,8 +1247,8 @@ echo "$sheets sheets written to $out"''';
   /// Anyone may pin in a group; a chat between two people has no use for it.
   @override
   Stream<RoomPins> pins({required String roomId}) => _watch(() {
-    final pinned = _pinnedIn[roomId] ?? const <String>[];
-    final messages = [
+    final List<String> pinned = _pinnedIn[roomId] ?? const <String>[];
+    final List<PinnedMessage> messages = [
       for (final e in _events.values.expand((v) => v))
         if (e.roomId == roomId && pinned.contains(e.eventId ?? e.id))
           PinnedMessage(
@@ -1277,7 +1277,8 @@ echo "$sheets sheets written to $out"''';
     required String eventId,
     required bool on,
   }) async {
-    final pinned = _pinnedIn.putIfAbsent(roomId, () => [])..remove(eventId);
+    final List<String> pinned = _pinnedIn.putIfAbsent(roomId, () => [])
+      ..remove(eventId);
     if (on) pinned.add(eventId);
     _updates.add(null);
   }
@@ -1316,9 +1317,9 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Stream<RoomMove?> roomMove({required String roomId}) => _watch(() {
-    final to = _movedTo[roomId];
+    final String? to = _movedTo[roomId];
     if (to == null) return null;
-    final joined =
+    final bool joined =
         followed.contains(roomId) ||
         _people.any((p) => p.routes.any((r) => r.roomId == to));
     return RoomMove(
@@ -1330,7 +1331,7 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<String> joinSuccessor({required String roomId}) async {
-    final to = _movedTo[roomId];
+    final String? to = _movedTo[roomId];
     if (to == null) throw StateError("This chat has not moved");
     followed.add(roomId);
     if (arriving case final chat?) {
@@ -1344,11 +1345,11 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<void> leaveRoom({required String roomId}) async {
-    final i = _people.indexWhere(
+    final int i = _people.indexWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
     );
-    final p = _people[i];
-    final rest = [
+    final Contact p = _people[i];
+    final List<Endpoint> rest = [
       for (final r in p.routes)
         if (r.roomId != roomId) r,
     ];

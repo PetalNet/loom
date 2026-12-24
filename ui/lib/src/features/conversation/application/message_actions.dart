@@ -154,8 +154,10 @@ class MessageActions extends _$MessageActions {
   /// change that: the room has no pins to give, its power level does not
   /// allow it, or the message has not reached the server yet.
   bool? pinned(Event e) {
-    final pins = ref.read(roomPinsProvider((_session, e.roomId))).value;
-    final id = e.eventId;
+    final RoomPins? pins = ref
+        .read(roomPinsProvider((_session, e.roomId)))
+        .value;
+    final String? id = e.eventId;
     if (pins == null || !pins.canPin || id == null) return null;
     return pins.messages.any((m) => m.eventId == id);
   }

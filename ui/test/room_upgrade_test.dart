@@ -28,17 +28,15 @@ void main() {
     await check(session.joinSuccessor(roomId: _group)).throws<StateError>();
 
     session.moveRoom(_group, to: _new);
-    check(
-      await session.roomMove(roomId: _group).first,
-    ).equals(const RoomMove(successor: _new, joined: false, linked: false));
+    check(await session.roomMove(roomId: _group).first)
+        .equals(const RoomMove(successor: _new, joined: false, linked: false));
     // Saying where it went joined nothing.
     check(session.followed).isEmpty();
 
     check(await session.joinSuccessor(roomId: _group)).equals(_new);
     check(session.followed).deepEquals([_group]);
-    check(
-      await session.roomMove(roomId: _group).first,
-    ).equals(const RoomMove(successor: _new, joined: true, linked: true));
+    check(await session.roomMove(roomId: _group).first)
+        .equals(const RoomMove(successor: _new, joined: true, linked: true));
   });
 
   group("the banner", () {
@@ -71,9 +69,8 @@ void main() {
             ).overrideWithValue(const AsyncData(IListConst([]))),
             // Otherwise the preview session's own answer.
             if (!live)
-              roomMoveProvider((session, _group)).overrideWith(
-                (ref) => moves.stream,
-              ),
+              roomMoveProvider((session, _group))
+                  .overrideWith((ref) => moves.stream),
           ],
           child: MaterialApp(
             home: MediaQuery(
@@ -100,9 +97,8 @@ void main() {
       await t.pumpAndSettle();
       // It is a different room, and this is the one.
       check(find.text(_new).evaluate()).length.equals(1);
-      check(
-        find.textContaining("This is a different room").evaluate(),
-      ).length.equals(1);
+      check(find.textContaining("This is a different room").evaluate()).length
+          .equals(1);
       check(session.followed).isEmpty();
       await t.tap(find.text(action).last);
       await t.pump();
@@ -125,9 +121,8 @@ void main() {
       await t.pumpAndSettle();
       check(height(t)).equals(MovedBanner.height);
       check(find.text("This chat has moved").evaluate()).length.equals(1);
-      check(
-        find.text("Join the new chat to carry on.").evaluate(),
-      ).length.equals(1);
+      check(find.text("Join the new chat to carry on.").evaluate()).length
+          .equals(1);
       check(find.text("Join").evaluate()).length.equals(1);
       // Showing it joined nothing.
       check(session.followed).isEmpty();
@@ -162,9 +157,8 @@ void main() {
       await show(t, live: true);
       session.moveRoom(_group, to: _theo);
       await t.pumpAndSettle();
-      check(
-        find.text("It carries on in a new chat.").evaluate(),
-      ).length.equals(1);
+      check(find.text("It carries on in a new chat.").evaluate()).length
+          .equals(1);
       check(find.text("Join").evaluate()).isEmpty();
 
       await t.tap(find.text("Open"));
@@ -172,7 +166,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       // Already in it: nothing to join.
       check(session.followed).isEmpty();
-      final open = scope.read(selectedChatProvider);
+      final Selection? open = scope.read(selectedChatProvider);
       check(open?.roomId).equals(_theo);
       check(open?.personId).equals(
         session.book.contacts
@@ -207,9 +201,8 @@ void main() {
         ..unconfirmed.add(_group)
         ..moveRoom(_group, to: _theo);
       await t.pumpAndSettle();
-      check(
-        find.text("It points to another of your chats.").evaluate(),
-      ).length.equals(1);
+      check(find.text("It points to another of your chats.").evaluate()).length
+          .equals(1);
       await t.tap(find.text("Open"));
       await t.pumpAndSettle();
       check(find.text(_theo).evaluate()).length.equals(1);
@@ -222,7 +215,7 @@ void main() {
     testWidgets("Join opens the new chat in place of the old one", (t) async {
       await show(t, live: true);
       // Opened from the inbox, as a phone does.
-      final under = t.element(find.byType(Conversation));
+      final Element under = t.element(find.byType(Conversation));
       openChat(under, session, group, room: _group);
       await t.pumpAndSettle();
       session
@@ -243,9 +236,8 @@ void main() {
       await agree(t, "Join");
       await t.pumpAndSettle();
       check(session.followed).deepEquals([_group]);
-      check(
-        t.widget<Conversation>(find.byType(Conversation)).initialRoom,
-      ).equals(_new);
+      check(t.widget<Conversation>(find.byType(Conversation)).initialRoom)
+          .equals(_new);
       check(scope.read(selectedChatProvider)?.roomId).equals(_new);
       // Back leaves both: the page the old chat was opened over shows.
       Navigator.of(t.element(find.byType(Conversation))).pop();
@@ -271,9 +263,9 @@ void main() {
       // The preview never lists the new room.
       await t.pump(const Duration(seconds: 16));
       await t.pumpAndSettle();
-      check(
-        find.text("Could not open the new chat. Try again.").evaluate(),
-      ).length.equals(1);
+      check(find.text("Could not open the new chat. Try again.").evaluate())
+          .length
+          .equals(1);
       check(find.text("Open").evaluate()).length.equals(1);
       check(scope.read(selectedChatProvider)?.roomId).isNull();
     });
@@ -287,9 +279,9 @@ void main() {
       await t.pumpAndSettle();
       await agree(t, "Join");
       await t.pumpAndSettle();
-      check(
-        find.text("Could not join the new chat. Try again.").evaluate(),
-      ).length.equals(1);
+      check(find.text("Could not join the new chat. Try again.").evaluate())
+          .length
+          .equals(1);
       check(find.text("Join").evaluate()).length.equals(1);
       check(find.byType(CircularProgressIndicator).evaluate()).isEmpty();
     });

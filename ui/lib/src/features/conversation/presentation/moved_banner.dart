@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -38,29 +39,34 @@ class MovedBanner extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     ({String room, RoomMove to})? now;
-    for (final room in rooms) {
-      final to = ref.watch(roomMoveProvider((session, room))).value;
+    for (final String room in rooms) {
+      final RoomMove? to = ref.watch(roomMoveProvider((session, room))).value;
       if (to != null) {
         now = (room: room, to: to);
         break;
       }
     }
     // What it showed stays drawn while it folds away.
-    final kept = useRef<({String room, RoomMove to})?>(null);
+    final ObjectRef<({String room, RoomMove to})?> kept =
+        useRef<({String room, RoomMove to})?>(null);
     if (now != null) kept.value = now;
-    final shown = kept.value;
-    final busy = useState(false);
-    final failed = useState(false);
+    final ({String room, RoomMove to})? shown = kept.value;
+    final ValueNotifier<bool> busy = useState(false);
+    final ValueNotifier<bool> failed = useState(false);
 
     /// The new room's chat, once the chat list has it.
     Future<Contact?> arrived(String roomId) {
       Contact? find(Iterable<Contact> all) =>
           all.where((p) => p.routes.any((r) => r.roomId == roomId)).firstOrNull;
       final found = Completer<Contact?>();
-      final sub = ref.listenManual(contactsProvider(session), (_, all) {
-        final p = find(all);
-        if (p != null && !found.isCompleted) found.complete(p);
-      }, fireImmediately: true);
+      final ProviderSubscription<IList<Contact>> sub = ref.listenManual(
+        contactsProvider(session),
+        (_, all) {
+          final Contact? p = find(all);
+          if (p != null && !found.isCompleted) found.complete(p);
+        },
+        fireImmediately: true,
+      );
       return found.future
           .timeout(_arrival, onTimeout: () => null)
           .whenComplete(sub.close);
@@ -71,8 +77,8 @@ class MovedBanner extends HookConsumerWidget {
       final Object control = session;
       if (from == null || busy.value || control is! RoomControl) return;
       if (!from.to.linked) {
-        final cs = Theme.of(c).colorScheme;
-        final sure = await c.confirm(
+        final ColorScheme cs = Theme.of(c).colorScheme;
+        final bool sure = await c.confirm(
           title: from.to.joined ? "Open the other chat?" : "Join the new chat?",
           action: from.to.joined ? "Open" : "Join",
           destructive: false,
@@ -90,10 +96,10 @@ class MovedBanner extends HookConsumerWidget {
       busy.value = true;
       failed.value = false;
       try {
-        final to = from.to.joined
+        final String to = from.to.joined
             ? from.to.successor
             : await control.joinSuccessor(roomId: from.room);
-        final chat = await arrived(to);
+        final Contact? chat = await arrived(to);
         if (!c.mounted) return;
         if (chat == null) {
           failed.value = true;
@@ -148,7 +154,7 @@ class _Strip extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
+    final ColorScheme s = Theme.of(c).colorScheme;
     final line = failed
         ? (joined
               ? "Could not open the new chat. Try again."

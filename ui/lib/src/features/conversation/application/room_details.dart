@@ -18,11 +18,13 @@ roomDetailsProvider = FutureProvider.autoDispose
       final (session, roomId) = key;
       final Object control = session;
       if (control is! RoomControl) return null;
-      final registry = ref.watch(networkRegistryProvider(session));
+      final NetworkRegistry registry = ref.watch(
+        networkRegistryProvider(session),
+      );
       if (!registry.adapters.any((a) => a is MatrixAdapter && a.owns(roomId))) {
         return null;
       }
-      final row = ref.watch(
+      final RoomSummary? row = ref.watch(
         roomMapProvider(session).select((rooms) => rooms[roomId]),
       );
       if (row == null || row.invite) return null;

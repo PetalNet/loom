@@ -16,11 +16,11 @@ import "package:material_ui/material_ui.dart";
 // Leaving a chat from its details page closes what was about that chat and
 // nothing else (#244). The page opens from more places than the chat.
 void main() {
-  final profile = find.byWidgetPredicate(
+  final Finder profile = find.byWidgetPredicate(
     (w) => w.runtimeType.toString() == "_Profile",
   );
-  final chat = find.byType(Conversation);
-  final inbox = find.byType(Inbox);
+  final Finder chat = find.byType(Conversation);
+  final Finder inbox = find.byType(Inbox);
 
   Contact named(MockLoom s, String id) =>
       s.book.contacts.firstWhere((p) => p.id == id);
@@ -52,9 +52,12 @@ void main() {
     return session;
   }
 
-  String address(WidgetTester t) => GoRouter.of(
-    t.element(inbox.evaluate().isEmpty ? chat : inbox),
-  ).routerDelegate.currentConfiguration.uri.path;
+  String address(WidgetTester t) =>
+      GoRouter.of(t.element(inbox.evaluate().isEmpty ? chat : inbox))
+          .routerDelegate
+          .currentConfiguration
+          .uri
+          .path;
 
   /// What the details page does once the server has let go of [room].
   Future<void> leave(
@@ -64,15 +67,15 @@ void main() {
     String room,
   ) async {
     check(profile).findsOne();
-    final page = t.element(profile);
+    final Element page = t.element(profile);
     await session.leaveRoom(roomId: room);
     closeLeft(page, p, room);
     await t.pumpAndSettle();
   }
 
   testWidgets("leaving the chat on screen returns to the inbox", (t) async {
-    final session = await open(t, "theo");
-    final theo = named(session, "theo");
+    final MockLoom session = await open(t, "theo");
+    final Contact theo = named(session, "theo");
     openContactProfile(t.element(chat), session, theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
@@ -85,8 +88,8 @@ void main() {
   testWidgets("a member's chat left from a group leaves the group open", (
     t,
   ) async {
-    final session = await open(t, "weekenders");
-    final theo = named(session, "theo");
+    final MockLoom session = await open(t, "weekenders");
+    final Contact theo = named(session, "theo");
     openContactProfile(t.element(chat), session, theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
@@ -98,8 +101,8 @@ void main() {
   testWidgets("a member's chat opened over a group goes back to the group", (
     t,
   ) async {
-    final session = await open(t, "weekenders");
-    final theo = named(session, "theo");
+    final MockLoom session = await open(t, "weekenders");
+    final Contact theo = named(session, "theo");
     openChat(t.element(chat), session, theo);
     await t.pumpAndSettle();
     check(t.widget<Conversation>(chat).person.name).equals("Theo Ellis");
@@ -114,9 +117,9 @@ void main() {
   testWidgets("beside another chat, only the page in the sidebar closes", (
     t,
   ) async {
-    final session = await open(t, "weekenders", desktop: true);
-    final before = address(t);
-    final theo = named(session, "theo");
+    final MockLoom session = await open(t, "weekenders", desktop: true);
+    final String before = address(t);
+    final Contact theo = named(session, "theo");
     openContactProfile(t.element(inbox), session, theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
@@ -127,8 +130,8 @@ void main() {
   });
 
   testWidgets("leaving one route keeps the chat with the person", (t) async {
-    final session = await open(t, "ines");
-    final ines = named(session, "ines");
+    final MockLoom session = await open(t, "ines");
+    final Contact ines = named(session, "ines");
     check(ines.routes.length).isGreaterThan(1);
     openContactProfile(t.element(chat), session, ines).ignore();
     await t.pumpAndSettle();
@@ -139,8 +142,7 @@ void main() {
     await t.pumpAndSettle();
     check(profile).findsNothing();
     check(chat).findsOne();
-    check(
-      t.widget<Conversation>(chat).initialRoom,
-    ).equals(ines.routes[1].roomId);
+    check(t.widget<Conversation>(chat).initialRoom)
+        .equals(ines.routes[1].roomId);
   });
 }

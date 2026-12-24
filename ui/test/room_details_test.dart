@@ -38,7 +38,7 @@ class _Account extends MockLoom {
 
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
-    final own = await super.roomDetails(roomId: roomId);
+    final RoomDetails own = await super.roomDetails(roomId: roomId);
     return RoomDetails(
       topic: noTopic ? null : topic ?? own.topic,
       canRename: allowed && own.canRename,
@@ -116,7 +116,7 @@ Future<void> _open(WidgetTester tester, _Account session, String room) async {
         home: Scaffold(
           body: Consumer(
             builder: (c, ref, _) {
-              final card = ref
+              final Contact? card = ref
                   .watch(contactsProvider(session))
                   .where((p) => p.routes.any((r) => r.roomId == room))
                   .firstOrNull;
@@ -147,9 +147,7 @@ int _count(String text) => find.text(text).evaluate().length;
 void main() {
   testWidgets(
     "a Matrix group's page says it is encrypted and gives its topic",
-    (
-      tester,
-    ) async {
+    (tester) async {
       await _open(tester, _Account(), _walks);
       check(_count("End-to-end encrypted")).equals(1);
       check(_count("Not encrypted")).equals(0);
@@ -229,10 +227,10 @@ void main() {
   });
 
   testWidgets("a long topic is cut until it is tapped", (tester) async {
-    final long = List.filled(60, "Bring water and a hat.").join(" ");
+    final String long = List.filled(60, "Bring water and a hat.").join(" ");
     await _open(tester, _Account(topic: long), _walks);
-    final topic = find.text(long);
-    final short = tester.getSize(topic).height;
+    final Finder topic = find.text(long);
+    final double short = tester.getSize(topic).height;
     check(_count("Show more")).equals(1);
     await tester.tap(find.text("Show more"));
     await tester.pumpAndSettle();
@@ -246,17 +244,14 @@ void main() {
     final session = _Account();
     await _open(tester, session, _walks);
     session.noTopic = true;
-    ProviderScope.containerOf(
-      tester.element(find.text(_topic)),
-    ).invalidate(roomDetailsProvider);
+    ProviderScope.containerOf(tester.element(find.text(_topic)))
+        .invalidate(roomDetailsProvider);
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     check(_count(_topic)).equals(1);
     await tester.pumpAndSettle();
-    check(
-      find.text(_topic).hitTestable().evaluate(),
-    ).isEmpty();
+    check(find.text(_topic).hitTestable().evaluate()).isEmpty();
   });
 
   testWidgets("renaming sends the name and reports a refusal in the dialog", (
@@ -267,10 +262,9 @@ void main() {
     await _menu(tester);
     await tester.tap(find.text("Rename chat"));
     await tester.pumpAndSettle();
-    final field = find.byType(TextField);
-    check(
-      tester.widget<TextField>(field).controller!.text,
-    ).equals("Weekend walks");
+    final Finder field = find.byType(TextField);
+    check(tester.widget<TextField>(field).controller!.text)
+        .equals("Weekend walks");
 
     await tester.enterText(field, "   ");
     await tester.tap(find.text("Rename"));
@@ -298,7 +292,7 @@ void main() {
     await _menu(tester);
     await tester.tap(find.text("Invite people"));
     await tester.pumpAndSettle();
-    final field = find.byType(TextField);
+    final Finder field = find.byType(TextField);
 
     for (final wrong in [
       "nora",
@@ -358,9 +352,9 @@ void main() {
     tester,
   ) async {
     final session = _Account();
-    Future<bool> listed() async => (await tester.runAsync(
-      () => session.rooms().first,
-    ))!.any((r) => r.id == _walks);
+    Future<bool> listed() async =>
+        (await tester.runAsync(() => session.rooms().first))!
+            .any((r) => r.id == _walks);
 
     await _open(tester, session, _walks);
     await _menu(tester);

@@ -11,9 +11,9 @@ import "../../session/domain/session.dart";
   Contact contact,
   Map<String, RoomSummary> rooms,
 ) {
-  for (final route in contact.routes) {
+  for (final Endpoint route in contact.routes) {
     if (route.network != Network.matrix) continue;
-    final room = rooms[route.roomId];
+    final RoomSummary? room = rooms[route.roomId];
     if (room == null ||
         !room.isDirect ||
         room.invite ||

@@ -2,6 +2,7 @@
 // encrypted, its topic, and renaming it, changing its photo and inviting
 // someone. The page itself is the contact profile.
 import "dart:async";
+import "dart:typed_data";
 
 import "package:flutter/foundation.dart"
     show
@@ -50,24 +51,23 @@ class RoomAboutCard extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
-    final encrypted = encryption
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool? encrypted = encryption
         ? ref.watch(
-            roomMapProvider(
-              session,
-            ).select((rooms) => rooms[roomId]?.encrypted),
+            roomMapProvider(session)
+                .select((rooms) => rooms[roomId]?.encrypted),
           )
         : null;
-    final topic = ref
+    final String? topic = ref
         .watch(roomDetailsProvider((session, roomId)))
         .value
         ?.topic;
     // What each part showed stays drawn while it folds away.
-    final keptTopic = useRef<String?>(null);
+    final ObjectRef<String?> keptTopic = useRef<String?>(null);
     if (topic != null) keptTopic.value = topic;
-    final keptEncrypted = useRef<bool?>(null);
+    final ObjectRef<bool?> keptEncrypted = useRef<bool?>(null);
     if (encrypted != null) keptEncrypted.value = encrypted;
-    final lock = keptEncrypted.value;
+    final bool? lock = keptEncrypted.value;
     return Unfold(
       open: encrypted != null || topic != null,
       child: Padding(
@@ -108,7 +108,7 @@ class _Encryption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Semantics(
       container: true,
       child: Padding(
@@ -201,8 +201,12 @@ class _TopicState extends State<_Topic> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final style = type(14, FontWeight.w400, cs.onSurface).copyWith(height: 1.4);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final TextStyle style = type(
+      14,
+      FontWeight.w400,
+      cs.onSurface,
+    ).copyWith(height: 1.4);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -221,7 +225,7 @@ class _TopicState extends State<_Topic> {
               textScaler: MediaQuery.textScalerOf(context),
               maxLines: _lines,
             )..layout(maxWidth: box.maxWidth - 32);
-            final long = measure.didExceedMaxLines;
+            final bool long = measure.didExceedMaxLines;
             measure.dispose();
             final body = Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -346,7 +350,7 @@ Future<String?> changeRoomPhoto(
   required RoomControl control,
   required String roomId,
 }) async {
-  final (:bytes, :wrong) = await context.pickPhoto(
+  final (:Uint8List? bytes, :String? wrong) = await context.pickPhoto(
     note: "Everyone in the chat sees it.",
     network: Network.matrix,
   );
@@ -430,8 +434,8 @@ class _EntryDialogState extends State<_EntryDialog> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    final text = _text.text.trim();
-    final wrong = widget.check(text);
+    final String text = _text.text.trim();
+    final String? wrong = widget.check(text);
     if (wrong != null) {
       setState(() => _error = wrong);
       return;
@@ -458,7 +462,7 @@ class _EntryDialogState extends State<_EntryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

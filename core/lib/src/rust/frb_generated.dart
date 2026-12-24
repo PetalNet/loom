@@ -249,7 +249,7 @@ abstract class RustLibApi extends BaseApi {
     required SubscriptionCancellation cancellation,
   });
 
-  Stream<List<RoomSummary>> crateApiLoomLoomSessionRooms({
+  Stream<RoomsEdit> crateApiLoomLoomSessionRooms({
     required LoomSession that,
     required SubscriptionCancellation cancellation,
   });
@@ -1851,7 +1851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<List<RoomSummary>> crateApiLoomLoomSessionRooms({
+  Stream<RoomsEdit> crateApiLoomLoomSessionRooms({
     required LoomSession that,
     required SubscriptionCancellation cancellation,
   }) {
@@ -3612,20 +3612,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    throw UnimplementedError();
-  }
-
-  @protected
-  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
-    dynamic raw,
-  ) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    throw UnimplementedError();
-  }
-
-  @protected
   RustStreamSink<PersonPresence?>
   dco_decode_StreamSink_opt_box_autoadd_person_presence_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -3642,6 +3628,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<RoomPins> dco_decode_StreamSink_room_pins_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -4610,22 +4610,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    throw UnimplementedError('Unreachable ()');
-  }
-
-  @protected
-  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    throw UnimplementedError('Unreachable ()');
-  }
-
-  @protected
   RustStreamSink<PersonPresence?>
   sse_decode_StreamSink_opt_box_autoadd_person_presence_Sse(
     SseDeserializer deserializer,
@@ -4644,6 +4628,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<RoomPins> sse_decode_StreamSink_room_pins_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -5943,6 +5943,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_rooms_edit_Sse(
+    RustStreamSink<RoomsEdit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_rooms_edit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_timeline_edit_Sse(
+    RustStreamSink<TimelineEdit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_timeline_edit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_u_64_Sse(
     RustStreamSink<BigInt> self,
     SseSerializer serializer,
@@ -7037,12 +7071,11 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     cancellation: cancellation,
   );
 
-  Stream<List<RoomSummary>> rooms({
-    required SubscriptionCancellation cancellation,
-  }) => RustLib.instance.api.crateApiLoomLoomSessionRooms(
-    that: this,
-    cancellation: cancellation,
-  );
+  Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation}) =>
+      RustLib.instance.api.crateApiLoomLoomSessionRooms(
+        that: this,
+        cancellation: cancellation,
+      );
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
   Future<void> sendLocation({

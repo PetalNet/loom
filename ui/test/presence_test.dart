@@ -55,9 +55,8 @@ void main() {
   );
 
   test("only a direct chat on Matrix itself has someone's presence", () {
-    check(
-      presenceOf(theo, {_room: _dm()}),
-    ).equals((roomId: _room, userId: _theo));
+    check(presenceOf(theo, {_room: _dm()}))
+        .equals((roomId: _room, userId: _theo));
     // Not known yet, a group, an invite, a bridge's bot, a bridged chat and
     // a chat with no one named.
     check(presenceOf(theo, const {})).isNull();
@@ -93,8 +92,12 @@ void main() {
 
     Future<void> show(WidgetTester t, {RoomSummary? row}) async {
       session = MockLoom();
-      final person = session.book.contacts.firstWhere((p) => p.id == "theo");
-      final rooms = (await t.runAsync(() => session.rooms().first))!;
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "theo",
+      );
+      final List<RoomSummary> rooms = (await t.runAsync(
+        () => session.rooms().first,
+      ))!;
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel("com.llfbandit.record/messages"),
         (_) async => null,

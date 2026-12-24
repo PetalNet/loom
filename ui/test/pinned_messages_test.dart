@@ -39,27 +39,24 @@ Event _event(
   tapbacks: {},
 );
 
-PinnedMessage _pin(
-  String id,
-  int ts, {
-  bool own = false,
-  String? text,
-}) => PinnedMessage(
-  eventId: "\$$id",
-  sender: "@noor:example.org",
-  senderName: "Noor",
-  isOwn: own,
-  body: "$id body",
-  text: text,
-  ts: BigInt.from(ts),
-);
+PinnedMessage _pin(String id, int ts, {bool own = false, String? text}) =>
+    PinnedMessage(
+      eventId: "\$$id",
+      sender: "@noor:example.org",
+      senderName: "Noor",
+      isOwn: own,
+      body: "$id body",
+      text: text,
+      ts: BigInt.from(ts),
+    );
 
 void main() {
   test("the preview pins and unpins a group's messages", () async {
     final session = MockLoom();
-    final first = (await session.timeline(roomId: _group).first).first;
-    final id = first.eventId!;
-    var pins = await session.pins(roomId: _group).first;
+    final TimelineEntry first =
+        (await session.timeline(roomId: _group).first).first;
+    final String id = first.eventId!;
+    RoomPins pins = await session.pins(roomId: _group).first;
     check(pins.canPin).isTrue();
     check(pins.messages).isEmpty();
 
@@ -71,9 +68,8 @@ void main() {
     await session.setPinned(roomId: _group, eventId: id, on: false);
     check((await session.pins(roomId: _group).first).messages).isEmpty();
     // Two people have nothing to pin for each other.
-    check(
-      (await session.pins(roomId: "!theo-matrix:example.org").first).canPin,
-    ).isFalse();
+    check((await session.pins(roomId: "!theo-matrix:example.org").first).canPin)
+        .isFalse();
   });
 
   testWidgets("the message menu has Pin or Unpin only where it can work", (
@@ -120,7 +116,7 @@ void main() {
 
   group("the banner", () {
     final session = MockLoom();
-    final group = session.book.contacts.firstWhere(
+    final Contact group = session.book.contacts.firstWhere(
       (p) => p.id == "weekenders",
     );
     late StreamController<RoomPins?> pins;
@@ -146,9 +142,8 @@ void main() {
                     .toIList(),
               ),
             ),
-            roomPinsProvider((session, _group)).overrideWith(
-              (ref) => pins.stream,
-            ),
+            roomPinsProvider((session, _group))
+                .overrideWith((ref) => pins.stream),
           ],
           child: MaterialApp(
             home: MediaQuery(
@@ -229,9 +224,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byType(PinnedBanner));
       await t.pumpAndSettle();
-      check(
-        find.text("That message is too far back to show here.").evaluate(),
-      ).length.equals(1);
+      check(find.text("That message is too far back to show here.").evaluate())
+          .length
+          .equals(1);
     });
 
     testWidgets("a tap scrolls the chat to a message that is far up", (
@@ -244,7 +239,7 @@ void main() {
           for (var i = 0; i < 60; i++) _event("walk$i"),
         ],
       );
-      final rules = find.text("rules body", findRichText: true);
+      final Finder rules = find.text("rules body", findRichText: true);
       // Too far up to be built, let alone seen.
       check(rules.evaluate()).isEmpty();
       pins.add(RoomPins(messages: [_pin("rules", 1)], canPin: false));
@@ -252,7 +247,7 @@ void main() {
       await t.tap(find.byType(PinnedBanner));
       await t.pumpAndSettle();
       check(rules.evaluate()).length.equals(1);
-      final banner = t.getRect(find.byType(PinnedBanner));
+      final Rect banner = t.getRect(find.byType(PinnedBanner));
       check(t.getRect(rules).top).isGreaterThan(banner.bottom);
       check(t.getRect(rules).bottom).isLessThan(600);
       check(find.byType(SelectTextPage).evaluate()).isEmpty();
@@ -271,7 +266,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byType(PinnedBanner));
       await t.pumpAndSettle();
-      final page = t.widget<SelectTextPage>(find.byType(SelectTextPage));
+      final SelectTextPage page = t.widget<SelectTextPage>(
+        find.byType(SelectTextPage),
+      );
       check(page.body).equals(rules);
       check(page.sender).equals("Noor");
       check(find.textContaining("too far back").evaluate()).isEmpty();

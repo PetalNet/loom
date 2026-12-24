@@ -15,11 +15,13 @@ final StreamProviderFamily<RoomMove?, (LoomSession, String)> roomMoveProvider =
     ) async* {
       final (session, roomId) = key;
       final Object control = session;
-      final registry = ref.watch(networkRegistryProvider(session));
+      final NetworkRegistry registry = ref.watch(
+        networkRegistryProvider(session),
+      );
       // Only whether the room is there: its row changes with every message.
-      final joined = ref.watch(
+      final bool joined = ref.watch(
         roomMapProvider(session).select((rooms) {
-          final row = rooms[roomId];
+          final RoomSummary? row = rooms[roomId];
           return row != null && !row.invite;
         }),
       );

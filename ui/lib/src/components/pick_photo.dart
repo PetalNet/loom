@@ -20,8 +20,8 @@ extension PickPhoto on BuildContext {
     required String note,
     Network? network,
   }) async {
-    const none = (bytes: null, wrong: null);
-    final file = await ImagePicker().pickImage(
+    const ({Null bytes, Null wrong}) none = (bytes: null, wrong: null);
+    final XFile? file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 1024,
       maxHeight: 1024,
@@ -31,10 +31,10 @@ extension PickPhoto on BuildContext {
     if (await file.length() > _most) {
       return (bytes: null, wrong: "Choose a JPEG or PNG up to 5 MiB.");
     }
-    final bytes = await file.readAsBytes();
+    final Uint8List bytes = await file.readAsBytes();
     if (!mounted) return none;
-    final jpeg = bytes.length >= 8 && bytes[0] == 0xff && bytes[1] == 0xd8;
-    final png = bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
+    final bool jpeg = bytes.length >= 8 && bytes[0] == 0xff && bytes[1] == 0xd8;
+    final bool png = bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
     if (!jpeg && !png) {
       return (bytes: null, wrong: "Choose a JPEG or PNG image.");
     }

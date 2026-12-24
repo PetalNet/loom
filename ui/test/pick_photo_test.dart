@@ -23,7 +23,7 @@ void main() {
     Uint8List bytes, {
     String? answer,
   }) async {
-    final folder = Directory.systemTemp.createTempSync("loom-photo");
+    final Directory folder = Directory.systemTemp.createTempSync("loom-photo");
     addTearDown(() => folder.deleteSync(recursive: true));
     final file = File("${folder.path}/picked")..writeAsBytesSync(bytes);
     Map<Object?, Object?>? asked;
@@ -42,7 +42,7 @@ void main() {
     await t.pumpWidget(const MaterialApp(home: Scaffold()));
     ({Uint8List? bytes, String? wrong})? got;
     await t.runAsync(() async {
-      final done = t
+      final Future<({Uint8List? bytes, String? wrong})> done = t
           .element(find.byType(Scaffold))
           .pickPhoto(note: "Everyone in the chat sees it.")
           .then((r) => got = r);
@@ -63,14 +63,16 @@ void main() {
   testWidgets("a photo is shown for a yes, and its metadata is not asked for", (
     t,
   ) async {
-    final got = await pick(t, _png, answer: "Use photo");
+    final ({Map<Object?, Object?> asked, Uint8List? bytes, String? wrong}) got =
+        await pick(t, _png, answer: "Use photo");
     check(got.wrong).isNull();
     check(got.bytes).isNotNull().deepEquals(_png);
     check(got.asked["requestFullMetadata"]).equals(false);
   });
 
   testWidgets("backing out uses nothing and says nothing", (t) async {
-    final got = await pick(t, _png, answer: "Cancel");
+    final ({Map<Object?, Object?> asked, Uint8List? bytes, String? wrong}) got =
+        await pick(t, _png, answer: "Cancel");
     check(got.bytes).isNull();
     check(got.wrong).isNull();
   });
@@ -79,8 +81,7 @@ void main() {
     check(
       (await pick(t, Uint8List.fromList(utf8.encode("GIF89a made-up")))).wrong,
     ).equals("Choose a JPEG or PNG image.");
-    check(
-      (await pick(t, Uint8List(5 * 1024 * 1024 + 1))).wrong,
-    ).equals("Choose a JPEG or PNG up to 5 MiB.");
+    check((await pick(t, Uint8List(5 * 1024 * 1024 + 1))).wrong)
+        .equals("Choose a JPEG or PNG up to 5 MiB.");
   });
 }

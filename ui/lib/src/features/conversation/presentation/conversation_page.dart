@@ -222,17 +222,19 @@ class _RoomBanners extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, :person, room: _) = ref.watch(currentChatProvider);
-    final shown = ref.watch(shownRoomProvider);
-    final rooms = [
+    final (:LoomSession session, :Contact person, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final String? shown = ref.watch(shownRoomProvider);
+    final List<String> rooms = [
       for (final r in person.routes)
         if (shown == null || shown == r.roomId) r.roomId,
     ];
 
     @Dependencies([ChatHistory, Composer])
     Future<void> open(RoomPin pin) async {
-      final message = pin.message;
-      final reached = await ref
+      final PinnedMessage message = pin.message;
+      final bool reached = await ref
           .read(chatHistoryProvider.notifier)
           .openPinned(room: pin.room, eventId: message.eventId);
       if (reached || !c.mounted) return;

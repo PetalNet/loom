@@ -462,10 +462,8 @@ class LiveSession
   }) => ready.then((h) => h.setRoomAvatar(roomId: roomId, bytes: bytes));
 
   @override
-  Future<void> inviteToRoom({
-    required String roomId,
-    required String userId,
-  }) => ready.then((h) => h.inviteToRoom(roomId: roomId, userId: userId));
+  Future<void> inviteToRoom({required String roomId, required String userId}) =>
+      ready.then((h) => h.inviteToRoom(roomId: roomId, userId: userId));
 
   @override
   Future<void> leaveRoom({required String roomId}) =>
@@ -473,8 +471,9 @@ class LiveSession
 
   @override
   Stream<RoomPins> pins({required String roomId}) async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       yield* session.pins(roomId: roomId, cancellation: stop);
     } finally {
@@ -487,14 +486,14 @@ class LiveSession
     required String roomId,
     required String eventId,
     required bool on,
-  }) => ready.then(
-    (h) => h.setPinned(roomId: roomId, eventId: eventId, on_: on),
-  );
+  }) =>
+      ready.then((h) => h.setPinned(roomId: roomId, eventId: eventId, on_: on));
 
   @override
   Stream<RoomMove?> roomMove({required String roomId}) async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       yield* session.roomMove(roomId: roomId, cancellation: stop);
     } finally {
@@ -504,8 +503,9 @@ class LiveSession
 
   @override
   Stream<PersonPresence?> presence({required String userId}) async* {
-    final session = await ready;
-    final stop = await rust.SubscriptionCancellation.create();
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
     try {
       yield* session.presence(userId: userId, cancellation: stop);
     } finally {

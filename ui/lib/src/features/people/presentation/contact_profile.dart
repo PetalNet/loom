@@ -211,7 +211,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     String roomId,
     String name,
   ) async {
-    final sure = await context.confirm(
+    final bool sure = await context.confirm(
       title: "Leave $name?",
       action: "Leave",
       icon: Symbols.logout_rounded,
@@ -787,8 +787,8 @@ class _ProfileState extends ConsumerState<_Profile> {
     // person's direct Matrix chat. Only a room on Matrix itself says
     // whether it is encrypted and can be renamed, invited to or left from
     // here; a bridged group still shows its topic.
-    final groupRoute = person ? null : newestRoute?.route;
-    final directRoute = !person
+    final Endpoint? groupRoute = person ? null : newestRoute?.route;
+    final Endpoint? directRoute = !person
         ? null
         : p.routes
               .where(
@@ -798,28 +798,32 @@ class _ProfileState extends ConsumerState<_Profile> {
               )
               .firstOrNull;
     final Object live = widget.session;
-    final control = live is RoomControl ? live : null;
-    final groupRow = groupRoute == null ? null : rooms[groupRoute.roomId];
-    final roomDetails = groupRoute == null
+    final RoomControl? control = live is RoomControl ? live : null;
+    final RoomSummary? groupRow = groupRoute == null
+        ? null
+        : rooms[groupRoute.roomId];
+    final RoomDetails? roomDetails = groupRoute == null
         ? null
         : ref
               .watch(roomDetailsProvider((widget.session, groupRoute.roomId)))
               .value;
-    final ownGroup =
+    final bool ownGroup =
         control != null &&
         groupRoute != null &&
         groupRoute.network == Network.matrix &&
         groupRow != null &&
         !groupRow.invite;
-    final canRename = ownGroup && (roomDetails?.canRename ?? false);
-    final canSetPhoto = ownGroup && (roomDetails?.canSetAvatar ?? false);
-    final canInvite = ownGroup && (roomDetails?.canInvite ?? false);
+    final bool canRename = ownGroup && (roomDetails?.canRename ?? false);
+    final bool canSetPhoto = ownGroup && (roomDetails?.canSetAvatar ?? false);
+    final bool canInvite = ownGroup && (roomDetails?.canInvite ?? false);
     // A direct Matrix chat can be left too; it has nothing else to change.
-    final directRow = directRoute == null ? null : rooms[directRoute.roomId];
-    final canLeaveDirect =
+    final RoomSummary? directRow = directRoute == null
+        ? null
+        : rooms[directRoute.roomId];
+    final bool canLeaveDirect =
         control != null && directRow != null && !directRow.invite;
 
-    final topInset = MediaQuery.paddingOf(context).top;
+    final double topInset = MediaQuery.paddingOf(context).top;
     Widget frostedCircle(Widget child) {
       if (!hasBanner) return child;
       return ClipOval(
@@ -1429,7 +1433,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                       final banner = hasBanner ? "Edit banner" : "Add banner";
                       if (!person) {
                         // Only what this account can do here is listed.
-                        final rows = [
+                        final List<(IconData, String, _TopAction)> rows = [
                           (
                             Symbols.panorama_rounded,
                             banner,

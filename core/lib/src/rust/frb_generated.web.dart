@@ -123,21 +123,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
 
   @protected
-  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw);
-
-  @protected
-  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
-    dynamic raw,
-  );
-
-  @protected
-  RustStreamSink<List<TimelineEntry>>
-  dco_decode_StreamSink_list_timeline_entry_Sse(dynamic raw);
-
-  @protected
-  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
-
-  @protected
   RustStreamSink<PersonPresence?>
   dco_decode_StreamSink_opt_box_autoadd_person_presence_Sse(dynamic raw);
 
@@ -148,6 +133,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<RoomPins> dco_decode_StreamSink_room_pins_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
+    dynamic raw,
+  );
 
   @protected
   RustStreamSink<BigInt> dco_decode_StreamSink_u_64_Sse(dynamic raw);
@@ -488,16 +481,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RustStreamSink<PersonPresence?>
   sse_decode_StreamSink_opt_box_autoadd_person_presence_Sse(
     SseDeserializer deserializer,
@@ -510,6 +493,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<RoomPins> sse_decode_StreamSink_room_pins_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
     SseDeserializer deserializer,
   );
 
@@ -930,6 +923,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_room_pins_Sse(
     RustStreamSink<RoomPins> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_rooms_edit_Sse(
+    RustStreamSink<RoomsEdit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_timeline_edit_Sse(
+    RustStreamSink<TimelineEdit> self,
     SseSerializer serializer,
   );
 

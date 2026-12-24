@@ -30,7 +30,7 @@ void openChat(
   String? room,
   bool replace = false,
 }) {
-  final scope = ProviderScope.containerOf(c, listen: false);
+  final ProviderContainer scope = ProviderScope.containerOf(c, listen: false);
   if (GoRouter.maybeOf(c) case final router?) {
     final String target = room ?? p.routes.first.roomId;
     final List<String?> open = [
@@ -72,11 +72,7 @@ void openChat(
   }
   unawaited(
     c.openPage<void>(
-      Conversation(
-        session: session,
-        person: p,
-        initialRoom: room,
-      ),
+      Conversation(session: session, person: p, initialRoom: room),
       // Naming the chat it takes the place of makes that one leave as this
       // opens.
       screen: Screen("chat", {...screenIds(p), if (replace) ?showing}),
@@ -97,15 +93,15 @@ void openChat(
 /// - With none left, the page closes, and the chat too when it is the one
 ///   showing. Any other chat stays as it is.
 void closeLeft(BuildContext c, Contact p, String room) {
-  final scope = ProviderScope.containerOf(c, listen: false);
-  final router = GoRouter.maybeOf(c);
-  final selected = scope.read(selectedChatProvider);
-  final open = [
+  final ProviderContainer scope = ProviderScope.containerOf(c, listen: false);
+  final GoRouter? router = GoRouter.maybeOf(c);
+  final Selection? selected = scope.read(selectedChatProvider);
+  final List<String> open = [
     if (router != null)
       for (final m in router.routerDelegate.currentConfiguration.matches)
         ?_roomAt(m.matchedLocation),
   ];
-  final rest = p.routes.where((r) => r.roomId != room).firstOrNull;
+  final Endpoint? rest = p.routes.where((r) => r.roomId != room).firstOrNull;
   if (rest != null) {
     if (selected?.roomId == room) {
       scope.read(selectedChatProvider.notifier).open((
@@ -118,8 +114,8 @@ void closeLeft(BuildContext c, Contact p, String room) {
     }
     return;
   }
-  final theirs = screenIds(p);
-  final showing = router != null
+  final Set<String> theirs = screenIds(p);
+  final bool showing = router != null
       ? open.isNotEmpty && theirs.contains(open.last)
       : selected?.personId == p.id;
   final sidebar =
@@ -127,8 +123,8 @@ void closeLeft(BuildContext c, Contact p, String room) {
   if (selected?.personId == p.id) {
     scope.read(selectedChatProvider.notifier).open(null);
   }
-  final near = Navigator.of(c);
-  final root = Navigator.of(c, rootNavigator: true);
+  final NavigatorState near = Navigator.of(c);
+  final NavigatorState root = Navigator.of(c, rootNavigator: true);
   if (!showing || (near != root && sidebar)) {
     // Another chat is behind this page, or the page is beside its chat.
     if (ModalRoute.of(c) case final page?) {

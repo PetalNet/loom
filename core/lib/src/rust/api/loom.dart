@@ -197,9 +197,7 @@ abstract class LoomSession implements RustOpaqueInterface {
     required SubscriptionCancellation cancellation,
   });
 
-  Stream<List<RoomSummary>> rooms({
-    required SubscriptionCancellation cancellation,
-  });
+  Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
   Future<void> sendLocation({
@@ -540,10 +538,7 @@ class PersonPresence {
   final bool online;
   final BigInt? lastActive;
 
-  const PersonPresence({
-    required this.online,
-    this.lastActive,
-  });
+  const PersonPresence({required this.online, this.lastActive});
 
   @override
   int get hashCode => online.hashCode ^ lastActive.hashCode;
@@ -799,10 +794,7 @@ class RoomPins {
   final List<PinnedMessage> messages;
   final bool canPin;
 
-  const RoomPins({
-    required this.messages,
-    required this.canPin,
-  });
+  const RoomPins({required this.messages, required this.canPin});
 
   @override
   int get hashCode => messages.hashCode ^ canPin.hashCode;
