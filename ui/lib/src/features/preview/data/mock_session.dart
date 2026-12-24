@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 import "dart:typed_data";
 
 import "package:flutter/services.dart" show rootBundle;
@@ -47,7 +48,7 @@ final class MockSignIn implements SignIn {
       throw const FormatException("Use preview code 123456.");
     }
     _request = null;
-    return MockLoom(typingDemo: true);
+    return MockLoom(typingDemo: true, longMessages: true);
   }
 }
 
@@ -56,6 +57,7 @@ class MockLoom implements LoomSession, EventAnnotations {
     DateTime? now,
     this.typingDemo = false,
     this.replyLines = false,
+    this.longMessages = false,
     this.spaces = const {},
   }) {
     final base = now ?? DateTime.now();
@@ -563,6 +565,7 @@ class MockLoom implements LoomSession, EventAnnotations {
       edited: false,
     ));
     if (replyLines) _addReplyLines(add);
+    if (longMessages) _addLongMessages(add);
     // A received location, so the preview shows the incoming card too.
     _events["ines"]!.insert(7, (
       id: "ines-geo",
@@ -674,6 +677,166 @@ class MockLoom implements LoomSession, EventAnnotations {
     events
       ..clear()
       ..addAll([for (var n = 0; n < lines.length; n++) at(n)]);
+  }
+
+  /// Adds [longMessagesChat] to the offline preview (#31).
+  final bool longMessages;
+
+  /// A chat where everything runs long, to see where each kind is cut off: a
+  /// plain message, one long link, a code block, a reply with a long original
+  /// and a long answer, and a photo with a long caption.
+  static const longMessagesChat = "odile";
+
+  void _addLongMessages(
+    void Function(String, String, List<Network>, String, int, int, [Kind]) add,
+  ) {
+    add(
+      longMessagesChat,
+      "Odile Marsh",
+      [Network.matrix],
+      "Short version: yes.",
+      590,
+      0,
+    );
+    final events = _events[longMessagesChat]!;
+    final room = events.single.roomId;
+    final plain = [
+      "Notes from the zine meeting, before I forget any of it.",
+      for (final (n, note) in const [
+        "The cover stays two colours. Teal and the warm red, no black plate.",
+        "Page count is twenty-four, so six sheets folded once and stapled.",
+        "Pell wants the centre spread for the map of the old tram lines.",
+        "The interview runs long. We cut the part about the ferry strike.",
+        "Captions go under the photos, never over them, in the small serif.",
+        "Print run is two hundred. Forty are held back for the library sale.",
+        "The riso drum needs cleaning before we touch the red again.",
+        "Someone has to proofread the back page. It still says last spring.",
+        "Launch is the second Saturday, upstairs, with the windows open.",
+      ].indexed)
+        "${n + 1}. $note",
+      "Tell me if I missed anything and I will add it tonight.",
+    ].join("\n\n");
+    final link =
+        "The printer sent the proof as one link and it is a monster: "
+        "https://proofs.example.org/jobs/zine-issue-four/review?"
+        "${[for (var page = 1; page <= 24; page++) "page$page=approved-with-notes"].join("&")}"
+        "&paper=recycled-cream-120gsm&ink=teal-and-warm-red"
+        "&trim=148x210&staples=2&copies=200&deliver=upstairs-studio";
+    const code = r'''
+#!/bin/sh
+# Fold the scans into print order, six sheets of four pages.
+set -eu
+
+pages=24
+sheets=$((pages / 4))
+out=imposed
+mkdir -p "$out"
+
+sheet=1
+while [ "$sheet" -le "$sheets" ]; do
+  first=$((sheet * 2 - 1))
+  second=$((sheet * 2))
+  third=$((pages - sheet * 2 + 1))
+  last=$((pages - sheet * 2 + 2))
+  echo "sheet $sheet: $last $first | $second $third"
+  join-pages "scan-$last.tif" "scan-$first.tif" \
+    --gutter 6mm --out "$out/sheet-$sheet-front.tif"
+  join-pages "scan-$second.tif" "scan-$third.tif" \
+    --gutter 6mm --out "$out/sheet-$sheet-back.tif"
+  sheet=$((sheet + 1))
+done
+
+echo "$sheets sheets written to $out"''';
+    final block =
+        "<pre><code>"
+        "${const HtmlEscape(HtmlEscapeMode.element).convert(code)}"
+        "</code></pre>";
+    const answer =
+        "Nothing missing, but three things I would change.\n\n"
+        "The centre spread should not be the map. It folds badly across the "
+        "staples and the tram lines are the whole point of it, so give it "
+        "the inside back cover where it lies flat.\n\n"
+        "Two hundred is too many for a first run with a new drum. Print one "
+        "hundred and twenty, see how the red holds up, and run the rest "
+        "the week after if the launch goes well.\n\n"
+        "And keep the ferry strike. Cut the long answer about the print shop "
+        "instead. Everybody has heard that story and nobody has heard the "
+        "ferry one.\n\n"
+        "I can do the proofread on Thursday evening if somebody leaves me a "
+        "copy at the desk.";
+    final caption =
+        "The wall behind the old tram depot, this morning. "
+        "${[
+          for (final row in const ["bottom", "second", "third", "fourth", "fifth", "sixth", "seventh", "top"]) "The $row course is stretchers in the dark red, with one header every fourth brick and a pale joint that somebody repointed badly.",
+        ].join(" ")} "
+        "I think this is the texture for the cover, printed in the warm red "
+        "alone and let run off all four edges.";
+    Event at(
+      int n,
+      String body, {
+      bool own = false,
+      String? html,
+      MediaInfo? media,
+      (int, String)? reply,
+    }) => (
+      id: "long-$n",
+      roomId: room,
+      time: day.add(Duration(minutes: 584 + n)),
+      body: body,
+      delivery: own ? Delivery.read : Delivery.received,
+      uploadPercent: null,
+      readAt: null,
+      reactions: const <String, List<String>>{},
+      media: media,
+      reply: switch (reply) {
+        (final target, final quoted) => ReplyQuote(
+          eventId: "long-$target",
+          sender: own ? "@$longMessagesChat:example.org" : userId(),
+          body: quoted,
+        ),
+        null => null,
+      },
+      readers: const <ReadReceipt>[],
+      rejected: null,
+      myReactions: const <String, String>{},
+      tapbacks: const <String, Tapback>{},
+      eventId: null,
+      geo: null,
+      html: html,
+      sender: null,
+      senderName: null,
+      senderAvatar: null,
+      kind: "text",
+      edited: false,
+    );
+    events
+      ..clear()
+      ..addAll([
+        at(0, plain, own: true),
+        at(1, link),
+        // Not right under the plain message, so it shows a copy of it.
+        at(2, answer, reply: (0, plain)),
+        at(
+          3,
+          "This puts the scans in print order:\n$code",
+          own: true,
+          html: "<p>This puts the scans in print order:</p>$block",
+        ),
+        at(
+          4,
+          photos["brick"]!,
+          media: MediaInfo(
+            source: "brick",
+            filename: "brick.jpg",
+            mimetype: "image/jpeg",
+            width: 512,
+            height: 512,
+            size: BigInt.from(31605),
+            caption: caption,
+          ),
+        ),
+        at(5, "Short version: yes.", reply: (3, code)),
+      ]);
   }
 
   /// The Matrix space each of these rooms sits in, by room. Such a room is

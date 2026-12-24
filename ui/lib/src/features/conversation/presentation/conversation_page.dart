@@ -89,6 +89,7 @@ import "../application/timeline_row.dart";
 import "../domain/photo_stack.dart";
 import "../domain/sender_label.dart";
 import "bar_glass.dart";
+import "body_blocks.dart";
 import "body_text.dart";
 import "bubble_style.dart";
 import "chat_visuals.dart";
@@ -3815,6 +3816,14 @@ class _ConversationState extends ConsumerState<Conversation> {
       _ => bubbleText(ink),
     };
     final media = e.media;
+    // A long caption is cut off like a long message (#31).
+    Widget caption(String cap) => selectable(
+      ExpandableBody(
+        [BodyBlock(TextSpan(text: cap, style: bodyStyle))],
+        actionColor: own ? ink : scheme.primary,
+        key: ValueKey((e.roomId, e.id, "caption")),
+      ),
+    );
     return Column(
       crossAxisAlignment: own && _isTile(e)
           ? CrossAxisAlignment.end
@@ -3852,7 +3861,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ),
                 child: child,
               ),
-              child: selectable(Text(cap, style: bodyStyle)),
+              child: caption(cap),
             ),
           ],
         ] else if (media != null) ...[
@@ -3874,7 +3883,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           ),
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
             const SizedBox(height: 6),
-            selectable(Text(cap, style: bodyStyle)),
+            caption(cap),
           ],
         ] else if (parseGeo(e.geo) case final point?)
           LocationCard(point, ink: ink)

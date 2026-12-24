@@ -217,7 +217,10 @@ class _AccountHome extends HookConsumerWidget {
                 : null,
             onSession: actions.replace,
             onPreview: kDebugMode
-                ? () => preview.value = MockLoom(typingDemo: true)
+                ? () => preview.value = MockLoom(
+                    typingDemo: true,
+                    longMessages: true,
+                  )
                 : null,
             onReplyLines: kDebugMode
                 ? () => preview.value = MockLoom(replyLines: true)
