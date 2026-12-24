@@ -14,6 +14,7 @@ pub mod bridged;
 pub mod calls;
 mod contacts;
 mod drafts;
+pub mod edits;
 mod outbox;
 pub mod state;
 
@@ -135,7 +136,7 @@ fn default_store() -> String {
     "store".to_owned()
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoomSummary {
     pub id: String,
     pub name: String,
@@ -278,7 +279,7 @@ impl RoomFeatures {
 
 /// An image, video, audio clip or file. `source` is the SDK's `MediaSource`
 /// as JSON (plain mxc or encrypted file); pass it back to `media_bytes`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MediaInfo {
     pub source: String,
     pub thumbnail: Option<String>,
@@ -295,14 +296,14 @@ pub struct MediaInfo {
     pub waveform: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadReceipt {
     pub user_id: String,
     pub ts: Option<u64>,
 }
 
 /// The event a message replies to, as far as the timeline knows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReplyQuote {
     pub event_id: String,
     pub sender: Option<String>,
@@ -313,7 +314,7 @@ pub struct ReplyQuote {
     pub media: Option<MediaInfo>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TimelineEntry {
     pub id: String,
     pub sender: String,
@@ -2090,7 +2091,7 @@ fn avatar_source(url: &matrix_sdk::ruma::MxcUri) -> Option<String> {
 }
 
 /// Someone typing in a room: their user ID, display name and avatar.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Typer {
     pub user_id: String,
     pub name: String,

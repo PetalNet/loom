@@ -1742,7 +1742,7 @@ fn wire__crate__api__loom__LoomSession_rooms_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SubscriptionCancellation>,
             >>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
-                Vec<crate::api::loom::RoomSummary>,
+                crate::api::loom::RoomsEdit,
                 flutter_rust_bridge::for_generated::SseCodec,
             >>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -2705,7 +2705,7 @@ fn wire__crate__api__loom__LoomSession_timeline_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SubscriptionCancellation>,
             >>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
-                Vec<crate::api::loom::TimelineEntry>,
+                crate::api::loom::TimelineEdit,
                 flutter_rust_bridge::for_generated::SseCodec,
             >>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -4000,30 +4000,27 @@ impl SseDecode for StreamSink<Vec<String>, flutter_rust_bridge::for_generated::S
 }
 
 impl SseDecode
-    for StreamSink<Vec<crate::api::loom::RoomSummary>, flutter_rust_bridge::for_generated::SseCodec>
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <String>::sse_decode(deserializer);
-        return StreamSink::deserialize(inner);
-    }
-}
-
-impl SseDecode
-    for StreamSink<
-        Vec<crate::api::loom::TimelineEntry>,
-        flutter_rust_bridge::for_generated::SseCodec,
-    >
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <String>::sse_decode(deserializer);
-        return StreamSink::deserialize(inner);
-    }
-}
-
-impl SseDecode
     for StreamSink<Vec<crate::api::loom::Typer>, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
+    for StreamSink<crate::api::loom::RoomsEdit, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
+    for StreamSink<crate::api::loom::TimelineEdit, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4661,6 +4658,20 @@ impl SseDecode for crate::api::loom::RoomSummary {
     }
 }
 
+impl SseDecode for crate::api::loom::RoomsEdit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_start = <u32>::sse_decode(deserializer);
+        let mut var_remove = <u32>::sse_decode(deserializer);
+        let mut var_insert = <Vec<crate::api::loom::RoomSummary>>::sse_decode(deserializer);
+        return crate::api::loom::RoomsEdit {
+            start: var_start,
+            remove: var_remove,
+            insert: var_insert,
+        };
+    }
+}
+
 impl SseDecode for crate::api::loom::Tapback {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4722,6 +4733,20 @@ impl SseDecode for crate::api::loom::TimelineAction {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for crate::api::loom::TimelineEdit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_start = <u32>::sse_decode(deserializer);
+        let mut var_remove = <u32>::sse_decode(deserializer);
+        let mut var_insert = <Vec<crate::api::loom::TimelineEntry>>::sse_decode(deserializer);
+        return crate::api::loom::TimelineEdit {
+            start: var_start,
+            remove: var_remove,
+            insert: var_insert,
+        };
     }
 }
 
@@ -5565,6 +5590,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::RoomSummary>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomsEdit {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.start.into_into_dart().into_dart(),
+            self.remove.into_into_dart().into_dart(),
+            self.insert.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::RoomsEdit {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::RoomsEdit>
+    for crate::api::loom::RoomsEdit
+{
+    fn into_into_dart(self) -> crate::api::loom::RoomsEdit {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::Tapback {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5621,6 +5665,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::TimelineAction>
     for crate::api::loom::TimelineAction
 {
     fn into_into_dart(self) -> crate::api::loom::TimelineAction {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::TimelineEdit {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.start.into_into_dart().into_dart(),
+            self.remove.into_into_dart().into_dart(),
+            self.insert.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::loom::TimelineEdit
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::TimelineEdit>
+    for crate::api::loom::TimelineEdit
+{
+    fn into_into_dart(self) -> crate::api::loom::TimelineEdit {
         self
     }
 }
@@ -5883,28 +5949,25 @@ impl SseEncode for StreamSink<Vec<String>, flutter_rust_bridge::for_generated::S
 }
 
 impl SseEncode
-    for StreamSink<Vec<crate::api::loom::RoomSummary>, flutter_rust_bridge::for_generated::SseCodec>
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        unimplemented!("")
-    }
-}
-
-impl SseEncode
-    for StreamSink<
-        Vec<crate::api::loom::TimelineEntry>,
-        flutter_rust_bridge::for_generated::SseCodec,
-    >
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        unimplemented!("")
-    }
-}
-
-impl SseEncode
     for StreamSink<Vec<crate::api::loom::Typer>, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<crate::api::loom::RoomsEdit, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<crate::api::loom::TimelineEdit, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6409,6 +6472,15 @@ impl SseEncode for crate::api::loom::RoomSummary {
     }
 }
 
+impl SseEncode for crate::api::loom::RoomsEdit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.start, serializer);
+        <u32>::sse_encode(self.remove, serializer);
+        <Vec<crate::api::loom::RoomSummary>>::sse_encode(self.insert, serializer);
+    }
+}
+
 impl SseEncode for crate::api::loom::Tapback {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6462,6 +6534,15 @@ impl SseEncode for crate::api::loom::TimelineAction {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::api::loom::TimelineEdit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.start, serializer);
+        <u32>::sse_encode(self.remove, serializer);
+        <Vec<crate::api::loom::TimelineEntry>>::sse_encode(self.insert, serializer);
     }
 }
 

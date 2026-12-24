@@ -214,7 +214,7 @@ abstract class RustLibApi extends BaseApi {
     required bool dummy,
   });
 
-  Stream<List<RoomSummary>> crateApiLoomLoomSessionRooms({
+  Stream<RoomsEdit> crateApiLoomLoomSessionRooms({
     required LoomSession that,
     required SubscriptionCancellation cancellation,
   });
@@ -306,7 +306,7 @@ abstract class RustLibApi extends BaseApi {
 
   Stream<String> crateApiLoomLoomSessionStartSync({required LoomSession that});
 
-  Stream<List<TimelineEntry>> crateApiLoomLoomSessionTimeline({
+  Stream<TimelineEdit> crateApiLoomLoomSessionTimeline({
     required LoomSession that,
     required String roomId,
     required SubscriptionCancellation cancellation,
@@ -1493,11 +1493,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<List<RoomSummary>> crateApiLoomLoomSessionRooms({
+  Stream<RoomsEdit> crateApiLoomLoomSessionRooms({
     required LoomSession that,
     required SubscriptionCancellation cancellation,
   }) {
-    final sink = RustStreamSink<List<RoomSummary>>();
+    final sink = RustStreamSink<RoomsEdit>();
     unawaited(
       handler.executeNormal(
         NormalTask(
@@ -1511,7 +1511,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               cancellation,
               serializer,
             );
-            sse_encode_StreamSink_list_room_summary_Sse(sink, serializer);
+            sse_encode_StreamSink_rooms_edit_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
@@ -2134,12 +2134,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<List<TimelineEntry>> crateApiLoomLoomSessionTimeline({
+  Stream<TimelineEdit> crateApiLoomLoomSessionTimeline({
     required LoomSession that,
     required String roomId,
     required SubscriptionCancellation cancellation,
   }) {
-    final sink = RustStreamSink<List<TimelineEntry>>();
+    final sink = RustStreamSink<TimelineEdit>();
     unawaited(
       handler.executeNormal(
         NormalTask(
@@ -2154,7 +2154,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               cancellation,
               serializer,
             );
-            sse_encode_StreamSink_list_timeline_entry_Sse(sink, serializer);
+            sse_encode_StreamSink_timeline_edit_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
@@ -3132,7 +3132,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<List<RoomSummary>> dco_decode_StreamSink_list_room_summary_Sse(
+  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -3140,14 +3140,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<List<TimelineEntry>>
-  dco_decode_StreamSink_list_timeline_entry_Sse(dynamic raw) {
+  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
 
   @protected
-  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(
+  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -3659,6 +3658,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RoomsEdit dco_decode_rooms_edit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RoomsEdit(
+      start: dco_decode_u_32(arr[0]),
+      remove: dco_decode_u_32(arr[1]),
+      insert: dco_decode_list_room_summary(arr[2]),
+    );
+  }
+
+  @protected
   Tapback dco_decode_tapback(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3710,6 +3722,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  TimelineEdit dco_decode_timeline_edit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TimelineEdit(
+      start: dco_decode_u_32(arr[0]),
+      remove: dco_decode_u_32(arr[1]),
+      insert: dco_decode_list_timeline_entry(arr[2]),
+    );
   }
 
   @protected
@@ -4010,7 +4035,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<List<RoomSummary>> sse_decode_StreamSink_list_room_summary_Sse(
+  RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -4018,14 +4043,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<List<TimelineEntry>>
-  sse_decode_StreamSink_list_timeline_entry_Sse(SseDeserializer deserializer) {
+  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
-  RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
+  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -4694,6 +4720,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RoomsEdit sse_decode_rooms_edit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_start = sse_decode_u_32(deserializer);
+    var var_remove = sse_decode_u_32(deserializer);
+    var var_insert = sse_decode_list_room_summary(deserializer);
+    return RoomsEdit(start: var_start, remove: var_remove, insert: var_insert);
+  }
+
+  @protected
   Tapback sse_decode_tapback(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_step = sse_decode_String(deserializer);
@@ -4737,6 +4772,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  TimelineEdit sse_decode_timeline_edit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_start = sse_decode_u_32(deserializer);
+    var var_remove = sse_decode_u_32(deserializer);
+    var var_insert = sse_decode_list_timeline_entry(deserializer);
+    return TimelineEdit(
+      start: var_start,
+      remove: var_remove,
+      insert: var_insert,
+    );
   }
 
   @protected
@@ -5118,40 +5166,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_StreamSink_list_room_summary_Sse(
-    RustStreamSink<List<RoomSummary>> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(
-      self.setupAndSerialize(
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_list_room_summary,
-          decodeErrorData: sse_decode_AnyhowException,
-        ),
-      ),
-      serializer,
-    );
-  }
-
-  @protected
-  void sse_encode_StreamSink_list_timeline_entry_Sse(
-    RustStreamSink<List<TimelineEntry>> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(
-      self.setupAndSerialize(
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_list_timeline_entry,
-          decodeErrorData: sse_decode_AnyhowException,
-        ),
-      ),
-      serializer,
-    );
-  }
-
-  @protected
   void sse_encode_StreamSink_list_typer_Sse(
     RustStreamSink<List<Typer>> self,
     SseSerializer serializer,
@@ -5161,6 +5175,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_typer,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_rooms_edit_Sse(
+    RustStreamSink<RoomsEdit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_rooms_edit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_timeline_edit_Sse(
+    RustStreamSink<TimelineEdit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_timeline_edit,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -5753,6 +5801,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_rooms_edit(RoomsEdit self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.start, serializer);
+    sse_encode_u_32(self.remove, serializer);
+    sse_encode_list_room_summary(self.insert, serializer);
+  }
+
+  @protected
   void sse_encode_tapback(Tapback self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.step, serializer);
@@ -5794,6 +5850,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(9, serializer);
         sse_encode_opt_String(reason, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_timeline_edit(TimelineEdit self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.start, serializer);
+    sse_encode_u_32(self.remove, serializer);
+    sse_encode_list_timeline_entry(self.insert, serializer);
   }
 
   @protected
@@ -6110,12 +6174,11 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     dummy: dummy,
   );
 
-  Stream<List<RoomSummary>> rooms({
-    required SubscriptionCancellation cancellation,
-  }) => RustLib.instance.api.crateApiLoomLoomSessionRooms(
-    that: this,
-    cancellation: cancellation,
-  );
+  Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation}) =>
+      RustLib.instance.api.crateApiLoomLoomSessionRooms(
+        that: this,
+        cancellation: cancellation,
+      );
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
   Future<void> sendLocation({
@@ -6242,7 +6305,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
         that: this,
       );
 
-  Stream<List<TimelineEntry>> timeline({
+  Stream<TimelineEdit> timeline({
     required String roomId,
     required SubscriptionCancellation cancellation,
   }) => RustLib.instance.api.crateApiLoomLoomSessionTimeline(

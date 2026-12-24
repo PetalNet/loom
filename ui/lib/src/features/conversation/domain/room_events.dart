@@ -213,7 +213,8 @@ class RoomEvents {
         continue;
       }
       final was = last[e.id];
-      final event = was != null && _sameEntry(was.$1, e)
+      final event =
+          was != null && (identical(was.$1, e) || _sameEntry(was.$1, e))
           ? was.$2
           : _event(e, was?.$2);
       next[e.id] = (e, event);

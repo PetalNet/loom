@@ -160,9 +160,7 @@ abstract class LoomSession implements RustOpaqueInterface {
     required bool dummy,
   });
 
-  Stream<List<RoomSummary>> rooms({
-    required SubscriptionCancellation cancellation,
-  });
+  Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
   Future<void> sendLocation({
@@ -226,7 +224,7 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<String> startSync();
 
-  Stream<List<TimelineEntry>> timeline({
+  Stream<TimelineEdit> timeline({
     required String roomId,
     required SubscriptionCancellation cancellation,
   });
@@ -843,6 +841,32 @@ class RoomSummary {
           locations == other.locations;
 }
 
+/// A change to the room list: at `start`, drop `remove` rooms and put
+/// `insert` in their place.
+class RoomsEdit {
+  final int start;
+  final int remove;
+  final List<RoomSummary> insert;
+
+  const RoomsEdit({
+    required this.start,
+    required this.remove,
+    required this.insert,
+  });
+
+  @override
+  int get hashCode => start.hashCode ^ remove.hashCode ^ insert.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomsEdit &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          remove == other.remove &&
+          insert == other.insert;
+}
+
 /// Tapback receipt step for one of this account's reactions (mock #5).
 class Tapback {
   /// "sending", "sent", "delivered", "seen" or "failed".
@@ -907,6 +931,31 @@ sealed class TimelineAction with _$TimelineAction {
   const factory TimelineAction.redact({
     String? reason,
   }) = TimelineAction_Redact;
+}
+
+/// The same for a room's timeline.
+class TimelineEdit {
+  final int start;
+  final int remove;
+  final List<TimelineEntry> insert;
+
+  const TimelineEdit({
+    required this.start,
+    required this.remove,
+    required this.insert,
+  });
+
+  @override
+  int get hashCode => start.hashCode ^ remove.hashCode ^ insert.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimelineEdit &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          remove == other.remove &&
+          insert == other.insert;
 }
 
 class TimelineEntry {

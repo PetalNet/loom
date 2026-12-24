@@ -120,16 +120,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<List<RoomSummary>> dco_decode_StreamSink_list_room_summary_Sse(
+  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<RoomsEdit> dco_decode_StreamSink_rooms_edit_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<TimelineEdit> dco_decode_StreamSink_timeline_edit_Sse(
     dynamic raw,
   );
-
-  @protected
-  RustStreamSink<List<TimelineEntry>>
-  dco_decode_StreamSink_list_timeline_entry_Sse(dynamic raw);
-
-  @protected
-  RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
 
   @protected
   RustStreamSink<BigInt> dco_decode_StreamSink_u_64_Sse(dynamic raw);
@@ -298,10 +297,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomSummary dco_decode_room_summary(dynamic raw);
 
   @protected
+  RoomsEdit dco_decode_rooms_edit(dynamic raw);
+
+  @protected
   Tapback dco_decode_tapback(dynamic raw);
 
   @protected
   TimelineAction dco_decode_timeline_action(dynamic raw);
+
+  @protected
+  TimelineEdit dco_decode_timeline_edit(dynamic raw);
 
   @protected
   TimelineEntry dco_decode_timeline_entry(dynamic raw);
@@ -429,16 +434,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<List<RoomSummary>> sse_decode_StreamSink_list_room_summary_Sse(
+  RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
     SseDeserializer deserializer,
   );
 
   @protected
-  RustStreamSink<List<TimelineEntry>>
-  sse_decode_StreamSink_list_timeline_entry_Sse(SseDeserializer deserializer);
+  RustStreamSink<RoomsEdit> sse_decode_StreamSink_rooms_edit_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
-  RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
+  RustStreamSink<TimelineEdit> sse_decode_StreamSink_timeline_edit_Sse(
     SseDeserializer deserializer,
   );
 
@@ -643,10 +649,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomSummary sse_decode_room_summary(SseDeserializer deserializer);
 
   @protected
+  RoomsEdit sse_decode_rooms_edit(SseDeserializer deserializer);
+
+  @protected
   Tapback sse_decode_tapback(SseDeserializer deserializer);
 
   @protected
   TimelineAction sse_decode_timeline_action(SseDeserializer deserializer);
+
+  @protected
+  TimelineEdit sse_decode_timeline_edit(SseDeserializer deserializer);
 
   @protected
   TimelineEntry sse_decode_timeline_entry(SseDeserializer deserializer);
@@ -797,20 +809,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_list_room_summary_Sse(
-    RustStreamSink<List<RoomSummary>> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_StreamSink_list_timeline_entry_Sse(
-    RustStreamSink<List<TimelineEntry>> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_StreamSink_list_typer_Sse(
     RustStreamSink<List<Typer>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_rooms_edit_Sse(
+    RustStreamSink<RoomsEdit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_timeline_edit_Sse(
+    RustStreamSink<TimelineEdit> self,
     SseSerializer serializer,
   );
 
@@ -1059,6 +1071,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_room_summary(RoomSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_rooms_edit(RoomsEdit self, SseSerializer serializer);
+
+  @protected
   void sse_encode_tapback(Tapback self, SseSerializer serializer);
 
   @protected
@@ -1066,6 +1081,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     TimelineAction self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_timeline_edit(TimelineEdit self, SseSerializer serializer);
 
   @protected
   void sse_encode_timeline_entry(TimelineEntry self, SseSerializer serializer);

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use flutter_rust_bridge::frb;
-use loom_core::{LoomClient, beeper};
+use loom_core::{LoomClient, beeper, edits::ListEdits};
 use tokio::sync::Notify;
 
 use crate::frb_generated::StreamSink;
@@ -218,6 +218,21 @@ pub struct TimelineEntry {
     pub geo_uri: Option<String>,
     /// The message's sanitized HTML `formatted_body`, if it has one.
     pub html: Option<String>,
+}
+
+/// A change to the room list: at `start`, drop `remove` rooms and put
+/// `insert` in their place.
+pub struct RoomsEdit {
+    pub start: u32,
+    pub remove: u32,
+    pub insert: Vec<RoomSummary>,
+}
+
+/// The same for a room's timeline.
+pub struct TimelineEdit {
+    pub start: u32,
+    pub remove: u32,
+    pub insert: Vec<TimelineEntry>,
 }
 
 pub struct E2eeStatus {
@@ -474,14 +489,21 @@ impl LoomSession {
     pub async fn rooms(
         &self,
         cancellation: &SubscriptionCancellation,
-        sink: StreamSink<Vec<RoomSummary>>,
+        sink: StreamSink<RoomsEdit>,
     ) -> Result<()> {
         let stop = cancellation.0.clone();
         let c = self.inner.clone();
         on_rt(async move {
+            let edits = ListEdits::default();
             c.subscribe_rooms_until(stop, move |rooms| {
-                sink.add(
-                    rooms
+                let Some(edit) = edits.next(rooms) else {
+                    return true;
+                };
+                sink.add(RoomsEdit {
+                    start: edit.start as u32,
+                    remove: edit.remove as u32,
+                    insert: edit
+                        .insert
                         .into_iter()
                         .map(|r| RoomSummary {
                             id: r.id,
@@ -532,7 +554,7 @@ impl LoomSession {
                             locations: r.locations,
                         })
                         .collect(),
-                )
+                })
                 .is_ok()
             })
             .await
@@ -544,14 +566,21 @@ impl LoomSession {
         &self,
         room_id: String,
         cancellation: &SubscriptionCancellation,
-        sink: StreamSink<Vec<TimelineEntry>>,
+        sink: StreamSink<TimelineEdit>,
     ) -> Result<()> {
         let stop = cancellation.0.clone();
         let c = self.inner.clone();
         on_rt(async move {
+            let edits = ListEdits::default();
             c.subscribe_timeline_until(&room_id, stop, move |items| {
-                sink.add(
-                    items
+                let Some(edit) = edits.next(items) else {
+                    return true;
+                };
+                sink.add(TimelineEdit {
+                    start: edit.start as u32,
+                    remove: edit.remove as u32,
+                    insert: edit
+                        .insert
                         .into_iter()
                         .map(|i| TimelineEntry {
                             id: i.id,
@@ -615,7 +644,7 @@ impl LoomSession {
                             html: i.html,
                         })
                         .collect(),
-                )
+                })
                 .is_ok()
             })
             .await

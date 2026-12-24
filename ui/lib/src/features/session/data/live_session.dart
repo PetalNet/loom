@@ -194,7 +194,10 @@ class LiveSession
     final session = await ready;
     final stop = await rust.SubscriptionCancellation.create();
     try {
-      yield* session.rooms(cancellation: stop);
+      var rooms = const <RoomSummary>[];
+      yield* session
+          .rooms(cancellation: stop)
+          .map((e) => rooms = _edited(rooms, e.start, e.remove, e.insert));
     } finally {
       unawaited(stop.cancel());
     }
@@ -215,7 +218,10 @@ class LiveSession
     final session = await ready;
     final stop = await rust.SubscriptionCancellation.create();
     try {
-      yield* session.timeline(roomId: roomId, cancellation: stop);
+      var entries = const <TimelineEntry>[];
+      yield* session
+          .timeline(roomId: roomId, cancellation: stop)
+          .map((e) => entries = _edited(entries, e.start, e.remove, e.insert));
     } finally {
       unawaited(stop.cancel());
     }
@@ -534,3 +540,10 @@ class LiveSession
     return await h.resolveNotification(roomId: roomId, eventId: eventId);
   }
 }
+
+/// [list] after an edit from the core, which sends only the span that changed.
+List<T> _edited<T>(List<T> list, int start, int remove, List<T> insert) => [
+  ...list.take(start),
+  ...insert,
+  ...list.skip(start + remove),
+];
