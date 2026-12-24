@@ -6393,7 +6393,9 @@ mod tests {
         .unwrap();
         // It asked a few times, then stopped for good: no retry every sync.
         let asked = syncs_seen(&server).await.len();
-        assert_eq!(asked as u32, crate::stale_keys::STRIKES);
+        let all = server.server().received_requests().await.unwrap();
+        let paths: Vec<_> = all.iter().map(|r| r.url.path()).collect();
+        assert_eq!(asked as u32, crate::stale_keys::STRIKES, "{paths:#?}");
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(syncs_seen(&server).await.len(), asked);
         // A UI that attaches later is told the same, and no loop restarts.
