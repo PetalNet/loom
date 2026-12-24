@@ -1483,6 +1483,47 @@ impl LoomSession {
         .await
     }
 
+    /// Who else is in a room and whether each is verified, with this
+    /// device's own keys, for the chat's lock.
+    pub async fn room_trust(&self, room_id: String) -> Result<RoomTrust> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let t = c.room_trust(&room_id).await?;
+            Ok(RoomTrust {
+                people: t
+                    .people
+                    .into_iter()
+                    .map(|p| PersonTrust {
+                        user_id: p.user_id,
+                        name: p.name,
+                        verified: p.verified,
+                        changed: p.changed,
+                        on_bridge: p.on_bridge,
+                        can_verify: p.can_verify,
+                        unsigned_devices: p.unsigned_devices,
+                        identity_key: p.identity_key,
+                    })
+                    .collect(),
+                complete: t.complete,
+                unreadable: t.unreadable,
+                current: t.current,
+                own_changed: t.own_changed,
+                own_unsigned_devices: t.own_unsigned_devices,
+                device_id: t.device_id,
+                device_key: t.device_key,
+            })
+        })
+        .await
+    }
+
+    /// Emits once it is listening, then each time anyone's identity or
+    /// devices change or someone joins, leaves or is invited: ask
+    /// `room_trust` again.
+    pub async fn trust_changes(&self, sink: StreamSink<bool>) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.subscribe_trust(move || sink.add(true).is_ok()).await }).await
+    }
+
     /// Asks someone else to compare emoji, in the direct chat with them.
     pub async fn request_user_verification(&self, user_id: String) -> Result<String> {
         let c = self.inner.clone();
@@ -1675,6 +1716,44 @@ pub struct UserTrust {
     pub verified: bool,
     /// They have cross-signing keys and this device can sign them.
     pub can_verify: bool,
+}
+pub struct PersonTrust {
+    pub user_id: String,
+    pub name: Option<String>,
+    /// The SDK's `is_verified` for their identity.
+    pub verified: bool,
+    /// They were verified and their identity has changed since.
+    pub changed: bool,
+    /// The user's own bridge that runs the room: its bot or a ghost of its
+    /// own, not a Matrix account of its own and not another bridge.
+    pub on_bridge: bool,
+    pub can_verify: bool,
+    /// Verified, with a device that identity has not signed. It gets the
+    /// room's keys too.
+    pub unsigned_devices: bool,
+    /// Their master cross-signing key.
+    pub identity_key: Option<String>,
+}
+pub struct RoomTrust {
+    /// Everyone else the SDK knows has joined or been invited: the people
+    /// this room's keys are sent to.
+    pub people: Vec<PersonTrust>,
+    /// `people` is all of them; false while members load.
+    pub complete: bool,
+    /// People the server has in the room whose member events cannot be read,
+    /// by the ID the event gives. `complete` is false with any.
+    pub unreadable: Vec<String>,
+    /// This run's sync is current. When false the rest is what the store
+    /// last knew, and only its warnings count.
+    pub current: bool,
+    /// This account's own identity was replaced after this device verified
+    /// it, which makes everyone it had verified read as changed.
+    pub own_changed: bool,
+    /// One of this account's own devices is not signed by its identity.
+    pub own_unsigned_devices: bool,
+    pub device_id: Option<String>,
+    /// This device's Ed25519 fingerprint.
+    pub device_key: Option<String>,
 }
 pub struct VerificationSnapshot {
     /// The other person's user ID and name; None between own devices.

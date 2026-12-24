@@ -227,6 +227,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// bots included, or their Matrix ID: who a mention names (#239).
   Future<List<Typer>> roomPeople({required String roomId});
 
+  /// Who else is in a room and whether each is verified, with this
+  /// device's own keys, for the chat's lock.
+  Future<RoomTrust> roomTrust({required String roomId});
+
   Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
   /// Asks the homeserver for messages containing `term` in `room_ids`,
@@ -340,6 +344,11 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String itemId,
     required TimelineAction action,
   });
+
+  /// Emits once it is listening, then each time anyone's identity or
+  /// devices change or someone joins, leaves or is invited: ask
+  /// `room_trust` again.
+  Stream<bool> trustChanges();
 
   /// Names of the people typing in the room, now and on every change. The
   /// SDK handler goes away once Dart cancels the stream.
@@ -705,6 +714,65 @@ class PersonPresence {
           runtimeType == other.runtimeType &&
           online == other.online &&
           lastActive == other.lastActive;
+}
+
+class PersonTrust {
+  final String userId;
+  final String? name;
+
+  /// The SDK's `is_verified` for their identity.
+  final bool verified;
+
+  /// They were verified and their identity has changed since.
+  final bool changed;
+
+  /// The user's own bridge that runs the room: its bot or a ghost of its
+  /// own, not a Matrix account of its own and not another bridge.
+  final bool onBridge;
+  final bool canVerify;
+
+  /// Verified, with a device that identity has not signed. It gets the
+  /// room's keys too.
+  final bool unsignedDevices;
+
+  /// Their master cross-signing key.
+  final String? identityKey;
+
+  const PersonTrust({
+    required this.userId,
+    this.name,
+    required this.verified,
+    required this.changed,
+    required this.onBridge,
+    required this.canVerify,
+    required this.unsignedDevices,
+    this.identityKey,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      name.hashCode ^
+      verified.hashCode ^
+      changed.hashCode ^
+      onBridge.hashCode ^
+      canVerify.hashCode ^
+      unsignedDevices.hashCode ^
+      identityKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonTrust &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          name == other.name &&
+          verified == other.verified &&
+          changed == other.changed &&
+          onBridge == other.onBridge &&
+          canVerify == other.canVerify &&
+          unsignedDevices == other.unsignedDevices &&
+          identityKey == other.identityKey;
 }
 
 /// One of a room's pinned messages (#247), as the conversation's banner
@@ -1297,6 +1365,70 @@ class RoomSummary {
           edits == other.edits &&
           deletes == other.deletes &&
           locations == other.locations;
+}
+
+class RoomTrust {
+  /// Everyone else the SDK knows has joined or been invited: the people
+  /// this room's keys are sent to.
+  final List<PersonTrust> people;
+
+  /// `people` is all of them; false while members load.
+  final bool complete;
+
+  /// People the server has in the room whose member events cannot be read,
+  /// by the ID the event gives. `complete` is false with any.
+  final List<String> unreadable;
+
+  /// This run's sync is current. When false the rest is what the store
+  /// last knew, and only its warnings count.
+  final bool current;
+
+  /// This account's own identity was replaced after this device verified
+  /// it, which makes everyone it had verified read as changed.
+  final bool ownChanged;
+
+  /// One of this account's own devices is not signed by its identity.
+  final bool ownUnsignedDevices;
+  final String? deviceId;
+
+  /// This device's Ed25519 fingerprint.
+  final String? deviceKey;
+
+  const RoomTrust({
+    required this.people,
+    required this.complete,
+    required this.unreadable,
+    required this.current,
+    required this.ownChanged,
+    required this.ownUnsignedDevices,
+    this.deviceId,
+    this.deviceKey,
+  });
+
+  @override
+  int get hashCode =>
+      people.hashCode ^
+      complete.hashCode ^
+      unreadable.hashCode ^
+      current.hashCode ^
+      ownChanged.hashCode ^
+      ownUnsignedDevices.hashCode ^
+      deviceId.hashCode ^
+      deviceKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomTrust &&
+          runtimeType == other.runtimeType &&
+          people == other.people &&
+          complete == other.complete &&
+          unreadable == other.unreadable &&
+          current == other.current &&
+          ownChanged == other.ownChanged &&
+          ownUnsignedDevices == other.ownUnsignedDevices &&
+          deviceId == other.deviceId &&
+          deviceKey == other.deviceKey;
 }
 
 /// A change to the room list: at `start`, drop `remove` rooms and put

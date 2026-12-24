@@ -110,6 +110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<String> dco_decode_StreamSink_String_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<bool> dco_decode_StreamSink_bool_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<InAppNotice> dco_decode_StreamSink_in_app_notice_Sse(
     dynamic raw,
   );
@@ -216,6 +219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MessageHit> dco_decode_list_message_hit(dynamic raw);
+
+  @protected
+  List<PersonTrust> dco_decode_list_person_trust(dynamic raw);
 
   @protected
   List<PinnedMessage> dco_decode_list_pinned_message(dynamic raw);
@@ -327,6 +333,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonPresence dco_decode_person_presence(dynamic raw);
 
   @protected
+  PersonTrust dco_decode_person_trust(dynamic raw);
+
+  @protected
   PinnedMessage dco_decode_pinned_message(dynamic raw);
 
   @protected
@@ -385,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomSummary dco_decode_room_summary(dynamic raw);
+
+  @protected
+  RoomTrust dco_decode_room_trust(dynamic raw);
 
   @protected
   RoomsEdit dco_decode_rooms_edit(dynamic raw);
@@ -514,6 +526,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<bool> sse_decode_StreamSink_bool_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<InAppNotice> sse_decode_StreamSink_in_app_notice_Sse(
     SseDeserializer deserializer,
   );
@@ -638,6 +655,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
+
+  @protected
+  List<PersonTrust> sse_decode_list_person_trust(SseDeserializer deserializer);
 
   @protected
   List<PinnedMessage> sse_decode_list_pinned_message(
@@ -775,6 +795,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonPresence sse_decode_person_presence(SseDeserializer deserializer);
 
   @protected
+  PersonTrust sse_decode_person_trust(SseDeserializer deserializer);
+
+  @protected
   PinnedMessage sse_decode_pinned_message(SseDeserializer deserializer);
 
   @protected
@@ -843,6 +866,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomSummary sse_decode_room_summary(SseDeserializer deserializer);
+
+  @protected
+  RoomTrust sse_decode_room_trust(SseDeserializer deserializer);
 
   @protected
   RoomsEdit sse_decode_rooms_edit(SseDeserializer deserializer);
@@ -989,6 +1015,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_String_Sse(
     RustStreamSink<String> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_bool_Sse(
+    RustStreamSink<bool> self,
     SseSerializer serializer,
   );
 
@@ -1142,6 +1174,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_message_hit(
     List<MessageHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_person_trust(
+    List<PersonTrust> self,
     SseSerializer serializer,
   );
 
@@ -1326,6 +1364,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_person_trust(PersonTrust self, SseSerializer serializer);
+
+  @protected
   void sse_encode_pinned_message(PinnedMessage self, SseSerializer serializer);
 
   @protected
@@ -1400,6 +1441,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_room_summary(RoomSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_trust(RoomTrust self, SseSerializer serializer);
 
   @protected
   void sse_encode_rooms_edit(RoomsEdit self, SseSerializer serializer);

@@ -1366,6 +1366,292 @@ impl LoomClient {
         })
     }
 
+    /// Who else is in a room and what the SDK holds about each, for the
+    /// chat's lock (#414). A person the SDK has not tracked reads as
+    /// unverified. In a chat with one other person their identity is
+    /// asked for when it is missing, since that is whom the lock is about.
+    ///
+    /// The people are everyone the SDK sends this room's keys to, not only
+    /// who has joined: unless history is for joined members only it shares
+    /// each key with invited people too, so an invited person counts from
+    /// the moment they are invited. Being verified is about the identity;
+    /// the SDK also sends keys to every device a person's homeserver lists,
+    /// so a device their identity has not signed is reported beside it.
+    ///
+    /// The list is called everyone only once the server has been asked for
+    /// it since a sync last touched the room's members, and while this run's
+    /// sync is current ([`Roster::complete`]). This asks when it has to and
+    /// does not wait: until the list is in, the answer is the unfinished
+    /// one, with any changed identity in it, and `subscribe_trust` reports
+    /// the list's arrival. What the store holds from an earlier run is not
+    /// proof of anything now, so `current` says when that is all there is.
+    ///
+    /// A store that cannot be read is an error: with nobody listed, a
+    /// changed identity would be missing without a word.
+    ///
+    /// Past [`TRUST_ROSTER`] people the joined, or the invited, are not
+    /// listed and the list says it is not everyone. Anyone can be invited
+    /// by anyone allowed to invite, so the two are counted apart, and in an
+    /// encrypted room the ones not listed are still gone through for a
+    /// verified identity that changed: no crowd hides that warning. A room
+    /// that is not encrypted has no keys to send and warns as it is.
+    pub async fn room_trust(&self, room_id: &str) -> Result<RoomTrust> {
+        use matrix_sdk::RoomMemberships;
+        let room = self.room(room_id)?;
+        let me = self.client.user_id();
+        let enc = self.client.encryption();
+        let signs = crate::signs_people(&self.client).await;
+        let encrypted = room.encryption_state().is_encrypted();
+        let store = self.client.state_store();
+        let current = self.is_current();
+        // Read before the people are, so a list that arrives meanwhile does
+        // not vouch for the ones read before it.
+        let checked = self.members.checked(&room);
+        let unreadable = self.members.unreadable(&room);
+        // Who the store has, which is who the SDK sends keys to.
+        let ids = async |memberships| store.get_user_ids(room.room_id(), memberships).await.sdk();
+        let joined = ids(RoomMemberships::JOIN).await?;
+        let invited = ids(RoomMemberships::INVITE).await?;
+        let listed = |ids: &[matrix_sdk::ruma::OwnedUserId]| ids.len() as u64 <= TRUST_ROSTER;
+        // Ask the server who is here when that is not known. Nobody is asked
+        // about in a room that is not encrypted: no keys are sent there and
+        // the lock warns as it is. Failing leaves the list unfinished.
+        let few = listed(&joined) && listed(&invited);
+        if current
+            && !checked
+            && unreadable.is_empty()
+            && encrypted
+            && room.state() == matrix_sdk::RoomState::Joined
+            && (few || !room.are_members_synced())
+        {
+            let (room, members) = (room.clone(), self.members.clone());
+            self.spawn(async move { members.settle(&room, TRUST_ROSTER as usize).await });
+        }
+        let bridge = crate::bridge_people(&room, &joined).await?;
+        let complete = Roster {
+            current,
+            own: joined.iter().any(|user| Some(&**user) == me),
+            // A sync may also have come since.
+            checked: checked && self.members.checked(&room),
+            joined: joined.len() as u64,
+            invited: invited.len() as u64,
+            counted_joined: room.joined_members_count(),
+            counted_invited: room.invited_members_count(),
+        }
+        .complete();
+        let alone = complete && joined.len() + invited.len() == 2;
+        let unsigned =
+            async |user: &matrix_sdk::ruma::UserId| match enc.get_user_devices(user).await {
+                Ok(devices) => devices
+                    .devices()
+                    .any(|d| !d.is_deleted() && !d.is_cross_signed_by_owner()),
+                // Not readable is not known to be clean.
+                Err(_) => true,
+            };
+        // The store does not have these, and the lock has to say they are
+        // here, and that their identity changed if it did.
+        let odd: Vec<_> = unreadable
+            .iter()
+            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id).ok())
+            .filter(|user| !joined.contains(user) && !invited.contains(user))
+            .collect();
+        let mut people = Vec::new();
+        for (group, memberships) in [
+            (&joined, RoomMemberships::JOIN),
+            (&invited, RoomMemberships::INVITE),
+            (&odd, RoomMemberships::empty()),
+        ] {
+            // Too many to list, and no keys are sent here to warn about.
+            if !listed(group) && !encrypted {
+                continue;
+            }
+            // The names of a group that is listed, in one read.
+            let names: std::collections::HashMap<_, _> = if listed(group)
+                && !group.is_empty()
+                && !memberships.is_empty()
+            {
+                room.members_no_sync(memberships)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|m| Some((m.user_id().to_owned(), m.display_name()?.to_owned())))
+                    .collect()
+            } else {
+                Default::default()
+            };
+            for user in group.iter().filter(|user| Some(&***user) != me) {
+                let identity = match enc.get_user_identity(user).await.sdk()? {
+                    // A bridge's bot has none to ask for.
+                    None if alone && !bridge.has(user) => {
+                        enc.request_user_identity(user).await.ok().flatten()
+                    }
+                    known => known,
+                };
+                let changed = identity
+                    .as_ref()
+                    .is_some_and(|i| i.has_verification_violation());
+                // Too many to list: only the ones the lock has to warn of.
+                if !listed(group) && !changed {
+                    continue;
+                }
+                let verified = identity.as_ref().is_some_and(|i| i.is_verified());
+                people.push(PersonTrust {
+                    user_id: user.to_string(),
+                    name: match names.get(user) {
+                        Some(name) => Some(name.clone()),
+                        None if listed(group) => None,
+                        None => room
+                            .get_member_no_sync(user)
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|m| m.display_name().map(ToOwned::to_owned)),
+                    },
+                    verified,
+                    // Only asked of a verified person: for anyone else the
+                    // lock already claims nothing about who holds their
+                    // keys.
+                    unsigned_devices: verified && unsigned(user).await,
+                    changed,
+                    on_bridge: bridge.has(user),
+                    can_verify: identity.is_some() && signs,
+                    identity_key: identity
+                        .as_ref()
+                        .and_then(|i| i.master_key().get_first_key())
+                        .map(|k| k.to_base64()),
+                });
+            }
+        }
+        people.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+        let own_changed = match me {
+            Some(me) => enc
+                .get_user_identity(me)
+                .await
+                .sdk()?
+                .is_some_and(|i| i.has_verification_violation()),
+            None => false,
+        };
+        // It can have stopped being so while the rest was read.
+        let current = current && self.is_current();
+        Ok(RoomTrust {
+            people,
+            complete: complete && current,
+            unreadable,
+            current,
+            own_changed,
+            own_unsigned_devices: match me {
+                Some(me) => unsigned(me).await,
+                None => true,
+            },
+            device_id: self.client.device_id().map(ToString::to_string),
+            device_key: enc.ed25519_key().await,
+        })
+    }
+
+    /// Calls `on_change` each time what `room_trust` says may have changed,
+    /// until it returns false: the SDK stored a new or changed identity or
+    /// device for anyone, a sync brought a membership event, since
+    /// someone can leave as someone else joins or is invited with no count
+    /// changing, or what a room's list of people is held against changed:
+    /// whether its members are synced (a sync skipped part of a timeline, or
+    /// the server's whole list came in) and are the server's, how many the
+    /// server counts, whether it is encrypted, or whether this run's sync is
+    /// current. A changed key has to show at once (#414).
+    /// It is also called once as soon as it is listening, so a caller that
+    /// read `room_trust` first reads it again and misses nothing in between.
+    pub async fn subscribe_trust(
+        &self,
+        on_change: impl Fn() -> bool
+        + matrix_sdk_common::SendOutsideWasm
+        + matrix_sdk_common::SyncOutsideWasm
+        + 'static,
+    ) -> Result<()> {
+        use futures_util::StreamExt;
+        use matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent;
+        let enc = self.client.encryption();
+        let identities = enc.user_identities_stream().await.sdk()?;
+        let devices = enc.devices_stream().await.sdk()?;
+        let moved = std::sync::Arc::new(tokio::sync::Notify::new());
+        let handler = self.client.add_event_handler({
+            let moved = moved.clone();
+            move |_: SyncRoomMemberEvent| {
+                // One stored permit: a sync full of joins asks once.
+                moved.notify_one();
+                async {}
+            }
+        });
+        let members = futures_util::stream::unfold(moved, |moved| async {
+            moved.notified().await;
+            Some(((), moved))
+        });
+        let checks = futures_util::stream::unfold(self.members.subscribe(), |mut rx| async {
+            rx.changed().await.ok()?;
+            Some(((), rx))
+        });
+        let currency = self.currency();
+        // Every change to a room's info is announced; only a change in what
+        // `room_trust` reads from it is passed on.
+        let read = |room: &matrix_sdk::Room| {
+            (
+                room.are_members_synced(),
+                room.joined_members_count(),
+                room.invited_members_count(),
+                room.encryption_state().is_encrypted(),
+            )
+        };
+        let mut known: std::collections::HashMap<_, _> = self
+            .client
+            .rooms()
+            .into_iter()
+            .map(|room| (room.room_id().to_owned(), read(&room)))
+            .collect();
+        let rosters = futures_util::stream::unfold(
+            (
+                self.client.room_info_notable_update_receiver(),
+                self.client.clone(),
+            ),
+            move |(mut updates, client)| async move {
+                use tokio::sync::broadcast::error::RecvError;
+                match updates.recv().await {
+                    Ok(update) => {
+                        let now = client.get_room(&update.room_id).map(|room| read(&room));
+                        Some((Some((update.room_id, now)), (updates, client)))
+                    }
+                    // Some were missed: one of them may have mattered.
+                    Err(RecvError::Lagged(_)) => Some((None, (updates, client))),
+                    Err(RecvError::Closed) => None,
+                }
+            },
+        )
+        .filter_map(move |update| {
+            let changed = match update {
+                Some((room, Some(now))) => known.insert(room, now) != Some(now),
+                _ => true,
+            };
+            async move { changed.then_some(()) }
+        });
+        let client = self.client.clone();
+        self.spawn(async move {
+            let changes = futures_util::stream::select(
+                futures_util::stream::select(identities.map(|_| ()), devices.map(|_| ())),
+                futures_util::stream::select(
+                    futures_util::stream::select(members, rosters),
+                    futures_util::stream::select(checks, currency),
+                ),
+            );
+            futures_util::pin_mut!(changes);
+            if on_change() {
+                while changes.next().await.is_some() {
+                    if !on_change() {
+                        break;
+                    }
+                }
+            }
+            client.remove_event_handler(handler);
+        });
+        Ok(())
+    }
+
     /// Asks someone else to compare emoji, in the direct chat with them.
     /// Returns the flow ID.
     pub async fn request_user_verification(&self, user_id: &str) -> Result<String> {
@@ -1715,6 +2001,98 @@ async fn flow_end(
 pub struct UserTrust {
     pub verified: bool,
     pub can_verify: bool,
+}
+
+/// Past this many people who have joined, or who are invited, a room's lock
+/// does not list them: it says the group is not all verified, which is the
+/// weaker answer. It still warns of a verified identity that changed.
+const TRUST_ROSTER: u64 = 200;
+
+/// What `room_trust` holds about a room's list of people, for whether that
+/// list is everyone.
+#[derive(Clone, Copy, Debug)]
+struct Roster {
+    /// This run's sync is current: `is_current`.
+    current: bool,
+    /// This account is among the joined.
+    own: bool,
+    /// The stored members were compared with the server's list and nothing
+    /// has touched them since: `Members::checked`.
+    checked: bool,
+    /// How many the store holds.
+    joined: u64,
+    invited: u64,
+    /// How many the server's sync summary counted; zero when it sent none.
+    counted_joined: u64,
+    counted_invited: u64,
+}
+
+impl Roster {
+    /// The list is everyone. Sizes alone do not say so: a sync that skips
+    /// part of the timeline can skip one person leaving and another
+    /// joining, so the members also have to be the server's. A homeserver
+    /// counts a room's members only for a sync with lazy loading, which Loom
+    /// does not ask for; with this account joined a count of zero is no
+    /// count, and the server's list is then everyone. A count of invited
+    /// people the server left out never hides one the room's state names.
+    fn complete(self) -> bool {
+        self.current
+            && self.own
+            && self.checked
+            && self.joined <= TRUST_ROSTER
+            && self.invited <= TRUST_ROSTER
+            && (self.counted_joined == 0 || self.joined == self.counted_joined)
+            && self.invited >= self.counted_invited
+    }
+}
+
+/// One other person in a room, from `room_trust`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonTrust {
+    pub user_id: String,
+    pub name: Option<String>,
+    /// The SDK's `is_verified` for their identity.
+    pub verified: bool,
+    /// They were verified and their identity has changed since.
+    pub changed: bool,
+    /// They are the bridge of this account's that runs the room: its bot, a
+    /// ghost of its own, or anyone on the account's own on-device bridge's
+    /// server. Not a Matrix account of its own, and not another bridge.
+    pub on_bridge: bool,
+    pub can_verify: bool,
+    /// They are verified, and one of their devices is not signed by that
+    /// identity. The SDK sends it the room's keys all the same, so being
+    /// verified does not cover it.
+    pub unsigned_devices: bool,
+    /// Their master cross-signing key, when the SDK has their identity.
+    pub identity_key: Option<String>,
+}
+
+/// From `room_trust`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomTrust {
+    /// Everyone else the SDK knows has joined or been invited, by user ID:
+    /// the people this room's keys are sent to.
+    pub people: Vec<PersonTrust>,
+    /// `people` is all of them. False while members are still loading, and
+    /// for a room too large to go through.
+    pub complete: bool,
+    /// People the server has in the room whose member events cannot be read,
+    /// by the ID the event gives. `complete` is false with any.
+    pub unreadable: Vec<String>,
+    /// This run's sync is current. When it is not, the rest is what the
+    /// store last knew, and only its warnings count.
+    pub current: bool,
+    /// This account's own identity was verified on this device and has been
+    /// replaced since, which by itself makes everyone it had verified read
+    /// as changed.
+    pub own_changed: bool,
+    /// One of this account's own devices is not signed by its identity, or
+    /// that could not be read. It gets the room's keys too.
+    pub own_unsigned_devices: bool,
+    pub device_id: Option<String>,
+    /// This device's Ed25519 fingerprint.
+    pub device_key: Option<String>,
 }
 
 pub enum SasAction {
@@ -2742,6 +3120,29 @@ mod person_verification_tests {
         })
     }
 
+    fn membership(user: &str, membership: &str) -> serde_json::Value {
+        json!({
+            "type": "m.room.member", "state_key": user, "sender": user, "room_id": DM,
+            "event_id": format!("$member-{membership}-{user}"), "origin_server_ts": 1,
+            "content": {"membership": membership},
+        })
+    }
+
+    /// What the server answers when asked who is in the chat. A lower
+    /// `priority` answers before one mounted earlier.
+    async fn members_are(server: &MatrixMockServer, priority: u8, members: &[(&str, &str)]) {
+        let chunk: Vec<_> = members
+            .iter()
+            .map(|(user, state)| membership(user, state))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": chunk})))
+            .with_priority(priority)
+            .mount(server.server())
+            .await;
+    }
+
     /// Dev signs in with cross-signing keys, and Mira's device learns of
     /// his: the SDK ignores a request from a device it has not seen.
     async fn dev_with_keys(
@@ -2789,6 +3190,11 @@ mod person_verification_tests {
         timeline: serde_json::Value,
     ) {
         sync_chat(server, &loom.client, batch, timeline).await;
+        // As the loop would have it, with the lock's own question answered.
+        loom.members.lost();
+        loom.note_synced();
+        let room = loom.room(DM).unwrap();
+        loom.members.check(&room, 200).await.unwrap();
     }
 
     /// The chat as either of them gets it.
@@ -2798,6 +3204,12 @@ mod person_verification_tests {
         batch: &str,
         timeline: serde_json::Value,
     ) {
+        members_are(
+            server,
+            5,
+            &[("@mira:loom.test", "join"), ("@dev:loom.test", "join")],
+        )
+        .await;
         let _sync = server
             .mock_sync()
             .respond_with_code_and_json(
@@ -2810,7 +3222,7 @@ mod person_verification_tests {
                         {"type": "m.direct", "content": {"@dev:loom.test": [DM]}},
                     ]},
                     "rooms": {"join": {DM: {
-                        "state": {"events": [member("@mira:loom.test"), member("@dev:loom.test")]},
+                        "summary": {"m.joined_member_count": 2}, "state": {"events": [member("@mira:loom.test"), member("@dev:loom.test")]},
                         "timeline": {"events": timeline},
                     }}},
                 }),
@@ -2818,6 +3230,10 @@ mod person_verification_tests {
             .mount_as_scoped()
             .await;
         client.sync_once(Default::default()).await.unwrap();
+        // Opening the chat has asked who is in it.
+        let id = matrix_sdk::ruma::RoomId::parse(DM).unwrap();
+        let room = client.get_room(&id).unwrap();
+        room.sync_members().await.unwrap();
     }
 
     /// Delivers what each of them sent to the chat to the other, sync after
@@ -3243,6 +3659,1245 @@ mod person_verification_tests {
         assert_eq!(loom.sas_state(&flow).await.unwrap().0, "requested");
         // A request this device sent is not one waiting for its answer.
         assert_eq!(loom.incoming_verification().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_changed_identity_stops_being_verified_at_once() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        sync_dm(&server, &loom, json!([])).await;
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+
+        // Unverified: listed, and nothing more is claimed for him.
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(trust.complete);
+        assert_eq!(trust.people.len(), 1);
+        let him = &trust.people[0];
+        assert_eq!(him.user_id, "@dev:loom.test");
+        assert!(!him.verified && !him.changed && him.can_verify);
+        assert!(him.identity_key.is_some());
+        assert!(trust.device_id.is_some() && trust.device_key.is_some());
+
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+
+        let his = enc.get_user_identity(dev_id).await.unwrap().unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev_id).await.unwrap();
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert!(him.verified && !him.changed);
+        let key = him.identity_key.clone();
+
+        // Dev's identity is replaced. The next thing Mira's device learns
+        // of it takes the verified state away and says why.
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        let reset = dev.encryption().reset_cross_signing().await.unwrap();
+        assert!(reset.is_none(), "the server asked for more to reset");
+        enc.request_user_identity(dev_id).await.unwrap();
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert!(!him.verified, "a new identity is not the one compared");
+        assert!(him.changed);
+        assert_ne!(him.identity_key, key);
+        assert!(!loom.user_trust("@dev:loom.test").await.unwrap().verified);
+        for _ in 0..50 {
+            if changes.load(std::sync::atomic::Ordering::SeqCst) > before {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(changes.load(std::sync::atomic::Ordering::SeqCst) > before);
+    }
+
+    /// Waits for `count` to pass `before`.
+    async fn passes(count: &std::sync::atomic::AtomicUsize, before: usize) -> bool {
+        for _ in 0..100 {
+            if count.load(std::sync::atomic::Ordering::SeqCst) > before {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    /// #414: the SDK sends a room's keys to invited people, so an invited
+    /// stranger ends "everyone here is verified" before they join, and the
+    /// membership event alone asks the lock to look again.
+    async fn an_invited_person_counts_before_they_join() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        sync_dm(&server, &loom, json!([])).await;
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+        let his = enc.get_user_identity(dev_id).await.unwrap().unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev_id).await.unwrap();
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(trust.complete);
+        assert_eq!(trust.people.len(), 1);
+        assert!(trust.people[0].verified && !trust.people[0].unsigned_devices);
+        assert!(!trust.own_unsigned_devices);
+
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        // Listening is itself reported, for whoever read before it began.
+        assert!(passes(&changes, 0).await);
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+
+        sync_dm_to(
+            &server,
+            &loom,
+            "s2",
+            json!([{
+                "type": "m.room.member", "state_key": "@zed:loom.test", "sender": "@dev:loom.test",
+                "event_id": "$invite", "origin_server_ts": 2,
+                "content": {"membership": "invite"},
+            }]),
+        )
+        .await;
+        assert!(passes(&changes, before).await, "an invite asks again");
+        let trust = loom.room_trust(DM).await.unwrap();
+        let people: Vec<_> = trust
+            .people
+            .iter()
+            .map(|p| (p.user_id.as_str(), p.verified))
+            .collect();
+        assert_eq!(
+            people,
+            [("@dev:loom.test", true), ("@zed:loom.test", false)]
+        );
+    }
+
+    #[tokio::test]
+    /// #414: verifying someone is about their identity. A device their
+    /// homeserver lists that the identity has not signed still gets the
+    /// room's keys, so it is reported and the lock cannot call the chat
+    /// verified.
+    async fn an_unsigned_device_of_a_verified_person_is_reported() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        sync_dm(&server, &loom, json!([])).await;
+        let dev_id = dev.user_id().unwrap();
+        let enc = loom.client.encryption();
+        let his = enc.get_user_identity(dev_id).await.unwrap().unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev_id).await.unwrap();
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert!(him.verified && !him.unsigned_devices);
+
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        assert!(passes(&changes, 0).await);
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+
+        // A second device signs in as Dev and is never cross-signed.
+        let other = server
+            .client_builder_for_crypto_end_to_end(dev_id, device_id!("DEVOTHER"))
+            .build()
+            .await;
+        server.mock_sync().ok_and_run(&other, |_| {}).await;
+        enc.request_user_identity(dev_id).await.unwrap();
+        assert!(passes(&changes, before).await, "a new device asks again");
+        let him = loom.room_trust(DM).await.unwrap().people.remove(0);
+        assert!(him.verified, "his identity is the one compared");
+        assert!(him.unsigned_devices);
+    }
+
+    fn encryption() -> serde_json::Value {
+        json!({
+            "type": "m.room.encryption", "state_key": "", "sender": "@dev:loom.test",
+            "event_id": "$encryption", "origin_server_ts": 1,
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+        })
+    }
+
+    /// The chat, encrypted, once `joined` more people are in it and
+    /// `invited` more have been asked.
+    async fn sync_crowd(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        batch: &str,
+        joined: u64,
+        invited: u64,
+    ) {
+        let mut state = vec![
+            member("@mira:loom.test"),
+            member("@dev:loom.test"),
+            encryption(),
+        ];
+        state.extend((0..joined).map(|n| member(&format!("@crowd{n}:far.test"))));
+        state.extend((0..invited).map(|n| {
+            json!({
+                "type": "m.room.member", "state_key": format!("@asked{n}:far.test"),
+                "sender": "@crowd0:far.test", "event_id": format!("$asked{n}"),
+                "origin_server_ts": 2, "content": {"membership": "invite"},
+            })
+        }));
+        let _sync = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": batch,
+                    "device_one_time_keys_count": {"signed_curve25519": 50},
+                    "rooms": {"join": {DM: {
+                        "summary": {"m.joined_member_count": 2 + joined,
+                            "m.invited_member_count": invited},
+                        "state": {"events": state},
+                    }}},
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        loom.sync_now().await;
+    }
+
+    /// Mira has verified Dev in their chat, which is encrypted.
+    async fn verified_dm() -> (MatrixMockServer, crate::LoomClient, matrix_sdk::Client) {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        sync_dm(&server, &loom, json!([])).await;
+        let enc = loom.client.encryption();
+        let his = enc
+            .get_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap();
+        sync_room(
+            &server,
+            &loom,
+            "sealed",
+            json!({"state": {"events": [encryption()]}}),
+        )
+        .await;
+        (server, loom, dev)
+    }
+
+    /// Dev's identity is replaced, and Mira's device learns of it.
+    async fn replace_identity(loom: &crate::LoomClient, dev: &matrix_sdk::Client) {
+        let reset = dev.encryption().reset_cross_signing().await.unwrap();
+        assert!(reset.is_none(), "the server asked for more to reset");
+        loom.client
+            .encryption()
+            .request_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    /// #414: anyone who can invite could fill a room with invitations. That
+    /// may leave the list of people unfinished; it never hides that someone
+    /// verified has a different identity now.
+    async fn a_crowd_of_invitations_does_not_hide_a_changed_identity() {
+        let (server, loom, dev) = verified_dm().await;
+        sync_crowd(&server, &loom, "s2", 0, super::TRUST_ROSTER + 1).await;
+        // Too many invitations to go through: the people who have joined
+        // are still listed, and the list says it is not everyone.
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(!trust.complete);
+        let people: Vec<_> = trust
+            .people
+            .iter()
+            .map(|p| (p.user_id.as_str(), p.verified, p.changed))
+            .collect();
+        assert_eq!(people, [("@dev:loom.test", true, false)]);
+
+        replace_identity(&loom, &dev).await;
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(!trust.complete);
+        let people: Vec<_> = trust
+            .people
+            .iter()
+            .map(|p| (p.user_id.as_str(), p.verified, p.changed))
+            .collect();
+        assert_eq!(people, [("@dev:loom.test", false, true)]);
+    }
+
+    #[tokio::test]
+    /// #414: a room too large to list is still gone through for anyone
+    /// verified whose identity changed, among the joined and the invited.
+    async fn a_crowd_of_members_does_not_hide_a_changed_identity() {
+        let (server, loom, dev) = verified_dm().await;
+        replace_identity(&loom, &dev).await;
+        sync_crowd(&server, &loom, "s2", super::TRUST_ROSTER, 3).await;
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(!trust.complete);
+        let changed: Vec<_> = trust
+            .people
+            .iter()
+            .filter(|p| p.changed)
+            .map(|p| p.user_id.as_str())
+            .collect();
+        assert_eq!(changed, ["@dev:loom.test"]);
+        // The invited are few enough to list beside him.
+        assert_eq!(trust.people.len(), 4);
+    }
+
+    #[tokio::test]
+    /// #414: nobody reads as verified from a device whose own account has
+    /// no identity it has checked, and that device counts as unsigned.
+    async fn a_device_that_is_not_verified_itself_verifies_nobody() {
+        let (server, loom) = fresh_account(false).await;
+        let dev = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@dev:loom.test"),
+                device_id!("DEVDEVICE"),
+            )
+            .build()
+            .await;
+        dev.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        server.mock_sync().ok_and_run(&dev, |_| {}).await;
+        sync_dm(&server, &loom, json!([])).await;
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(trust.own_unsigned_devices);
+        assert_eq!(trust.people.len(), 1);
+        assert!(!trust.people[0].verified && !trust.people[0].can_verify);
+    }
+
+    /// What the lock is told once the server has said who is here.
+    async fn settled(loom: &crate::LoomClient) -> super::RoomTrust {
+        for _ in 0..500 {
+            let trust = loom.room_trust(DM).await.unwrap();
+            if trust.complete {
+                return trust;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the list of people was never finished");
+    }
+
+    /// One sync of the chat as `room` gives it.
+    async fn sync_room(
+        server: &MatrixMockServer,
+        loom: &crate::LoomClient,
+        batch: &str,
+        room: serde_json::Value,
+    ) {
+        let _sync = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": batch,
+                    "device_one_time_keys_count": {"signed_curve25519": 50},
+                    "rooms": {"join": {DM: room}},
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        loom.sync_now().await;
+    }
+
+    #[tokio::test]
+    /// #414: a sync that skips part of the timeline can skip someone
+    /// leaving and someone else joining, and the count stays the same. The
+    /// SDK marks the members as not known then; the list is asked for again
+    /// before anyone is called verified, and the lock is told to look.
+    async fn a_gap_in_the_timeline_asks_who_is_here_again() {
+        let (server, loom, _dev) = verified_dm().await;
+        let trust = settled(&loom).await;
+        assert!(trust.people[0].verified);
+
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        assert!(passes(&changes, 0).await);
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+
+        // In the gap Dev left and a stranger joined: still two people.
+        members_are(
+            &server,
+            1,
+            &[
+                ("@mira:loom.test", "join"),
+                ("@dev:loom.test", "leave"),
+                ("@zed:far.test", "join"),
+            ],
+        )
+        .await;
+        sync_room(
+            &server,
+            &loom,
+            "s2",
+            json!({
+                "summary": {"m.joined_member_count": 2},
+                "timeline": {"limited": true, "prev_batch": "gap", "events": []},
+            }),
+        )
+        .await;
+        assert!(passes(&changes, before).await, "a gap asks again");
+        let trust = settled(&loom).await;
+        let people: Vec<_> = trust
+            .people
+            .iter()
+            .map(|p| (p.user_id.as_str(), p.verified))
+            .collect();
+        assert_eq!(people, [("@zed:far.test", false)]);
+        assert!(trust.complete);
+    }
+
+    #[tokio::test]
+    /// #414: when the members cannot be asked for again, what the store
+    /// holds may be out of date, so the list is not called complete.
+    async fn members_that_cannot_be_fetched_leave_the_list_unfinished() {
+        let (server, loom, _dev) = verified_dm().await;
+        assert!(loom.room_trust(DM).await.unwrap().complete);
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        sync_room(
+            &server,
+            &loom,
+            "s2",
+            json!({
+                "summary": {"m.joined_member_count": 2},
+                "timeline": {"limited": true, "prev_batch": "gap", "events": []},
+            }),
+        )
+        .await;
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(!trust.complete);
+        // Who it last knew of is still listed.
+        assert_eq!(trust.people.len(), 1);
+    }
+
+    #[tokio::test]
+    /// #414: a homeserver sends a room's member counts only with lazy
+    /// loading, which Loom's sync does not ask for. With no counts, the
+    /// members the server lists when asked are everyone.
+    async fn a_room_with_no_member_counts_can_still_be_complete() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        members_are(
+            &server,
+            5,
+            &[("@mira:loom.test", "join"), ("@dev:loom.test", "join")],
+        )
+        .await;
+        sync_room(
+            &server,
+            &loom,
+            "s1",
+            json!({"state": {"events": [
+                member("@mira:loom.test"), member("@dev:loom.test"), encryption(),
+            ]}}),
+        )
+        .await;
+        let room = loom.room(DM).unwrap();
+        assert_eq!(room.joined_members_count(), 0, "the server sent a count");
+        let enc = loom.client.encryption();
+        let his = enc
+            .get_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap();
+        let trust = settled(&loom).await;
+        assert!(trust.complete);
+        assert_eq!(trust.people.len(), 1);
+        assert!(trust.people[0].verified);
+    }
+
+    #[tokio::test]
+    /// #414: while the server is asked who is here again, the lock has its
+    /// weaker answer at once, a changed identity still shows, and the list
+    /// arriving asks the lock to look again.
+    async fn the_lock_does_not_wait_for_who_is_here() {
+        let (server, loom, dev) = verified_dm().await;
+        replace_identity(&loom, &dev).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(2))
+                    .set_body_json(json!({"chunk": [
+                        membership("@mira:loom.test", "join"), membership("@dev:loom.test", "join"),
+                    ]})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        sync_room(
+            &server,
+            &loom,
+            "s2",
+            json!({
+                "summary": {"m.joined_member_count": 2},
+                "timeline": {"limited": true, "prev_batch": "gap", "events": []},
+            }),
+        )
+        .await;
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        assert!(passes(&changes, 0).await);
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        let trust =
+            tokio::time::timeout(std::time::Duration::from_millis(1500), loom.room_trust(DM))
+                .await
+                .expect("the lock waited for the member list")
+                .unwrap();
+        assert!(!trust.complete);
+        assert!(trust.people[0].changed);
+        for _ in 0..3 {
+            if changes.load(std::sync::atomic::Ordering::SeqCst) > before {
+                break;
+            }
+            passes(&changes, before).await;
+        }
+        assert!(
+            changes.load(std::sync::atomic::Ordering::SeqCst) > before,
+            "the list arriving asks again"
+        );
+        assert!(settled(&loom).await.complete);
+    }
+
+    #[tokio::test]
+    /// #414: the store remembers an earlier run's answer. Until this run has
+    /// synced, and once its sync fails or has been silent too long, nothing
+    /// of it reads as verified, and a changed identity still shows.
+    async fn what_an_earlier_run_knew_is_not_verified() {
+        let (server, loom, dev) = verified_dm().await;
+        let trust = settled(&loom).await;
+        assert!(trust.current && trust.people[0].verified);
+
+        // The app starts again, offline, on the same store.
+        let again = crate::LoomClient::new(loom.client.clone(), std::env::temp_dir());
+        assert!(again.room(DM).unwrap().are_members_synced());
+        let trust = again.room_trust(DM).await.unwrap();
+        assert!(!trust.current && !trust.complete);
+        assert_eq!(trust.people.len(), 1);
+
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        again
+            .subscribe_trust(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                true
+            })
+            .await
+            .unwrap();
+        assert!(passes(&changes, 0).await);
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        sync_room(&server, &again, "again", json!({})).await;
+        assert!(passes(&changes, before).await, "a first sync asks again");
+        assert!(settled(&again).await.current);
+
+        // A failed sync takes it away, and says so.
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        again.fail();
+        assert!(passes(&changes, before).await, "a failed sync asks again");
+        let trust = again.room_trust(DM).await.unwrap();
+        assert!(!trust.current && !trust.complete);
+        // Failing again says nothing new.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        again.fail();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(changes.load(std::sync::atomic::Ordering::SeqCst), before);
+
+        // So does a device that slept through its long poll.
+        sync_room(&server, &again, "more", json!({})).await;
+        assert!(settled(&again).await.current);
+        again.age(91_000);
+        assert!(!again.room_trust(DM).await.unwrap().complete);
+
+        replace_identity(&again, &dev).await;
+        again.fail();
+        let trust = again.room_trust(DM).await.unwrap();
+        assert!(!trust.current && trust.people[0].changed);
+        assert!(!trust.own_changed, "it is his identity that changed");
+    }
+
+    #[tokio::test]
+    /// #414: the same through the loop the app runs.
+    async fn the_sync_loop_says_when_it_is_current() {
+        let (server, loom, _dev) = verified_dm().await;
+        let again = crate::LoomClient::new(loom.client.clone(), std::env::temp_dir());
+        let states = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = states.clone();
+        // No /sync is answered: the server is there and does not know it.
+        again
+            .start_sync(move |state| seen.lock().unwrap().push(state))
+            .await
+            .unwrap();
+        for _ in 0..200 {
+            if states.lock().unwrap().len() > 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(states.lock().unwrap()[1].starts_with("error"));
+        assert!(!again.room_trust(DM).await.unwrap().current);
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "loop", "device_one_time_keys_count": {"signed_curve25519": 50}}),
+            )
+            .mount()
+            .await;
+        assert!(settled(&again).await.current);
+    }
+
+    #[tokio::test]
+    /// #414: an answer to `/members` can be older than the join a sync
+    /// brought while it was on its way, and the SDK stores it over the join
+    /// and calls the members synced. Whoever sends a message asks for one.
+    async fn an_old_member_list_does_not_hide_a_newcomer() {
+        let (server, loom) = fresh_account(false).await;
+        loom.setup_recovery(None).await.unwrap();
+        let dev = dev_with_keys(&server, &loom).await;
+        // No counts, as a stock homeserver has it: only the list says.
+        members_are(
+            &server,
+            5,
+            &[
+                ("@mira:loom.test", "join"),
+                ("@dev:loom.test", "join"),
+                ("@zed:far.test", "join"),
+            ],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(1))
+                    .set_body_json(json!({"chunk": [
+                        membership("@mira:loom.test", "join"),
+                        membership("@dev:loom.test", "join"),
+                        membership("@zed:far.test", "leave"),
+                    ]})),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        sync_room(
+            &server,
+            &loom,
+            "s1",
+            json!({"state": {"events": [
+                member("@mira:loom.test"), member("@dev:loom.test"), encryption(),
+            ]}}),
+        )
+        .await;
+        let enc = loom.client.encryption();
+        let his = enc
+            .get_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        his.verify().await.unwrap();
+        enc.request_user_identity(dev.user_id().unwrap())
+            .await
+            .unwrap();
+        // The SDK asks on its own, and Zed joins before the answer is in.
+        let room = loom.room(DM).unwrap();
+        let asked = tokio::spawn(async move { room.sync_members().await });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        sync_room(
+            &server,
+            &loom,
+            "s2",
+            json!({"timeline": {"events": [membership("@zed:far.test", "join")]}}),
+        )
+        .await;
+        asked.await.unwrap().unwrap();
+        // The SDK is satisfied with a list that has no Zed in it.
+        assert!(loom.room(DM).unwrap().are_members_synced());
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert_eq!(trust.people.len(), 1, "the old list did not win");
+        assert!(!trust.complete);
+        let trust = settled(&loom).await;
+        let people: Vec<_> = trust
+            .people
+            .iter()
+            .map(|p| (p.user_id.as_str(), p.verified))
+            .collect();
+        assert_eq!(people, [("@dev:loom.test", true), ("@zed:far.test", false)]);
+    }
+
+    #[tokio::test]
+    /// #414: a member event, a gap or a sync that broke off ends what was
+    /// known of who is in a room; a message does not.
+    async fn what_was_checked_holds_until_the_members_are_touched() {
+        let (server, loom, _dev) = verified_dm().await;
+        let room = loom.room(DM).unwrap();
+        assert!(loom.members.checked(&room));
+        sync_room(
+            &server,
+            &loom,
+            "text",
+            json!({"timeline": {"events": [{"type": "m.room.message", "sender": "@dev:loom.test",
+                "event_id": "$hi", "origin_server_ts": 3, "content": {"msgtype": "m.text", "body": "hi"}}]}}),
+        )
+        .await;
+        assert!(loom.members.checked(&room));
+        for (batch, touch) in [
+            (
+                "timeline",
+                json!({"timeline": {"events": [member("@dev:loom.test")]}}),
+            ),
+            (
+                "state",
+                json!({"state": {"events": [member("@dev:loom.test")]}}),
+            ),
+            (
+                "gap",
+                json!({"timeline": {"limited": true, "prev_batch": "g", "events": []}}),
+            ),
+        ] {
+            sync_room(&server, &loom, batch, touch).await;
+            assert!(!loom.members.checked(&room), "{batch}");
+            settled(&loom).await;
+            assert!(loom.members.checked(&room), "{batch}");
+        }
+        loom.members.lost();
+        assert!(!loom.members.checked(&room));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// #414: with a store that cannot be read nobody is listed, which would
+    /// take a changed identity's warning away, so it is an error. Nor is a
+    /// room plain Matrix because its bridge event could not be read.
+    async fn a_store_that_cannot_be_read_is_an_error() {
+        use matrix_sdk::{SqliteCryptoStore, SqliteStateStore, config::StoreConfig};
+        use matrix_sdk_base::crypto::store::IntoCryptoStore;
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
+        for broken in ["state", "keys"] {
+            let dir = std::env::temp_dir().join(format!(
+                "loom-unread-{broken}-{}",
+                matrix_sdk::ruma::TransactionId::new()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let state = SqliteStateStore::open(&dir, None).await.unwrap();
+            let keys = SqliteCryptoStore::open(&dir, None)
+                .await
+                .unwrap()
+                .into_crypto_store();
+            let server = MatrixMockServer::new().await;
+            server.mock_crypto_endpoints_preset().await;
+            let client = server
+                .client_builder_for_crypto_end_to_end(
+                    user_id!("@mira:loom.test"),
+                    device_id!("MIRADEVICE"),
+                )
+                .on_builder(|b| {
+                    b.store_config(
+                        StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                            .state_store(state)
+                            .crypto_store(keys.clone()),
+                    )
+                })
+                .build()
+                .await;
+            let loom = crate::LoomClient::new(client, dir.clone());
+            sync_room(
+                &server,
+                &loom,
+                "s1",
+                json!({"state": {"events": [member("@mira:loom.test"), member("@dev:loom.test"),
+                    {"type": "m.bridge", "state_key": "x", "sender": "@dev:loom.test", "event_id": "$b",
+                        "origin_server_ts": 1, "content": {"protocol": {"id": "signal"}}}]}}),
+            )
+            .await;
+            assert_eq!(loom.room_trust(DM).await.unwrap().people.len(), 1);
+            let room = loom.room(DM).unwrap();
+            let network = async || crate::network_of(&room).await;
+            assert_eq!(network().await, "signal");
+            if broken == "state" {
+                loom.client.state_store().close().await.unwrap();
+                assert_eq!(network().await, "bridge");
+            } else {
+                keys.close().await.unwrap();
+            }
+            assert!(loom.room_trust(DM).await.is_err(), "{broken}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    /// #414: the user's own identity being replaced makes everyone they had
+    /// verified read as changed. That is told apart from one of them having
+    /// changed.
+    async fn ones_own_new_identity_is_told_apart() {
+        let (server, loom, _dev) = verified_dm().await;
+        let trust = settled(&loom).await;
+        assert!(trust.people[0].verified && !trust.own_changed);
+        // Another device of Mira's sets her account up again.
+        let me = loom.client.user_id().unwrap();
+        let other = server
+            .client_builder_for_crypto_end_to_end(me, device_id!("MIRAOTHER"))
+            .build()
+            .await;
+        server.mock_sync().ok_and_run(&other, |_| {}).await;
+        other
+            .encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        loom.client
+            .encryption()
+            .request_user_identity(me)
+            .await
+            .unwrap();
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(trust.own_changed);
+        assert!(trust.people[0].changed);
+    }
+
+    #[tokio::test]
+    /// #414: the server counting someone no event names leaves the list
+    /// unfinished, and the lock is told though no membership event came.
+    async fn a_count_alone_asks_again() {
+        for summary in [
+            json!({"m.joined_member_count": 3}),
+            json!({"m.joined_member_count": 2, "m.invited_member_count": 1}),
+        ] {
+            let (server, loom, _dev) = verified_dm().await;
+            assert!(loom.room_trust(DM).await.unwrap().complete);
+            let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = changes.clone();
+            loom.subscribe_trust(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                true
+            })
+            .await
+            .unwrap();
+            assert!(passes(&changes, 0).await);
+            let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+            sync_room(&server, &loom, "s2", json!({"summary": summary})).await;
+            assert!(passes(&changes, before).await, "{summary}");
+            assert!(!loom.room_trust(DM).await.unwrap().complete, "{summary}");
+        }
+    }
+
+    /// Counts what `subscribe_trust` reports, once it is listening.
+    async fn listening(loom: &crate::LoomClient) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = changes.clone();
+        loom.subscribe_trust(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        assert!(passes(&changes, 0).await);
+        changes
+    }
+
+    #[tokio::test]
+    /// #414: an answer is as old as the moment it was asked for. Whatever
+    /// time passes on this side after that, asleep or not, is part of its
+    /// age.
+    async fn a_syncs_age_counts_from_when_it_was_asked_for() {
+        let (server, loom, _dev) = verified_dm().await;
+        let again = crate::LoomClient::new(loom.client.clone(), std::env::temp_dir());
+        let _sync = server
+            .mock_sync()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(2))
+                    .set_body_json(json!({"next_batch": "slow",
+                        "device_one_time_keys_count": {"signed_curve25519": 50}})),
+            )
+            .mount_as_scoped()
+            .await;
+        let asked: u64 = MilliSecondsSinceUnixEpoch::now().0.into();
+        again.start_sync(|_| {}).await.unwrap();
+        for _ in 0..300 {
+            if again.is_current() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(again.is_current());
+        let at = again.synced_at.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(at >= asked && at < asked + 1500, "{}", at - asked);
+    }
+
+    #[tokio::test]
+    /// #414: the SDK tries a server that answers with an error again and
+    /// again inside one sync, and says nothing. The last answer then ends
+    /// on its age alone, and the lock is told when it does and not at the
+    /// next time someone looks.
+    async fn an_answer_that_gets_too_old_is_said_at_once() {
+        let (_server, loom, _dev) = verified_dm().await;
+        assert!(settled(&loom).await.current);
+        loom.note_synced();
+        loom.age(crate::SYNC_DEADLINE.as_millis() as u64 - 3000);
+        // Reported once for listening, and next when the time is up.
+        let changes = listening(&loom).await;
+        assert!(
+            passes(&changes, 1).await || passes(&changes, 1).await,
+            "its end was not said"
+        );
+        assert!(!loom.is_current());
+        assert!(!loom.room_trust(DM).await.unwrap().current);
+    }
+
+    /// The server's list of who is in the chat, answering only a request
+    /// that leaves out whoever has left. `times` is how often it is asked.
+    async fn odd_members(
+        server: &MatrixMockServer,
+        odd: Option<serde_json::Value>,
+        times: impl Into<wiremock::Times>,
+    ) {
+        let mut chunk = vec![
+            membership("@mira:loom.test", "join"),
+            membership("@dev:loom.test", "join"),
+        ];
+        chunk.extend(odd);
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .and(wiremock::matchers::query_param("not_membership", "leave"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": chunk})))
+            .with_priority(1)
+            .expect(times)
+            .named("the member check")
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    /// #414: whoever has left is not asked for: a room can have had many
+    /// more people than it has.
+    async fn the_member_check_leaves_out_people_who_left() {
+        let (server, loom, _dev) = verified_dm().await;
+        odd_members(&server, None, 1).await;
+        loom.members.lost();
+        assert!(settled(&loom).await.people[0].verified);
+        server.verify_and_reset().await;
+    }
+
+    #[tokio::test]
+    /// #414: someone whose member event the SDK cannot read is in the room
+    /// all the same, and nothing is known of them. The list is not everyone,
+    /// it says who could not be read, and the server is asked once and not
+    /// at every look.
+    async fn a_member_that_cannot_be_read_leaves_the_list_unfinished() {
+        for state in ["join", "invite"] {
+            let (server, loom, _dev) = verified_dm().await;
+            let mut odd = membership("@odd:far.test", state);
+            odd["content"]["displayname"] = json!(7);
+            odd_members(&server, Some(odd), 1).await;
+            loom.members.lost();
+            let mut trust = loom.room_trust(DM).await.unwrap();
+            for _ in 0..100 {
+                if !trust.unreadable.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                trust = loom.room_trust(DM).await.unwrap();
+            }
+            assert_eq!(trust.unreadable, ["@odd:far.test"], "{state}");
+            // Longer than the wait before a failed check is made again.
+            for _ in 0..8 {
+                let trust = loom.room_trust(DM).await.unwrap();
+                assert!(trust.current && !trust.complete, "{state}");
+                let people: Vec<_> = trust
+                    .people
+                    .iter()
+                    .map(|p| (p.user_id.as_str(), p.verified))
+                    .collect();
+                assert_eq!(people, [("@dev:loom.test", true), ("@odd:far.test", false)]);
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            server.verify_and_reset().await;
+
+            // The members change, and all of them can be read again.
+            members_are(
+                &server,
+                1,
+                &[("@mira:loom.test", "join"), ("@dev:loom.test", "join")],
+            )
+            .await;
+            loom.members.lost();
+            let trust = settled(&loom).await;
+            assert!(trust.unreadable.is_empty() && trust.people.len() == 1);
+        }
+    }
+
+    #[tokio::test]
+    /// #414: someone who was verified, whose identity changed, and whose
+    /// member event cannot be read still warns.
+    async fn a_member_that_cannot_be_read_still_warns_when_changed() {
+        let (server, loom, dev) = verified_dm().await;
+        replace_identity(&loom, &dev).await;
+        // The store has nobody but Mira, as after an event it cannot read.
+        let mut odd = membership("@dev:loom.test", "join");
+        odd["content"]["displayname"] = json!(7);
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"chunk": [membership("@mira:loom.test", "join"), odd]})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        sync_room(
+            &server,
+            &loom,
+            "gone",
+            json!({"timeline": {"events": [membership("@dev:loom.test", "leave")]}}),
+        )
+        .await;
+        for _ in 0..100 {
+            if !loom.room_trust(DM).await.unwrap().unreadable.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let trust = loom.room_trust(DM).await.unwrap();
+        assert!(!trust.complete);
+        assert_eq!(trust.people.len(), 1);
+        assert!(trust.people[0].changed);
+    }
+
+    #[tokio::test]
+    /// #414: an event that does not even say who it is about, or whether
+    /// they are in the room, fails the check: nothing is known from it.
+    async fn a_member_event_without_the_essentials_fails_the_check() {
+        let mut nameless = membership("@odd:far.test", "join");
+        nameless.as_object_mut().unwrap().remove("state_key");
+        let mut stateless = membership("@odd:far.test", "join");
+        stateless["content"] = json!({});
+        let mut numbered = membership("@odd:far.test", "join");
+        numbered["content"]["membership"] = json!(1);
+        for odd in [nameless, stateless, numbered] {
+            let (server, loom, _dev) = verified_dm().await;
+            odd_members(&server, Some(odd.clone()), 1..).await;
+            loom.members.lost();
+            let room = loom.room(DM).unwrap();
+            assert!(loom.members.check(&room, 200).await.is_err(), "{odd}");
+            assert!(!loom.members.checked(&room), "{odd}");
+            assert!(!loom.room_trust(DM).await.unwrap().complete, "{odd}");
+        }
+    }
+
+    #[tokio::test]
+    /// #414: a check that fails is made once more by itself, so the lock
+    /// does not wait for something unrelated to happen.
+    async fn a_member_check_that_failed_is_tried_once_more() {
+        for (failures, works) in [(1, true), (2, false)] {
+            let (server, loom, _dev) = verified_dm().await;
+            Mock::given(method("GET"))
+                .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+                .respond_with(
+                    ResponseTemplate::new(403)
+                        .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+                )
+                .up_to_n_times(failures)
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+            loom.members.lost();
+            let changes = listening(&loom).await;
+            let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(!loom.room_trust(DM).await.unwrap().complete);
+            assert_eq!(passes(&changes, before).await, works, "{failures} failures");
+            assert_eq!(loom.members.checked(&loom.room(DM).unwrap()), works);
+        }
+    }
+
+    #[tokio::test]
+    /// #414: nobody is asked about in a room that is not encrypted: no keys
+    /// are sent there, and the lock warns as it is.
+    async fn an_unencrypted_room_is_not_checked() {
+        let (server, loom) = fresh_account(false).await;
+        sync_room(
+            &server,
+            &loom,
+            "s1",
+            json!({"state": {"events": [member("@mira:loom.test"), member("@dev:loom.test")]}}),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": []})))
+            .expect(0)
+            .named("asking who is in it")
+            .mount(server.server())
+            .await;
+        assert!(!loom.room_trust(DM).await.unwrap().complete);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        server.verify_and_reset().await;
+    }
+
+    #[tokio::test]
+    /// #414: the SDK can store an old answer to `/members` after the check,
+    /// over a newer join. Its full reload ends what was checked, and the
+    /// lock is told.
+    async fn the_sdks_own_reload_ends_what_was_checked() {
+        let (_server, loom, _dev) = verified_dm().await;
+        loom.members.lost();
+        settled(&loom).await;
+        let room = loom.room(DM).unwrap();
+        assert!(loom.members.checked(&room));
+        let changes = listening(&loom).await;
+        let before = changes.load(std::sync::atomic::Ordering::SeqCst);
+        room.mark_members_missing();
+        room.sync_members().await.unwrap();
+        assert!(room.are_members_synced());
+        assert!(!loom.members.checked(&room));
+        assert!(passes(&changes, before).await);
+        assert!(settled(&loom).await.complete);
+    }
+
+    #[test]
+    /// #414: each thing the list being everyone rests on, one at a time.
+    fn a_list_of_people_is_everyone_only_when_every_check_holds() {
+        let whole = super::Roster {
+            current: true,
+            own: true,
+            checked: true,
+            joined: 3,
+            invited: 1,
+            counted_joined: 3,
+            counted_invited: 1,
+        };
+        assert!(whole.complete());
+        // More invitations in the room's state than the server counted.
+        assert!(
+            super::Roster {
+                invited: 2,
+                ..whole
+            }
+            .complete()
+        );
+        // No counts at all: the server's list is everyone.
+        assert!(
+            super::Roster {
+                counted_joined: 0,
+                counted_invited: 0,
+                ..whole
+            }
+            .complete()
+        );
+        for (why, roster) in [
+            (
+                "this run has not synced",
+                super::Roster {
+                    current: false,
+                    ..whole
+                },
+            ),
+            (
+                "this account is not in the list",
+                super::Roster {
+                    own: false,
+                    ..whole
+                },
+            ),
+            (
+                "the members are not known to be the server's",
+                super::Roster {
+                    checked: false,
+                    ..whole
+                },
+            ),
+            (
+                "fewer joined than counted",
+                super::Roster {
+                    counted_joined: 4,
+                    ..whole
+                },
+            ),
+            (
+                "more joined than counted",
+                super::Roster {
+                    counted_joined: 2,
+                    ..whole
+                },
+            ),
+            (
+                "an invitation with no event",
+                super::Roster {
+                    invited: 0,
+                    ..whole
+                },
+            ),
+            (
+                "no counts and not checked",
+                super::Roster {
+                    counted_joined: 0,
+                    counted_invited: 0,
+                    checked: false,
+                    ..whole
+                },
+            ),
+            (
+                "too many joined to list",
+                super::Roster {
+                    joined: super::TRUST_ROSTER + 1,
+                    counted_joined: super::TRUST_ROSTER + 1,
+                    ..whole
+                },
+            ),
+            (
+                "too many invited to list",
+                super::Roster {
+                    invited: super::TRUST_ROSTER + 1,
+                    ..whole
+                },
+            ),
+        ] {
+            assert!(!roster.complete(), "{why}");
+        }
     }
 
     #[test]
