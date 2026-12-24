@@ -6339,7 +6339,7 @@ mod tests {
     /// again from test to test, and a client left over from the last one may
     /// still be asking.
     #[cfg(not(target_family = "wasm"))]
-    async fn own_server() -> matrix_sdk::test_utils::mocks::MatrixMockServer {
+    pub(crate) async fn own_server() -> matrix_sdk::test_utils::mocks::MatrixMockServer {
         matrix_sdk::test_utils::mocks::MatrixMockServer::from_server(
             wiremock::MockServer::builder().start().await,
         )

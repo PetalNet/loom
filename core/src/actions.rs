@@ -2638,8 +2638,11 @@ mod read_tests {
 
     const FACE: &str = r#"{"url":"mxc://loom.test/face"}"#;
 
+    /// The server is this test's own: whole files come through the client all
+    /// tests share, whose open connection to a reused server ends with the
+    /// test that opened it.
     async fn media_client() -> (MatrixMockServer, crate::LoomClient) {
-        let server = MatrixMockServer::new().await;
+        let server = crate::tests::own_server().await;
         let client = server.client_builder().build().await;
         let loom = crate::LoomClient::new(client, std::env::temp_dir());
         (server, loom)
