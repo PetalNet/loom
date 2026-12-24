@@ -4,6 +4,35 @@ Open a pull request against `main`. CI runs the analyzer, tests, Rust checks and
 the web and Android builds. Please run `flutter analyze` and the tests below
 before you submit.
 
+## House rules
+
+These apply to every change, whoever or whatever writes it.
+
+- **One component for one job.** Reuse the component that already does it.
+  Never build a second chat screen, sheet, tile style or menu beside the first.
+- **If it cannot work, hide it.** Do not show a control greyed out, and do not
+  show a feature the network, account or device cannot carry.
+- **One way in.** No duplicate entry points to the same page or action.
+- **Every animation is frame perfect.** Elements that change together move
+  together, nothing pops or jumps, and reduced motion is respected. Model chat
+  interactions on OpenBubbles, then make them livelier.
+- **Material 3 on Android and the web.** Apple platforms get native Liquid
+  Glass later.
+- **No snackbars or toasts.** Report a result where it happened.
+- **Icons before words.** Prefer a crisp icon to a wordy label where it reads
+  clearly, and keep chats visually clean for everyone.
+- **Security is never behind a mode.** Encryption and verification state is
+  shown to everyone, not only in an advanced or developer setting.
+- **Made-up people only.** See the note under [Setup and checks](#setup-and-checks).
+
+### Web and Android stay in step
+
+A feature ships on both the web and Android in the same change. Where a
+platform cannot do it (no microphone permission model, no background
+delivery, no system share target and the like), say so in the change and hide
+the control there; do not leave a control that does nothing. A change that
+lands on one platform only names the issue that tracks the other.
+
 ## Repository layout
 
 | Path | Contents |
