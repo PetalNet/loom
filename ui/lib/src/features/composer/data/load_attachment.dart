@@ -1,10 +1,8 @@
 import "dart:typed_data";
 
-import "dart:ui";
-
 import "package:image_picker/image_picker.dart" show XFile;
-import "package:material_ui/material_ui.dart" show decodeImageFromList;
 
+import "../../../components/small_image.dart";
 import "../../media/data/video_source.dart";
 import "../../media/presentation/review.dart" show ReviewPick;
 import "../../networks/chat_adapter.dart" show ChatAttachment;
@@ -45,9 +43,7 @@ Future<ChatAttachment> loadAttachment(
     (w, h, ms) = await videoInfo(bytes, mime, name);
   } else if (mime.startsWith("image/")) {
     try {
-      final Image img = await decodeImageFromList(bytes);
-      (w, h) = (img.width, img.height);
-      img.dispose();
+      (w, h) = await pictureSize(bytes);
     } on Object {
       // Size is optional metadata.
     }

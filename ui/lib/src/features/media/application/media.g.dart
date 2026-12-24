@@ -160,6 +160,104 @@ final class MediaBytesFamily extends $Family
   String toString() => r'mediaBytesProvider';
 }
 
+/// A picture for the views that decode it whole: its bytes, once the decoder
+/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// decoding that would end the app.
+
+@ProviderFor(wholePicture)
+final wholePictureProvider = WholePictureFamily._();
+
+/// A picture for the views that decode it whole: its bytes, once the decoder
+/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// decoding that would end the app.
+
+final class WholePictureProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<Uint8List>,
+          Uint8List,
+          FutureOr<Uint8List>
+        >
+    with $FutureModifier<Uint8List>, $FutureProvider<Uint8List> {
+  /// A picture for the views that decode it whole: its bytes, once the decoder
+  /// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+  /// more. A few kilobytes can hold a picture that takes gigabytes, and
+  /// decoding that would end the app.
+  WholePictureProvider._({
+    required WholePictureFamily super.from,
+    required (LoomSession, String) super.argument,
+  }) : super(
+         retry: noRetry,
+         name: r'wholePictureProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$wholePictureHash();
+
+  @override
+  String toString() {
+    return r'wholePictureProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<Uint8List> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Uint8List> create(Ref ref) {
+    final argument = this.argument as (LoomSession, String);
+    return wholePicture(ref, argument.$1, argument.$2);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is WholePictureProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$wholePictureHash() => r'93959006040373dbec78c66cf5fab90a05cac522';
+
+/// A picture for the views that decode it whole: its bytes, once the decoder
+/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// decoding that would end the app.
+
+final class WholePictureFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<Uint8List>, (LoomSession, String)> {
+  WholePictureFamily._()
+    : super(
+        retry: noRetry,
+        name: r'wholePictureProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// A picture for the views that decode it whole: its bytes, once the decoder
+  /// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+  /// more. A few kilobytes can hold a picture that takes gigabytes, and
+  /// decoding that would end the app.
+
+  WholePictureProvider call(LoomSession session, String source) =>
+      WholePictureProvider._(argument: (session, source), from: this);
+
+  @override
+  String toString() => r'wholePictureProvider';
+}
+
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or
 /// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back

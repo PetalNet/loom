@@ -5,6 +5,8 @@ import "dart:typed_data";
 
 import "package:web/web.dart" as web;
 
+import "../../../components/small_image.dart";
+
 /// How long a video may take to show a frame. Shorter than the caller's own
 /// limit, so this function always gets to let go of the video itself: a
 /// caller that gives up first leaves the blob URL, and the whole file behind
@@ -27,6 +29,7 @@ Future<(Uint8List, int, int)?> renderThumbnail(
 }) async {
   final blob = web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: mimetype));
   if (!video) {
+    await checkPicture(bytes, most: photoPixels);
     final web.ImageBitmap bitmap = await web.window
         .createImageBitmap(blob)
         .toDart;

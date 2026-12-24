@@ -5,10 +5,14 @@ import "dart:ui" as ui;
 import "package:flutter/painting.dart" show decodeImageFromList;
 import "package:web/web.dart" as web;
 
+import "../../../components/small_image.dart";
+
 const bool canCopyImage = true;
 
 /// Browsers only accept PNG on the clipboard, so the photo is re-encoded.
+/// Throws [PictureTooLarge] for one with too many pixels to decode.
 Future<void> copyImage(Uint8List bytes) async {
+  await checkPicture(bytes, most: photoPixels);
   final ui.Image image = await decodeImageFromList(bytes);
   final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();

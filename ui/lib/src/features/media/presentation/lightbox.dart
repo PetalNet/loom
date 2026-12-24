@@ -457,6 +457,8 @@ class Lightbox extends HookWidget {
     try {
       await copyImage(await _bytes(e));
       say("Image copied");
+    } on PictureTooLarge {
+      say("This image is too large to copy.");
     } on Object {
       say("Could not copy this image.");
     }
@@ -694,7 +696,7 @@ class _Photo extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final AsyncValue<Uint8List> bytes = ref.watch(
-      mediaBytesProvider(session, media.source),
+      wholePictureProvider(session, media.source),
     );
     final TransformationController ctrl = useTransformationController();
     final TickerProvider tick = useSingleTickerProvider();
@@ -856,7 +858,7 @@ class _Photo extends HookConsumerWidget {
         return Center(
           child: bytes.hasError
               ? Text(
-                  "Could not load this photo.",
+                  pictureProblem(bytes.error),
                   style: type(14, FontWeight.w400, Colors.white),
                 )
               : const CircularProgressIndicator(color: Colors.white),
@@ -907,7 +909,17 @@ class _Minimap extends HookConsumerWidget {
       child: Stack(
         children: [
           if (bytes.value case final d?)
-            Positioned.fill(child: Image.memory(d, gaplessPlayback: true)),
+            Positioned.fill(
+              child: Image(
+                image: SmallImage(
+                  d,
+                  side: (width * MediaQuery.devicePixelRatioOf(c)).ceil(),
+                  most: photoPixels,
+                ),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                gaplessPlayback: true,
+              ),
+            ),
           Positioned(
             left: view.left.clamp(0, 1) * width,
             top: view.top.clamp(0, 1) * height,
@@ -1003,7 +1015,7 @@ class _Strip extends StatelessWidget {
                   ),
                 )) {
                   AsyncData(:final Uint8List value) => Image(
-                    image: SmallImage(value, side: 192, most: photoPixels),
+                    image: SmallImage(value, side: 192),
                     errorBuilder: (_, _, _) =>
                         const ColoredBox(color: Colors.white12),
                     fit: BoxFit.cover,

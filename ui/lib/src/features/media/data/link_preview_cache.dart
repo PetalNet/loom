@@ -5,6 +5,7 @@ import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 
+import "../../../components/small_image.dart";
 import "../../../shared/storage.dart";
 import "../../session/domain/session.dart";
 import "media_thumbnail.dart" show ThumbnailRenderer;
@@ -175,6 +176,15 @@ class LinkPreviewCache {
     int maxHeight,
   ) async {
     if (bytes == null || bytes.length <= _keptAsIs) return bytes;
+    try {
+      // Any site chooses this picture, and the renderer may decode it whole.
+      await checkPicture(bytes);
+    } on PictureTooLarge {
+      // The card doesn't show it either.
+      return null;
+    } on Object {
+      // Left to the renderer.
+    }
     Uint8List? small;
     try {
       final (Uint8List, int, int)? made = await _render(

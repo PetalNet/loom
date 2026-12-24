@@ -13,6 +13,8 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "black_png.dart";
+
 LinkPreview _preview(
   String url, {
   String? title = "A title",
@@ -185,5 +187,36 @@ void main() {
       check(kept.image?.length).equals(expected);
       check(kept.title).equals("A title");
     }
+  });
+
+  // Scaling decodes the picture first, and any site can link to one.
+  test("a picture too large to decode is left out unscaled", () async {
+    var scaled = 0;
+    final cache = LinkPreviewCache(
+      PrefsStorage(prefs),
+      "@a:x",
+      render:
+          (
+            bytes,
+            mime,
+            name, {
+            required video,
+            required output,
+            required maxWidth,
+            required maxHeight,
+          }) async {
+            scaled++;
+            return (Uint8List(500), 688, 360);
+          },
+    );
+    final huge = Uint8List.fromList([
+      ...blackPng(30000, 30000),
+      ...Uint8List(64 << 10),
+    ]);
+    await cache.write(link, null, _preview(link, image: huge));
+    final LinkPreview kept = (await cache.read(link, null))!.preview;
+    check(kept.image).isNull();
+    check(kept.title).equals("A title");
+    check(scaled).equals(0);
   });
 }

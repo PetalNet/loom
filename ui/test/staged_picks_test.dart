@@ -5,6 +5,7 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/components/small_image.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -41,8 +42,8 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      final thumb = t.widget<Image>(find.byType(Image)).image as ResizeImage;
-      check((thumb.imageProvider as MemoryImage).bytes).deepEquals(png);
+      final thumb = t.widget<Image>(find.byType(Image)).image as SmallImage;
+      check(thumb.bytes).deepEquals(png);
       check(find.byIcon(Symbols.description_rounded)).findsOne();
       check(find.byIcon(Symbols.play_circle_rounded)).findsOne();
       await t.tap(find.byTooltip("Review attachments"));

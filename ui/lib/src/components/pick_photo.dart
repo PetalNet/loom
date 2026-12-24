@@ -4,6 +4,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../features/session/domain/session.dart";
 import "confirm_dialog.dart";
+import "small_image.dart";
 
 /// The largest photo a profile or a room takes; the core checks it again.
 const int _most = 5 * 1024 * 1024;
@@ -38,6 +39,12 @@ extension PickPhoto on BuildContext {
     if (!jpeg && !png) {
       return (bytes: null, wrong: "Choose a JPEG or PNG image.");
     }
+    try {
+      await checkPicture(bytes);
+    } on Object {
+      return (bytes: null, wrong: "Couldn’t preview that image.");
+    }
+    if (!mounted) return none;
     final preview = MemoryImage(bytes);
     var valid = true;
     await precacheImage(preview, this, onError: (_, _) => valid = false);

@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:js_interop";
 
 import "package:flutter/foundation.dart";
@@ -5,6 +6,8 @@ import "package:flutter/gestures.dart";
 import "package:flutter/rendering.dart";
 import "package:flutter/widgets.dart";
 import "package:web/web.dart" as web;
+
+import "../components/small_image.dart";
 
 /// Lays an invisible `<img>` of [bytes] over [child], which paints them, so
 /// a right-click opens the browser's image menu (save, copy, open in a tab).
@@ -35,12 +38,21 @@ class _NativeImageState extends State<NativeImage> {
   web.HTMLImageElement? _image;
   String? _url;
 
-  void _load() {
+  /// The browser decodes what it draws, so it is given only what the views
+  /// here may decode too.
+  Future<void> _load() async {
     if (_phone) return;
+    final Uint8List bytes = widget.bytes;
+    try {
+      await checkPicture(bytes, most: photoPixels);
+    } on Object {
+      return;
+    }
+    if (!mounted || !identical(bytes, widget.bytes)) return;
     _url = web.URL.createObjectURL(
       web.Blob(
-        [widget.bytes.toJS].toJS,
-        web.BlobPropertyBag(type: _rasterType(widget.bytes)),
+        [bytes.toJS].toJS,
+        web.BlobPropertyBag(type: _rasterType(bytes)),
       ),
     );
     _image?.src = _url!;
@@ -48,12 +60,13 @@ class _NativeImageState extends State<NativeImage> {
 
   void _revoke() {
     if (_url case final url?) web.URL.revokeObjectURL(url);
+    _url = null;
   }
 
   @override
   void initState() {
     super.initState();
-    _load();
+    unawaited(_load());
   }
 
   @override
@@ -61,7 +74,7 @@ class _NativeImageState extends State<NativeImage> {
     super.didUpdateWidget(old);
     if (identical(old.bytes, widget.bytes)) return;
     _revoke();
-    _load();
+    unawaited(_load());
   }
 
   @override
@@ -98,10 +111,10 @@ class _NativeImageState extends State<NativeImage> {
                   hitTestBehavior: PlatformViewHitTestBehavior.transparent,
                   onElementCreated: (element) {
                     _image = (element as web.HTMLImageElement)
-                      ..src = _url!
                       ..alt = ""
                       // A native drag would take the mouse from panning.
                       ..draggable = false;
+                    if (_url case final url?) _image!.src = url;
                     _image!.style
                       ..opacity = "0"
                       ..display = "block"

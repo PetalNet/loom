@@ -184,9 +184,9 @@ Future<String?> _picture(BuildContext c) async {
   );
   if (input == null || !c.mounted) return null;
   if (await input.length() > 12 * 1024 * 1024) throw const FormatException();
-  final ui.Codec codec = await ui.instantiateImageCodec(
-    await input.readAsBytes(),
-  );
+  final Uint8List bytes = await input.readAsBytes();
+  await checkPicture(bytes);
+  final ui.Codec codec = await ui.instantiateImageCodec(bytes);
   final ui.FrameInfo frame = await codec.getNextFrame();
   codec.dispose();
   final ui.Image image = frame.image;

@@ -87,7 +87,29 @@ Future<Uint8List> mediaBytes(
 /// A photo, video poster or sticker as a chat's tile shows it: enough pixels
 /// for the largest tile on the sharpest screen.
 SmallImage tileImage(Uint8List bytes) =>
-    SmallImage(bytes, side: 1200, most: photoPixels);
+    SmallImage(bytes, side: 1200, most: tilePixels);
+
+/// A picture for the views that decode it whole: its bytes, once the decoder
+/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
+/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// decoding that would end the app.
+@Riverpod(retry: noRetry)
+Future<Uint8List> wholePicture(
+  Ref ref,
+  LoomSession session,
+  String source,
+) async {
+  final Uint8List bytes = await ref.watch(
+    mediaBytesProvider(session, source).future,
+  );
+  await checkPicture(bytes, most: photoPixels);
+  return bytes;
+}
+
+/// What a full-size view says in place of a picture it can't show.
+String pictureProblem(Object? error) => error is PictureTooLarge
+    ? "This photo is too large to show."
+    : "Could not load this photo.";
 
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or

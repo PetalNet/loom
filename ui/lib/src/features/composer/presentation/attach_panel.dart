@@ -20,6 +20,7 @@ import "package:photo_manager_image_provider/photo_manager_image_provider.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/knot_loader.dart";
+import "../../../components/small_image.dart";
 import "emoji_panel.dart" show panelHeight;
 
 /// Whether a picked file is a video, by type or, where pickers leave the
@@ -56,11 +57,10 @@ Widget pickThumb(XFile x, {double? size}) {
       );
       final Uint8List? bytes = useFuture(preview, preserveState: false).data;
       if (bytes == null) return fallback(Symbols.image_rounded);
-      return Image.memory(
-        bytes,
+      return Image(
+        image: SmallImage(bytes, side: 256, most: photoPixels),
         width: size,
         height: size,
-        cacheWidth: 256,
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) => fallback(Symbols.image_rounded),
       );

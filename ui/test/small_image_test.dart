@@ -1,6 +1,5 @@
 import "dart:async";
 import "dart:convert";
-import "dart:io";
 import "dart:typed_data";
 
 import "package:checks/checks.dart";
@@ -8,8 +7,14 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/small_image.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/media/application/media.dart";
+import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+import "black_png.dart";
 
 // Anyone can set any file as their photo. A few kilobytes can hold a picture
 // that takes gigabytes to decode, so its size is asked of the decoder itself
@@ -31,29 +36,118 @@ void main() {
       }))!;
 
   testWidgets("a picture is decoded no larger than it is shown", (t) async {
-    check(await resolve(t, SmallImage(_png(1000, 500), side: 100)))
+    check(await resolve(t, SmallImage(blackPng(1000, 500), side: 100)))
         .equals((200, 100));
-    check(await resolve(t, SmallImage(_png(500, 1000), side: 100)))
+    check(await resolve(t, SmallImage(blackPng(500, 1000), side: 100)))
         .equals((100, 200));
     // Never made larger.
-    check(await resolve(t, SmallImage(_png(40, 60), side: 100)))
+    check(await resolve(t, SmallImage(blackPng(40, 60), side: 100)))
         .equals((40, 60));
   });
 
   testWidgets("one with too many pixels is refused before it is decoded", (
     t,
   ) async {
-    check(await resolve(t, SmallImage(_png(30000, 30000), side: 96)))
+    check(await resolve(t, SmallImage(blackPng(30000, 30000), side: 96)))
         .isA<PictureTooLarge>();
-    // A chat's photo may have more, and still not any number.
-    check(await resolve(t, SmallImage(_png(5000, 5000), side: 96)))
+    check(await resolve(t, SmallImage(blackPng(5000, 5000), side: 96)))
         .isA<PictureTooLarge>();
-    check(
-      await resolve(
-        t,
-        SmallImage(_png(5000, 5000), side: 96, most: photoPixels),
+    // A chat's tile may have more, a phone's 24 megapixels, and not what
+    // the full view of one may: several tiles are decoded at once.
+    check(await resolve(t, tileImage(blackPng(5712, 4284))))
+        .equals((1600, 1200));
+    check(await resolve(t, tileImage(blackPng(6200, 4200))))
+        .isA<PictureTooLarge>();
+  });
+
+  test(
+    "a picture's size is read as it is drawn, without decoding it",
+    () async {
+      check(await pictureSize(blackPng(30000, 30000))).equals((30000, 30000));
+      // Stored 3 x 2 and marked as turned a quarter.
+      final Uint8List turned = base64Decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYA"
+        "AAAAAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKra"
+        "rYqMyP/L2u71////m8H////6/+b9//j/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAA"
+        "AAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AFf/Z",
+      );
+      check(await pictureSize(turned)).equals((2, 3));
+    },
+  );
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  // The tile refuses such a picture and can still be tapped. What opens
+  // decodes the picture whole, so it asks first as well.
+  testWidgets("a full-size view says so instead of decoding a huge picture", (
+    t,
+  ) async {
+    final session = _Sends(blackPng(30000, 30000));
+    final photo = Event(
+      id: "p",
+      roomId: "!r:example.org",
+      eventId: "p",
+      body: "huge.png",
+      time: DateTime(2026),
+      delivery: Delivery.received,
+      media: const MediaInfo(
+        source: "huge",
+        filename: "huge.png",
+        mimetype: "image/png",
+        width: 30000,
+        height: 30000,
       ),
-    ).equals((96, 96));
+      sender: "@quill:example.org",
+    );
+    for (final Widget view in [
+      Lightbox(
+        session: session,
+        items: [photo],
+        initial: 0,
+        sender: (_) => "Quill",
+        avatar: (_) => const SizedBox(),
+        network: (_) => Network.matrix,
+        reacts: (_) => true,
+        replies: (_) => true,
+        onReply: (_) {},
+        onReact: (_) {},
+      ),
+      Scaffold(
+        body: SizedBox(
+          width: 240,
+          height: 240,
+          child: MediaView(session: session, media: photo.media!),
+        ),
+      ),
+    ]) {
+      await t.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          child: MaterialApp(home: view),
+        ),
+      );
+      await settle(t);
+      if (view is Scaffold) {
+        await t.tap(find.byType(MediaView));
+        await settle(t);
+      }
+      check(find.text("This photo is too large to show.").evaluate())
+          .isNotEmpty();
+      check(
+        find.byType(RawImage).evaluate().where((e) {
+          return (e.widget as RawImage).image != null;
+        }),
+      ).isEmpty();
+      check(t.widgetList<Image>(find.byType(Image)).map((i) => i.image))
+          .every((image) => image.isA<SmallImage>());
+    }
   });
 
   // Its header says 1x1; its one frame says 65535x65535.
@@ -79,7 +173,7 @@ void main() {
       ProviderScope(
         child: MaterialApp(
           home: MatrixPhoto(
-            session: _Sends(_png(5000, 5000)),
+            session: _Sends(blackPng(5000, 5000)),
             source: "a",
             size: 28,
             fallback: const Text("Q"),
@@ -110,37 +204,4 @@ class _Sends extends MockLoom {
     int? height,
     Completer<void>? cancellation,
   }) async => bytes;
-}
-
-/// A black [width] by [height] PNG, one bit a pixel. A huge one ends early:
-/// nothing may read that far.
-Uint8List _png(int width, int height) {
-  Uint8List be32(int n) => (ByteData(4)..setUint32(0, n)).buffer.asUint8List();
-  int crc(List<int> data) {
-    var c = 0xffffffff;
-    for (final byte in data) {
-      c ^= byte;
-      for (var k = 0; k < 8; k++) {
-        c = c.isOdd ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      }
-    }
-    return c ^ 0xffffffff;
-  }
-
-  List<int> chunk(String kind, List<int> data) {
-    final List<int> body = [...ascii.encode(kind), ...data];
-    return [...be32(data.length), ...body, ...be32(crc(body))];
-  }
-
-  return Uint8List.fromList([
-    ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-    ...chunk("IHDR", [...be32(width), ...be32(height), 1, 0, 0, 0, 0]),
-    ...chunk(
-      "IDAT",
-      zlib.encode(
-        Uint8List((1 + (width + 7) ~/ 8) * (height > 9000 ? 1 : height)),
-      ),
-    ),
-    ...chunk("IEND", const []),
-  ]);
 }

@@ -457,22 +457,19 @@ class MediaView extends HookConsumerWidget {
           title: Text(media.filename, overflow: TextOverflow.ellipsis),
         ),
         body: Center(
-          child: FutureBuilder(
-            future: session.resolveMediaBytes(source: media.source),
-            builder: (c, s) {
-              if (s.data case final data?) {
-                final bytes = Uint8List.fromList(data);
-                return InteractiveViewer(
-                  maxScale: 5,
-                  child: NativeImage(bytes: bytes, child: Image.memory(bytes)),
-                );
-              }
-              return s.hasError
-                  ? const Text(
-                      "Could not load this photo.",
-                      style: TextStyle(color: Colors.white),
-                    )
-                  : const CircularProgressIndicator();
+          child: Consumer(
+            builder: (_, ref, _) => switch (ref.watch(
+              wholePictureProvider(session, media.source),
+            )) {
+              AsyncValue(value: final Uint8List bytes?) => InteractiveViewer(
+                maxScale: 5,
+                child: NativeImage(bytes: bytes, child: Image.memory(bytes)),
+              ),
+              AsyncError(:final Object error) => Text(
+                pictureProblem(error),
+                style: const TextStyle(color: Colors.white),
+              ),
+              _ => const CircularProgressIndicator(),
             },
           ),
         ),
@@ -580,7 +577,7 @@ class QuoteThumb extends HookConsumerWidget {
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: Image(
-            image: SmallImage(data, side: px, most: photoPixels),
+            image: SmallImage(data, side: px),
             width: size,
             height: size,
             fit: BoxFit.cover,
