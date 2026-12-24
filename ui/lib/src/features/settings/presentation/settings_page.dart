@@ -96,7 +96,8 @@ class SettingsPage extends HookConsumerWidget {
         title: "Bridges",
         detail: "mautrix bot manager",
         icon: Symbols.conversion_path_rounded,
-        aliases: "bridge bots bot mautrix manager log in login logout qr code link device commands ${services.join(" ")}",
+        aliases:
+            "bridge bots bot mautrix manager log in login logout qr code link device commands ${services.join(" ")}",
       ),
       (
         id: "chats",
