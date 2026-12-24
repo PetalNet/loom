@@ -92,8 +92,8 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
     }
     final DocumentFragment doc = parseFragment(html);
     var changed = false;
-    for (final a in doc.querySelectorAll("a")) {
-      final p = this[mentionedUser(a.attributes["href"])];
+    for (final Element a in doc.querySelectorAll("a")) {
+      final AppProfile? p = this[mentionedUser(a.attributes["href"])];
       if (p == null || a.text == p.name) continue;
       a.text = p.name;
       changed = true;

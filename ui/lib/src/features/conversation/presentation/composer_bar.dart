@@ -81,14 +81,16 @@ class ComposerBar extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
-    final route = ref.watch(chatRouteProvider);
-    final adapter = ref.watch(chatAdapterProvider);
-    final controls = ref.watch(chatControlsProvider);
-    final text = controls.text;
-    final state = ref.watch(composerProvider);
-    final composer = ref.watch(composerProvider.notifier);
-    final widePicker = c.isWide;
+    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final Endpoint route = ref.watch(chatRouteProvider);
+    final ChatAdapter adapter = ref.watch(chatAdapterProvider);
+    final ChatControls controls = ref.watch(chatControlsProvider);
+    final ComposerText text = controls.text;
+    final ComposerState state = ref.watch(composerProvider);
+    final Composer composer = ref.watch(composerProvider.notifier);
+    final bool widePicker = c.isWide;
     // Whether "@room" can be sent is asked as the chat opens and kept while
     // it is open, so the @ picker never opens without the row and then
     // grows it (#239). So are the people its messages' pills name, which

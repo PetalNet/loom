@@ -101,10 +101,12 @@ class PlainBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final TextStyle style = bubbleText(
+      own ? s.onPrimaryContainer : s.onSurface,
+    );
     Widget body(MentionNames? names) {
-      final rich = html == null
+      final List<BodyBlock>? rich = html == null
           ? null
           : htmlBlocks(
               html!,
@@ -139,7 +141,7 @@ class PlainBubble extends StatelessWidget {
       ),
       // Only a message that mentions someone needs the room's people.
       child: switch ((session, room)) {
-        (final session?, final room?)
+        (final LoomSession session?, final String room?)
             when (html ?? "").contains("matrix.to/#/") =>
           Consumer(
             builder: (_, ref, _) =>

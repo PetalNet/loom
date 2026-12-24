@@ -431,7 +431,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         (replyTo != null && !canRespond(chats[route]?[replyTo]))) {
       return false;
     }
-    final id = _uuid();
+    final String id = _uuid();
     final Wire echo = {
       "id": id,
       "sender": route.sender,
@@ -447,7 +447,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     _tapped[id] = echo["time"]! as int;
     if (_tapped.length > 512) _tapped.remove(_tapped.keys.first);
     notifyListeners();
-    final sent = await _inTurn("send", {
+    final bool sent = await _inTurn("send", {
       "id": id,
       "sender": route.sender,
       "recipient": route.peer,
@@ -476,7 +476,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// answer, so a message tapped out during a poll or right behind another
   /// goes in order instead of being turned away (#447).
   Future<bool> _inTurn(String type, Wire fields) {
-    final turn = _outbox.then((_) async {
+    final Future<bool> turn = _outbox.then((_) async {
       while (busy && !_closed) {
         await (_idle ??= Completer<void>()).future;
       }
@@ -637,7 +637,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           peer: row[mine ? "recipient" : "sender"]! as String,
         );
         final id = row["id"]! as String;
-        final tapped = mine ? _tapped[id] : null;
+        final int? tapped = mine ? _tapped[id] : null;
         (chats[route] ??= {})[id] = tapped == null
             ? row
             : {...row, "time": tapped};

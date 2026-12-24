@@ -868,14 +868,20 @@ class Composer extends _$Composer {
     _typing.stop();
     _draft.clear();
     saveDraft();
-    final chat = _chat(target.roomId);
-    final answer = chat.send(ref, target.roomId, raw, text, quoted);
+    final ChatAdapter chat = _chat(target.roomId);
+    final Future<String?> answer = chat.send(
+      ref,
+      target.roomId,
+      raw,
+      text,
+      quoted,
+    );
     // Where the message shows before the network answers, follow it down
     // now, on the frame its row comes in, not when the answer lands (#447).
     if (chat.showsBeforeConfirmed) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _followSent(target));
     }
-    final issue = await answer;
+    final String? issue = await answer;
     if (issue != null) {
       _putBack(target, raw, quoted);
       if (ref.mounted && _route == target) report(issue);
@@ -902,7 +908,7 @@ class Composer extends _$Composer {
   /// and where in [holds] the new lines went in.
   (String, int) _rejoin(String room, String text, String holds) {
     if (holds.trim().isEmpty) return (_handedBack[room] = text, 0);
-    final before = _handedBack[room];
+    final String? before = _handedBack[room];
     if (before != null && (holds == before || holds.startsWith("$before\n"))) {
       _handedBack[room] = "$before\n$text";
       return ("$before\n$text${holds.substring(before.length)}", before.length);
@@ -916,10 +922,10 @@ class Composer extends _$Composer {
   /// typed (#447): each comes back on a line of its own, never dropped.
   void _putBack(Endpoint target, String text, Event? reply) {
     if (ref.mounted && _route == target) {
-      final was = _draft.value;
-      final (joined, at) = _rejoin(target.roomId, text, was.text);
+      final TextEditingValue was = _draft.value;
+      final (String joined, int at) = _rejoin(target.roomId, text, was.text);
       // Text typed since keeps its caret: it moved down by what came back.
-      final moved = joined.length - was.text.length;
+      final int moved = joined.length - was.text.length;
       int shift(int offset) => offset >= at ? offset + moved : offset;
       _draft.value = TextEditingValue(
         text: joined,
@@ -944,7 +950,7 @@ class Composer extends _$Composer {
 
   Future<void> _restoreFailed(String room, String text, Event? reply) async {
     try {
-      final existing = await _chat(room).load(_drafts, room);
+      final ChatDraft existing = await _chat(room).load(_drafts, room);
       await _saveText(
         room,
         _rejoin(room, text, existing.text).$1,

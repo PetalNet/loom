@@ -185,7 +185,8 @@ class MessageContent extends ConsumerWidget {
               builder: (_, ref, _) {
                 // Only a message that mentions someone needs the room's
                 // people, for the names and faces on its pills (#239).
-                final names = (e.html ?? "").contains("matrix.to/#/")
+                final MentionNames? names =
+                    (e.html ?? "").contains("matrix.to/#/")
                     ? ref.watch(mentionNamesProvider((session, e.roomId)))
                     : null;
                 return ExpandableBody(

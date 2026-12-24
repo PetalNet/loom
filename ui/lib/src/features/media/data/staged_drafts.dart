@@ -75,7 +75,7 @@ final class StagedDrafts {
       if (bytes.length != sizes[i]) {
         throw StateError("Attachment changed while saving");
       }
-      final voiceMs = _voice(file.mimeType, _voiceMs);
+      final int? voiceMs = _voice(file.mimeType, _voiceMs);
       result.add((
         name: file.name,
         mime: file.mimeType,
@@ -89,8 +89,8 @@ final class StagedDrafts {
   }
 
   static Future<StagedMedia> load(String user, String room) async {
-    final saved = await MediaDrafts.load(user, room);
-    final voiceMs = saved.length == 1
+    final List<DraftItem> saved = await MediaDrafts.load(user, room);
+    final int? voiceMs = saved.length == 1
         ? _voice(saved.single.mime, saved.single.voiceMs)
         : null;
     return (
@@ -110,7 +110,7 @@ final class StagedDrafts {
       ],
       voiceMs: voiceMs,
       voiceBars: switch (saved.singleOrNull?.voiceBars) {
-        final levels? when voiceMs != null => [
+        final Uint8List levels? when voiceMs != null => [
           for (final level in levels) level / 255,
         ],
         _ => null,

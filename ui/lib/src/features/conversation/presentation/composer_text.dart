@@ -208,7 +208,7 @@ List<Typer> mentionMatches(
   bool? room = false,
 }) {
   if (room == null) return const [];
-  final l = q.toLowerCase();
+  final String l = q.toLowerCase();
   bool hit(Typer p) =>
       p.name.toLowerCase().split(RegExp(r"\s+")).any((w) => w.startsWith(l)) ||
       p.name.toLowerCase().startsWith(l) ||

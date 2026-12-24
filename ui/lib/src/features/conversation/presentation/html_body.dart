@@ -386,11 +386,11 @@ class _Writer {
         _pre = false;
         _block(_gap);
       case "a" when !_hidden && mentionedUser(n.attributes["href"]) != null:
-        final user = mentionedUser(n.attributes["href"])!;
-        final who = mentioned?.call(user);
-        final written = n.text.trim().replaceFirst(RegExp("^@"), "");
-        final around = base.merge(st);
-        final fontSize = around.fontSize ?? 14;
+        final String user = mentionedUser(n.attributes["href"])!;
+        final Typer? who = mentioned?.call(user);
+        final String written = n.text.trim().replaceFirst(RegExp("^@"), "");
+        final TextStyle around = base.merge(st);
+        final double fontSize = around.fontSize ?? 14;
         _open();
         _out.add(
           MentionSpan(

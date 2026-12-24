@@ -110,7 +110,7 @@ void main() {
     await t.tap(find.byTooltip("Send voice note"));
     await t.pump();
     // A bridge without native voice notes asks first.
-    final asAudio = find.text("Send audio").evaluate().isNotEmpty;
+    final bool asAudio = find.text("Send audio").evaluate().isNotEmpty;
     if (asAudio) {
       await t.tap(find.text("Send audio"));
       await t.pumpAndSettle();

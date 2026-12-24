@@ -17,11 +17,11 @@ Future<ChatAttachment> loadAttachment(
   int? voiceMs,
   List<double>? waveform,
 }) async {
-  final x = item.file;
-  final bytes = await x.readAsBytes();
-  final name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
-  final ext = name.split(".").last.toLowerCase();
-  final mime =
+  final XFile x = item.file;
+  final Uint8List bytes = await x.readAsBytes();
+  final String name = x.name.isNotEmpty ? x.name : x.path.split("/").last;
+  final String ext = name.split(".").last.toLowerCase();
+  final String mime =
       x.mimeType ??
       switch (ext) {
         "jpg" || "jpeg" => "image/jpeg",

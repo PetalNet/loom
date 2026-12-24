@@ -53,7 +53,7 @@ List<MentionSpan> _pills(List<BodyBlock> blocks) {
 
 void main() {
   test("a message that calls on you says so, and the cache keeps it", () {
-    final events = RoomEvents("@me:x", "!room:x")([
+    final List<Event> events = RoomEvents("@me:x", "!room:x")([
       _entry("a"),
       _entry("b", mentionsMe: true),
     ]);
@@ -88,7 +88,7 @@ void main() {
   testWidgets("a pill keeps its size while the room's people load", (t) async {
     Typer? noor;
     Future<Size> show(String words) async {
-      final blocks = htmlBlocks(
+      final List<BodyBlock> blocks = htmlBlocks(
         'ask <a href="https://matrix.to/#/@noor:x">$words</a> first',
         _style,
         link: _link,
@@ -98,10 +98,10 @@ void main() {
       return t.getSize(find.byType(MentionPill));
     }
 
-    final loading = await show("Noor Vale");
+    final Size loading = await show("Noor Vale");
     check(find.text("Noor Vale")).findsNothing();
     noor = const Typer(userId: "@noor:x", name: "Noor Vale");
-    final loaded = await show("Noor Vale");
+    final Size loaded = await show("Noor Vale");
     check(loaded).equals(loading);
     // The name fades in over the ID, inside the same space.
     check(t.hasRunningAnimations).isTrue();
@@ -130,7 +130,7 @@ void main() {
   });
 
   test("a link to a person is a pill with their name; yours is marked", () {
-    final blocks = htmlBlocks(
+    final List<BodyBlock> blocks = htmlBlocks(
       'hi <a href="https://matrix.to/#/@noor:x">Noor Vale</a>, '
       '<a href="https://matrix.to/#/%40me%3Ax">@Tavi</a> and '
       '<a href="https://matrix.to/#/@odd:x">@odd:x</a>, see '
@@ -147,7 +147,7 @@ void main() {
         },
       ),
     )!;
-    final pills = _pills(blocks);
+    final List<MentionSpan> pills = _pills(blocks);
     check(pills.map((p) => p.label)).deepEquals(["Noor Vale", "Tavi", "Oddny"]);
     check(pills.map((p) => p.me)).deepEquals([false, true, false]);
     check(pills.map((p) => p.line)).every((l) => l.equals(21));
@@ -156,7 +156,7 @@ void main() {
   });
 
   test("a mention inside a blocked spoiler stays blocked words", () {
-    final blocks = htmlBlocks(
+    final List<BodyBlock> blocks = htmlBlocks(
       '<span data-mx-spoiler><a href="https://matrix.to/#/@n:x">Noor</a></span>',
       _style,
       link: _link,
@@ -169,7 +169,7 @@ void main() {
     t,
   ) async {
     for (final scale in [1.0, 1.6]) {
-      final blocks = htmlBlocks(
+      final List<BodyBlock> blocks = htmlBlocks(
         'ask <a href="https://matrix.to/#/@noor:x">Noor Vale</a> first',
         _style,
         link: _link,
@@ -191,7 +191,7 @@ void main() {
           ),
         ),
       );
-      final measured = inlineImageDimensions(
+      final Size measured = inlineImageDimensions(
         blocks.single.span,
         TextScaler.linear(scale),
         around: around,
@@ -205,7 +205,7 @@ void main() {
   testWidgets("a long name is cut short, never wrapped or overflowed", (
     t,
   ) async {
-    final blocks = htmlBlocks(
+    final List<BodyBlock> blocks = htmlBlocks(
       '<a href="https://matrix.to/#/@noor:x">Noor</a>',
       _style,
       link: _link,
@@ -226,7 +226,11 @@ void main() {
   test("a picked room goes out as the link the core reads as @room", () {
     final draft = MentionController(pill: (_) => const SizedBox());
     addTearDown(draft.dispose);
-    final room = draft.add((userId: roomMention, label: "room", avatar: null));
+    final String room = draft.add((
+      userId: roomMention,
+      label: "room",
+      avatar: null,
+    ));
     check(draft.toMarkdown("$room lunch?"))
         .equals("[room](https://matrix.to/#/@room) lunch?");
   });
@@ -253,7 +257,7 @@ void main() {
     await t.pumpWidget(MaterialApp(home: bubble(mention: true)));
     check(fill()).equals(mentionFill(colors));
     check(fill()).not((it) => it.equals(colors.surfaceContainerHigh));
-    final tinted = t.getSize(find.byType(Container));
+    final Size tinted = t.getSize(find.byType(Container));
     await t.pumpWidget(MaterialApp(home: bubble(mention: false)));
     check(fill()).equals(colors.surfaceContainerHigh);
     // The tint changes nothing about the bubble's size.
@@ -264,7 +268,7 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final me = session.userId();
+    final String me = session.userId();
     late ColorScheme colors;
     // The timeline's own words for the message, for the lift to match.
     late List<MentionSpan> inTimeline;
@@ -311,7 +315,7 @@ void main() {
       ),
     );
     await t.pump();
-    final fill =
+    final Color? fill =
         (t
                     .widget<Container>(
                       find
@@ -325,7 +329,9 @@ void main() {
                 as BoxDecoration)
             .color;
     check(fill).equals(mentionFill(colors));
-    final pills = t.widgetList<MentionPill>(find.byType(MentionPill)).toList();
+    final List<MentionPill> pills = t
+        .widgetList<MentionPill>(find.byType(MentionPill))
+        .toList();
     // The same names and the same marked pill as in the timeline, so the
     // line wraps where it did.
     check(pills.map((p) => p.label)).deepEquals(inTimeline.map((p) => p.label));

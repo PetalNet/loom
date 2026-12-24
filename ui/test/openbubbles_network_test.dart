@@ -123,7 +123,10 @@ void main() {
     check(network.error!).contains("unconfirmed");
   });
   group("a sent message (#447)", () {
-    const route = (sender: "mailto:me@example.org", peer: "tel:+14155550123");
+    const ({String peer, String sender}) route = (
+      sender: "mailto:me@example.org",
+      peer: "tel:+14155550123",
+    );
 
     /// A worker whose answer to each send waits in [held] until completed.
     /// [reject] names sends by text that it turns away.
@@ -176,12 +179,12 @@ void main() {
     ) async {
       final sent = <Wire>[];
       final held = <Completer<void>>[];
-      final network = await worker(sent, held);
+      final OpenBubblesNetwork network = await worker(sent, held);
       var told = 0;
       network.addListener(() => told++);
-      final answer = network.send(route, "On my way");
+      final Future<bool> answer = network.send(route, "On my way");
       // Before the worker has said anything.
-      final echo = network.chats[route]!.values.single;
+      final Wire echo = network.chats[route]!.values.single;
       check(echo["text"]).equals("On my way");
       check(echo["status"]).equals("sending");
       check(echo["mine"]).equals(true);
@@ -191,7 +194,7 @@ void main() {
       held.single.complete();
       check(await answer).isTrue();
       // The same message, not a second one.
-      final row = network.chats[route]!.values.single;
+      final Wire row = network.chats[route]!.values.single;
       check(row["id"]).equals(echo["id"]);
       check(row["status"]).equals("submitted");
     });
@@ -202,12 +205,12 @@ void main() {
       final sent = <Wire>[];
       final held = <Completer<void>>[];
       final poll = Completer<void>();
-      final network = await worker(sent, held, poll: poll);
+      final OpenBubblesNetwork network = await worker(sent, held, poll: poll);
       // The poll that follows connecting is now in flight.
       await t.pump(const Duration(seconds: 2));
       check(network.busy).isTrue();
-      final first = network.send(route, "One");
-      final second = network.send(route, "Two");
+      final Future<bool> first = network.send(route, "One");
+      final Future<bool> second = network.send(route, "Two");
       check(network.chats[route]!.values.map((r) => r["text"]))
           .deepEquals(["One", "Two"]);
       await t.pump();
@@ -232,7 +235,7 @@ void main() {
       final held = <Completer<void>>[];
       // The worker stamps each message as it is handed over, long after a
       // later one was tapped out.
-      final network = await worker(
+      final OpenBubblesNetwork network = await worker(
         sent,
         held,
         stamp: () => DateTime.now().millisecondsSinceEpoch + 60000,
@@ -246,10 +249,10 @@ void main() {
         ))
           e.body,
       ];
-      final answers = [
+      final List<Future<bool>> answers = [
         for (final text in ["One", "Two", "Three"]) network.send(route, text),
       ];
-      final tapped = [
+      final List<Object?> tapped = [
         for (final row in network.chats[route]!.values) row["time"],
       ];
       check(order()).deepEquals(["One", "Two", "Three"]);
@@ -273,8 +276,12 @@ void main() {
     ) async {
       final sent = <Wire>[];
       final held = <Completer<void>>[];
-      final network = await worker(sent, held, reject: {"Nope"});
-      final answer = network.send(route, "Nope");
+      final OpenBubblesNetwork network = await worker(
+        sent,
+        held,
+        reject: {"Nope"},
+      );
+      final Future<bool> answer = network.send(route, "Nope");
       check(network.chats[route]!.length).equals(1);
       await t.pump();
       held.single.complete();

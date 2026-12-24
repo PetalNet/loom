@@ -55,15 +55,15 @@ class MentionPill extends StatelessWidget {
     TextScaler scaler,
     TextStyle around,
   ) {
-    final k = scaler.scale(line) / line;
-    final height = line * k;
+    final double k = scaler.scale(line) / line;
+    final double height = line * k;
     final name = TextPainter(
       text: TextSpan(text: label, style: around.merge(_nameStyle(null))),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
       maxLines: 1,
     )..layout(maxWidth: _widestName * k);
-    final width = name.width.ceilToDouble();
+    final double width = name.width.ceilToDouble();
     name.dispose();
     // Margin, padding, the face, its gap, the name, and the end padding.
     return Size(2 + 2 + (height - 4) + 4 + width + 8, height);
@@ -71,21 +71,21 @@ class MentionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    final (fill, ink) = me
+    final ColorScheme s = Theme.of(c).colorScheme;
+    final (Color fill, Color ink) = me
         ? (s.primary, s.onPrimary)
         : (s.secondaryContainer, s.onSecondaryContainer);
-    final size = switch (line) {
+    final Size? size = switch (line) {
       null => null,
-      final line => sizeIn(
+      final double line => sizeIn(
         reserve ?? label,
         line,
         MediaQuery.textScalerOf(c),
         DefaultTextStyle.of(c).style,
       ),
     };
-    final height = size?.height ?? 24;
-    final face = height - 4;
+    final double height = size?.height ?? 24;
+    final double face = height - 4;
     final name = Text(
       label,
       key: ValueKey(label),
@@ -114,7 +114,7 @@ class MentionPill extends StatelessWidget {
                 : ClipOval(
                     child: switch (session) {
                       null => Face(label, size: face),
-                      final session => MatrixPhoto(
+                      final LoomSession session => MatrixPhoto(
                         session: session,
                         source: avatar,
                         size: face,

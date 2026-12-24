@@ -25,7 +25,7 @@ const roomMention = "@room";
 
 /// Whether the picker offers the whole room for the query [q].
 bool roomMentionMatches(String q) {
-  final l = q.toLowerCase();
+  final String l = q.toLowerCase();
   return "room".startsWith(l) || "everyone".startsWith(l);
 }
 

@@ -528,7 +528,7 @@ void main() {
     final answer = Completer<void>();
     String link(String id, String words) =>
         '<a href="https://matrix.to/#/$id">$words</a>';
-    final me = MockLoom().userId();
+    final String me = MockLoom().userId();
     final s = _Session(
       [_dm, _group],
       rosters: const {
@@ -563,7 +563,7 @@ void main() {
         child: MaterialApp(
           home: Consumer(
             builder: (_, ref, _) {
-              final person = ref
+              final Contact? person = ref
                   .watch(contactsProvider(s))
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
@@ -620,7 +620,7 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (_, ref, _) {
-                final person = ref
+                final Contact? person = ref
                     .watch(contactsProvider(s))
                     .where((p) => p.name == "Climbing")
                     .firstOrNull;
@@ -688,7 +688,7 @@ void main() {
           child: MaterialApp(
             home: Consumer(
               builder: (_, ref, _) {
-                final person = ref
+                final Contact? person = ref
                     .watch(contactsProvider(s))
                     .where((p) => p.name == "Climbing")
                     .firstOrNull;
@@ -715,7 +715,7 @@ void main() {
       await t.pump();
       check(find.text("Bo")).findsOne();
       check(find.text("Notify everyone")).findsOne();
-      final bo = t.getTopLeft(find.text("Bo"));
+      final Offset bo = t.getTopLeft(find.text("Bo"));
 
       // Closed and opened again, it is whole on its first frame, where it was,
       // and nothing is asked again.

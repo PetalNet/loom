@@ -58,15 +58,17 @@ final ProviderFamily<MentionNames, (LoomSession, String)> mentionNamesProvider =
       key,
     ) {
       final (session, roomId) = key;
-      final profiles = ref.watch(profilesProvider(session));
-      final people = ref.watch(roomPeopleProvider(session, roomId)).value;
-      final byId = people == null
+      final Profiles profiles = ref.watch(profilesProvider(session));
+      final IList<Typer>? people = ref
+          .watch(roomPeopleProvider(session, roomId))
+          .value;
+      final Map<String, Typer>? byId = people == null
           ? null
           : {for (final p in people) p.userId: p};
       return (id) {
-        final contact = profiles[id];
+        final AppProfile? contact = profiles[id];
         if (contact == null && byId == null) return null;
-        final member = byId?[id];
+        final Typer? member = byId?[id];
         return Typer(
           userId: id,
           name: contact?.name ?? member?.name ?? id,

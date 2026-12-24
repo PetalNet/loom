@@ -21,14 +21,7 @@ void main() {
   final storage = <String, Uint8List>{};
   const user = "@lena:test";
   const room = "!test:example";
-  final ({
-    Uint8List bytes,
-    String caption,
-    String mime,
-    String name,
-    Null voiceMs,
-  })
-  image = (
+  final DraftItem image = (
     name: "🌿.png",
     mime: "image/png",
     bytes: Uint8List.fromList([0, 255]),
@@ -36,14 +29,7 @@ void main() {
     voiceMs: null,
     voiceBars: null,
   );
-  final ({
-    Uint8List bytes,
-    String caption,
-    String mime,
-    String name,
-    int voiceMs,
-  })
-  voice = (
+  final DraftItem voice = (
     name: "audio.ogg",
     mime: "audio/ogg",
     bytes: Uint8List.fromList([1, 2, 3]),
@@ -132,7 +118,7 @@ void main() {
 
   test("a voice draft saved before waveforms were kept still opens", () async {
     await MediaDrafts.save(user, room, [voice]);
-    final data = const StandardMessageCodec().encodeMessage([
+    final ByteData data = const StandardMessageCodec().encodeMessage([
       1,
       [
         ["audio.ogg", "audio/ogg", voice.bytes, "", 1200],
@@ -142,7 +128,7 @@ void main() {
       data.offsetInBytes,
       data.lengthInBytes,
     );
-    final old = (await MediaDrafts.load(user, room)).single;
+    final DraftItem old = (await MediaDrafts.load(user, room)).single;
     check(old.voiceMs).equals(1200);
     check(old.voiceBars).isNull();
   });
@@ -181,7 +167,7 @@ void main() {
       caption: "",
     );
     await StagedDrafts.save(user, room, [pick], 1200, [0.6, 1, 0.2]);
-    final saved = await StagedDrafts.load(user, room);
+    final StagedMedia saved = await StagedDrafts.load(user, room);
     check(saved.voiceMs).equals(1200);
     // The waveform the recorder drew comes back with the note.
     check(saved.voiceBars).isNotNull().deepEquals([0.6, 1, 0.2]);
