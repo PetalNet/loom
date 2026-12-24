@@ -5,6 +5,7 @@ import "dart:typed_data";
 
 import "package:web/web.dart" as web;
 
+import "../../../components/image_size_web.dart";
 import "../../../components/small_image.dart";
 
 /// How long a video may take to show a frame. Shorter than the caller's own
@@ -29,7 +30,22 @@ Future<(Uint8List, int, int)?> renderThumbnail(
 }) async {
   final blob = web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: mimetype));
   if (!video) {
-    await checkPicture(bytes, most: photoPixels);
+    final int eighths = await fullViewEighths(bytes);
+    if (eighths < 8) {
+      // Larger than the browser should decode whole.
+      final (int width, int height) = await pictureSize(bytes);
+      final num scale = math.min(maxWidth / width, maxHeight / height);
+      final web.VideoFrame frame = await reducedFrame(
+        bytes,
+        (width * scale).ceil(),
+        (height * scale).ceil(),
+      );
+      try {
+        return await _encode(frame, width, height, output, maxWidth, maxHeight);
+      } finally {
+        frame.close();
+      }
+    }
     final web.ImageBitmap bitmap = await web.window
         .createImageBitmap(blob)
         .toDart;

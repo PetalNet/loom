@@ -1131,6 +1131,12 @@ impl LoomClient {
                         api.status_code
                     );
                 }
+                Some(api)
+                    if api.status_code == reqwest::StatusCode::PAYLOAD_TOO_LARGE
+                        || matches!(api.error_kind(), Some(ErrorKind::TooLarge)) =>
+                {
+                    anyhow::bail!("media: too large for the server, {NOTHING_IN_PLACE}")
+                }
                 _ => return Err(e).sdk(),
             },
             Err(_) => tracing::warn!("thumbnail timed out; loading the whole file"),
@@ -1203,11 +1209,13 @@ impl LoomClient {
                 continue;
             }
             anyhow::ensure!(status.is_success(), "media: the server answered {status}");
-            bytes = Some(
-                read_within(response, WHOLE_FILE_BYTES)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("media: {e}"))?,
-            );
+            bytes = Some(read_within(response, WHOLE_FILE_BYTES).await.map_err(|e| {
+                if e.to_string() == TOO_LARGE {
+                    anyhow::anyhow!("media: too large, {NOTHING_IN_PLACE}")
+                } else {
+                    anyhow::anyhow!("media: {e}")
+                }
+            })?);
             break;
         }
         let bytes = bytes.context("media: not found")?;
@@ -2502,12 +2510,18 @@ const WHOLE_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// the app decodes it smaller (`SmallImage` in `small_image.dart`).
 const WHOLE_FILE_SIDE: u32 = 4096;
 
+/// Ends the error for a picture the server makes no thumbnail of, and whose
+/// original is not taken either. The app then opens the original on a tap
+/// instead of asking again (`lacksThumbnail` in `media.dart`).
+const NOTHING_IN_PLACE: &str = "with nothing to load in place of a thumbnail";
+
+const TOO_LARGE: &str = "the server's answer is too large";
+
 /// A response's body, read only as far as `most` bytes, counted as they
 /// arrive: a length the server gives is that of the compressed body, which
 /// can unpack to any size.
 pub(crate) async fn read_within(response: reqwest::Response, most: usize) -> Result<Vec<u8>> {
     use futures_util::StreamExt;
-    const TOO_LARGE: &str = "the server's answer is too large";
     let said = response.content_length();
     anyhow::ensure!(said.is_none_or(|n| n <= most as u64), TOO_LARGE);
     let mut chunks = std::pin::pin!(response.bytes_stream());
@@ -2527,14 +2541,14 @@ pub(crate) async fn read_within(response: reqwest::Response, most: usize) -> Res
 fn check_whole_file(bytes: &[u8]) -> Result<()> {
     anyhow::ensure!(
         bytes.len() <= WHOLE_FILE_BYTES,
-        "media: too large to load in place of a thumbnail"
+        "media: too large, {NOTHING_IN_PLACE}"
     );
     let Some((width, height)) = image_size(bytes) else {
-        anyhow::bail!("media: not a picture whose size can be read");
+        anyhow::bail!("media: not a picture whose size can be read, {NOTHING_IN_PLACE}");
     };
     anyhow::ensure!(
         (1..=WHOLE_FILE_SIDE).contains(&width) && (1..=WHOLE_FILE_SIDE).contains(&height),
-        "media: too large to load in place of a thumbnail"
+        "media: too large, {NOTHING_IN_PLACE}"
     );
     Ok(())
 }
@@ -2794,6 +2808,7 @@ mod read_tests {
             .await;
         let e = loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
         assert!(e.to_string().contains("too large"), "{e}");
+        assert!(e.to_string().contains(super::NOTHING_IN_PLACE), "{e}");
     }
 
     /// A compressed answer gives the length it has on the wire. What it
@@ -2852,6 +2867,7 @@ mod read_tests {
                 .await;
             let e = loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
             assert!(e.to_string().contains("too large"), "{width}x{height}: {e}");
+            assert!(e.to_string().contains(super::NOTHING_IN_PLACE), "{e}");
         }
         // What is no picture this can measure is not passed on either.
         let (server, loom) = media_client().await;

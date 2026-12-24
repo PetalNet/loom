@@ -29,7 +29,9 @@ import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/data/caf.dart";
+import "../../media/data/save_photo.dart";
 import "../../media/presentation/audio_player.dart";
+import "../../media/presentation/photo_problem.dart";
 import "../../media/presentation/waveform.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
@@ -124,20 +126,8 @@ class MediaView extends HookConsumerWidget {
   static double tileWidth(BuildContext c) =>
       math.min<double>(360, MediaQuery.sizeOf(c).width * .72);
 
-  /// What a tile downloads: the thumbnail, else the photo itself. The box is
-  /// not square, so the server scales the photo down instead of cropping it.
-  static ({String source, int? width, int? height}) _shown(MediaInfo m) =>
-      switch (m.thumbnail) {
-        final String thumbnail? => (
-          source: thumbnail,
-          width: null,
-          height: null,
-        ),
-        null => (source: m.source, width: 1200, height: 900),
-      };
-
   static MediaPixelsProvider _pixels(LoomSession session, MediaInfo m) {
-    final (:String source, :int? width, :int? height) = _shown(m);
+    final (:String source, :int? width, :int? height) = tileSource(m);
     return mediaPixelsProvider(session, source, width: width, height: height);
   }
 
@@ -186,7 +176,7 @@ class MediaView extends HookConsumerWidget {
     // keeping the broken tile until the chat is reopened.
     final ValueNotifier<int> attempt = useState(0);
     final bool visual = sticker || _hasPicture(media);
-    final (:String source, :int? width, :int? height) = _shown(media);
+    final (:String source, :int? width, :int? height) = tileSource(media);
     final MediaBytesProvider photo = mediaBytesProvider(
       session,
       source,
@@ -203,8 +193,10 @@ class MediaView extends HookConsumerWidget {
 
     // Not while a retry is loading: it keeps the error it replaces.
     final bool failed = data != null && data.hasError && !data.isLoading;
+    // No thumbnail to be had: only opening the original can show it.
+    final bool opens = failed && !sticker && lacksThumbnail(data.error);
     useEffect(() {
-      if (!failed) return null;
+      if (!failed || opens) return null;
       debugPrint(
         "Media download failed (try ${attempt.value + 1}): ${data.error}",
       );
@@ -214,7 +206,7 @@ class MediaView extends HookConsumerWidget {
       // Runs when a load fails, not on every new AsyncValue; retry is a new
       // closure every build.
       // ignore_keys: data, retry
-    }, [failed, attempt.value]);
+    }, [failed, opens, attempt.value]);
     // Split up once, not on every build of the player.
     final List<double>? bars = useMemoized(() => barsFromHex(media.waveform), [
       media.waveform,
@@ -363,10 +355,14 @@ class MediaView extends HookConsumerWidget {
         ),
       ),
       _ when failed => GestureDetector(
-        onTap: retry,
+        onTap: opens ? onOpen ?? () => _open(c) : retry,
         child: ColoredBox(
           color: blank,
-          child: const Center(child: Icon(Symbols.broken_image_rounded)),
+          child: Center(
+            child: opens
+                ? const Icon(Symbols.image_rounded, size: 32)
+                : const Icon(Symbols.broken_image_rounded),
+          ),
         ),
       ),
       // Nothing behind a sticker: it is a cut-out, and its space is
@@ -446,36 +442,76 @@ class MediaView extends HookConsumerWidget {
     );
   }
 
-  /// Full-size view: the original file, not the thumbnail.
   void _open(BuildContext c) => Navigator.of(c).push(
     MaterialPageRoute<void>(
-      builder: (c) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: Text(media.filename, overflow: TextOverflow.ellipsis),
-        ),
-        body: Center(
-          child: Consumer(
-            builder: (_, ref, _) => switch (ref.watch(
-              wholePictureProvider(session, media.source),
-            )) {
-              AsyncValue(value: final Uint8List bytes?) => InteractiveViewer(
-                maxScale: 5,
-                child: NativeImage(bytes: bytes, child: Image.memory(bytes)),
-              ),
-              AsyncError(:final Object error) => Text(
-                pictureProblem(error),
-                style: const TextStyle(color: Colors.white),
-              ),
-              _ => const CircularProgressIndicator(),
-            },
-          ),
-        ),
-      ),
+      builder: (_) => _FullPhoto(session: session, media: media),
     ),
   );
+}
+
+/// Full-size view: the original file, not the thumbnail.
+class _FullPhoto extends HookConsumerWidget {
+  const new({required this.session, required this.media});
+  final LoomSession session;
+  final MediaInfo media;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    // What Save did, in place of the name for a few seconds.
+    final ValueNotifier<String?> notice = useState<String?>(null);
+    useEffect(() {
+      if (notice.value == null) return null;
+      final t = Timer(const Duration(seconds: 4), () => notice.value = null);
+      return t.cancel;
+    }, [notice.value]);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(
+          notice.value ?? media.filename,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          IconButton(
+            tooltip: "Save",
+            onPressed: () async {
+              final String said = await savePhoto(session, media);
+              if (c.mounted) notice.value = said;
+            },
+            icon: const Icon(Symbols.download_rounded),
+          ),
+        ],
+      ),
+      body: Center(
+        child: switch (ref.watch(wholePictureProvider(session, media.source))) {
+          AsyncValue(value: (:final Uint8List bytes, :final int eighths)?) =>
+            InteractiveViewer(
+              maxScale: 5,
+              child: NativeImage(
+                bytes: bytes,
+                child: Image(image: fullImage(bytes, eighths)),
+              ),
+            ),
+          AsyncError(:final Object error) => PhotoProblem(
+            session: session,
+            media: media,
+            error: error,
+          ),
+          _ => const CircularProgressIndicator(),
+        },
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(DiagnosticsProperty<MediaInfo>("media", media));
+  }
 }
 
 /// Builds with [MediaView.tileSize], and eases to the picture's own shape

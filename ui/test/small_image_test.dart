@@ -5,6 +5,7 @@ import "dart:typed_data";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/jpeg_scale.dart";
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/small_image.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
@@ -15,6 +16,7 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 import "black_png.dart";
+import "grey_jpeg.dart";
 
 // Anyone can set any file as their photo. A few kilobytes can hold a picture
 // that takes gigabytes to decode, so its size is asked of the decoder itself
@@ -60,6 +62,67 @@ void main() {
         .isA<PictureTooLarge>();
   });
 
+  // A phone's 108 and 200 megapixels, which the decoder makes smaller as it
+  // reads them.
+  testWidgets("a photo larger than that is decoded at a reduced size", (
+    t,
+  ) async {
+    final Uint8List photo = greyJpeg(12000, 9000);
+    check(await resolve(t, tileImage(photo))).equals((1600, 1200));
+    check(await resolve(t, SmallImage(photo, side: 256))).equals((341, 256));
+    // However large the tile, no more is decoded than it may have.
+    check(await resolve(t, SmallImage(photo, side: 9000, most: tilePixels)))
+        .equals((4500, 3375));
+    check(await t.runAsync(() => fullViewEighths(photo))).equals(4);
+    check(await resolve(t, fullImage(photo, 4))).equals((6000, 4500));
+    check(await t.runAsync(() => fullViewEighths(greyJpeg(16320, 12240))))
+        .equals(3);
+    // One the full view may have whole is not reduced.
+    check(await t.runAsync(() => fullViewEighths(greyJpeg(8000, 6000))))
+        .equals(8);
+    for (final Uint8List refused in [
+      greyJpeg(12000, 9000, progressive: true),
+      greyJpeg(20000, 20000),
+      blackPng(12000, 9000),
+    ]) {
+      final Object? said = await t.runAsync(() async {
+        try {
+          return await fullViewEighths(refused);
+        } on PictureTooLarge catch (e) {
+          return e;
+        }
+      });
+      check(said).isA<PictureTooLarge>();
+      check(await resolve(t, tileImage(refused))).isA<PictureTooLarge>();
+    }
+  });
+
+  test("only a JPEG with one plain scan is decoded at a reduced size", () {
+    final Uint8List plain = greyJpeg(64, 64);
+    check(decodesReduced(plain)).isTrue();
+    check(decodesReduced(greyJpeg(64, 64, progressive: true))).isFalse();
+    check(decodesReduced(blackPng(64, 64))).isFalse();
+    check(decodesReduced(Uint8List(0))).isFalse();
+    for (var end = 0; end < plain.length - 300; end++) {
+      // Cut off anywhere: no error, whatever the answer.
+      decodesReduced(Uint8List.sublistView(plain, 0, end));
+    }
+    // A scan with fewer colours than the frame: the rest come in others.
+    final int frame = _find(plain, 0xc0);
+    final colours = Uint8List.fromList(plain)..[frame + 9] = 3;
+    check(decodesReduced(colours)).isFalse();
+    // Two frames, of which a decoder could take either.
+    final int length = plain[frame + 3] + 2;
+    check(
+      decodesReduced(
+        Uint8List.fromList([
+          ...plain.sublist(0, frame + length),
+          ...plain.sublist(frame),
+        ]),
+      ),
+    ).isFalse();
+  });
+
   test(
     "a picture's size is read as it is drawn, without decoding it",
     () async {
@@ -84,28 +147,32 @@ void main() {
     }
   }
 
-  // The tile refuses such a picture and can still be tapped. What opens
-  // decodes the picture whole, so it asks first as well.
-  testWidgets("a full-size view says so instead of decoding a huge picture", (
-    t,
+  Event photo(String name, int width, int height, {String? thumbnail}) => Event(
+    id: "p",
+    roomId: "!r:example.org",
+    eventId: "p",
+    body: name,
+    time: DateTime(2026),
+    delivery: Delivery.received,
+    media: MediaInfo(
+      source: "whole",
+      filename: name,
+      mimetype: name.endsWith("png") ? "image/png" : "image/jpeg",
+      width: width,
+      height: height,
+      thumbnail: thumbnail,
+    ),
+    sender: "@quill:example.org",
+  );
+
+  /// Opens [photo] in the lightbox, and by a tap on its tile in the plain
+  /// view, and has [see] look at each.
+  Future<void> inBothViews(
+    WidgetTester t,
+    MockLoom session,
+    Event photo,
+    void Function() see,
   ) async {
-    final session = _Sends(blackPng(30000, 30000));
-    final photo = Event(
-      id: "p",
-      roomId: "!r:example.org",
-      eventId: "p",
-      body: "huge.png",
-      time: DateTime(2026),
-      delivery: Delivery.received,
-      media: const MediaInfo(
-        source: "huge",
-        filename: "huge.png",
-        mimetype: "image/png",
-        width: 30000,
-        height: 30000,
-      ),
-      sender: "@quill:example.org",
-    );
     for (final Widget view in [
       Lightbox(
         session: session,
@@ -137,17 +204,63 @@ void main() {
       if (view is Scaffold) {
         await t.tap(find.byType(MediaView));
         await settle(t);
+        check(find.byType(MediaView).evaluate()).isEmpty();
       }
-      check(find.text("This photo is too large to show.").evaluate())
-          .isNotEmpty();
-      check(
-        find.byType(RawImage).evaluate().where((e) {
-          return (e.widget as RawImage).image != null;
-        }),
-      ).isEmpty();
-      check(t.widgetList<Image>(find.byType(Image)).map((i) => i.image))
-          .every((image) => image.isA<SmallImage>());
+      see();
     }
+  }
+
+  // The tile refuses such a picture and can still be tapped. What opens
+  // decodes the picture whole, so it asks first as well.
+  testWidgets("a full-size view says so instead of decoding a huge picture", (
+    t,
+  ) async {
+    await inBothViews(
+      t,
+      _Sends(blackPng(30000, 30000), thumbnail: blackPng(80, 80)),
+      photo("huge.png", 30000, 30000, thumbnail: "small"),
+      () {
+        check(
+          find
+              .text("Too large to show in full. Save it to open it.")
+              .evaluate(),
+        ).isNotEmpty();
+        check(
+          find.text("Save").evaluate().length +
+              find.byTooltip("Save").evaluate().length,
+        ).equals(1);
+        // Its thumbnail, and nothing else, is decoded.
+        check(
+          t
+              .widgetList<RawImage>(find.byType(RawImage))
+              .map((i) => i.image?.width)
+              .nonNulls
+              .toSet(),
+        ).deepEquals({80});
+        check(t.widgetList<Image>(find.byType(Image)).map((i) => i.image))
+            .every((image) => image.isA<SmallImage>());
+      },
+    );
+  });
+
+  // No thumbnail either: the server made none, and the original is more than
+  // the core takes in its place.
+  testWidgets("a tap opens a phone's largest photo, whose tile has none", (
+    t,
+  ) async {
+    await inBothViews(
+      t,
+      _Sends(greyJpeg(12000, 9000)),
+      photo("phone.jpg", 12000, 9000),
+      () {
+        check(find.textContaining("Too large").evaluate()).isEmpty();
+        check(
+          t
+              .widgetList<RawImage>(find.byType(RawImage))
+              .map((i) => i.image?.width),
+        ).contains(6000);
+      },
+    );
   });
 
   // Its header says 1x1; its one frame says 65535x65535.
@@ -194,14 +307,34 @@ void main() {
   });
 }
 
+/// Where the segment [marker] starts.
+int _find(Uint8List jpeg, int marker) {
+  var i = 2;
+  while (jpeg[i + 1] != marker) {
+    i += 2 + (jpeg[i + 2] << 8 | jpeg[i + 3]);
+  }
+  return i;
+}
+
+/// A server that scales nothing: a tile gets what the core says then, unless
+/// the sender made a [thumbnail] or [bytes] are a face's.
 class _Sends extends MockLoom {
-  new(this.bytes);
+  new(this.bytes, {this.thumbnail});
   final Uint8List bytes;
+  final Uint8List? thumbnail;
   @override
   Future<List<int>> mediaBytes({
     required String source,
     int? width,
     int? height,
     Completer<void>? cancellation,
-  }) async => bytes;
+  }) async {
+    if (source == "small") return thumbnail!;
+    if (source == "whole" && width != null) {
+      throw Exception(
+        "media: too large, with nothing to load in place of a thumbnail",
+      );
+    }
+    return bytes;
+  }
 }

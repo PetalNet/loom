@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:io";
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
@@ -17,7 +16,6 @@ import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
-import "package:path_provider/path_provider.dart";
 import "package:share_plus/share_plus.dart";
 import "package:video_player/video_player.dart";
 
@@ -31,9 +29,11 @@ import "../../session/domain/session.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
 import "../data/copy_image.dart";
+import "../data/save_photo.dart";
 import "../data/share_files.dart"
     if (dart.library.js_interop) "../data/share_files_web.dart";
 import "../data/video_source.dart";
+import "photo_problem.dart";
 
 /// Lightbox A (stock2, 8) with the locked extras (lightbox2): black, the
 /// sender and time up top, swipe between the chat's photos, a thumbnail
@@ -408,28 +408,8 @@ class Lightbox extends HookWidget {
 
   String _mime(MediaInfo m) => m.mimetype ?? "image/jpeg";
 
-  Future<void> _save(Event e, ValueChanged<String> say) async {
-    try {
-      final MediaInfo m = e.media!;
-      final file = XFile.fromData(
-        await _bytes(e),
-        mimeType: _mime(m),
-        name: m.filename,
-      );
-      if (kIsWeb) {
-        // On the web saveTo downloads the file through the browser.
-        await file.saveTo(m.filename);
-      } else {
-        final Directory dir =
-            await getDownloadsDirectory() ??
-            await getApplicationDocumentsDirectory();
-        await file.saveTo("${dir.path}/${m.filename}");
-      }
-      say("Saved ${m.filename}");
-    } on Object {
-      say("Could not save this photo.");
-    }
-  }
+  Future<void> _save(Event e, ValueChanged<String> say) async =>
+      say(await savePhoto(session, e.media!));
 
   Future<void> _share(Event e, ValueChanged<String> say) async {
     try {
@@ -695,7 +675,7 @@ class _Photo extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final AsyncValue<Uint8List> bytes = ref.watch(
+    final AsyncValue<({Uint8List bytes, int eighths})> bytes = ref.watch(
       wholePictureProvider(session, media.source),
     );
     final TransformationController ctrl = useTransformationController();
@@ -733,7 +713,7 @@ class _Photo extends HookConsumerWidget {
           );
         }
 
-        if (bytes.value case final data?) {
+        if (bytes.value case (bytes: final data, :final eighths)?) {
           final double px = imageScale(
             data,
             dpr,
@@ -753,15 +733,15 @@ class _Photo extends HookConsumerWidget {
               valueListenable: ctrl,
               builder: (_, transform, _) {
                 // After opening, keep smooth sampling until a zoom makes a
-                // source pixel larger than a physical display pixel.
+                // decoded pixel larger than a physical display pixel.
                 final double zoom = transform.getMaxScaleOnAxis();
                 final bool magnified =
-                    zoom > 1 && openingScale * zoom * dpr / px > 1;
+                    zoom > 1 &&
+                    openingScale * zoom * dpr / (px * eighths / 8) > 1;
                 return NativeImage(
                   bytes: data,
-                  child: Image.memory(
-                    data,
-                    scale: px,
+                  child: Image(
+                    image: fullImage(data, eighths, scale: px),
                     gaplessPlayback: true,
                     filterQuality: magnified
                         ? FilterQuality.none
@@ -857,9 +837,13 @@ class _Photo extends HookConsumerWidget {
         }
         return Center(
           child: bytes.hasError
-              ? Text(
-                  pictureProblem(bytes.error),
-                  style: type(14, FontWeight.w400, Colors.white),
+              ? Padding(
+                  padding: clear,
+                  child: PhotoProblem(
+                    session: session,
+                    media: media,
+                    error: bytes.error,
+                  ),
                 )
               : const CircularProgressIndicator(color: Colors.white),
         );

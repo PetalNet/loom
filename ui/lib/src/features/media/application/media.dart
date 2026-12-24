@@ -89,12 +89,28 @@ Future<Uint8List> mediaBytes(
 SmallImage tileImage(Uint8List bytes) =>
     SmallImage(bytes, side: 1200, most: tilePixels);
 
-/// A picture for the views that decode it whole: its bytes, once the decoder
-/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// What a tile downloads: the thumbnail, else the photo itself. The box is not
+/// square, so the server scales the photo down instead of cropping it.
+({String source, int? width, int? height}) tileSource(MediaInfo m) =>
+    switch (m.thumbnail) {
+      final String thumbnail? => (source: thumbnail, width: null, height: null),
+      null => (source: m.source, width: 1200, height: 900),
+    };
+
+/// Whether a tile failed because the server made no thumbnail and the original
+/// is more than the core takes in its place (`check_whole_file`). Asking again
+/// gets the same answer, but the full-size view, which loads the original
+/// itself, may well show it.
+bool lacksThumbnail(Object? error) =>
+    error.toString().contains("in place of a thumbnail");
+
+/// A picture for the views that show it at its full size: its bytes, and in
+/// how many eighths of that size to decode them ([fullImage]), once the
+/// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+/// too many. A few kilobytes can hold a picture that takes gigabytes, and
 /// decoding that would end the app.
 @Riverpod(retry: noRetry)
-Future<Uint8List> wholePicture(
+Future<({Uint8List bytes, int eighths})> wholePicture(
   Ref ref,
   LoomSession session,
   String source,
@@ -102,14 +118,8 @@ Future<Uint8List> wholePicture(
   final Uint8List bytes = await ref.watch(
     mediaBytesProvider(session, source).future,
   );
-  await checkPicture(bytes, most: photoPixels);
-  return bytes;
+  return (bytes: bytes, eighths: await fullViewEighths(bytes));
 }
-
-/// What a full-size view says in place of a picture it can't show.
-String pictureProblem(Object? error) => error is PictureTooLarge
-    ? "This photo is too large to show."
-    : "Could not load this photo.";
 
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or

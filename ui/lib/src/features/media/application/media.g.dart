@@ -160,30 +160,35 @@ final class MediaBytesFamily extends $Family
   String toString() => r'mediaBytesProvider';
 }
 
-/// A picture for the views that decode it whole: its bytes, once the decoder
-/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// A picture for the views that show it at its full size: its bytes, and in
+/// how many eighths of that size to decode them ([fullImage]), once the
+/// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+/// too many. A few kilobytes can hold a picture that takes gigabytes, and
 /// decoding that would end the app.
 
 @ProviderFor(wholePicture)
 final wholePictureProvider = WholePictureFamily._();
 
-/// A picture for the views that decode it whole: its bytes, once the decoder
-/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// A picture for the views that show it at its full size: its bytes, and in
+/// how many eighths of that size to decode them ([fullImage]), once the
+/// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+/// too many. A few kilobytes can hold a picture that takes gigabytes, and
 /// decoding that would end the app.
 
 final class WholePictureProvider
     extends
         $FunctionalProvider<
-          AsyncValue<Uint8List>,
-          Uint8List,
-          FutureOr<Uint8List>
+          AsyncValue<({Uint8List bytes, int eighths})>,
+          ({Uint8List bytes, int eighths}),
+          FutureOr<({Uint8List bytes, int eighths})>
         >
-    with $FutureModifier<Uint8List>, $FutureProvider<Uint8List> {
-  /// A picture for the views that decode it whole: its bytes, once the decoder
-  /// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-  /// more. A few kilobytes can hold a picture that takes gigabytes, and
+    with
+        $FutureModifier<({Uint8List bytes, int eighths})>,
+        $FutureProvider<({Uint8List bytes, int eighths})> {
+  /// A picture for the views that show it at its full size: its bytes, and in
+  /// how many eighths of that size to decode them ([fullImage]), once the
+  /// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+  /// too many. A few kilobytes can hold a picture that takes gigabytes, and
   /// decoding that would end the app.
   WholePictureProvider._({
     required WholePictureFamily super.from,
@@ -208,11 +213,12 @@ final class WholePictureProvider
 
   @$internal
   @override
-  $FutureProviderElement<Uint8List> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
+  $FutureProviderElement<({Uint8List bytes, int eighths})> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
 
   @override
-  FutureOr<Uint8List> create(Ref ref) {
+  FutureOr<({Uint8List bytes, int eighths})> create(Ref ref) {
     final argument = this.argument as (LoomSession, String);
     return wholePicture(ref, argument.$1, argument.$2);
   }
@@ -228,15 +234,20 @@ final class WholePictureProvider
   }
 }
 
-String _$wholePictureHash() => r'93959006040373dbec78c66cf5fab90a05cac522';
+String _$wholePictureHash() => r'fbacf24b9533be1d68064680e9e859a861c0cb32';
 
-/// A picture for the views that decode it whole: its bytes, once the decoder
-/// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-/// more. A few kilobytes can hold a picture that takes gigabytes, and
+/// A picture for the views that show it at its full size: its bytes, and in
+/// how many eighths of that size to decode them ([fullImage]), once the
+/// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+/// too many. A few kilobytes can hold a picture that takes gigabytes, and
 /// decoding that would end the app.
 
 final class WholePictureFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<Uint8List>, (LoomSession, String)> {
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<({Uint8List bytes, int eighths})>,
+          (LoomSession, String)
+        > {
   WholePictureFamily._()
     : super(
         retry: noRetry,
@@ -246,9 +257,10 @@ final class WholePictureFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// A picture for the views that decode it whole: its bytes, once the decoder
-  /// has said they hold at most [photoPixels]. Throws [PictureTooLarge] for
-  /// more. A few kilobytes can hold a picture that takes gigabytes, and
+  /// A picture for the views that show it at its full size: its bytes, and in
+  /// how many eighths of that size to decode them ([fullImage]), once the
+  /// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
+  /// too many. A few kilobytes can hold a picture that takes gigabytes, and
   /// decoding that would end the app.
 
   WholePictureProvider call(LoomSession session, String source) =>
