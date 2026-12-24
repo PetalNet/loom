@@ -12,7 +12,7 @@ import "download_name.dart";
 /// Returns what to tell the person about it.
 Future<String> savePhoto(LoomSession session, MediaInfo media) async {
   try {
-    final String name = downloadName(media.filename);
+    String name = downloadName(media.filename);
     final file = XFile.fromData(
       Uint8List.fromList(await session.resolveMediaBytes(source: media.source)),
       mimeType: media.mimetype ?? "image/jpeg",
@@ -25,6 +25,10 @@ Future<String> savePhoto(LoomSession session, MediaInfo media) async {
       final Directory dir =
           await getDownloadsDirectory() ??
           await getApplicationDocumentsDirectory();
+      // Cameras and bridges reuse names, and saveTo replaces a file.
+      for (var copy = 1; File("${dir.path}/$name").existsSync(); copy++) {
+        name = downloadName(media.filename, copy: copy);
+      }
       await file.saveTo("${dir.path}/$name");
     }
     return "Saved $name";
