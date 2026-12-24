@@ -6,6 +6,7 @@ import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/notice_policy.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
@@ -106,6 +107,24 @@ void main() {
     // The chat still belongs to the Matrix account.
     check(p.account("!beeper:x")).equals(p.account("!plain:x"));
     check(p.accountLabel("!beeper:x", matrix)).equals("Matrix");
+  });
+
+  test("a notification names only an account the user named", () async {
+    final session = MockLoom();
+    final p = await Control.load(session.userId());
+    final beeper = _room("!beeper:x", partner: "@wren:beeper.com");
+    final plain = _room("!plain:x", partner: "@otto:example.org");
+    p.updateRooms([beeper, plain]);
+    // Beeper is the chat's badge, not the account's name.
+    for (final room in [beeper, plain]) {
+      final notice = await NoticePolicy.load(session, room.id, snapshot: p);
+      check(because: room.id, notice.preview).equals(NoticePreview.full);
+      check(because: room.id, notice.label).isNull();
+    }
+    await p.set("name", "Home", scope: p.account(beeper.id));
+    check(
+      (await NoticePolicy.load(session, beeper.id, snapshot: p)).label,
+    ).equals("Home");
   });
 
   test("a name and icon chosen for the Matrix account still win", () async {

@@ -128,9 +128,11 @@ Future<NoticePolicy> _resolve(
     }
   }
   final canIdentify = preview != NoticePreview.private;
-  final String? icon = canIdentify ? prefs.icon(id) : null;
-  final String label = canIdentify ? prefs.label(id, "") : "";
-  final String subtext = [
+  final icon = canIdentify ? prefs.icon(id) : null;
+  // Only a name chosen for the account: the app the other person uses
+  // (#434) is the chat's badge, not something a notification says.
+  final label = canIdentify ? prefs.accountLabel(id, "") : "";
+  final subtext = [
     if (icon != null && icon.startsWith("emoji:")) icon.substring(6),
     if (label.isNotEmpty) label,
   ].join(" ");
