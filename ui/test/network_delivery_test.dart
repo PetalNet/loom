@@ -48,7 +48,7 @@ void main() {
           cacheStorageProvider.overrideWithValue(null),
           openBubblesProvider.overrideWithValue(network),
         ],
-        child: MaterialApp(home: ChatAccounts(session: session)),
+        child: const MaterialApp(home: ChatAccounts()),
       ),
     );
     await t.pumpAndSettle();

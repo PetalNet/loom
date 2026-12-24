@@ -3,6 +3,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/chat_accounts.dart";
@@ -51,16 +52,19 @@ Future<void> _open(WidgetTester t, _Harbour session) async {
   await t.pumpWidget(
     ProviderScope(
       overrides: previewOverrides(session),
-      child: MaterialApp(home: AssignChats(session, Network.discord)),
+      child: const MaterialApp(home: AssignChats(Network.discord)),
     ),
   );
   await t.pumpAndSettle();
 }
 
 Control _control(WidgetTester t) {
-  final Finder page = find.byType(AssignChats);
-  return ProviderScope.containerOf(t.element(page))
-      .read(controlProvider(t.widget<AssignChats>(page).session));
+  final ProviderContainer container = ProviderScope.containerOf(
+    t.element(find.byType(AssignChats)),
+  );
+  return container.read(
+    controlProvider(container.read(currentSessionProvider)),
+  );
 }
 
 void main() {

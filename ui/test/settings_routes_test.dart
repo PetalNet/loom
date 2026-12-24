@@ -70,11 +70,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          home: RouteSettingsPage(
-            session: session,
-            person: person,
-            selected: id,
-          ),
+          home: RouteSettingsPage(person: person, selected: id),
         ),
       ),
     );

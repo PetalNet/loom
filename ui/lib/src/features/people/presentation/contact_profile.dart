@@ -1333,7 +1333,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                       onPressed: () => unawaited(
                         context.openPage<void>(
                           RouteSettingsPage(
-                            session: widget.session,
                             person: p,
                             selected: newestRoute.route.roomId,
                           ),

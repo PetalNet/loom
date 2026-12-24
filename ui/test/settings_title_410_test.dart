@@ -28,7 +28,7 @@ Future<void> _settings(
           data: MediaQuery.of(c).copyWith(disableAnimations: still),
           child: child!,
         ),
-        home: SettingsPage(session: session),
+        home: const SettingsPage(),
       ),
     ),
   );

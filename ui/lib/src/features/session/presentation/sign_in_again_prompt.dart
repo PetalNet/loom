@@ -27,16 +27,12 @@ class SignInAgainPrompt extends ConsumerWidget {
     ref.listen(syncStatusProvider(session), (before, now) {
       final String? status = now.value;
       if (!syncEnded(status) || before?.value == status) return;
-      unawaited(_ask(context, session, status!));
+      unawaited(_ask(context, status!));
     });
     return child;
   }
 
-  Future<void> _ask(
-    BuildContext context,
-    LoomSession session,
-    String status,
-  ) async {
+  Future<void> _ask(BuildContext context, String status) async {
     if (!context.mounted) return;
     final bool review = await context.confirm(
       title: "Sign in again?",
@@ -54,8 +50,6 @@ class SignInAgainPrompt extends ConsumerWidget {
           "you sign out.",
     );
     if (!review || !context.mounted) return;
-    await context.openPage<void>(
-      settingsPage(session: session, initialPage: "account"),
-    );
+    await context.openPage<void>(settingsPage(initialPage: "account"));
   }
 }

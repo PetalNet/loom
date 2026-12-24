@@ -102,11 +102,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
               case _MenuAction.settings:
                 unawaited(
                   c.openPage<void>(
-                    RouteSettingsPage(
-                      session: session,
-                      person: p,
-                      selected: route.roomId,
-                    ),
+                    RouteSettingsPage(person: p, selected: route.roomId),
                   ),
                 );
             }

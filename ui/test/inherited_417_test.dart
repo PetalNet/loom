@@ -99,7 +99,7 @@ void main() {
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: ChatAccounts(session: session)),
+        child: const MaterialApp(home: ChatAccounts()),
       ),
     );
     await t.pumpAndSettle();

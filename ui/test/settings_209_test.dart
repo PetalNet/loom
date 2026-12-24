@@ -54,7 +54,7 @@ Future<void> _settings(WidgetTester tester, {double width = 390}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: previewOverrides(session),
-      child: MaterialApp(home: SettingsPage(session: session)),
+      child: const MaterialApp(home: SettingsPage()),
     ),
   );
   await tester.pumpAndSettle();
@@ -232,7 +232,7 @@ void main() {
                   run: (action) async {
                     actions.add(action);
                     await c.openPage<void>(
-                      SettingsPage(session: session, initialPage: "swipes"),
+                      const SettingsPage(initialPage: "swipes"),
                     );
                   },
                   child: const ListTile(title: Text("Inbox row")),
@@ -318,8 +318,7 @@ void main() {
             home: Scaffold(
               body: Builder(
                 builder: (c) => TextButton(
-                  onPressed: () =>
-                      c.openPage<void>(SettingsPage(session: session)),
+                  onPressed: () => c.openPage<void>(const SettingsPage()),
                   child: const Text("Open settings"),
                 ),
               ),
@@ -400,8 +399,7 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (c) => TextButton(
-                onPressed: () =>
-                    c.openPage<void>(SettingsPage(session: session)),
+                onPressed: () => c.openPage<void>(const SettingsPage()),
                 child: const Text("Open settings"),
               ),
             ),

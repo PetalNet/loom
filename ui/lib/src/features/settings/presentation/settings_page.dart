@@ -1,5 +1,5 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -20,6 +20,7 @@ import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_note_settings.dart";
@@ -41,11 +42,11 @@ typedef _Category = ({
 });
 
 class SettingsPage extends HookConsumerWidget {
-  const new({required this.session, this.initialPage, super.key});
-  final LoomSession session;
+  const new({this.initialPage, super.key});
   final String? initialPage;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool wide = c.isWide;
     // The pages open above the Settings list, oldest first. A link from one
     // page into another adds to it, so Back returns to the page the link was
@@ -388,15 +389,15 @@ class SettingsPage extends HookConsumerWidget {
       ),
     );
     Widget detail(String active) => switch (active) {
-      "account" => AccountDevices(session: session),
-      "networks" => ChatAccounts(session: session),
-      "bridges" => BridgeManager(session: session),
+      "account" => const AccountDevices(),
+      "networks" => const ChatAccounts(),
+      "bridges" => const BridgeManager(),
       "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
       "verification" => const VerificationPage(),
       "ignored" => const IgnoredPeople(),
-      "swipes" => SwipeSettings(session: session),
-      "reactions" => ReactionSettings(session: session),
+      "swipes" => const SwipeSettings(),
+      "reactions" => const ReactionSettings(),
       "transcripts" when transcripts => const VoiceNoteSettings(),
       "chats" => section("Chats", [
         SettingsGroup(null, [
@@ -645,8 +646,6 @@ class SettingsPage extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("initialPage", initialPage));
+    properties.add(StringProperty("initialPage", initialPage));
   }
 }

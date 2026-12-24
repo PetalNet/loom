@@ -287,7 +287,7 @@ class _AccountHome extends HookConsumerWidget {
         : kDebugMode && session is MockLoom && session.replyLines
         ? ReplyLineLab(session: session, onClose: () => preview.value = null)
         : settings
-        ? settingsPage(session: session)
+        ? settingsPage()
         : _Started(key: ObjectKey(session), session: session, room: room);
   }
 

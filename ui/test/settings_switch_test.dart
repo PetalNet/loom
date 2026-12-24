@@ -29,9 +29,7 @@ void main() {
       await t.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            home: SettingsPage(session: session, initialPage: page),
-          ),
+          child: MaterialApp(home: SettingsPage(initialPage: page)),
         ),
       );
       await t.pumpAndSettle();

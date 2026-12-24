@@ -301,8 +301,8 @@ void main() {
             ...previewOverrides(session),
             launchWallpaperProvider.overrideWithValue(launch),
           ],
-          child: MaterialApp(
-            home: SettingsPage(session: session, initialPage: "appearance"),
+          child: const MaterialApp(
+            home: SettingsPage(initialPage: "appearance"),
           ),
         ),
       );

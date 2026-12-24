@@ -24,6 +24,7 @@ import "../../networks/registry.dart"
         roomMapProvider;
 import "../../push/application/push.dart";
 import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "chat_preferences.dart";
@@ -114,13 +115,7 @@ Future<Set<String>> applyRouteSettings(
 }
 
 class RouteSettingsPage extends ConsumerStatefulWidget {
-  const new({
-    required this.session,
-    required this.person,
-    required this.selected,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.person, required this.selected, super.key});
   final Contact person;
   final String selected;
 
@@ -131,7 +126,6 @@ class RouteSettingsPage extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(StringProperty("selected", selected));
   }
@@ -153,7 +147,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
   }
 
   Future<void> _readMentionsOnly(String room, {bool again = false}) async {
-    final Object account = widget.session;
+    final Object account = ref.read(currentSessionProvider);
     if (account is! AccountAlerts) return;
     if (_mentionsOnly.containsKey(room) && !again) return;
     try {
@@ -187,7 +181,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final LoomSession session = widget.session;
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control prefs = ref.watch(controlProvider(session));
     final Map<String, Endpoint> routes = {
       for (final r in widget.person.routes) r.roomId: r,
@@ -379,9 +373,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   "Tapbacks",
                   detail:
                       "Favorite · ${source("reaction.favorite")}  ${reactions.favorite.isEmpty ? "Off" : reactions.favorite}\nQuick reactions · ${source("reaction.quick")}",
-                  onTap: () => context.openPage<void>(
-                    ReactionSettings(session: session, scope: scope),
-                  ),
+                  onTap: () =>
+                      context.openPage<void>(ReactionSettings(scope: scope)),
                 )
               else
                 const SettingsRow(

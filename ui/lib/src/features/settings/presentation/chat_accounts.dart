@@ -32,6 +32,7 @@ import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
+import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
@@ -95,10 +96,10 @@ Widget _badge(
 }
 
 class ChatAccounts extends ConsumerWidget {
-  const new({required this.session, super.key});
-  final LoomSession session;
+  const new({super.key});
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
     final Iterable<RoomSummary> rooms = ref
         .watch(roomMapProvider(session))
@@ -141,7 +142,7 @@ class ChatAccounts extends ConsumerWidget {
         custom ?? (apple ? n.label : original),
         detail: custom != null && !apple ? "$original · $detail" : detail,
         leading: AccountMark(network: n, scope: id, size: 36),
-        onTap: () => c.openPage<void>(_AccountPage(session, n, id)),
+        onTap: () => c.openPage<void>(_AccountPage(n, id)),
       );
     }
 
@@ -162,8 +163,7 @@ class ChatAccounts extends ConsumerWidget {
                     group.key.label,
                     leading: Mark(group.key, size: 36),
                     detail: "${_count(group.value.length)} · Choose an account",
-                    onTap: () =>
-                        c.openPage<void>(AssignChats(session, group.key)),
+                    onTap: () => c.openPage<void>(AssignChats(group.key)),
                   ),
               ]),
               const SettingsNote(Symbols.help_rounded, noAccountNote),
@@ -177,22 +177,16 @@ class ChatAccounts extends ConsumerWidget {
       ),
     );
   }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
-  }
 }
 
 /// Moves a network's chats to one of its accounts, a new local label, or
 /// back to no account: check the chats, then say where they go.
 class AssignChats extends HookConsumerWidget {
-  const new(this.session, this.network, {super.key});
-  final LoomSession session;
+  const new(this.network, {super.key});
   final Network network;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
     final List<RoomSummary> all = ref
         .watch(roomMapProvider(session))
@@ -244,7 +238,6 @@ class AssignChats extends HookConsumerWidget {
           await showDialog<({String? account, String? name})>(
             context: c,
             builder: (_) => _AssignDialog(
-              session: session,
               network: network,
               count: chosen.length,
               accounts: {
@@ -439,9 +432,7 @@ class AssignChats extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(EnumProperty<Network>("network", network));
+    properties.add(EnumProperty<Network>("network", network));
   }
 }
 
@@ -678,13 +669,11 @@ class _AssignBar extends StatelessWidget {
 /// name of a new one, or neither to leave the chats with no account.
 class _AssignDialog extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.network,
     required this.count,
     required this.accounts,
     required this.removable,
   });
-  final LoomSession session;
   final Network network;
   final int count;
   final Set<String> accounts;
@@ -697,6 +686,7 @@ class _AssignDialog extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
     final ThemeData theme = Theme.of(c);
     final ValueNotifier<String?> choice = useState<String?>(
@@ -830,7 +820,6 @@ class _AssignDialog extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(EnumProperty<Network>("network", network))
       ..add(IntProperty("count", count))
       ..add(IterableProperty<String>("accounts", accounts))
@@ -839,12 +828,12 @@ class _AssignDialog extends HookConsumerWidget {
 }
 
 class _AccountPage extends HookConsumerWidget {
-  const new(this.session, this.network, this.scope);
-  final LoomSession session;
+  const new(this.network, this.scope);
   final Network network;
   final String scope;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
     final apple = scope == localApple;
     final OpenBubblesNetwork local = useListenable(
@@ -1057,14 +1046,14 @@ class _AccountPage extends HookConsumerWidget {
               ]),
             if (pushSupported && apple) IMessageDelivery(session: session),
             if (pushSupported && matrix && session is LiveSession)
-              MatrixDeliveryControls(session: session as LiveSession),
+              MatrixDeliveryControls(session: session),
             SettingsGroup("Messaging", [
               if (bridged)
                 SettingsRow(
                   "Review chat assignments",
                   detail: "${_count(count)} assigned",
                   leading: const Icon(Symbols.account_tree_rounded),
-                  onTap: () => c.openPage<void>(AssignChats(session, network)),
+                  onTap: () => c.openPage<void>(AssignChats(network)),
                 ),
               SettingsRow(
                 "Reactions",
@@ -1076,9 +1065,7 @@ class _AccountPage extends HookConsumerWidget {
                     ? "Available in ${_count(count)}"
                     : "Available in $reacting of ${_count(count)}",
                 leading: const Icon(Symbols.add_reaction_rounded),
-                onTap: () => c.openPage<void>(
-                  ReactionSettings(session: session, scope: scope),
-                ),
+                onTap: () => c.openPage<void>(ReactionSettings(scope: scope)),
               ),
               if (!apple || !pushSupported)
                 SettingsRow(
@@ -1139,7 +1126,6 @@ class _AccountPage extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(EnumProperty<Network>("network", network))
       ..add(StringProperty("scope", scope));
   }

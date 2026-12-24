@@ -133,7 +133,7 @@ Future<void> _settings(WidgetTester t, _Bridged session) async {
   await t.pumpWidget(
     ProviderScope(
       overrides: previewOverrides(session),
-      child: MaterialApp(home: SettingsPage(session: session)),
+      child: const MaterialApp(home: SettingsPage()),
     ),
   );
   await t.pumpAndSettle();

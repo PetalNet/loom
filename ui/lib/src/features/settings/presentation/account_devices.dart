@@ -125,8 +125,7 @@ String _appleSync(OpenBubblesNetwork local) =>
 /// this device's security. Devices have their own page ([AccountSessions]),
 /// and what syncs sits behind the header's sync indicator.
 class AccountDevices extends ConsumerStatefulWidget {
-  const new({required this.session, this.service, super.key});
-  final LoomSession session;
+  const new({this.service, super.key});
 
   /// The account's profile and devices. Left out, a signed-in session
   /// supplies its own and the offline preview has none.
@@ -138,14 +137,14 @@ class AccountDevices extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<AccountService?>("service", service));
+    properties.add(DiagnosticsProperty<AccountService?>("service", service));
   }
 }
 
 class _Devices extends ConsumerState<AccountDevices> {
-  LoomSession get _session => widget.session;
+  /// The account this page opened on. Signing out waits on several steps, and
+  /// the page may be gone before the last one, so it holds the session itself.
+  late final LoomSession _session = ref.read(currentSessionProvider);
   LiveSession get _live => _session as LiveSession;
   late final AccountService? _service =
       widget.service ??
@@ -386,7 +385,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _SyncDetails(session: _session, live: _service != null),
+    builder: (_) => _SyncDetails(live: _service != null),
   );
 
   Widget syncIndicator(_Sync state) {
@@ -737,11 +736,7 @@ class _Devices extends ConsumerState<AccountDevices> {
                       },
                       onTap: () async {
                         await context.openPage<void>(
-                          AccountSessions(
-                            session: _session,
-                            service: service,
-                            initial: _devices,
-                          ),
+                          AccountSessions(service: service, initial: _devices),
                         );
                         if (mounted) await refresh();
                       },
@@ -759,8 +754,7 @@ class _Devices extends ConsumerState<AccountDevices> {
 /// What the sync indicator opens: each thing that syncs, with its own state.
 /// Contacts can be nudged from here, or unlocked with the recovery key.
 class _SyncDetails extends ConsumerStatefulWidget {
-  const new({required this.session, required this.live});
-  final LoomSession session;
+  const new({required this.live});
 
   /// False in the offline preview, which has no contacts to sync.
   final bool live;
@@ -771,9 +765,7 @@ class _SyncDetails extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<bool>("live", live));
+    properties.add(DiagnosticsProperty<bool>("live", live));
   }
 }
 
@@ -824,12 +816,11 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ThemeData theme = Theme.of(context);
-    final AsyncValue<String> sync = ref.watch(
-      syncStatusProvider(widget.session),
-    );
+    final AsyncValue<String> sync = ref.watch(syncStatusProvider(session));
     final AddressBook? contacts = widget.live
-        ? ref.watch(addressBookProvider(widget.session))
+        ? ref.watch(addressBookProvider(session))
         : null;
     final bool apple = ref.watch(localIMessageProvider);
     return SafeArea(

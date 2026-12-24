@@ -51,7 +51,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: SettingsPage(session: session)),
+        child: const MaterialApp(home: SettingsPage()),
       ),
     );
     await t.pumpAndSettle();

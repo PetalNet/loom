@@ -15,6 +15,7 @@ import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/open_chat.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../domain/bridge_commands.dart";
 
@@ -25,7 +26,8 @@ typedef _Bot = ({RoomSummary room, Contact chat});
 /// ([ownBridgeBot]). A member that only calls itself a bridge bot gets no
 /// buttons here: they would send it "login" and open its chat to ask for a
 /// code.
-List<_Bot> _bots(WidgetRef ref, LoomSession session) {
+List<_Bot> _bots(WidgetRef ref) {
+  final LoomSession session = ref.watch(currentSessionProvider);
   final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
   final IList<Contact> chats = ref.watch(contactsProvider(session));
   return [
@@ -42,12 +44,11 @@ List<_Bot> _bots(WidgetRef ref, LoomSession session) {
 /// Settings > Bridges, the mautrix bot manager (#437): every bridge bot this
 /// account talks to, each one tap from what it can do and from its chat.
 class BridgeManager extends ConsumerWidget {
-  const new({required this.session, super.key});
-  final LoomSession session;
+  const new({super.key});
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final List<_Bot> bots = _bots(ref, session);
+    final List<_Bot> bots = _bots(ref);
     return Scaffold(
       appBar: AppBar(title: const Text("Bridges")),
       body: SafeArea(
@@ -64,8 +65,7 @@ class BridgeManager extends ConsumerWidget {
                       if (bot.room.name != bot.chat.name) bot.room.name,
                     ].join(" · ").orNull,
                     leading: Avatar(bot.chat, size: 40),
-                    onTap: () =>
-                        c.openPage<void>(_BridgePage(session, bot.room.id)),
+                    onTap: () => c.openPage<void>(_BridgePage(bot.room.id)),
                   ),
               ]),
             SettingsNote(
@@ -84,12 +84,6 @@ class BridgeManager extends ConsumerWidget {
       ),
     );
   }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
-  }
 }
 
 extension on String {
@@ -99,16 +93,13 @@ extension on String {
 /// One bridge: its bot's chat, and a button for each thing the bot can be
 /// asked that needs nothing more typed.
 class _BridgePage extends ConsumerWidget {
-  const new(this.session, this.roomId);
-  final LoomSession session;
+  const new(this.roomId);
   final String roomId;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final _Bot? bot = _bots(
-      ref,
-      session,
-    ).where((b) => b.room.id == roomId).firstOrNull;
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final _Bot? bot = _bots(ref).where((b) => b.room.id == roomId).firstOrNull;
     // The chat was left while this page was open.
     if (bot == null) {
       return Scaffold(appBar: AppBar(title: const Text("Bridges")));
@@ -206,8 +197,6 @@ class _BridgePage extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("roomId", roomId));
+    properties.add(StringProperty("roomId", roomId));
   }
 }

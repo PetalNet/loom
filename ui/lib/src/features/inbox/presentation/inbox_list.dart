@@ -9,7 +9,6 @@ class _SearchBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(currentSessionProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: Container(
@@ -50,9 +49,7 @@ class _SearchBar extends ConsumerWidget {
             // (o.png), so account and settings sit in
             // the search pill. Ringed so it reads as
             // a button (#408).
-            AccountButton(
-              onPressed: () => c.openSettings(settingsPage(session: session)),
-            ),
+            AccountButton(onPressed: () => c.openSettings(settingsPage())),
           ],
         ),
       ),
@@ -561,11 +558,7 @@ class _InboxTile extends ConsumerWidget {
 
     void swipe(SwipeChoice action) {
       if (action == SwipeChoice.setup) {
-        unawaited(
-          c.openPage<void>(
-            settingsPage(session: session, initialPage: "swipes"),
-          ),
-        );
+        unawaited(c.openPage<void>(settingsPage(initialPage: "swipes")));
       } else if (action != SwipeChoice.none) {
         unawaited(actions.apply(entry, ChatAction.values.byName(action.name)));
       }

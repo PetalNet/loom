@@ -184,9 +184,7 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
         transcriptsProvider.overrideWithValue(null),
         openBubblesProvider.overrideWithValue(phone),
       ],
-      child: MaterialApp(
-        home: AccountDevices(session: session, service: account),
-      ),
+      child: MaterialApp(home: AccountDevices(service: account)),
     ),
   );
   await t.pump();
@@ -229,9 +227,7 @@ Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
   await t.pumpWidget(
     ProviderScope(
       overrides: previewOverrides(session),
-      child: MaterialApp(
-        home: AccountDevices(session: session, service: account),
-      ),
+      child: MaterialApp(home: AccountDevices(service: account)),
     ),
   );
   if (signedIn) {
@@ -592,7 +588,7 @@ void main() {
           home: Consumer(
             builder: (_, ref, _) => ref.watch(accountProvider).value == null
                 ? const Text("Signed out")
-                : AccountDevices(session: session),
+                : const AccountDevices(),
           ),
         ),
       ),

@@ -30,12 +30,10 @@ void warmScreens() {
 }
 
 /// The Settings screen, open at [initialPage] if given.
-Widget settingsPage({required LoomSession session, String? initialPage}) =>
-    Deferred(
-      library: settingsLibrary,
-      builder: (_) =>
-          settings.SettingsPage(session: session, initialPage: initialPage),
-    );
+Widget settingsPage({String? initialPage}) => Deferred(
+  library: settingsLibrary,
+  builder: (_) => settings.SettingsPage(initialPage: initialPage),
+);
 
 /// Opens the photo viewer over [items] at [at]. Its page opens on the tap
 /// whether or not the viewer has downloaded, so a second tap cannot open a

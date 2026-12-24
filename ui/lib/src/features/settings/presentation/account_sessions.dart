@@ -2,13 +2,14 @@ import "dart:async";
 
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, IterableProperty;
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/ago.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/settings_rows.dart";
-import "../../session/domain/session.dart";
+import "../../session/application/account.dart";
 import "../application/account_service.dart";
 
 /// Asks for one line of text. A [secret] is hidden while typed and returned
@@ -57,14 +58,8 @@ Future<String?> askText(
 
 /// The devices signed in to the account, one short row each. Tapping a row
 /// offers to rename it or, for another device, sign it out.
-class AccountSessions extends StatefulWidget {
-  const new({
-    required this.session,
-    required this.service,
-    this.initial,
-    super.key,
-  });
-  final LoomSession session;
+class AccountSessions extends ConsumerStatefulWidget {
+  const new({required this.service, this.initial, super.key});
   final AccountService service;
 
   /// What the account page already loaded, shown until this page's own
@@ -72,19 +67,18 @@ class AccountSessions extends StatefulWidget {
   final List<AccountRow>? initial;
 
   @override
-  State<AccountSessions> createState() => _Sessions();
+  ConsumerState<AccountSessions> createState() => _Sessions();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<AccountService>("service", service))
       ..add(IterableProperty<AccountRow>("initial", initial));
   }
 }
 
-class _Sessions extends State<AccountSessions> {
+class _Sessions extends ConsumerState<AccountSessions> {
   late List<AccountRow>? _devices = widget.initial;
   bool _failed = false;
   bool _busy = false;
@@ -151,7 +145,7 @@ class _Sessions extends State<AccountSessions> {
 
   Future<void> _revoke(AccountRow row) => _run(() async {
     final id = row["id"]! as String;
-    final String user = widget.session.userId();
+    final String user = ref.read(currentSessionProvider).userId();
     if (row["current"] != false ||
         !await context.confirm(
           title: "Sign out ${_name(row)}?",

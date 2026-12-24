@@ -271,11 +271,7 @@ void main() {
       ProviderScope(
         overrides: previewOverrides(session),
         child: MaterialApp(
-          home: RouteSettingsPage(
-            session: session,
-            person: person,
-            selected: id,
-          ),
+          home: RouteSettingsPage(person: person, selected: id),
         ),
       ),
     );

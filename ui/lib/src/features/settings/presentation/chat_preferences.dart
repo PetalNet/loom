@@ -1,7 +1,7 @@
 import "dart:convert";
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty, kIsWeb;
+    show DiagnosticPropertiesBuilder, FlagProperty, kIsWeb;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -12,6 +12,7 @@ import "../../../components/settings_rows.dart";
 import "../../composer/presentation/emoji_panel.dart";
 import "../../conversation/presentation/message_menu.dart";
 import "../../networks/reaction_catalog.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "inherited.dart";
@@ -52,10 +53,10 @@ Widget _note(BuildContext context, IconData icon, String text) =>
     SettingsNote(icon, text);
 
 class SwipeSettings extends ConsumerWidget {
-  const new({required this.session, super.key});
-  final LoomSession session;
+  const new({super.key});
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control prefs = ref.watch(controlProvider(session));
     final ThemeData theme = Theme.of(c);
     final ColorScheme colors = theme.colorScheme;
@@ -153,12 +154,6 @@ class SwipeSettings extends ConsumerWidget {
       ]),
     );
   }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
-  }
 }
 
 const _favorite = "reaction.favorite";
@@ -195,12 +190,12 @@ List<String> decodeShortcuts(String value, {Network? service}) {
 );
 
 class ReactionSettings extends ConsumerWidget {
-  const new({required this.session, this.scope, super.key});
-  final LoomSession session;
+  const new({this.scope, super.key});
   final String? scope;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Control prefs = ref.watch(controlProvider(session));
     final Network? service = prefs.scopeNetwork(scope);
     final Map<String, String>? choices = reactionCatalog(service);
@@ -415,8 +410,8 @@ class ReactionSettings extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(FlagProperty("hasScope", value: scope != null, ifTrue: "scoped"));
+    properties.add(
+      FlagProperty("hasScope", value: scope != null, ifTrue: "scoped"),
+    );
   }
 }

@@ -57,7 +57,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: SwipeSettings(session: session)),
+        child: const MaterialApp(home: SwipeSettings()),
       ),
     );
     await t.pumpAndSettle();
@@ -80,7 +80,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: previewOverrides(session),
-        child: MaterialApp(home: ReactionSettings(session: session)),
+        child: const MaterialApp(home: ReactionSettings()),
       ),
     );
     await t.pumpAndSettle();
@@ -106,9 +106,7 @@ void main() {
       await t.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            home: ReactionSettings(session: session, scope: scope),
-          ),
+          child: const MaterialApp(home: ReactionSettings(scope: scope)),
         ),
       );
       await t.pumpAndSettle();
