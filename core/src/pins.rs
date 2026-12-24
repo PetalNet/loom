@@ -8,7 +8,11 @@
 //! banner is given is one cleaned line per message. Pinning and unpinning
 //! read this account's power and the server's current list again when
 //! asked, so neither rests on what a page showed.
-use crate::{LoomClient, SdkResult, SubscriptionStop, is_state, preview_text, profile_name};
+use crate::{
+    LoomClient, SdkResult, SubscriptionStop, is_state, preview_text,
+    room_details::{drawable, shows},
+    sender_name,
+};
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use matrix_sdk::ruma::{
@@ -28,7 +32,7 @@ const LINE_LIMIT: usize = 160;
 /// The longest text given for a message to be read in full, in characters.
 const TEXT_LIMIT: usize = 4000;
 
-/// The longest sender name the banner is given, in characters.
+/// The longest name of a person that is given out, in characters.
 const NAME_LIMIT: usize = 60;
 
 /// The most pinned messages the banner is given, and the most Loom will
@@ -40,7 +44,8 @@ const MAX_PINS: usize = 100;
 pub struct PinnedMessage {
     pub event_id: String,
     pub sender: String,
-    /// The sender's name in the room, cleaned like `body`.
+    /// The sender's name in the room, cleaned like `body`, or their ID's
+    /// localpart without one. None while their profile is not known.
     pub sender_name: Option<String>,
     pub is_own: bool,
     /// What the message says, or "Photo" and the like, as one cleaned line.
@@ -62,19 +67,53 @@ pub struct RoomPins {
 
 /// Text from someone else as one line that is safe to draw: no control
 /// characters, none of the characters that reorder or hide the text around
-/// them, white space closed up, and at most `limit` characters.
+/// them, white space and what is drawn like it closed up, and at most
+/// `limit` characters. Empty when there would be nothing to see.
 pub fn clean_line(raw: &str, limit: usize) -> String {
-    let kept: String = raw
-        .chars()
-        .filter(|c| c.is_whitespace() || !(c.is_control() || crate::room_details::reorders(*c)))
+    let kept: String = drawable(raw)
+        .filter(|c| c.is_whitespace() || !c.is_control())
         .collect();
-    let mut out = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = kept
+        .split_whitespace()
+        .filter(|word| word.chars().any(shows))
+        .collect::<Vec<_>>()
+        .join(" ");
     if out.chars().count() > limit {
         out = out.chars().take(limit).collect();
         out.truncate(out.trim_end().len());
         out.push('\u{2026}');
     }
     out
+}
+
+/// The name someone gave themselves, or a network or community was given, as
+/// one that is safe to draw beside this app's own words: [`clean_line`], at
+/// most [`NAME_LIMIT`] characters. None when there is nothing to see in it,
+/// which is no name. Every name from someone else leaves the core this way.
+pub(crate) fn clean_name(raw: &str) -> Option<String> {
+    Some(clean_line(raw, NAME_LIMIT)).filter(|n| !n.is_empty())
+}
+
+/// A Matrix ID, where it is shown for want of a name. An old one may hold
+/// almost any character, so whatever is not visible ASCII is spelled out as
+/// `\u{202e}`, and so is the backslash: two IDs that differ never look the
+/// same. Never cut, for the same reason.
+pub(crate) fn shown_id(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for c in id.chars() {
+        if c.is_ascii_graphic() && c != '\\' {
+            out.push(c);
+        } else {
+            out.extend(c.escape_unicode());
+        }
+    }
+    out
+}
+
+/// The part of a user's ID before its server, shown as [`shown_id`] does.
+pub(crate) fn shown_localpart(user: &str) -> String {
+    let user = user.strip_prefix('@').unwrap_or(user);
+    shown_id(user.split(':').next().unwrap_or(user))
 }
 
 /// The banner's row for a pinned timeline item, or None for what is not a
@@ -99,9 +138,7 @@ fn pinned(
     }
     Some(PinnedMessage {
         event_id,
-        sender_name: profile_name(ev.sender_profile())
-            .map(|n| clean_line(&n, NAME_LIMIT))
-            .filter(|n| !n.is_empty()),
+        sender_name: sender_name(ev.sender_profile(), ev.sender()),
         sender,
         is_own: ev.is_own(),
         body: match content {
@@ -290,7 +327,7 @@ impl LoomClient {
 
 #[cfg(test)]
 mod line_tests {
-    use super::clean_line;
+    use super::{clean_line, shown_id, shown_localpart};
 
     #[test]
     fn a_pinned_line_is_one_line_that_cannot_reorder_or_hide_text() {
@@ -304,6 +341,96 @@ mod line_tests {
             "notestxt.exe"
         );
         assert_eq!(clean_line(" \n ", 160), "");
+    }
+
+    #[test]
+    fn a_line_that_draws_nothing_is_empty() {
+        for blank in [
+            // Letters and symbols with nothing to see in them.
+            "\u{3164}",
+            "\u{ffa0}\u{115f}\u{1160}",
+            "\u{2800} \u{2800}",
+            // Marks that only act on what is beside them.
+            "\u{200d}",
+            "\u{200c}\u{fe0f}",
+            "\u{ad}\u{34f}\u{180e}",
+            "\u{2060}\u{206f}\u{feff}",
+            // Not marks at all, but Unicode says to draw nothing for them:
+            // a shorthand control, and code points set aside for more.
+            "\u{1bca0}",
+            "\u{fff0}",
+            "\u{e0002}",
+            "\u{e01f0}",
+            "\u{2065}",
+            // Tags with no flag to spell.
+            "\u{e0068}\u{e0069}",
+        ] {
+            assert_eq!(clean_line(blank, 160), "", "{blank:?}");
+        }
+        // Drawn as a gap, so it is one, and gaps close up.
+        assert_eq!(
+            clean_line("\u{3164}Ava\u{3164} \u{200d} Quill", 160),
+            "Ava Quill"
+        );
+        assert_eq!(clean_line("No\u{ad}or\u{e0041}", 160), "Noor");
+    }
+
+    #[test]
+    fn a_line_keeps_the_marks_its_words_and_emoji_are_written_with() {
+        for kept in [
+            "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+            "\u{1f468}\u{200d}\u{1f467}",
+            "\u{2764}\u{fe0f}",
+            // The flag of Scotland, spelled in tags.
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+            // Family, with a skin tone; a rainbow flag; a country's flag; a
+            // keycap.
+            "\u{1f469}\u{1f3fd}\u{200d}\u{1f467}\u{1f3fd}",
+            "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+            "\u{1f1ee}\u{1f1f8}",
+            "1\u{fe0f}\u{20e3}",
+            // Devanagari with a joiner, Bengali and Malayalam with their
+            // own, Sinhala with the joiner its conjuncts need.
+            "\u{915}\u{94d}\u{200d}\u{937}",
+            "\u{9b0}\u{200d}\u{9cd}\u{9af}",
+            "\u{d28}\u{d4d}\u{200c}\u{d28}",
+            "\u{0dc1}\u{0dca}\u{200d}\u{0dbb}\u{0dd3}",
+            // Arabic's end of verse sign: a format character that shows.
+            "\u{6dd}\u{661}",
+            // Mongolian with a variation selector.
+            "\u{1820}\u{180b}\u{1821}",
+            "\u{845b}\u{e0100}",
+            "\u{d55c}\u{ae00}",
+        ] {
+            assert_eq!(clean_line(kept, 160), kept, "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn an_id_is_shown_with_nothing_hidden_and_never_as_another() {
+        assert_eq!(shown_id("@noor_1:loom.test"), "@noor_1:loom.test");
+        assert_eq!(shown_localpart("@noor_1:loom.test"), "noor_1");
+        let ids = [
+            "@noor:loom.test",
+            "@noor\u{200b}:loom.test",
+            "@no\u{202e}or:loom.test",
+            r"@no\u{202e}or:loom.test",
+            r"@no\u{5c}u{202e}or:loom.test",
+            "@no\u{43e}r:loom.test",
+            "@noor\u{3164}:loom.test",
+            "@noor :loom.test",
+            "@noor\n:loom.test",
+            "@noor\u{1bca0}:loom.test",
+        ];
+        let shown: std::collections::HashSet<_> = ids.iter().map(|id| shown_id(id)).collect();
+        assert_eq!(shown.len(), ids.len(), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .all(|id| id.chars().all(|c| c.is_ascii_graphic()))
+        );
+        let long = format!("@{}:loom.test", "a".repeat(240));
+        assert_eq!(shown_id(&long), long);
     }
 
     #[test]
@@ -385,14 +512,19 @@ mod tests {
 
     #[tokio::test]
     async fn pins_are_the_rooms_pinned_messages_as_clean_lines_and_follow_changes() {
-        let (server, client, loom) = joined(vec![]).await;
+        // Someone here without a name, under an ID that hides something;
+        // Theo is not known here.
+        let wren = "@wr\u{200b}en:loom.test";
+        let (server, client, loom) = joined(vec![json!({"type": "m.room.member",
+            "state_key": wren, "sender": wren, "content": {"membership": "join"}})])
+        .await;
         let me = client.user_id().unwrap().to_string();
         serve(
             server.server(),
             vec![
                 message(
                     "$map",
-                    "@noor:loom.test",
+                    wren,
                     2000,
                     json!({"msgtype": "m.text",
                         "body": "Trail map\u{202e}\n\nis in the shed"}),
@@ -454,8 +586,8 @@ mod tests {
                 },
                 PinnedMessage {
                     event_id: "$map".into(),
-                    sender: "@noor:loom.test".into(),
-                    sender_name: None,
+                    sender: wren.into(),
+                    sender_name: Some(r"wr\u{200b}en".into()),
                     is_own: false,
                     body: "Trail map is in the shed".into(),
                     text: Some("Trail map\n\nis in the shed".into()),

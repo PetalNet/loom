@@ -7,6 +7,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../components/empty_state.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/shown_id.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/domain/app_profile.dart";
@@ -87,7 +88,7 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                profiles[user]?.name ?? user,
+                                profiles[user]?.name ?? shownId(user),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: text.bodyLarge?.copyWith(
@@ -104,7 +105,7 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
                                 )
                               else if (profiles[user] != null)
                                 Text(
-                                  user,
+                                  shownId(user),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: text.bodyMedium?.copyWith(

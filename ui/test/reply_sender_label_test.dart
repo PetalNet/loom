@@ -8,11 +8,13 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/domain/sender_label.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/pinned_banner.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/shown_id.dart";
 import "package:material_ui/material_ui.dart";
 
 Event _event(
@@ -50,6 +52,51 @@ void main() {
       check(formatSenderId(null)).equals("");
     },
   );
+
+  test("an ID stands in for a name with nothing in it hidden, and never as "
+      "another's", () {
+    const ids = [
+      "@noor:example.org",
+      "@noor\u200B:example.org",
+      "@no\u202Eor:example.org",
+      r"@no\u{202e}or:example.org",
+      "@no\u043Er:example.org",
+      "@noor\u3164:example.org",
+      "@noor\u{E01F0}:example.org",
+      "@noor\n:example.org",
+      "@noor :example.org",
+    ];
+    // As the core spells them.
+    check(formatSenderId(ids[1])).equals(r"noor\u{200b}");
+    check(formatSenderId(ids[3])).equals(r"no\u{5c}u{202e}or");
+    check(formatSenderId(ids[6])).equals(r"noor\u{e01f0}");
+    check(shownId(ids[2])).equals(r"@no\u{202e}or:example.org");
+    check({for (final id in ids) formatSenderId(id)}).length.equals(ids.length);
+    check({for (final id in ids) shownId(id)}).length.equals(ids.length);
+    for (final id in ids) {
+      check(RegExp(r"^[\x21-\x7E]+$").hasMatch(shownId(id))).equals(true);
+    }
+    // Only a Matrix ID is spelled out: a handle elsewhere may be a name.
+    check(shownHandle("tel:+15551234567")).equals("tel:+15551234567");
+    check(shownHandle("José")).equals("José");
+    check(shownHandle(ids[1])).equals(shownId(ids[1]));
+    check(shownHandle("!r\u202E:example.org"))
+        .equals(r"!r\u{202e}:example.org");
+  });
+
+  test("a pin's sender without a name goes by their ID in the same way", () {
+    check(
+      pinSender(
+        PinnedMessage(
+          eventId: r"$pin",
+          sender: "@no\u202Eor:example.org",
+          isOwn: false,
+          body: "Trail map",
+          ts: BigInt.one,
+        ),
+      ),
+    ).equals(r"no\u{202e}or");
+  });
 
   test("eventSenderLabel preserves display names and cleans raw handles", () {
     check(

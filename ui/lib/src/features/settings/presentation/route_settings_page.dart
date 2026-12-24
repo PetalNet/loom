@@ -10,6 +10,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/identity.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/shown_id.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../inbox/application/room_reads.dart";
@@ -259,7 +260,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 for (final r in targets.values)
                   ListTile(
                     title: Text(label(r)),
-                    subtitle: Text("${r.network.label} · ${r.handle}"),
+                    subtitle: Text(
+                      "${r.network.label} · ${shownHandle(r.handle)}",
+                    ),
                   ),
               ],
             ),
@@ -323,7 +326,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                     null => roomMark(prefs, r.roomId, r.network, 24),
                   },
                   title: Text(label(r)),
-                  subtitle: Text("${r.network.label} · ${r.handle}"),
+                  subtitle: Text(
+                    "${r.network.label} · ${shownHandle(r.handle)}",
+                  ),
                   trailing: r.roomId == id
                       ? const Icon(Symbols.check_rounded)
                       : null,

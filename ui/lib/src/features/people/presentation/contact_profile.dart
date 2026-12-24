@@ -25,6 +25,7 @@ import "../../../components/identity.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../../components/touch_hold.dart";
 import "../../../shared/browser_menu.dart";
+import "../../../shared/shown_id.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/room_details.dart";
 import "../../conversation/application/timeline.dart";
@@ -381,7 +382,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         continue;
       }
 
-      final String display = _stripScheme(route.handle);
+      final String display = shownHandle(_stripScheme(route.handle));
       final String hKey = display.toLowerCase();
       if (!handleDisplay.containsKey(hKey)) {
         handleOrder.add(hKey);
@@ -394,7 +395,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     }
 
     for (final extra in extraHandles) {
-      final String display = _stripScheme(extra);
+      final String display = shownHandle(_stripScheme(extra));
       final String hKey = display.toLowerCase();
       if (handleDisplay.containsKey(hKey)) continue;
       handleOrder.add(hKey);
@@ -485,7 +486,7 @@ class _ProfileState extends ConsumerState<_Profile> {
   ) async {
     final String? source = book.sources[item.route.roomId];
     if (source == null) return;
-    final String displayHandle = _stripScheme(item.route.handle);
+    final String displayHandle = shownHandle(_stripScheme(item.route.handle));
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (c) {
@@ -572,7 +573,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     required bool canUnlink,
     required void Function(Endpoint) onOpenChat,
   }) async {
-    final String displayHandle = _stripScheme(item.route.handle);
+    final String displayHandle = shownHandle(_stripScheme(item.route.handle));
     final List<MenuEntry<String>> entries = [
       MenuEntry(Symbols.chat_bubble_rounded, "Open ${item.label}", "open"),
       MenuEntry(Symbols.content_copy_rounded, "Copy $displayHandle", "copy"),

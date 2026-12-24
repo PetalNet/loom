@@ -302,7 +302,7 @@ void main() {
     await t.pumpAndSettle();
     // Named by who sent it, with what the ID hides made visible; the name
     // it gives itself is only quoted, and there is no photo or mark.
-    check(find.text("@juno\uFFFD:else.example")).findsOne();
+    check(find.text(r"@juno\u{200b}:else.example")).findsOne();
     check(find.text("Milo Reyes")).findsNothing();
     check(find.text("Invite to a chat called “Milo Reyes”")).findsOne();
     check(find.byType(InviteMark)).findsOne();

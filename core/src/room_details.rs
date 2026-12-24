@@ -16,8 +16,8 @@ use matrix_sdk::ruma::{
 /// free text from whoever may set it and can run to the event size limit.
 const TOPIC_LIMIT: usize = 1000;
 
-/// The longest room name Loom sends, in characters.
-const NAME_LIMIT: usize = 255;
+/// The longest room name Loom sends or shows, in characters.
+pub(crate) const NAME_LIMIT: usize = 255;
 
 /// How long leaving waits for this device to see that it left, so the chat
 /// is gone from the list when the call returns.
@@ -50,12 +50,9 @@ pub(crate) fn clean_text(raw: &str, limit: usize) -> Option<String> {
     let mut out = String::new();
     let mut blank = 0;
     for line in raw.lines() {
-        let line: String = line
-            .chars()
-            .filter(|c| !c.is_control() && !reorders(*c))
-            .collect();
+        let line: String = drawable(line).filter(|c| !c.is_control()).collect();
         let line = line.trim();
-        if line.is_empty() {
+        if !line.chars().any(shows) {
             blank += 1;
             continue;
         }
@@ -73,31 +70,57 @@ pub(crate) fn clean_text(raw: &str, limit: usize) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// A room's name as it is shown: no control characters and none of the
-/// characters that reorder or hide the text around them. None when nothing
-/// is left.
-pub(crate) fn clean_name(raw: &str) -> Option<String> {
-    let name: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && !reorders(*c))
-        .collect();
-    (!name.trim().is_empty()).then_some(name)
+/// The characters of `raw` that are safe to draw, control characters
+/// aside: without those that reorder or hide the text around them, and with
+/// a space for each letter that is drawn as one. Tags stay only where they
+/// spell a flag, such as Scotland's: elsewhere nothing shows them.
+pub(crate) fn drawable(raw: &str) -> impl Iterator<Item = char> + '_ {
+    let mut flag = false;
+    raw.chars()
+        .filter(move |c| {
+            let tag = matches!(c, '\u{e0020}'..='\u{e007f}');
+            flag = *c == '\u{1f3f4}' || (flag && tag);
+            flag || blank(*c) || joins(*c) || !unseen(*c)
+        })
+        .map(|c| if blank(c) { ' ' } else { c })
 }
 
-/// Bidirectional overrides, embeddings and isolates, and invisible marks: a
-/// topic using them can read as something other than what was typed. The
-/// two joiners (U+200C, U+200D) stay: Persian words and family emoji are
-/// written with them.
-pub(crate) fn reorders(c: char) -> bool {
+/// Whether Unicode has nothing drawn for a character by itself
+/// (`Default_Ignorable_Code_Point`, or a format character such as a
+/// bidirectional override): text using them can read as something other
+/// than what was typed. The few format characters that do show are signs
+/// written before a number, such as Arabic's end of verse.
+fn unseen(c: char) -> bool {
+    use icu_properties::{
+        CodePointMapData, CodePointSetData,
+        props::{DefaultIgnorableCodePoint, GeneralCategory, PrependedConcatenationMark},
+    };
+    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(c)
+        || (CodePointMapData::<GeneralCategory>::new().get(c) == GeneralCategory::Format
+            && !CodePointSetData::new::<PrependedConcatenationMark>().contains(c))
+}
+
+/// The two joiners and the variation selectors, which show nothing but pick
+/// how the characters beside them are drawn: Persian and Indic words,
+/// family emoji and some Japanese names are written with them.
+fn joins(c: char) -> bool {
+    use icu_properties::{CodePointSetData, props::VariationSelector};
+    matches!(c, '\u{200c}' | '\u{200d}') || CodePointSetData::new::<VariationSelector>().contains(c)
+}
+
+/// Letters and symbols drawn as a gap, which Unicode does not count as
+/// white space: the Hangul fillers, and the empty Braille pattern and note
+/// head, for which it has no property.
+fn blank(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'
-            | '\u{200e}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}'
-            | '\u{061c}'
+        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' | '\u{1d159}'
     )
+}
+
+/// Whether there is something to see in a character.
+pub(crate) fn shows(c: char) -> bool {
+    !(c.is_whitespace() || c.is_control() || blank(c) || unseen(c))
 }
 
 /// The Matrix ID typed into the invite box, or an error for anything that
@@ -137,11 +160,11 @@ impl LoomClient {
 
     /// Renames the room for everyone in it (`m.room.name`).
     pub async fn set_room_name(&self, room_id: &str, name: &str) -> Result<()> {
-        let name = clean_name(name).unwrap_or_default();
-        let name = name.trim();
+        // Too long is refused below rather than cut.
+        let name = crate::pins::clean_line(name, usize::MAX);
         ensure!(!name.is_empty(), "Empty chat name");
         ensure!(name.chars().count() <= NAME_LIMIT, "That name is too long");
-        self.room(room_id)?.set_name(name.to_owned()).await.sdk()?;
+        self.room(room_id)?.set_name(name).await.sdk()?;
         Ok(())
     }
 
@@ -386,7 +409,6 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(rooms[0].name, "Walksgpj.exe");
-        assert_eq!(super::clean_name("\u{202e}\u{200b} "), None);
     }
 
     #[tokio::test]

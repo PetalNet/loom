@@ -14,6 +14,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/photo.dart";
+import "../../../shared/shown_id.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/domain/sender_label.dart";
 import "../../session/domain/session.dart";
@@ -181,7 +182,7 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
         if (name.isNotEmpty) return name;
       }
       final String formatted = formatSenderId(id);
-      return formatted.isEmpty ? id : formatted;
+      return formatted.isEmpty ? shownId(id) : formatted;
     }
 
     String? avatarOf(String id) =>
@@ -290,9 +291,10 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                         final String id = row.person.userId;
                         final String name = nameOf(id);
                         final bool shared =
-                            (sameName[name]?.length ?? 0) > 1 && name != id;
+                            (sameName[name]?.length ?? 0) > 1 &&
+                            name != shownId(id);
                         final String? second =
-                            row.person.note ?? (shared ? id : null);
+                            row.person.note ?? (shared ? shownId(id) : null);
                         final Widget? end = widget.trailing?.call(c, id, name);
                         return ListTile(
                           key: ValueKey("${row.group}/$id"),

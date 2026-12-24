@@ -1288,10 +1288,12 @@ pub(crate) async fn push_result(
     };
     let (sender, sender_avatar) = match room.get_member_no_sync(parsed.sender()).await {
         Ok(Some(m)) => (
-            m.name().to_owned(),
+            m.display_name()
+                .and_then(crate::pins::clean_name)
+                .unwrap_or_else(|| crate::pins::shown_localpart(m.user_id().as_str())),
             m.avatar_url().and_then(crate::avatar_source),
         ),
-        _ => (parsed.sender().to_string(), None),
+        _ => (crate::pins::shown_id(parsed.sender().as_str()), None),
     };
     let accounts = crate::bridge_accounts(&room.client()).await;
     let identity = crate::identity(room, &accounts, &crate::Roster::default()).await;
@@ -1703,9 +1705,8 @@ impl LoomClient {
         let name = member
             .as_ref()
             .and_then(|m| m.display_name())
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map_or_else(|| user.to_string(), str::to_owned);
+            .and_then(crate::pins::clean_name)
+            .unwrap_or_else(|| crate::pins::shown_id(user.as_str()));
         Some((user.to_string(), name))
     }
 
@@ -3604,6 +3605,26 @@ mod person_verification_tests {
             loom.verification_peer("$ask").await.unwrap(),
             ("@dev:loom.test".to_owned(), "@dev:loom.test".to_owned())
         );
+        // Nor is a name that cannot be seen one, or one that turns the
+        // words around it.
+        let rename = |id: &str, name: &str| {
+            json!([{"type": "m.room.member", "state_key": "@dev:loom.test",
+                "sender": "@dev:loom.test", "event_id": id, "origin_server_ts": 50,
+                "content": {"membership": "join", "displayname": name}}])
+        };
+        sync_dm_to(&server, &loom, "s2", rename("$blank", "\u{3164}")).await;
+        assert_eq!(
+            loom.verification_peer("$ask").await.unwrap().1,
+            "@dev:loom.test"
+        );
+        sync_dm_to(
+            &server,
+            &loom,
+            "s3",
+            rename("$turned", "De\u{202e}v\u{200b}on"),
+        )
+        .await;
+        assert_eq!(loom.verification_peer("$ask").await.unwrap().1, "Devon");
     }
 
     #[tokio::test]

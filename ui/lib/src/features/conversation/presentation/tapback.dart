@@ -11,6 +11,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/touch_hold.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 
 /// One emoji's reactions on a bubble: everyone who reacted, who reacted first,
@@ -280,7 +281,7 @@ class _MiniInitial extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final String clean = id.replaceFirst("@", "");
+    final String clean = shownHandle(id).replaceFirst("@", "");
     final String letter = clean.characters.firstOrNull?.toUpperCase() ?? "?";
     return Container(
       width: size,

@@ -4,6 +4,7 @@ import "package:hooks_riverpod/misc.dart"
     show FutureProviderFamily, ProviderFamily;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../shared/shown_id.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
@@ -71,7 +72,7 @@ final ProviderFamily<MentionNames, (LoomSession, String)> mentionNamesProvider =
         final Typer? member = byId?[id];
         return Typer(
           userId: id,
-          name: contact?.name ?? member?.name ?? id,
+          name: contact?.name ?? member?.name ?? shownId(id),
           avatar: contact?.avatar ?? member?.avatar,
         );
       };

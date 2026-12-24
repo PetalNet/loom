@@ -8,6 +8,7 @@
 //! Loom draws these only when the user turns them on, and never notifies
 //! about them.
 
+use crate::pins::clean_line;
 use serde_json::Value;
 
 /// A person in a sentence: the account itself reads as "You".
@@ -155,10 +156,12 @@ pub fn profile_line(
 /// content, or None when Loom has no sentence for it.
 pub fn room_line(event_type: &str, content: &Value, actor: &Who) -> Option<(Kind, String)> {
     let a = actor.subject();
+    // A name or topic is cut to a line or so: a topic can run to
+    // paragraphs, and this is one quiet line.
     let text = |key: &str| {
         content[key]
             .as_str()
-            .map(str::trim)
+            .map(|s| clean_line(s, 120))
             .filter(|s| !s.is_empty())
     };
     Some(match event_type {
@@ -166,14 +169,14 @@ pub fn room_line(event_type: &str, content: &Value, actor: &Who) -> Option<(Kind
         "m.room.name" => (
             Kind::Room,
             match text("name") {
-                Some(name) => format!("{a} named the chat {}", quoted(name)),
+                Some(name) => format!("{a} named the chat \u{201c}{name}\u{201d}"),
                 None => format!("{a} removed the chat name"),
             },
         ),
         "m.room.topic" => (
             Kind::Room,
             match text("topic") {
-                Some(topic) => format!("{a} set the topic to {}", quoted(topic)),
+                Some(topic) => format!("{a} set the topic to \u{201c}{topic}\u{201d}"),
                 None => format!("{a} removed the topic"),
             },
         ),
@@ -229,18 +232,6 @@ pub fn title(event_type: &str) -> &'static str {
         "m.room.pinned_events" => "Pinned messages changed",
         _ => "Chat settings changed",
     }
-}
-
-/// A name or topic in curly quotes, cut to a line or so: a topic can run to
-/// paragraphs, and this is one quiet line.
-fn quoted(text: &str) -> String {
-    const MAX: usize = 120;
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= MAX {
-        return format!("\u{201c}{flat}\u{201d}");
-    }
-    let cut: String = flat.chars().take(MAX).collect();
-    format!("\u{201c}{}\u{2026}\u{201d}", cut.trim_end())
 }
 
 #[cfg(test)]
@@ -352,6 +343,14 @@ mod tests {
                 Kind::Room,
                 "Noor named the chat \u{201c}Book club\u{201d}".into()
             ))
+        );
+        assert_eq!(
+            text("m.room.name", json!({"name": "Bo\u{202e}ok\u{200b} club"})).as_deref(),
+            Some("Noor named the chat \u{201c}Book club\u{201d}")
+        );
+        assert_eq!(
+            text("m.room.name", json!({"name": "\u{3164}"})).as_deref(),
+            Some("Noor removed the chat name")
         );
         assert_eq!(
             text("m.room.name", json!({"name": ""})).as_deref(),

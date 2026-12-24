@@ -2006,6 +2006,7 @@ dependencies = [
  "eyeball-im",
  "futures-util",
  "hkdf",
+ "icu_properties",
  "matrix-sdk",
  "matrix-sdk-base",
  "matrix-sdk-common",

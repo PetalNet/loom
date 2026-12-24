@@ -26,6 +26,7 @@ import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/section.dart";
+import "../../../shared/shown_id.dart";
 import "../../composer/application/send.dart";
 import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
@@ -607,7 +608,7 @@ class ComposerBar extends HookConsumerWidget {
                 for (final p in people)
                   ListTile(
                     title: Text(p.name),
-                    subtitle: Text(p.routes.first.handle),
+                    subtitle: Text(shownHandle(p.routes.first.handle)),
                     leading: Avatar(p, size: 40),
                     onTap: () =>
                         Navigator.pop(c, "${p.name}: ${p.routes.first.handle}"),

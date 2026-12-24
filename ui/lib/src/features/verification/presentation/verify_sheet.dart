@@ -13,6 +13,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../shared/debug.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 
 /// The round icon, title and one line every verification and recovery step
@@ -284,11 +285,16 @@ class _VerifySheet extends HookWidget {
 
     // The other person, when this is not between the account's own devices.
     final String? who =
-        person?.name ?? snap.value?.peerName ?? snap.value?.peer;
+        person?.name ??
+        snap.value?.peerName ??
+        switch (snap.value?.peer) {
+          final String id => shownId(id),
+          null => null,
+        };
     // A name is anyone's to take, so every step about them also shows who
     // they are: the whole Matrix ID, unless that is already the name.
     final String? whoId = switch (person?.userId ?? snap.value?.peer) {
-      final String id? when id != who => id,
+      final String id? when shownId(id) != who => shownId(id),
       _ => null,
     };
 

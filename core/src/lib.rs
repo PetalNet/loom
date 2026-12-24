@@ -33,6 +33,7 @@ pub use actions::{MediaThumbnail, ReadMark};
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
 use calls::Calls;
+use pins::{clean_name, shown_id, shown_localpart};
 use polls::Polls;
 
 use std::{
@@ -2003,7 +2004,9 @@ impl LoomClient {
                         user_id: id.to_string(),
                         name: member
                             .as_ref()
-                            .map_or_else(|| id.localpart().to_owned(), |m| m.name().to_owned()),
+                            .and_then(|m| m.display_name())
+                            .and_then(clean_name)
+                            .unwrap_or_else(|| shown_localpart(id.as_str())),
                         avatar: member.and_then(|m| m.avatar_url().and_then(avatar_source)),
                     });
                 }
@@ -2089,7 +2092,7 @@ impl LoomClient {
             .members(&room)
             .await
             .iter()
-            .filter_map(|m| joined_person(m, ToOwned::to_owned))
+            .filter_map(|m| joined_person(m, shown_id))
             .collect())
     }
 
@@ -2387,11 +2390,20 @@ pub struct Typer {
     pub avatar: Option<String>,
 }
 
+/// The name in a sender's profile, cleaned by [`clean_name`].
 fn profile_name(p: &TimelineDetails<Profile>) -> Option<String> {
     match p {
-        TimelineDetails::Ready(p) => p.display_name.clone(),
+        TimelineDetails::Ready(p) => p.display_name.as_deref().and_then(clean_name),
         _ => None,
     }
+}
+
+/// How a message says who sent it: by [`profile_name`], else, once their
+/// profile is known to have no name to see, by the localpart of their ID.
+/// None while it is not known, which the app shows in its own way.
+fn sender_name(p: &TimelineDetails<Profile>, sender: &matrix_sdk::ruma::UserId) -> Option<String> {
+    matches!(p, TimelineDetails::Ready(_))
+        .then(|| profile_name(p).unwrap_or_else(|| shown_localpart(sender.as_str())))
 }
 
 /// Each `[label](https://matrix.to/#/@user:server)` link in Markdown: the
@@ -2701,14 +2713,18 @@ fn state_text(
 ) -> Option<(String, String)> {
     use matrix_sdk_ui::timeline::MembershipChange as C;
     use state::{Member, Who};
-    let actor = profile_name(ev.sender_profile()).unwrap_or_else(|| ev.sender().to_string());
+    let actor = profile_name(ev.sender_profile()).unwrap_or_else(|| shown_id(ev.sender().as_str()));
     let actor = Who {
         name: &actor,
         me: ev.is_own(),
     };
     let line = match ev.content() {
         TimelineItemContent::MembershipChange(m) => {
-            let name = m.display_name().unwrap_or_else(|| m.user_id().to_string());
+            let name = m
+                .display_name()
+                .as_deref()
+                .and_then(clean_name)
+                .unwrap_or_else(|| shown_id(m.user_id().as_str()));
             let target = Who {
                 name: &name,
                 me: me == Some(m.user_id()),
@@ -2732,10 +2748,14 @@ fn state_text(
             change.map(|c| state::member_line(c, &actor, &target))
         }
         TimelineItemContent::ProfileChange(p) => {
-            let name = p.displayname_change();
+            let name = p.displayname_change().map(|c| {
+                let clean = |n: &Option<String>| n.as_deref().and_then(clean_name);
+                (clean(&c.old), clean(&c.new))
+            });
             // They go by the name they had, so the line says who it was.
             let was = name
-                .and_then(|c| c.old.clone())
+                .as_ref()
+                .and_then(|(old, _)| old.clone())
                 .unwrap_or_else(|| actor.name.to_owned());
             let who = Who {
                 name: &was,
@@ -2743,7 +2763,8 @@ fn state_text(
             };
             state::profile_line(
                 &who,
-                name.map(|c| (c.old.as_deref(), c.new.as_deref())),
+                name.as_ref()
+                    .map(|(old, new)| (old.as_deref(), new.as_deref())),
                 p.avatar_url_change().map(|c| c.new.is_some()),
             )
         }
@@ -2804,7 +2825,7 @@ fn call_text(
         }
         _ => return None,
     };
-    let who = profile_name(ev.sender_profile()).unwrap_or_else(|| ev.sender().to_string());
+    let who = profile_name(ev.sender_profile()).unwrap_or_else(|| shown_id(ev.sender().as_str()));
     Some((
         media.kind().into(),
         calls::line(media, &outcome, ev.is_own(), &who),
@@ -3324,7 +3345,7 @@ fn entry(
                     .event_id()
                     .map_or_else(|| r.event_id.to_string(), ToString::to_string),
                 sender: Some(original.sender().to_string()),
-                sender_name: profile_name(original.sender_profile()),
+                sender_name: sender_name(original.sender_profile(), original.sender()),
                 body: Some(strip_reply_fallback(&preview_text(original.content())).to_owned()),
                 media: media_info(original.content()),
             });
@@ -3332,7 +3353,7 @@ fn entry(
         let (sender, sender_name, body, media) = match &r.event {
             TimelineDetails::Ready(e) => (
                 Some(e.sender.to_string()),
-                profile_name(&e.sender_profile),
+                sender_name(&e.sender_profile, &e.sender),
                 // The SDK leaves `in_reply_to` empty on embedded events, so a
                 // quoted reply's own fallback survives `content_text`.
                 Some(
@@ -3365,7 +3386,7 @@ fn entry(
     Some(TimelineEntry {
         id: item.unique_id().0.clone(),
         sender: ev.sender().to_string(),
-        sender_name: profile_name(ev.sender_profile()),
+        sender_name: sender_name(ev.sender_profile(), ev.sender()),
         sender_avatar: match ev.sender_profile() {
             TimelineDetails::Ready(p) => p.avatar_url.as_ref().and_then(|u| avatar_source(u)),
             _ => None,
@@ -3768,13 +3789,7 @@ async fn bridge_info(
                 continue;
             }
             bridged = true;
-            label = label.or_else(|| {
-                c["protocol"]["displayname"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .map(ToOwned::to_owned)
-            });
+            label = label.or_else(|| c["protocol"]["displayname"].as_str().and_then(clean_name));
             icon = icon.or_else(|| {
                 c["protocol"]["avatar_url"]
                     .as_str()
@@ -3791,12 +3806,7 @@ async fn bridge_info(
                         Some("dm" | "group_dm" | "space")
                     )
                 {
-                    let name = || {
-                        c["network"]["displayname"]
-                            .as_str()
-                            .filter(|n| !n.is_empty())
-                            .map(ToOwned::to_owned)
-                    };
+                    let name = || c["network"]["displayname"].as_str().and_then(clean_name);
                     if c["protocol"]["id"]
                         .as_str()
                         .is_some_and(|p| p.contains("discord") || p.starts_with("slack"))
@@ -3883,9 +3893,7 @@ async fn bridge_info(
                     continue;
                 };
                 let name = prefix.trim_start_matches('@').trim_start_matches("sh-");
-                if bot_network.is_none() && !name.is_empty() {
-                    bot_network = Some(name.to_owned());
-                }
+                bot_network = bot_network.or_else(|| network_name(name));
                 let namespace = format!("{prefix}_");
                 let mut logins = account
                     .and_then(|a| a["remoteState"].as_object())
@@ -3988,9 +3996,8 @@ async fn bridge_info(
                     display_name: Some(
                         c["displayname"]
                             .as_str()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(id.localpart())
-                            .to_owned(),
+                            .and_then(clean_name)
+                            .unwrap_or_else(|| shown_localpart(user)),
                     ),
                     avatar_url: c["avatar_url"].as_str().map(Into::into),
                     user_id: id,
@@ -4147,7 +4154,13 @@ fn bot_protocol(user: &str) -> Option<String> {
         .strip_suffix("bot")?
         .trim_start_matches('@')
         .trim_start_matches("sh-");
-    (!name.is_empty()).then(|| name.to_owned())
+    network_name(name)
+}
+
+/// The part of a bridge bot's ID that names its network, when it is one: a
+/// network's ID is plain ASCII, where a user's may hold anything.
+fn network_name(name: &str) -> Option<String> {
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_graphic())).then(|| name.to_owned())
 }
 
 /// Who runs the bridge whose bot is `bot`, when this account can say.
@@ -4497,15 +4510,15 @@ async fn identity(
     roster: &Roster,
 ) -> Identity {
     let name = match room.cached_display_name() {
-        Some(n) => n.to_string(),
-        None => room
-            .display_name()
-            .await
-            .map(|n| n.to_string())
-            .unwrap_or_else(|e| {
-                warn!("display name: {e}");
-                room.room_id().to_string()
-            }),
+        Some(n) => Ok(n),
+        None => room.display_name().await,
+    };
+    let name = match name {
+        Ok(n) => people_name(room, &n).await.unwrap_or_else(|| n.to_string()),
+        Err(e) => {
+            warn!("display name: {e}");
+            String::new()
+        }
     };
     let mut bridge = bridge_info(room, accounts, roster).await;
     let present = if is_alone(room) {
@@ -4557,9 +4570,13 @@ async fn identity(
         None if solo => NOTES_TO_SELF.to_owned(),
         None => present.or(former).unwrap_or(name),
     };
+    // Other people write it, and it is drawn beside this app's own words.
+    let mut name = pins::clean_line(&name, room_details::NAME_LIMIT);
+    if name.is_empty() {
+        name = shown_id(room.room_id().as_str());
+    }
     Identity {
-        // Other people write it, and it is drawn beside this app's own words.
-        name: room_details::clean_name(&name).unwrap_or_else(|| room.room_id().to_string()),
+        name,
         is_direct,
         avatar,
         alone,
@@ -4632,7 +4649,7 @@ impl Spaces {
                 None => space.display_name().await.ok().map(|n| n.to_string()),
             };
             self.0
-                .insert(id.clone(), (name.filter(|n| !n.is_empty()), children));
+                .insert(id.clone(), (name.as_deref().and_then(clean_name), children));
         }
     }
 
@@ -5209,21 +5226,14 @@ async fn joined_people(
         .await
         .iter()
         .filter(|m| m["content"]["com.beeper.bridge.is_bridge_bot"] != true)
-        .filter_map(|m| {
-            joined_person(m, |user| {
-                user.trim_start_matches('@')
-                    .split(':')
-                    .next()
-                    .unwrap_or(user)
-                    .to_owned()
-            })
-        })
+        .filter_map(|m| joined_person(m, shown_localpart))
         .filter(|p| p.user_id != me && !excluded.contains(&p.user_id))
         .collect()
 }
 
-/// The joined person an `m.room.member` event is about; `unnamed` names one
-/// without a display name from their Matrix ID. Only a join counts: its
+/// The joined person an `m.room.member` event is about, by their cleaned
+/// name; `unnamed` names one without a name, or with nothing to see in it,
+/// from their Matrix ID. Only a join counts: its
 /// profile is the person's own, where an invite or a removal is written by
 /// someone else.
 fn joined_person(event: &serde_json::Value, unnamed: impl Fn(&str) -> String) -> Option<Typer> {
@@ -5233,8 +5243,8 @@ fn joined_person(event: &serde_json::Value, unnamed: impl Fn(&str) -> String) ->
         user_id: user.to_owned(),
         name: c["displayname"]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map_or_else(|| unnamed(user), ToOwned::to_owned),
+            .and_then(clean_name)
+            .unwrap_or_else(|| unnamed(user)),
         avatar: c["avatar_url"]
             .as_str()
             .and_then(|u| avatar_source(<&matrix_sdk::ruma::MxcUri>::from(u))),
@@ -5394,17 +5404,8 @@ async fn present_name(
             }
             let name = c["displayname"]
                 .as_str()
-                .filter(|s| !s.is_empty())
-                .map_or_else(
-                    || {
-                        user.trim_start_matches('@')
-                            .split(':')
-                            .next()
-                            .unwrap_or(user)
-                            .to_owned()
-                    },
-                    ToOwned::to_owned,
-                );
+                .and_then(clean_name)
+                .unwrap_or_else(|| shown_localpart(user));
             Some(matrix_sdk::RoomHero {
                 user_id: user.try_into().ok()?,
                 display_name: Some(name),
@@ -5420,6 +5421,66 @@ async fn present_name(
     heroes.truncate(5);
     Some(
         matrix_sdk::BaseRoom::compute_display_name_with_fields(None, None, heroes, count)
+            .to_string(),
+    )
+}
+
+/// The name of a room the SDK named after its people (`name`), from their
+/// cleaned names and shown IDs. None when the SDK's own says the same: it
+/// takes names and localparts as they come.
+async fn people_name(
+    room: &matrix_sdk::Room,
+    name: &matrix_sdk::RoomDisplayName,
+) -> Option<String> {
+    use matrix_sdk::RoomDisplayName as N;
+    let (N::Calculated(raw) | N::EmptyWas(raw)) = name else {
+        return None;
+    };
+    // Most names are plain, and need no member read.
+    if raw.is_ascii() && !raw.contains('\\') && pins::clean_line(raw, usize::MAX) == *raw {
+        return None;
+    }
+    let info = room.clone_info();
+    let service = room.service_members().unwrap_or_default();
+    let mut service_heroes = 0;
+    let mut people = Vec::new();
+    for hero in info.heroes() {
+        if service.contains(&hero.user_id) {
+            service_heroes += 1;
+            continue;
+        }
+        if hero.user_id == room.own_user_id() {
+            continue;
+        }
+        let member = match hero.display_name {
+            Some(_) => None,
+            None => room.get_member_no_sync(&hero.user_id).await.ok().flatten(),
+        };
+        let own = hero
+            .display_name
+            .as_deref()
+            .or_else(|| member.as_ref().and_then(|m| m.display_name()));
+        people.push(matrix_sdk::RoomHero {
+            user_id: hero.user_id.clone(),
+            display_name: Some(
+                own.and_then(clean_name)
+                    .unwrap_or_else(|| shown_localpart(hero.user_id.as_str())),
+            ),
+            avatar_url: None,
+        });
+    }
+    if people.is_empty() {
+        // The server named no one: whoever is known here.
+        return present_name(room, &Default::default(), &Roster::default()).await;
+    }
+    let count = match info.active_members_count().saturating_sub(service_heroes) {
+        // An invitation has no count.
+        0 => people.len() as u64 + 1,
+        _ if room.state() == matrix_sdk::RoomState::Invited => people.len() as u64 + 1,
+        count => count,
+    };
+    Some(
+        matrix_sdk::BaseRoom::compute_display_name_with_fields(None, None, people, count)
             .to_string(),
     )
 }
@@ -5449,17 +5510,8 @@ async fn former_members(
             let name = m["content"]["displayname"]
                 .as_str()
                 .or(prev["displayname"].as_str())
-                .filter(|s| !s.is_empty());
-            Some(name.map_or_else(
-                || {
-                    user.trim_start_matches('@')
-                        .split(':')
-                        .next()
-                        .unwrap_or(user)
-                        .to_owned()
-                },
-                ToOwned::to_owned,
-            ))
+                .and_then(clean_name);
+            Some(name.unwrap_or_else(|| shown_localpart(user)))
         })
         .collect();
     names.sort();
@@ -8800,6 +8852,23 @@ mod tests {
                 json!({"membership": "join", "displayname": "Ava Quill"})
             ),
             member(noor, noor, json!({"membership": "join"})),
+            // A name that would turn the words after it around, one with
+            // nothing to see in it, and one that would fill the screen.
+            member(
+                "@mallory:loom.test",
+                "@mallory:loom.test",
+                json!({"membership": "join", "displayname": "A\u{202e}va\u{200b}\u{0} Quill"})
+            ),
+            member(
+                "@blank:loom.test",
+                "@blank:loom.test",
+                json!({"membership": "join", "displayname": "\u{3164}\u{200d}"})
+            ),
+            member(
+                "@long:loom.test",
+                "@long:loom.test",
+                json!({"membership": "join", "displayname": "x".repeat(5000)})
+            ),
             // Removed by Noor, who put another name on it.
             member(
                 theo,
@@ -8827,9 +8896,388 @@ mod tests {
             (me, "Tavi".to_owned()),
             (ava.to_owned(), "Ava Quill".to_owned()),
             (noor.to_owned(), noor.to_owned()),
+            ("@mallory:loom.test".to_owned(), "Ava Quill".to_owned()),
+            ("@blank:loom.test".to_owned(), "@blank:loom.test".to_owned()),
+            (
+                "@long:loom.test".to_owned(),
+                format!("{}\u{2026}", "x".repeat(60)),
+            ),
         ];
         expected.sort();
         assert_eq!(names, expected);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// A name is whatever its owner typed. Wherever the core gives one out,
+    /// it draws as what it says, and one with nothing to see is no name.
+    async fn a_persons_name_is_cleaned_wherever_it_is_given_out() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::{Value, json};
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let (robin, blank) = ("@robin:loom.test", "@blank:loom.test");
+        let turned = "Ro\u{202e}b\u{200b}in";
+        let member = |user: &str, membership: &str, name: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+                "event_id": format!("${membership}{user}"), "origin_server_ts": 1,
+                "content": {"membership": membership, "displayname": name}})
+        };
+        let text = |id: &str, user: &str, ts: u64, reply: Option<&str>| {
+            let mut content = json!({"msgtype": "m.text", "body": "hi"});
+            if let Some(to) = reply {
+                content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to}});
+            }
+            json!({"type": "m.room.message", "sender": user, "event_id": id,
+                "origin_server_ts": ts, "content": content})
+        };
+        let mut renamed = member(blank, "join", "\u{3164}");
+        renamed["event_id"] = json!("$renamed");
+        renamed["origin_server_ts"] = json!(30);
+        renamed["unsigned"] =
+            json!({"prev_content": {"membership": "join", "displayname": "Bl\u{202e}an"}});
+        let with = |others: &[&str], state: Vec<Value>| {
+            json!({"state": {"events": state}, "timeline": {"events": []},
+                "summary": {"m.heroes": others, "m.joined_member_count": others.len() + 1,
+                    "m.invited_member_count": 0}})
+        };
+        let mut group = with(
+            &[robin, blank],
+            vec![
+                member(&me, "join", "Me"),
+                member(robin, "join", turned),
+                member(blank, "join", "Blan"),
+            ],
+        );
+        group["timeline"]["events"] = json!([
+            text("$first", robin, 10, None),
+            text("$second", robin, 20, Some("$first")),
+            renamed.clone(),
+            text("$third", blank, 40, None),
+        ]);
+        let space = "!space:loom.test";
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!group:loom.test": group,
+                    "!robin:loom.test": with(&[robin], vec![
+                        member(&me, "join", "Me"), member(robin, "join", turned)]),
+                    "!blank:loom.test": with(&[blank], vec![
+                        member(&me, "join", "Me"), member(blank, "join", "\u{3164}")]),
+                    "!left:loom.test": with(&[], vec![
+                        member(&me, "join", "Me"), member(robin, "leave", turned),
+                        member(blank, "leave", "\u{3164}")]),
+                    space: {"state": {"events": [
+                        {"type": "m.room.create", "state_key": "", "sender": robin,
+                            "event_id": "$create", "origin_server_ts": 1,
+                            "content": {"type": "m.space", "room_version": "10"}},
+                        member(&me, "join", "Me"),
+                        {"type": "m.room.name", "state_key": "", "sender": robin,
+                            "event_id": "$named", "origin_server_ts": 1,
+                            "content": {"name": "Ho\u{202e}use\u{200b}"}},
+                        {"type": "m.space.child", "state_key": "!group:loom.test",
+                            "sender": robin, "event_id": "$child", "origin_server_ts": 1,
+                            "content": {"via": ["loom.test"]}},
+                    ]}},
+                }}}),
+            )
+            .mount()
+            .await;
+        // The whole member list, asked for once by the @ picker.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path_regex(r".*/rooms/.*/members$"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [member(&me, "join", "Me"), member(robin, "join", turned), renamed]})))
+            .mount(server.server())
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let group = "!group:loom.test";
+
+        // The @ picker, which goes by the localpart without a name.
+        let people = loom.mention_candidates(group).await.unwrap();
+        let names: Vec<_> = people.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["blank", "Robin"]);
+
+        // Room names made of people's names, and the space a room is in.
+        let row = async |id: &str| super::summarize(&loom.room(id).unwrap(), &Value::Null).await;
+        assert_eq!(row("!robin:loom.test").await.name, "Robin");
+        assert_eq!(row("!blank:loom.test").await.name, "blank");
+        assert_eq!(row("!left:loom.test").await.name, "Robin, blank");
+        assert_eq!(row(group).await.server.as_deref(), Some("House"));
+
+        // Notifications.
+        let room = client.get_room(&RoomId::parse(group).unwrap()).unwrap();
+        for (user, name) in [(robin, "Robin"), (blank, "blank")] {
+            let event = serde_json::from_value(text("$push", user, 50, None)).unwrap();
+            let super::actions::PushResult::Message { sender, .. } =
+                super::actions::push_result(&room, &event).await
+            else {
+                panic!("expected a message");
+            };
+            assert_eq!(sender, name);
+        }
+
+        // The timeline: a message, the reply quoting it, and a room change.
+        let stop = super::SubscriptionStop::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline_until(group, stop.clone(), move |items| tx.send(items).is_ok())
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        let want: Vec<(&str, Option<String>, Option<String>, String)> = vec![
+            ("$first", Some("Robin".into()), None, "hi".into()),
+            (
+                "$second",
+                Some("Robin".into()),
+                Some("Robin".into()),
+                "hi".into(),
+            ),
+            (
+                "$renamed",
+                Some("blank".into()),
+                None,
+                "Blan removed their name".into(),
+            ),
+            // Known, and with no name to see: by the localpart.
+            ("$third", Some("blank".into()), None, "hi".into()),
+        ];
+        // Names arrive a snapshot after the events do.
+        while let Ok(Some(items)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            got = items
+                .into_iter()
+                .filter_map(|e| {
+                    let id = want.iter().find(|w| Some(w.0) == e.event_id.as_deref())?.0;
+                    Some((
+                        id,
+                        e.sender_name,
+                        e.reply.and_then(|r| r.sender_name),
+                        e.body,
+                    ))
+                })
+                .collect();
+            if got == want {
+                break;
+            }
+        }
+        stop.cancel();
+        assert_eq!(got, want);
+
+        // Typing.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_typing(group, move |typers| {
+            tx.send(typers.into_iter().map(|t| t.name).collect::<Vec<_>>())
+                .is_ok()
+        })
+        .await
+        .unwrap();
+        assert!(rx.recv().await.unwrap().is_empty());
+        server.server().reset().await;
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s2", "rooms": {"join": {group: {"ephemeral": {"events": [
+                    {"type": "m.typing", "content": {"user_ids": [robin, blank]}}]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let typing = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(typing, ["Robin", "blank"]);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// Someone without a name goes by their ID, and an old ID may hold
+    /// almost any character. What would not show in it is spelled out, so
+    /// no two people without a name can look like one.
+    async fn an_id_shown_for_want_of_a_name_shows_all_of_itself() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::{Value, json};
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let turned = "@ro\u{202e}b:loom.test";
+        let hidden = "@ro\u{200b}b:loom.test";
+        // Spelled as the first one is shown.
+        let copied = r"@ro\u{202e}b:loom.test";
+        let shown = [
+            (turned, r"ro\u{202e}b"),
+            (hidden, r"ro\u{200b}b"),
+            (copied, r"ro\u{5c}u{202e}b"),
+        ];
+        let everyone = [turned, hidden, copied];
+        let member = |user: &str, membership: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+                "event_id": format!("${membership}{}", user.escape_unicode()),
+                "origin_server_ts": 1, "content": {"membership": membership}})
+        };
+        let all = || {
+            let mut all = vec![member(&me, "join")];
+            all.extend(everyone.iter().map(|u| member(u, "join")));
+            all
+        };
+        let room = |others: &[&str], state: Vec<Value>| {
+            json!({"state": {"events": state},
+                "summary": {"m.heroes": others, "m.joined_member_count": others.len() + 1,
+                    "m.invited_member_count": 0}})
+        };
+        let group = "!group:loom.test";
+        let odd = "!od\u{202e}d:loom.test";
+        let mut rooms = json!({
+            group: room(&everyone, all()),
+            "!left:loom.test": room(&[], vec![
+                member(&me, "join"), member(turned, "leave")]),
+            // Named with nothing to see, so it goes by its own ID.
+            odd: {"state": {"events": [member(&me, "join"),
+                {"type": "m.room.name", "state_key": "", "sender": me, "event_id": "$n",
+                    "origin_server_ts": 1, "content": {"name": "\u{3164}"}}]}},
+        });
+        rooms[group]["timeline"]["events"] = json!([
+            {"type": "m.room.topic", "state_key": "", "sender": turned, "event_id": "$topic",
+                "origin_server_ts": 5, "content": {"topic": "Tea"}},
+            {"type": "m.room.message", "sender": hidden, "event_id": "$said",
+                "origin_server_ts": 6, "content": {"msgtype": "m.text", "body": "hi"}},
+            {"type": "m.room.message", "sender": turned, "event_id": "$answer",
+                "origin_server_ts": 7, "content": {"msgtype": "m.text", "body": "yes",
+                    "m.relates_to": {"m.in_reply_to": {"event_id": "$said"}}}},
+            // Someone who is not a member. The whole list is loaded, so that
+            // they have no name is known; the pins' test has one that is not.
+            {"type": "m.room.message", "sender": "@away:loom.test", "event_id": "$away",
+                "origin_server_ts": 8, "content": {"msgtype": "m.text", "body": "yo"}}]);
+        for (i, user) in everyone.iter().enumerate() {
+            rooms[format!("!dm{i}:loom.test")] =
+                room(&[user], vec![member(&me, "join"), member(user, "join")]);
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path_regex(r".*/rooms/.*/members$"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(json!({"chunk": all()})),
+            )
+            .mount(server.server())
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        let locals = sorted(shown.iter().map(|s| s.1.to_owned()).collect());
+        let picker = loom.mention_candidates(group).await.unwrap();
+        assert_eq!(sorted(picker.into_iter().map(|p| p.name).collect()), locals);
+        let people = loom.room_people(group).await.unwrap();
+        for (user, local) in shown {
+            let person = people.iter().find(|p| p.user_id == user).unwrap();
+            assert_eq!(person.name, format!("@{local}:loom.test"));
+        }
+
+        let row = async |id: &str| {
+            super::summarize(&loom.room(id).unwrap(), &Value::Null)
+                .await
+                .name
+        };
+        for (i, (_, local)) in shown.iter().enumerate() {
+            assert_eq!(row(&format!("!dm{i}:loom.test")).await, *local);
+        }
+        let named = row(group).await;
+        assert!(shown.iter().all(|s| named.contains(s.1)), "{named}");
+        assert_eq!(row("!left:loom.test").await, shown[0].1);
+        assert_eq!(row(odd).await, r"!od\u{202e}d:loom.test");
+
+        // Notifications: from a member, and from someone not known here.
+        let room = client.get_room(&RoomId::parse(group).unwrap()).unwrap();
+        for (user, name) in [
+            (turned, shown[0].1),
+            ("@el\u{202e}se:loom.test", r"@el\u{202e}se:loom.test"),
+        ] {
+            let event = serde_json::from_value(json!({"type": "m.room.message",
+                "sender": user, "event_id": "$push", "origin_server_ts": 9,
+                "content": {"msgtype": "m.text", "body": "hi"}}))
+            .unwrap();
+            let super::actions::PushResult::Message { sender, .. } =
+                super::actions::push_result(&room, &event).await
+            else {
+                panic!("expected a message");
+            };
+            assert_eq!(sender, name);
+        }
+
+        // The timeline: a room change, a message, and a reply quoting it.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = super::SubscriptionStop::default();
+        loom.subscribe_timeline_until(group, stop.clone(), move |items| tx.send(items).is_ok())
+            .await
+            .unwrap();
+        let want = "@ro\\u{202e}b:loom.test set the topic to \u{201c}Tea\u{201d}";
+        let want = (
+            Some(want.to_owned()),
+            Some(shown[1].1.to_owned()),
+            Some(shown[0].1.to_owned()),
+            Some(shown[1].1.to_owned()),
+            Some("away".to_owned()),
+        );
+        let mut got = Default::default();
+        while let Ok(Some(items)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            let at = |id: &str| items.iter().find(|e| e.event_id.as_deref() == Some(id));
+            let named = |id: &str| at(id).and_then(|e| e.sender_name.clone());
+            got = (
+                at("$topic").map(|e| e.body.clone()),
+                named("$said"),
+                named("$answer"),
+                at("$answer").and_then(|e| e.reply.as_ref()?.sender_name.clone()),
+                named("$away"),
+            );
+            // The raw ID stays what it is.
+            assert!(at("$said").is_none_or(|e| e.sender == hidden));
+            if got == want {
+                break;
+            }
+        }
+        stop.cancel();
+        assert_eq!(got, want);
+
+        // Typing.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_typing(group, move |typers| {
+            tx.send(typers.into_iter().map(|t| t.name).collect::<Vec<_>>())
+                .is_ok()
+        })
+        .await
+        .unwrap();
+        assert!(rx.recv().await.unwrap().is_empty());
+        server.server().reset().await;
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s2", "rooms": {"join": {group: {"ephemeral": {"events": [
+                    {"type": "m.typing", "content": {"user_ids": everyone}}]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let typing = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sorted(typing), locals);
+        loom.stop().await;
     }
 
     #[test]

@@ -11,6 +11,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../shared/shown_id.dart";
 import "../../composer/presentation/mentions.dart";
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
@@ -96,7 +97,7 @@ class MentionMenu extends ConsumerWidget {
                           child: Text(
                             p.userId == roomMention
                                 ? "Notify everyone"
-                                : p.userId,
+                                : shownId(p.userId),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: type(12, FontWeight.w400, c.muted),

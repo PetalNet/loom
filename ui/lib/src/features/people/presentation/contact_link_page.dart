@@ -16,6 +16,7 @@ import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
+import "../../../shared/shown_id.dart";
 import "../../conversation/presentation/message_parts.dart" show Face;
 import "../../networks/registry.dart"
     show
@@ -538,7 +539,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                   _PersonRow(
                                     session: widget.session,
                                     name: a.name,
-                                    detail: a.userId,
+                                    detail: shownId(a.userId),
                                     checked: !_unlinkedAccounts.contains(
                                       a.source,
                                     ),
@@ -1005,7 +1006,7 @@ class _LinkedRouteRow extends StatelessWidget {
     final String displayHandle =
         route.handle.startsWith("tel:") || route.handle.startsWith("mailto:")
         ? route.handle.substring(route.handle.indexOf(":") + 1)
-        : route.handle;
+        : shownHandle(route.handle);
     final int? ts = room?.lastTs?.toInt();
     final DateTime? time = ts != null && ts > 0
         ? DateTime.fromMillisecondsSinceEpoch(ts)
@@ -1114,7 +1115,7 @@ class _CandidateRow extends StatelessWidget {
     final String? message = rooms[primary?.roomId]?.lastMessage;
     final String preview = message != null
         ? plain(message)
-        : primary?.handle ?? handle ?? "No chats yet";
+        : shownHandle(primary?.handle ?? handle ?? "No chats yet");
 
     return Material(
       color: checked

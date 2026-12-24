@@ -1,5 +1,6 @@
 import "dart:convert";
 
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 
 final _handleScheme = RegExp("^(?:tel:|mailto:)", caseSensitive: false);
@@ -13,7 +14,8 @@ String _stripHandleScheme(String? raw) {
 }
 
 /// Readable fallback for a raw sender identifier: strips `tel:` / `mailto:`
-/// schemes, or extracts the localpart of a Matrix user ID (`@user:server`).
+/// schemes, or gives the localpart of a Matrix user ID (`@user:server`) with
+/// nothing in it hidden.
 /// Never collapses `tel:+1...` or `mailto:...` down to `"tel"` or `"mailto"`.
 String formatSenderId(String? id) {
   final String trimmed = id?.trim() ?? "";
@@ -22,7 +24,7 @@ String formatSenderId(String? id) {
     return trimmed.replaceFirst(_handleScheme, "").trim();
   }
   if (trimmed.startsWith("@")) {
-    return trimmed.substring(1).split(":").first;
+    return shownLocalpart(trimmed);
   }
   return trimmed;
 }

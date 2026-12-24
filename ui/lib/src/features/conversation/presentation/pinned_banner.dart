@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
 import "../application/pins.dart";
 import "pinned_banner.dart" as prefix0;
@@ -17,9 +18,8 @@ import "pinned_banner.dart" as prefix0;
 typedef RoomPin = ({String room, PinnedMessage message});
 
 /// Who a pinned message is from, as the banner names them.
-String pinSender(PinnedMessage m) => m.isOwn
-    ? "You"
-    : m.senderName ?? m.sender.split(":").first.replaceFirst("@", "");
+String pinSender(PinnedMessage m) =>
+    m.isOwn ? "You" : m.senderName ?? shownLocalpart(m.sender);
 
 /// The pinned messages of the rooms a chat shows, oldest message first.
 List<RoomPin> pinsOf(WidgetRef ref, LoomSession session, List<String> rooms) =>

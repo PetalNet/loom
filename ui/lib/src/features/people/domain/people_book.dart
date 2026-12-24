@@ -4,6 +4,7 @@ import "dart:convert";
 import "package:collection/collection.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
 
+import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../session/domain/session.dart";
 
@@ -76,11 +77,13 @@ PeopleLinks splitRooms(PeopleLinks p, Set<String> rooms) => PeopleLinks(
 );
 
 /// Who an unanswered invite is listed under (#242): whoever sent it, by full
-/// Matrix ID. The name the chat gives itself is the inviter's to choose, so
+/// Matrix ID, spelled out. The name the chat gives itself is the inviter's to choose, so
 /// it could be the name of somebody already here; it is only ever shown as
 /// what the invite says ([invitedTo]).
-String inviterName(RoomSummary invite) =>
-    visibleId(invite.inviter ?? "Unknown sender");
+String inviterName(RoomSummary invite) => switch (invite.inviter) {
+  final String id => shownId(id),
+  null => "Unknown sender",
+};
 
 /// What an unanswered invite says it is to.
 String invitedTo(RoomSummary invite) {
