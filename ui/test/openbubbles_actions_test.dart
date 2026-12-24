@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
@@ -36,6 +37,9 @@ class _Chat {
   String scope = "account-a";
   String? code;
   bool unavailable = false;
+
+  /// While set, the worker's answer to a send waits for it.
+  Future<void>? hold;
   final rows = <Wire>[
     for (final mine in [true, false])
       {
@@ -81,6 +85,7 @@ class _Chat {
       }.contains(request["type"])) {
         calls.add(request);
       }
+      if (request["type"] == "send") await hold;
       if (request["type"] == "clearHistory" && code == null) rows.clear();
       return jsonEncode({
         "stage": "registered",
@@ -277,6 +282,64 @@ void main() {
       check(chat.calls.last["text"]).equals("Edited here");
     },
   );
+
+  Future<void> write(WidgetTester t, String text) async {
+    await t.enterText(find.byType(EditableText), text);
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+  }
+
+  String bar(WidgetTester t) =>
+      t.widget<EditableText>(find.byType(EditableText)).controller.text;
+
+  testWidgets("sends that fail one after another all return to the bar", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "First thought");
+    await write(t, "Second thought");
+    // Both show in the chat while they wait, and the bar is free.
+    check(find.text("First thought")).findsOne();
+    check(find.text("Second thought")).findsOne();
+    check(bar(t)).equals("");
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(chat.calls.where((c) => c["type"] == "send").map((c) => c["text"]))
+        .deepEquals(["First thought", "Second thought"]);
+    // Neither stays in the chat, and neither is lost.
+    check(chat.network.chats[route]!.keys).deepEquals(["one", "two"]);
+    check(bar(t)).equals("First thought\nSecond thought");
+  });
+
+  testWidgets("a send that fails under a message being typed keeps both", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "First thought");
+    await write(t, "Second thought");
+    await t.enterText(find.byType(EditableText), "Still typing");
+    await t.pump();
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(bar(t)).equals("First thought\nSecond thought\nStill typing");
+    // The caret is still at the end of what was being typed.
+    check(
+      t
+          .widget<EditableText>(find.byType(EditableText))
+          .controller
+          .selection
+          .extentOffset,
+    ).equals(bar(t).length);
+  });
 
   testWidgets("restored history is never presented as an uncertain send", (
     t,

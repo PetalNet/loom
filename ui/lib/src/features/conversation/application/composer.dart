@@ -891,25 +891,65 @@ class Composer extends _$Composer {
     }
   }
 
-  /// Restores an unsent draft to [target], unless something new was typed
-  /// there since.
+  /// The failed sends [_putBack] has stacked at the top of each room's
+  /// message bar, to tell them from what was typed there since.
+  final _handedBack = <String, String>{};
+
+  /// A failed send's [text] joined to what its message bar already [holds],
+  /// each on a line of its own, so neither is lost. Sends fail in the order
+  /// they were made, so it goes under the ones handed back before it and
+  /// above anything typed since, which is newer. Returns the joined text
+  /// and where in [holds] the new lines went in.
+  (String, int) _rejoin(String room, String text, String holds) {
+    if (holds.trim().isEmpty) return (_handedBack[room] = text, 0);
+    final before = _handedBack[room];
+    if (before != null && (holds == before || holds.startsWith("$before\n"))) {
+      _handedBack[room] = "$before\n$text";
+      return ("$before\n$text${holds.substring(before.length)}", before.length);
+    }
+    _handedBack[room] = text;
+    return ("$text\n$holds", 0);
+  }
+
+  /// Restores an unsent draft to [target]. Several sends can be on their
+  /// way at once and fail one after another, or fail under a message being
+  /// typed (#447): each comes back on a line of its own, never dropped.
   void _putBack(Endpoint target, String text, Event? reply) {
     if (ref.mounted && _route == target) {
-      if (_draft.text.trim().isNotEmpty) return;
-      _draft.text = text;
-      _setReply(reply);
+      final was = _draft.value;
+      final (joined, at) = _rejoin(target.roomId, text, was.text);
+      // Text typed since keeps its caret: it moved down by what came back.
+      final moved = joined.length - was.text.length;
+      int shift(int offset) => offset >= at ? offset + moved : offset;
+      _draft.value = TextEditingValue(
+        text: joined,
+        selection: was.selection.isValid && was.text.isNotEmpty
+            ? TextSelection(
+                baseOffset: shift(was.selection.baseOffset),
+                extentOffset: shift(was.selection.extentOffset),
+              )
+            : TextSelection.collapsed(offset: joined.length),
+      );
+      _setReply(_now.reply ?? reply);
       saveDraft();
     } else {
-      unawaited(_restoreFailed(target.roomId, text, reply));
+      _restoring = _restoring.then(
+        (_) => _restoreFailed(target.roomId, text, reply),
+      );
     }
   }
 
+  // One at a time: each reads the saved draft the one before it wrote.
+  Future<void> _restoring = Future.value();
+
   Future<void> _restoreFailed(String room, String text, Event? reply) async {
     try {
-      final ChatDraft existing = await _chat(room).load(_drafts, room);
-      if (existing.text.trim().isEmpty && existing.reply == null) {
-        await _saveText(room, text, reply);
-      }
+      final existing = await _chat(room).load(_drafts, room);
+      await _saveText(
+        room,
+        _rejoin(room, text, existing.text).$1,
+        existing.reply ?? reply,
+      );
     } on Object {
       if (ref.mounted) report("Could not recover the failed draft.");
     }
