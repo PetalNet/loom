@@ -109,10 +109,11 @@ class Avatar extends ConsumerWidget {
         ? null
         : ref.watch(roomMapProvider(session));
     final linked = p.routes.map((r) => rooms?[r.roomId]).nonNulls;
-    // A bridge bot's management chat wears the mautrix mark, whatever photo
-    // the bot gave itself (#437); its network is on the badge. Only a photo
-    // chosen for it on this device comes first.
-    final bot = linked.isNotEmpty && linked.every((r) => r.isBridgeBot);
+    // The management chat of one of this account's own bridges wears the
+    // mautrix mark, whatever photo the bot gave itself (#437); its network
+    // is on the badge. Only a photo chosen for it on this device comes
+    // first. A member that only calls itself a bridge bot keeps its own.
+    final bot = linked.isNotEmpty && linked.every(ownBridgeBot);
     final source =
         customSource ??
         linked.where((r) => r.avatar != null).firstOrNull?.avatar ??

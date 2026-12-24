@@ -451,6 +451,13 @@ String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
   null => label,
 };
 
+/// Whether [r] is the management chat of one of this account's own bridges:
+/// the only bot chats Settings > Bridges offers and the mautrix mark is put
+/// on (#437). A member calls itself a bridge bot (`isBridgeBot`) in its own
+/// membership event, so anyone can; `bridgeHost` is set only where the core
+/// matched the bot to a bridge this account has.
+bool ownBridgeBot(RoomSummary r) => r.isBridgeBot && r.bridgeHost != null;
+
 /// The name of a bridge bot's management chat: the network it bridges,
 /// not the bot's own name. A bridge Loom can't name keeps the bot's own name.
 String bridgeChatName(RoomSummary r, {bool hosted = false}) {

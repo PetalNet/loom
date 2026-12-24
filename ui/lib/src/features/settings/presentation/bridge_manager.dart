@@ -20,17 +20,22 @@ import "../domain/bridge_commands.dart";
 /// A bridge's Matrix bot: its management chat and the chat's contact.
 typedef _Bot = ({RoomSummary room, Contact chat});
 
-/// The bots this account has a chat with, by name. Which chats are a bot's
-/// is the core's call (`isBridgeBot`), never a name a member could set.
+/// The bots of this account's own bridges that it has a chat with, by name
+/// ([ownBridgeBot]). A member that only calls itself a bridge bot gets no
+/// buttons here: they would send it "login" and open its chat to ask for a
+/// code.
 List<_Bot> _bots(WidgetRef ref, LoomSession session) {
   final rooms = ref.watch(roomMapProvider(session));
   final chats = ref.watch(contactsProvider(session));
   return [
     for (final room in rooms.values)
-      if (room.isBridgeBot)
-        for (final chat in chats.where(
-          (p) => p.routes.any((r) => r.roomId == room.id),
-        ).take(1))
+      if (ownBridgeBot(room))
+        for (final chat
+            in chats
+                .where(
+                  (p) => p.routes.any((r) => r.roomId == room.id),
+                )
+                .take(1))
           (room: room, chat: chat),
   ]..sort((a, b) => a.chat.name.compareTo(b.chat.name));
 }
@@ -68,8 +73,10 @@ class BridgeManager extends ConsumerWidget {
             SettingsNote(
               Symbols.info_rounded,
               bots.isEmpty
-                  ? "No bridge bots yet. A bridge's Matrix bot shows here "
-                        "once this account has a chat with it."
+                  ? "No bridge bots yet. The Matrix bot of one of this "
+                        "account's own bridges shows here once you have a "
+                        "chat with it. Loom can tell a bridge is yours on "
+                        "Beeper; any other bot is managed from its own chat."
                   : "A bridge connects another network to Matrix, and is "
                         "set up by messaging its Matrix bot. The buttons "
                         "here send those messages for you.",
@@ -100,18 +107,21 @@ class _BridgePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final bot = _bots(ref, session).where((b) => b.room.id == roomId)
-        .firstOrNull;
+    final bot = _bots(
+      ref,
+      session,
+    ).where((b) => b.room.id == roomId).firstOrNull;
     // The chat was left while this page was open.
     if (bot == null) {
       return Scaffold(appBar: AppBar(title: const Text("Bridges")));
     }
     final chat = bot.chat;
-    final actions = bridgeActions([
+    final (:actions, :typed) = bridgeMenu([
       for (final e
           in ref.watch(timelineProvider(session, roomId)).value ??
               const <Event>[])
-        if (e.delivery == Delivery.received) e.body,
+        if (e.delivery != Delivery.system)
+          (own: e.delivery != Delivery.received, body: e.body),
     ]);
     void open() => openChat(c, session, chat, room: roomId);
     Future<void> run(BridgeAction action) async {
@@ -142,7 +152,8 @@ class _BridgePage extends ConsumerWidget {
             SettingsGroup(null, [
               SettingsRow(
                 "Open bot chat",
-                detail: "Everything sent from here shows there. Any other "
+                detail:
+                    "Everything sent from here shows there. Any other "
                     "command can be typed in the chat.",
                 leading: Avatar(chat, size: 40),
                 onTap: open,
@@ -160,7 +171,10 @@ class _BridgePage extends ConsumerWidget {
                   SettingsRow(
                     key: ValueKey(action.command),
                     action.title,
-                    detail: "Sends “${action.command}”",
+                    detail: [
+                      "Sends “${action.command}”.",
+                      ?action.note,
+                    ].join(" "),
                     onTap: () => unawaited(run(action)),
                   ),
               ]),
@@ -170,6 +184,20 @@ class _BridgePage extends ConsumerWidget {
               "Each button sends its command to the bridge's Matrix bot and "
               "opens the chat on the answer. “Show all commands” asks the "
               "bot what else it can do, and its answer fills this list.",
+            ),
+            // No button can supply these, and the chat is the row above.
+            // The note opens with the list the same help reply fills.
+            AnimatedSize(
+              duration: c.motion,
+              curve: Curves.easeInOutCubicEmphasized,
+              alignment: Alignment.topCenter,
+              child: typed.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : SettingsNote(
+                      Symbols.keyboard_rounded,
+                      "These need something typed after them, so they are "
+                      "sent from the bot chat: ${typed.join(", ")}.",
+                    ),
             ),
           ],
         ),
