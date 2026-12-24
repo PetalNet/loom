@@ -688,13 +688,15 @@ impl LoomClient {
         if let Some(rule) = new {
             self.client
                 .send(set_pushrule::v3::Request::new(rule))
-                .await?;
+                .await
+                .sdk()?;
         }
         for kind in [RuleKind::Override, RuleKind::Room, RuleKind::Underride] {
             if Some(&kind) != kept.as_ref() && rules.get(kind.clone(), id).is_some() {
                 self.client
                     .send(delete_pushrule::v3::Request::new(kind, id.to_string()))
-                    .await?;
+                    .await
+                    .sdk()?;
             }
         }
         Ok(())
