@@ -6318,6 +6318,19 @@ mod tests {
         loom.stop().await;
     }
 
+    /// Has the process count refused key uploads, as the app does. Another
+    /// test's first failed request can fall between the subscriber being made
+    /// and being installed; `tracing` then takes that log line as wanted by
+    /// nobody until it is asked again.
+    #[cfg(not(target_family = "wasm"))]
+    fn count_key_conflicts() {
+        use tracing_subscriber::prelude::*;
+        let _ = tracing_subscriber::registry()
+            .with(crate::stale_keys::KeyConflicts)
+            .try_init();
+        tracing::callsite::rebuild_interest_cache();
+    }
+
     /// The /sync requests the mock server has seen, as (since, timeout).
     #[cfg(not(target_family = "wasm"))]
     async fn syncs_seen(
@@ -6344,13 +6357,10 @@ mod tests {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use serde_json::json;
         use std::time::Duration;
-        use tracing_subscriber::prelude::*;
         use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
         // The loop runs on the core's own threads, so the layer that reads
         // the SDK's log has to be the process's.
-        let _ = tracing_subscriber::registry()
-            .with(crate::stale_keys::KeyConflicts)
-            .try_init();
+        count_key_conflicts();
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client, std::env::temp_dir());
@@ -6433,11 +6443,8 @@ mod tests {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use serde_json::json;
         use std::time::Duration;
-        use tracing_subscriber::prelude::*;
         use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
-        let _ = tracing_subscriber::registry()
-            .with(crate::stale_keys::KeyConflicts)
-            .try_init();
+        count_key_conflicts();
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client, std::env::temp_dir());
