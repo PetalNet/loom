@@ -14,17 +14,17 @@ void main() {
     );
     final ProviderContainer app = launch();
     check(app.read(preferencesProvider))
-        .equals((night: true, system: false, haptics: true));
+        .equals((night: true, system: false, haptics: true, wallpaper: true));
     await app.read(preferencesProvider.notifier).themeMode(night: false);
     await app.read(preferencesProvider.notifier).tactile(haptics: false);
     await store.reload();
     final ProviderContainer reopened = launch();
     check(reopened.read(preferencesProvider))
-        .equals((night: false, system: false, haptics: false));
+        .equals((night: false, system: false, haptics: false, wallpaper: true));
     await reopened.read(preferencesProvider.notifier).themeMode(night: true);
     await store.reload();
     check(launch().read(preferencesProvider))
-        .equals((night: true, system: false, haptics: false));
+        .equals((night: true, system: false, haptics: false, wallpaper: true));
   });
 
   test("following the system theme keeps the earlier dark choice", () async {
@@ -39,11 +39,11 @@ void main() {
     await store.reload();
     final ProviderContainer reopened = launch();
     check(reopened.read(preferencesProvider))
-        .equals((night: false, system: true, haptics: true));
+        .equals((night: false, system: true, haptics: true, wallpaper: true));
     await reopened
         .read(preferencesProvider.notifier)
         .followSystem(system: false);
     check(reopened.read(preferencesProvider))
-        .equals((night: false, system: false, haptics: true));
+        .equals((night: false, system: false, haptics: true, wallpaper: true));
   });
 }

@@ -175,7 +175,7 @@ class _ReactionPill extends StatelessWidget {
             label:
                 "$label ${entry.count}${mine ? ", yours, ${sending ? "not sent yet" : s ?? "sent"}" : ""}",
             child: AnimatedContainer(
-              duration: c.motion,
+              duration: c.withTheme(c.motion),
               height: 28,
               // The emoji's glyph carries its own side bearing; a face is a
               // hard circle, so it sits concentric with the pill's round end,

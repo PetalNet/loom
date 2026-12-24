@@ -1867,7 +1867,9 @@ class _ContactBentoGrid extends ConsumerWidget {
                         ),
                       );
                       return AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
+                        duration: context.withTheme(
+                          const Duration(milliseconds: 220),
+                        ),
                         curve: Curves.easeOutCubic,
                         decoration: BoxDecoration(
                           color: ghostHighlight

@@ -461,7 +461,7 @@ class GhostHeaderTint extends ConsumerWidget {
           .select((g) => g.isProtected(target) || rooms.any(g.isRoomProtected)),
     );
     return AnimatedContainer(
-      duration: _effect,
+      duration: c.withTheme(_effect),
       color: on
           ? Theme.of(c).colorScheme.secondaryContainer.withValues(alpha: .35)
           : Colors.transparent,

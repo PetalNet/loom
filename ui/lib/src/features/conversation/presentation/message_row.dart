@@ -245,7 +245,7 @@ class _MessageRow extends ConsumerWidget {
             ? 8
             : 2,
         buildRow: (bubbleKey) => AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
+          duration: c.withTheme(const Duration(milliseconds: 300)),
           decoration: BoxDecoration(
             color: r.flash
                 ? Theme.of(c).colorScheme.primary.withValues(alpha: .16)

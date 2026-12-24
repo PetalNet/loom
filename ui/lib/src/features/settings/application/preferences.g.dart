@@ -16,7 +16,7 @@ final class PreferencesProvider
     extends
         $NotifierProvider<
           Preferences,
-          ({bool haptics, bool night, bool system})
+          ({bool haptics, bool night, bool system, bool wallpaper})
         > {
   PreferencesProvider._()
     : super(
@@ -37,37 +37,42 @@ final class PreferencesProvider
   Preferences create() => Preferences();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(({bool haptics, bool night, bool system}) value) {
+  Override overrideWithValue(
+    ({bool haptics, bool night, bool system, bool wallpaper}) value,
+  ) {
     return $ProviderOverride(
       origin: this,
       providerOverride:
-          $SyncValueProvider<({bool haptics, bool night, bool system})>(value),
+          $SyncValueProvider<
+            ({bool haptics, bool night, bool system, bool wallpaper})
+          >(value),
     );
   }
 }
 
-String _$preferencesHash() => r'c0e26f3e9b1f9e4b546281b1e0f4d19c14d0d3d5';
+String _$preferencesHash() => r'1c7a58f7757e4e17e99b7c3a0e0c6ce16e73b520';
 
 abstract class _$Preferences
-    extends $Notifier<({bool haptics, bool night, bool system})> {
-  ({bool haptics, bool night, bool system}) build();
+    extends
+        $Notifier<({bool haptics, bool night, bool system, bool wallpaper})> {
+  ({bool haptics, bool night, bool system, bool wallpaper}) build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
     final ref =
         this.ref
             as $Ref<
-              ({bool haptics, bool night, bool system}),
-              ({bool haptics, bool night, bool system})
+              ({bool haptics, bool night, bool system, bool wallpaper}),
+              ({bool haptics, bool night, bool system, bool wallpaper})
             >;
     final element =
         ref.element
             as $ClassProviderElement<
               AnyNotifier<
-                ({bool haptics, bool night, bool system}),
-                ({bool haptics, bool night, bool system})
+                ({bool haptics, bool night, bool system, bool wallpaper}),
+                ({bool haptics, bool night, bool system, bool wallpaper})
               >,
-              ({bool haptics, bool night, bool system}),
+              ({bool haptics, bool night, bool system, bool wallpaper}),
               Object?,
               Object?
             >;

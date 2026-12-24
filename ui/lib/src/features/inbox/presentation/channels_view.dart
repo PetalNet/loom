@@ -489,7 +489,7 @@ class _ServerMark extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           AnimatedContainer(
-            duration: c.motion,
+            duration: c.withTheme(c.motion),
             width: size,
             height: size,
             alignment: Alignment.center,

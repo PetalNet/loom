@@ -404,7 +404,7 @@ class _PlayButtonState extends State<_PlayButton> {
           child: AnimatedContainer(
             width: _size,
             height: _size,
-            duration: context.springMotion,
+            duration: context.withTheme(context.springMotion),
             curve: springy,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
@@ -479,7 +479,7 @@ class _TimePill extends StatelessWidget {
     final VoidCallback? toggle = onToggle;
     final pill = AnimatedContainer(
       height: 32,
-      duration: context.springMotion,
+      duration: context.withTheme(context.springMotion),
       curve: springy,
       padding: EdgeInsetsDirectional.only(
         start: 10,

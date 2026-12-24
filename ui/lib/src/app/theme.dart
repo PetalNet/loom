@@ -4,6 +4,7 @@ import "package:flutter/foundation.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/session/domain/session.dart";
+import "wallpaper.dart";
 
 const blue = Color(0xff2d6cf6);
 const chipIdle = Color(0xff1d1d1f);
@@ -80,6 +81,14 @@ extension LoomContext on BuildContext {
   Duration get motion => MediaQuery.disableAnimationsOf(this)
       ? Duration.zero
       : const Duration(milliseconds: 180);
+
+  /// [duration] for an animated widget whose colours come from the theme.
+  /// Zero while the theme itself is changing: the widget would chase each
+  /// frame's colour and turn only after everything around it.
+  Duration withTheme(Duration duration) =>
+      dependOnInheritedWidgetOfExactType<_ThemeChanging>()?.changing ?? false
+      ? Duration.zero
+      : duration;
 
   /// For [springy] changes of shape, which need time to settle.
   Duration get springMotion => motion * 2;
@@ -189,10 +198,13 @@ const _night = ColorScheme(
   onInverseSurface: Color(0xff2e3036),
   inversePrimary: Color(0xff415f91),
 );
-ThemeData theme({required bool night}) {
-  final ColorScheme scheme = night
-      ? _night
-      : ColorScheme.fromSeed(seedColor: _seed);
+
+/// With [wallpaper], the same theme in the phone's own colours.
+ThemeData theme({required bool night, WallpaperPalette? wallpaper}) {
+  final ColorScheme scheme = switch (wallpaper) {
+    final palette? => night ? palette.dark : palette.light,
+    null => night ? _night : ColorScheme.fromSeed(seedColor: _seed),
+  };
   return ThemeData(
     colorScheme: scheme,
     fontFamily: textFamily,
@@ -277,6 +289,56 @@ ThemeData theme({required bool night}) {
       trackOutlineWidth: WidgetStatePropertyAll(1.5),
     ),
   );
+}
+
+/// Knows when the app's own colours are changing, for
+/// [LoomContext.withTheme]. Sits right under the app's theme.
+class ThemeChange extends StatefulWidget {
+  const new({required this.child, super.key});
+  final Widget child;
+
+  @override
+  State<ThemeChange> createState() => _ThemeChangeState();
+}
+
+class _ThemeChangeState extends State<ThemeChange> {
+  ColorScheme? _colors;
+
+  /// Whether the colours of this frame differ from the last one's.
+  bool _changing = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final ColorScheme? before = _colors;
+    _colors = colors;
+    if (before == null || before == colors) return;
+    _changing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _changing = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext c) =>
+      _ThemeChanging(changing: _changing, child: widget.child);
+}
+
+class _ThemeChanging extends InheritedWidget {
+  const new({required this.changing, required super.child});
+  final bool changing;
+
+  @override
+  bool updateShouldNotify(_ThemeChanging old) => changing != old.changing;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      FlagProperty("changing", value: changing, ifTrue: "changing"),
+    );
+  }
 }
 
 TextStyle type(

@@ -40,6 +40,8 @@ dependencies:
     path: ../tool/openbubbles_private
   loom_spike:
     path: ../core
+  # The version Flutter's own ColorScheme.fromSeed uses.
+  material_color_utilities: ^0.13.0
   material_symbols_icons: ^4.2960.0
   material_ui: ^1.1.0
   path_provider: ^2.1.6

@@ -455,7 +455,7 @@ class _VoiceTextState extends ConsumerState<VoiceText>
               onTapUp: (d) =>
                   widget.onSeek(_hit(breaker, words, d.localPosition).start),
               child: AnimatedDefaultTextStyle(
-                duration: context.motion,
+                duration: context.withTheme(context.motion),
                 style: breaker.style.copyWith(
                   color: !started || i == _current
                       ? ink

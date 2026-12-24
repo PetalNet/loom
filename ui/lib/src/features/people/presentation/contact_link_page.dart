@@ -1196,7 +1196,7 @@ class _CheckCircle extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
+      duration: context.withTheme(const Duration(milliseconds: 150)),
       width: 24,
       height: 24,
       decoration: BoxDecoration(

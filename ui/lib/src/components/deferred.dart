@@ -1,10 +1,13 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart";
+import "package:material_color_utilities/material_color_utilities.dart"
+    show Hct;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
+import "../app/wallpaper.dart";
 import "empty_state.dart";
 
 /// A part of the app the web build downloads apart from the first screen
@@ -151,6 +154,11 @@ class _DeferredState extends State<Deferred> {
     final ColorScheme scheme = ColorScheme.fromSeed(
       seedColor: theme.colorScheme.primary,
       brightness: Brightness.dark,
+      // From a grey wallpaper, a seeded scheme would make up a hue.
+      dynamicSchemeVariant:
+          greyish(Hct.fromInt(theme.colorScheme.primary.toARGB32()).chroma)
+          ? DynamicSchemeVariant.monochrome
+          : DynamicSchemeVariant.tonalSpot,
     ).copyWith(surface: Colors.black);
     return Theme(
       data: theme.copyWith(

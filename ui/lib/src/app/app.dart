@@ -46,6 +46,7 @@ import "screens.dart";
 import "shell.dart";
 import "splash.dart";
 import "theme.dart";
+import "wallpaper.dart";
 
 class LoomApp extends HookConsumerWidget {
   const new({super.key});
@@ -211,17 +212,26 @@ class LoomApp extends HookConsumerWidget {
             )
           : router,
     );
+    final ({bool haptics, bool night, bool system, bool wallpaper}) prefs = ref
+        .watch(preferencesProvider);
+    // Watched with the setting off too, so it is current when turned on.
+    final WallpaperPalette? wallpaper = ref.watch(wallpaperProvider);
+    final WallpaperPalette? palette = prefs.wallpaper ? wallpaper : null;
     return MaterialApp.router(
       routerConfig: config,
       debugShowCheckedModeBanner: false,
       title: "Loom",
-      theme: theme(night: false),
-      darkTheme: theme(night: true),
-      themeMode: switch (ref.watch(preferencesProvider)) {
-        (system: true, night: _, haptics: _) => ThemeMode.system,
-        (system: _, night: true, haptics: _) => ThemeMode.dark,
-        _ => ThemeMode.light,
-      },
+      builder: (_, page) => ThemeChange(child: page!),
+      theme: theme(night: false, wallpaper: palette),
+      darkTheme: theme(night: true, wallpaper: palette),
+      themeAnimationDuration: MediaQuery.disableAnimationsOf(c)
+          ? Duration.zero
+          : kThemeAnimationDuration,
+      themeMode: prefs.system
+          ? ThemeMode.system
+          : prefs.night
+          ? ThemeMode.dark
+          : ThemeMode.light,
     );
   }
 }

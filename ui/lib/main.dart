@@ -13,6 +13,7 @@ import "src/app/app.dart";
 import "src/app/build_info.dart";
 import "src/app/cursors.dart";
 import "src/app/splash.dart";
+import "src/app/wallpaper.dart";
 import "src/features/media/application/source_resolver.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
@@ -72,10 +73,16 @@ Future<void> main(List<String> args) async {
   }
   // UnifiedPush starts the engine headless to deliver a push; no UI then.
   if (args.contains("--unifiedpush-bg")) return;
-  final (SharedPreferences settings, CacheSeal? seal, bool dialer) = await (
+  final (
+    SharedPreferences settings,
+    CacheSeal? seal,
+    bool dialer,
+    WallpaperPalette? wallpaper,
+  ) = await (
     SharedPreferences.getInstance(),
     openCacheSeal(),
     findDialer(),
+    readWallpaper(),
   ).wait;
   void run(MockLoom? session) => runApp(
     // Starting the offline preview runs the app again in a fresh scope.
@@ -85,6 +92,7 @@ Future<void> main(List<String> args) async {
         deviceSettingsProvider.overrideWithValue(settings),
         cacheSealProvider.overrideWithValue(seal),
         dialerProvider.overrideWithValue(dialer),
+        launchWallpaperProvider.overrideWithValue(wallpaper),
         if (kDebugMode && session != null) ...previewOverrides(session),
       ],
       child: const LoomApp(),

@@ -69,6 +69,14 @@ Directions swap in a right-to-left layout for everything but a chat's reply. The
 
 **Browser history.** On an iPhone, Safari goes back on a swipe from the screen's edge whenever there is history, so `lib/src/app/channel_history.dart` lets a step between the inbox and a channel replace the history entry instead of adding one. The address still names the channel, so its link can be shared and a reload stays in it. The cost is that the browser's own Back, in a channel, goes to what came before the inbox. Every step with a chat in it keeps its entry, so after a chat has been open there is history again and the edge swipe goes back to it. Android and computers keep all their entries; Chrome on Android is told with `overscroll-behavior-x` not to go back on a sideways drag while a channel is open, and the system's edge swipe is left to Android.
 
+## Colours
+
+`lib/src/app/theme.dart` holds Loom's own light and dark schemes. On Android 12 and later, Settings, Appearance has **Use wallpaper colors**, on unless turned off and kept on the device. While it is on, both schemes are ones made from the phone's palette instead (`lib/src/app/wallpaper.dart`). This is Android only: a browser has no wallpaper palette to read, so the web, and Android before 12, keep Loom's own colours and do not show the setting.
+
+- `WallpaperPalette.kt` sends Android's five tonal palettes, and every Material role is worked out from them in Dart, as `ColorScheme.fromSeed` does from a seed. `main` reads the palette with the settings, before the first frame. The activity handles `assetsPaths` itself, so a new wallpaper recolours the open app instead of restarting it.
+- Take colours from the theme. A hard-coded colour is for something that means the same on every palette: a network's mark or name, a person's hue, a photo's dark backdrop. An error or warning always has an icon or words too, because a red wallpaper can make the accent the same red.
+- An animated widget that takes a theme colour gets its duration through `c.withTheme(...)`, or it changes only after everything around it.
+
 ## UI sources and licences
 
 - **Ported:** [OpenBubbles Flutter, descended from BlueBubbles](https://github.com/OpenBubbles/openbubbles-app/tree/eed1b6332efbb17adbf5ebfa2263ad770169f75e), **Apache-2.0**. The iOS-skin `TailClipper`, `TextBubble`, `MessageHolder`, `TimestampSeparator`, `DeliveredIndicator`, `ReactionClipper`, `Reaction`, `ConversationTextField`, and `CupertinoConversationTile` supply the presentation. `third_party/openbubbles/` contains the upstream LICENSE, Loom’s attribution NOTICE (no upstream project NOTICE exists at that revision), and six upstream tapback glyphs. Licence and notice ship in the APK. This is not a port of the Kotlin Play build.

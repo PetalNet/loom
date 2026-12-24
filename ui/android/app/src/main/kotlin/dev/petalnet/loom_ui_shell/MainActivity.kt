@@ -3,6 +3,7 @@ package dev.petalnet.loom_ui_shell
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ShortcutManager
 import android.net.Uri
 import android.os.Build
@@ -22,6 +23,7 @@ class MainActivity : FlutterActivity() {
     private val contacts = ContactImport(this)
     private var picker: OpenBubblesPicker? = null
     private var transcripts: VoiceTranscripts? = null
+    private var wallpaper: WallpaperPalette? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -98,6 +100,14 @@ class MainActivity : FlutterActivity() {
         MediaThumbnails(messenger)
         transcripts = VoiceTranscripts(applicationContext, messenger)
         picker = OpenBubblesPicker(this, messenger)
+        wallpaper = WallpaperPalette(this, messenger)
+    }
+
+    // The manifest's assetsPaths is a new wallpaper palette: without it
+    // Android would restart Loom for one.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        wallpaper?.refresh()
     }
 
     override fun onRequestPermissionsResult(
@@ -126,6 +136,8 @@ class MainActivity : FlutterActivity() {
         transcripts = null
         picker?.close()
         picker = null
+        wallpaper?.detach()
+        wallpaper = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

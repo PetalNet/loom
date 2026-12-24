@@ -7,6 +7,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/build_info.dart";
 import "../../../app/theme.dart";
+import "../../../app/wallpaper.dart";
 import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
@@ -56,8 +57,10 @@ class SettingsPage extends HookConsumerWidget {
         useState<({String page, String row})?>(null);
     final TextEditingController search = useTextEditingController();
     final ValueNotifier<String> query = useState("");
-    final ({bool haptics, bool night, bool system}) prefs = ref.watch(
-      preferencesProvider,
+    final ({bool haptics, bool night, bool system, bool wallpaper}) prefs = ref
+        .watch(preferencesProvider);
+    final bool hasWallpaper = ref.watch(
+      wallpaperProvider.select((palette) => palette != null),
     );
     final Control controls = ref.watch(controlProvider(session));
     final (
@@ -150,7 +153,8 @@ class SettingsPage extends HookConsumerWidget {
                 ? "Dark"
                 : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
         icon: Symbols.palette_rounded,
-        aliases: "theme dark light system colors haptic feedback vibration",
+        aliases:
+            "theme dark light system colors haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
       ),
       (
         id: "advanced",
@@ -502,6 +506,15 @@ class SettingsPage extends HookConsumerWidget {
                   ref.read(preferencesProvider.notifier).themeMode(night: v),
             ),
           ),
+          // Only where the phone has a palette to give (Android 12 and later).
+          if (hasWallpaper)
+            SettingsRow(
+              "Use wallpaper colors",
+              detail: "Match the colors your phone takes from its wallpaper",
+              value: prefs.wallpaper,
+              onChanged: (v) =>
+                  ref.read(preferencesProvider.notifier).wallpaperColors(on: v),
+            ),
           SettingsRow(
             "Haptic feedback",
             value: prefs.haptics,
