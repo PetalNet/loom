@@ -187,17 +187,20 @@ class PeopleBook {
     ];
   }
 
+  /// One row per person with a chat in [rooms]. [people] is the [directory]
+  /// of [rooms] when the caller already has it.
   List<ThreadRow> inbox(
     String me,
     List<RoomSummary> rooms, {
     Set<String> readRooms = const {},
+    Iterable<Contact>? people,
   }) {
     final byId = {for (final r in rooms) r.id: r};
     // The core already lists rooms newest message first.
     // Preserve that order when selecting a merged person's preview and route.
     final rank = {for (final (i, r) in rooms.indexed) r.id: i};
     final rows = <ThreadRow>[];
-    for (final p in directory(rooms)) {
+    for (final p in people ?? directory(rooms)) {
       final group = p.routes.map((r) => byId[r.roomId]).nonNulls.toList()
         ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
       if (group.isEmpty) continue;

@@ -1,3 +1,4 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -105,25 +106,36 @@ class Avatar extends ConsumerWidget {
             addressBookProvider(session)
                 .select((book) => book.avatarSource(p.id)),
           );
-    final rooms = session == null || photo != null || savedPhoto != null
-        ? null
-        : ref.watch(roomMapProvider(session));
-    final linked = p.routes.map((r) => rooms?[r.roomId]).nonNulls;
     // The management chat of one of this account's own bridges wears the
     // mautrix mark, whatever photo the bot gave itself (#437); its network
     // is on the badge. Only a photo chosen for it on this device comes
     // first. A member that only calls itself a bridge bot keeps its own.
-    final bot = linked.isNotEmpty && linked.every(ownBridgeBot);
-    final source =
-        customSource ??
-        linked.where((r) => r.avatar != null).firstOrNull?.avatar ??
-        photoSource;
+    final (
+      :bot,
+      :avatar,
+      faces: twoFaces,
+    ) = session == null || photo != null || savedPhoto != null
+        ? (bot: false, avatar: null, faces: null)
+        : ref.watch(
+            roomMapProvider(session).select((rooms) {
+              final linked = p.routes.map((r) => rooms[r.roomId]).nonNulls;
+              return (
+                bot: linked.isNotEmpty && linked.every(ownBridgeBot),
+                avatar: linked.map((r) => r.avatar).nonNulls.firstOrNull,
+                faces: linked
+                    .where((r) => r.faces.length >= 2)
+                    .firstOrNull
+                    ?.faces
+                    .lock,
+              );
+            }),
+          );
+    final source = customSource ?? avatar ?? photoSource;
     // A group without a photo shows two of its people, the most recently
     // active in front (Eli 12-05; Beeper's stacked faces).
     final faces = bot || source != null || photo != null
-        ? const <Typer>[]
-        : linked.where((r) => r.faces.length >= 2).firstOrNull?.faces ??
-              const <Typer>[];
+        ? const IListConst<Typer>([])
+        : twoFaces ?? const IListConst<Typer>([]);
     final mark = size >= 56 ? 20.0 : 14.0;
     final ring = size >= 56 ? 2.0 : 1.5;
     // How much of the +N chip shows from behind the last mark.
@@ -330,7 +342,7 @@ class Avatar extends ConsumerWidget {
 class _FaceStack extends ConsumerWidget {
   const new({required this.session, required this.faces, required this.size});
   final LoomSession session;
-  final List<Typer> faces;
+  final IList<Typer> faces;
   final double size;
 
   @override

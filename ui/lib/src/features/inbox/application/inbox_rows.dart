@@ -68,7 +68,15 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           .toList();
     }
     return book
-        .inbox(session.userId(), list, readRooms: reads.keys.toSet())
+        .inbox(
+          session.userId(),
+          list,
+          readRooms: reads.keys.toSet(),
+          // Only a narrowed list needs a directory of its own.
+          people: list.length == rs.length
+              ? ref.watch(contactsProvider(session))
+              : null,
+        )
         .lock;
   }
 
