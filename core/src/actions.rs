@@ -1078,7 +1078,8 @@ impl LoomClient {
     ///
     /// A thumbnail the server refuses, sends empty or does not send in time
     /// gives way to the whole file, so a picture the server cannot resize
-    /// still shows (#118).
+    /// still shows (#118). Anyone can set any file as their photo, so the
+    /// whole file is taken only within bounds: see [`Self::whole_file`].
     pub async fn media_bytes(
         &self,
         source: &str,
@@ -1096,6 +1097,7 @@ impl LoomClient {
     ) -> Result<Vec<u8>> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
         use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
+        use matrix_sdk::ruma::api::error::ErrorKind;
         use matrix_sdk::ruma::events::room::MediaSource;
         use matrix_sdk_common::timeout::timeout;
         let source: MediaSource = serde_json::from_str(source).context("media source")?;
@@ -1125,19 +1127,100 @@ impl LoomClient {
         match timeout(media.get_media_content(&small, true), patience).await {
             Ok(Ok(bytes)) if !bytes.is_empty() => return Ok(bytes),
             Ok(Ok(_)) => tracing::warn!("empty thumbnail; loading the whole file"),
-            Ok(Err(e)) => match e.as_client_api_error().map(|e| e.status_code) {
-                Some(status) if thumbnail_refused(status) => {
-                    tracing::warn!("thumbnail refused ({status}); loading the whole file");
+            Ok(Err(e)) => match e.as_client_api_error() {
+                Some(api)
+                    if thumbnail_refused(api.status_code)
+                        && !matches!(api.error_kind(), Some(ErrorKind::TooLarge)) =>
+                {
+                    tracing::warn!(
+                        "thumbnail refused ({}); loading the whole file",
+                        api.status_code
+                    );
                 }
                 _ => return Err(e).sdk(),
             },
             Err(_) => tracing::warn!("thumbnail timed out; loading the whole file"),
         }
         // Asked for as something small: it may not wait for ever either.
-        match timeout(media.get_media_content(&file, true), patience * 3).await {
-            Ok(bytes) => Ok(bytes.sdk()?),
+        match timeout(self.whole_file(&file), patience * 3).await {
+            Ok(bytes) => bytes,
             Err(_) => anyhow::bail!("media load timed out"),
         }
+    }
+
+    /// The whole of an unencrypted file, in place of a thumbnail the server
+    /// would not make, if it is small enough to be one.
+    ///
+    /// The file is whatever its sender uploaded. It is read from the
+    /// network only up to [`WHOLE_FILE_BYTES`], and passed on only if its
+    /// header says it is a picture of at most [`WHOLE_FILE_SIDE`] pixels a
+    /// side: a few kilobytes can claim a picture that takes gigabytes to
+    /// decode. The SDK's own download has no limit, so this one is made
+    /// here.
+    async fn whole_file(
+        &self,
+        file: &matrix_sdk::media::MediaRequestParameters,
+    ) -> Result<Vec<u8>> {
+        use matrix_sdk::ruma::events::room::MediaSource;
+        use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
+        let MediaSource::Plain(uri) = &file.source else {
+            anyhow::bail!("media: not a plain file");
+        };
+        let client = self.client();
+        let kept = client
+            .media_store()
+            .lock()
+            .await
+            .sdk()?
+            .get_media_content(file)
+            .await
+            .sdk()?;
+        if let Some(bytes) = kept {
+            check_whole_file(&bytes)?;
+            return Ok(bytes);
+        }
+        let (server, id) = uri.parts().sdk().context("media source")?;
+        let token = client.access_token();
+        let http = crate::http()?;
+        // The authenticated endpoint; the older open one where the server
+        // has no such endpoint.
+        let mut bytes = None;
+        for path in [
+            ["_matrix", "client", "v1", "media", "download"],
+            ["_matrix", "media", "v3", "download", ""],
+        ] {
+            let mut url = client.homeserver();
+            url.path_segments_mut()
+                .map_err(|()| anyhow::anyhow!("media: homeserver"))?
+                .pop_if_empty()
+                .extend(path.iter().filter(|part| !part.is_empty()))
+                .extend([server.as_str(), id]);
+            let mut request = http.get(url);
+            if let (Some(token), "client") = (&token, path[1]) {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.map_err(|e| {
+                // Without the URL, which names the file.
+                anyhow::anyhow!("media: {}", e.without_url())
+            })?;
+            let status = response.status();
+            let missing = matches!(status.as_u16(), 404 | 405);
+            if missing && path[1] == "client" {
+                continue;
+            }
+            anyhow::ensure!(status.is_success(), "media: the server answered {status}");
+            bytes = Some(read_within(response, WHOLE_FILE_BYTES).await?);
+            break;
+        }
+        let bytes = bytes.context("media: not found")?;
+        check_whole_file(&bytes)?;
+        // Kept as the SDK keeps a download, for the next ask and the viewer.
+        if let Ok(store) = client.media_store().lock().await {
+            let _ = store
+                .add_media_content(file, bytes.clone(), IgnoreMediaRetentionPolicy::No)
+                .await;
+        }
+        Ok(bytes)
     }
 
     /// Fetches and decrypts a pushed event for a notification. With no sync
@@ -2413,17 +2496,142 @@ async fn send_read(
     .await
 }
 
+/// The most bytes of a whole file taken in place of a thumbnail. A phone's
+/// photo, set as a profile picture as it is, fits.
+const WHOLE_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most pixels a side of such a file. Decoded whole it is at most 64 MB;
+/// the app decodes it smaller (`thumbnailCache` in `media.dart`).
+const WHOLE_FILE_SIDE: u32 = 4096;
+
+/// A response's body, read only as far as `most` bytes.
+async fn read_within(response: reqwest::Response, most: usize) -> Result<Vec<u8>> {
+    const TOO_LARGE: &str = "media: too large to load in place of a thumbnail";
+    let said = response.content_length();
+    anyhow::ensure!(said.is_none_or(|n| n <= most as u64), TOO_LARGE);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| anyhow::anyhow!("media: {}", e.without_url()))?
+        {
+            anyhow::ensure!(bytes.len() + chunk.len() <= most, TOO_LARGE);
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+    // The browser hands a body over whole, so one whose length the server
+    // did not give is not read at all.
+    #[cfg(target_family = "wasm")]
+    {
+        anyhow::ensure!(said.is_some(), TOO_LARGE);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| anyhow::anyhow!("media: {}", e.without_url()))?;
+        anyhow::ensure!(bytes.len() <= most, TOO_LARGE);
+        Ok(bytes.to_vec())
+    }
+}
+
+/// Refuses what is not a picture of a size worth decoding in place of a
+/// thumbnail. A format this cannot measure is refused too: its size would
+/// only be known once a decoder had allocated for it.
+fn check_whole_file(bytes: &[u8]) -> Result<()> {
+    anyhow::ensure!(
+        bytes.len() <= WHOLE_FILE_BYTES,
+        "media: too large to load in place of a thumbnail"
+    );
+    let Some((width, height)) = image_size(bytes) else {
+        anyhow::bail!("media: not a picture whose size can be read");
+    };
+    anyhow::ensure!(
+        (1..=WHOLE_FILE_SIDE).contains(&width) && (1..=WHOLE_FILE_SIDE).contains(&height),
+        "media: too large to load in place of a thumbnail"
+    );
+    Ok(())
+}
+
+/// The pixel size a PNG, JPEG, GIF, WebP or BMP file's header gives, read
+/// without decoding anything.
+fn image_size(b: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |at: usize| {
+        Some(u32::from(u16::from_be_bytes(
+            b.get(at..at + 2)?.try_into().ok()?,
+        )))
+    };
+    let le16 = |at: usize| {
+        Some(u32::from(u16::from_le_bytes(
+            b.get(at..at + 2)?.try_into().ok()?,
+        )))
+    };
+    let be32 = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let le32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let le24 = |at: usize| Some(le16(at)? | u32::from(*b.get(at + 2)?) << 16);
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
+        return Some((be32(16)?, be32(20)?));
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        return Some((le16(6)?, le16(8)?));
+    }
+    if b.starts_with(b"BM") {
+        // The height is negative for rows stored top first.
+        return Some((le32(18)?, (le32(22)? as i32).unsigned_abs()));
+    }
+    if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        return match b.get(12..16)? {
+            b"VP8 " if b.get(23..26) == Some(&[0x9d, 0x01, 0x2a]) => {
+                Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff))
+            }
+            b"VP8L" if b.get(20) == Some(&0x2f) => {
+                let bits = le32(21)?;
+                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            _ => None,
+        };
+    }
+    if b.starts_with(&[0xff, 0xd8]) {
+        // Segment by segment to the frame header, which holds the size.
+        let mut at = 2;
+        loop {
+            if *b.get(at)? != 0xff {
+                return None;
+            }
+            let marker = *b.get(at + 1)?;
+            match marker {
+                // Padding before a marker.
+                0xff => at += 1,
+                // Markers with nothing after them.
+                0x01 | 0xd0..=0xd8 => at += 2,
+                // Every start-of-frame kind; C4, C8 and CC are tables.
+                0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
+                    return Some((be16(at + 7)?, be16(at + 5)?));
+                }
+                // The picture's data, or its end, before any size.
+                0xda | 0xd9 => return None,
+                _ => at += 2 + be16(at + 2)? as usize,
+            }
+        }
+    }
+    None
+}
+
 /// How long a thumbnail may take before the whole file is tried instead.
 const THUMBNAIL_PATIENCE: Duration = Duration::from_secs(20);
 
 /// Whether the server's answer to a thumbnail request means it will not make
 /// one, so the whole file is worth asking for. Not a rejected or forbidden
-/// request, and not "slow down": the file would get the same answer.
+/// request, and not "slow down": the file would get the same answer. And
+/// not "too large", which is the one answer the whole file must not follow.
 fn thumbnail_refused(status: reqwest::StatusCode) -> bool {
     use reqwest::StatusCode as S;
     !matches!(
         status,
-        S::UNAUTHORIZED | S::FORBIDDEN | S::TOO_MANY_REQUESTS
+        S::UNAUTHORIZED | S::FORBIDDEN | S::TOO_MANY_REQUESTS | S::PAYLOAD_TOO_LARGE
     ) && (status.is_client_error() || status.is_server_error())
 }
 
@@ -2484,12 +2692,15 @@ mod read_tests {
             .await;
         server
             .mock_authed_media_download()
-            .ok_image()
+            .ok_bytes(png(640, 480, 64))
             .expect(1)
             .mount()
             .await;
         let bytes = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
-        assert_eq!(bytes, b"binaryjpegfullimagedata");
+        assert_eq!(bytes, png(640, 480, 64));
+        // Kept: the next ask is not another download.
+        let again = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(again, bytes);
     }
 
     #[tokio::test]
@@ -2501,9 +2712,13 @@ mod read_tests {
             .respond_with(ResponseTemplate::new(200).set_body_raw(Vec::new(), "image/jpeg"))
             .mount()
             .await;
-        server.mock_authed_media_download().ok_image().mount().await;
+        server
+            .mock_authed_media_download()
+            .ok_bytes(png(64, 64, 0))
+            .mount()
+            .await;
         let bytes = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
-        assert_eq!(bytes, b"binaryjpegfullimagedata");
+        assert_eq!(bytes, png(64, 64, 0));
     }
 
     /// A request the server turned away for who is asking is not asked again
@@ -2528,6 +2743,168 @@ mod read_tests {
         assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
     }
 
+    /// The first bytes of a PNG that says it is `width` by `height`, then
+    /// `padding` more bytes: enough for the size check, which reads only
+    /// the header.
+    fn png(width: u32, height: u32, padding: usize) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.resize(bytes.len() + padding, 0);
+        bytes
+    }
+
+    async fn refuse_thumbnail(server: &MatrixMockServer) {
+        use matrix_sdk::ruma::media::Method;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "errcode": "M_UNKNOWN", "error": "Cannot generate thumbnails for this media",
+            })))
+            .mount()
+            .await;
+    }
+
+    /// "Too large" is the server's answer about the file itself: asking for
+    /// all of it is exactly what must not follow.
+    #[tokio::test]
+    async fn avatar_is_not_loaded_whole_when_the_server_says_it_is_too_large() {
+        use matrix_sdk::ruma::media::Method;
+        for status in [413, 400] {
+            let (server, loom) = media_client().await;
+            server
+                .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                    "errcode": "M_TOO_LARGE", "error": "Too large to thumbnail",
+                })))
+                .mount()
+                .await;
+            server
+                .mock_authed_media_download()
+                .ok_bytes(png(64, 64, 0))
+                .never()
+                .mount()
+                .await;
+            assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
+        }
+        // The same for a 413 with any other body, as a proxy would send.
+        let (server, loom) = media_client().await;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(413))
+            .mount()
+            .await;
+        server
+            .mock_authed_media_download()
+            .ok_bytes(png(64, 64, 0))
+            .never()
+            .mount()
+            .await;
+        assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
+    }
+
+    /// Anyone can set a huge file as their photo. In place of a thumbnail
+    /// it is only taken up to a size a photo that small could need.
+    #[tokio::test]
+    async fn an_oversized_file_is_not_taken_in_place_of_a_thumbnail() {
+        let (server, loom) = media_client().await;
+        refuse_thumbnail(&server).await;
+        server
+            .mock_authed_media_download()
+            .ok_bytes(png(64, 64, super::WHOLE_FILE_BYTES))
+            .mount()
+            .await;
+        let e = loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+        assert!(e.to_string().contains("too large"), "{e}");
+    }
+
+    /// A few bytes can claim a picture that takes gigabytes to decode. The
+    /// size in the header is read before anything is handed to a decoder.
+    #[tokio::test]
+    async fn a_file_with_huge_dimensions_is_not_taken_in_place_of_a_thumbnail() {
+        for (width, height) in [(60_000, 60_000), (5_000, 4_000), (1, 100_000)] {
+            let (server, loom) = media_client().await;
+            refuse_thumbnail(&server).await;
+            server
+                .mock_authed_media_download()
+                .ok_bytes(png(width, height, 64))
+                .mount()
+                .await;
+            let e = loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+            assert!(e.to_string().contains("too large"), "{width}x{height}: {e}");
+        }
+        // What is no picture this can measure is not passed on either.
+        let (server, loom) = media_client().await;
+        refuse_thumbnail(&server).await;
+        server
+            .mock_authed_media_download()
+            .ok_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec())
+            .mount()
+            .await;
+        assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
+    }
+
+    #[test]
+    fn a_pictures_size_is_read_from_its_header() {
+        use super::image_size;
+        assert_eq!(image_size(&png(640, 480, 0)), Some((640, 480)));
+        assert_eq!(image_size(&png(640, 480, 0)[..20]), None);
+        assert_eq!(
+            image_size(b"GIF89a\x40\x01\xf0\x00\x00\x00\x00"),
+            Some((320, 240))
+        );
+        let mut bmp = b"BM".to_vec();
+        bmp.resize(18, 0);
+        bmp.extend(300i32.to_le_bytes());
+        bmp.extend((-200i32).to_le_bytes());
+        assert_eq!(image_size(&bmp), Some((300, 200)));
+        // JPEG: an application segment that holds what looks like a frame
+        // header is stepped over, to the real one.
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0b];
+        jpeg.extend([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01]);
+        jpeg.extend([0xff, 0xdb, 0x00, 0x02]);
+        jpeg.extend([0xff, 0xff, 0xc2, 0x00, 0x11, 0x08, 0x0b, 0xb8, 0x0f, 0xa0]);
+        assert_eq!(image_size(&jpeg), Some((4000, 3000)));
+        // One that reaches its data with no frame header has no size.
+        assert_eq!(image_size(&[0xff, 0xd8, 0xff, 0xda, 0x00, 0x02]), None);
+        assert_eq!(image_size(&[0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff]), None);
+        let webp = |kind: &[u8; 4], rest: &[u8]| {
+            let mut bytes = b"RIFF\0\0\0\0WEBP".to_vec();
+            bytes.extend(kind);
+            bytes.extend([0; 4]);
+            bytes.extend(rest);
+            bytes
+        };
+        assert_eq!(
+            image_size(&webp(
+                b"VP8 ",
+                &[0, 0, 0, 0x9d, 0x01, 0x2a, 0x20, 0x03, 0x58, 0x02]
+            )),
+            Some((800, 600))
+        );
+        // 14 bits each of width - 1 and height - 1, after the signature.
+        let bits = (799u32 | (599 << 14)).to_le_bytes();
+        let mut lossless = vec![0x2f];
+        lossless.extend(bits);
+        assert_eq!(image_size(&webp(b"VP8L", &lossless)), Some((800, 600)));
+        assert_eq!(
+            image_size(&webp(b"VP8X", &[0, 0, 0, 0, 0x1f, 0x03, 0, 0x57, 0x02, 0])),
+            Some((800, 600))
+        );
+        for unknown in [
+            &b""[..],
+            b"<svg/>",
+            b"\0\0\0\x1cftypavif",
+            b"RIFF\0\0\0\0WAVE",
+        ] {
+            assert_eq!(image_size(unknown), None);
+        }
+        assert!(super::check_whole_file(&png(4096, 4096, 0)).is_ok());
+        assert!(super::check_whole_file(&png(4097, 1, 0)).is_err());
+        assert!(super::check_whole_file(&png(0, 10, 0)).is_err());
+    }
+
     /// A stalled thumbnail gives way to the whole file, and a stalled file
     /// fails instead of waiting for ever.
     #[tokio::test]
@@ -2543,7 +2920,7 @@ mod read_tests {
             .await;
         let file = server
             .mock_authed_media_download()
-            .ok_image()
+            .ok_bytes(png(64, 64, 0))
             .mount_as_scoped()
             .await;
         let patience = Duration::from_millis(200);
@@ -2551,7 +2928,7 @@ mod read_tests {
             .media_bytes_within(FACE, Some((96, 96)), patience)
             .await
             .unwrap();
-        assert_eq!(bytes, b"binaryjpegfullimagedata");
+        assert_eq!(bytes, png(64, 64, 0));
         drop(file);
         server
             .mock_authed_media_download()

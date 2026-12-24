@@ -308,7 +308,21 @@ impl LoomClient {
     }
 
     pub async fn logout_here(&self) -> Result<()> {
-        self.client.logout().await.sdk()?;
+        // A renewal that lands from here on must not put the record back.
+        self.tokens.retire();
+        if let Err(e) = self.client.logout().await {
+            // A session the server has already ended (see
+            // [`crate::SIGNED_OUT`]) has nothing left to end there, and
+            // must still be removable here.
+            let ended = matches!(
+                e.client_api_error_kind(),
+                Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken { .. })
+            );
+            if !ended {
+                self.tokens.revive(&self.client);
+                return Err(e).sdk();
+            }
+        }
         self.stop().await;
         Ok(())
     }

@@ -616,6 +616,12 @@ async fn sync_once(
     sync.await
 }
 
+/// The sync state once the server has refused this session's token for
+/// good: the device was signed out elsewhere, or an OAuth session's refresh
+/// token is no longer taken. The loop has ended; only signing in again
+/// starts another.
+pub const SIGNED_OUT: &str = "signed-out";
+
 /// One /sync of the loop, starting after `since`, the loop's last response.
 ///
 /// Where tabs share the crypto store (`holder` is this tab's name for its
@@ -771,6 +777,36 @@ pub struct LoomClient {
 mod disk {
     use std::path::Path;
 
+    /// Replaces the session record in `dir` whole, readable by this user
+    /// only: an OAuth session's is rewritten every few minutes (#255), and
+    /// a half-written one would sign the account out. The app reads and
+    /// first writes the same file (`saved_identity.dart`).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn keep_record(dir: &Path, record: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh = dir.join("session.json.core.new");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let written = (|| {
+            let mut file = options.open(&fresh)?;
+            // One left by a crash keeps the mode it had.
+            #[cfg(unix)]
+            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+            file.write_all(record.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&fresh, dir.join("session.json"))
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&fresh);
+        }
+        written
+    }
+
     /// A new device must not reuse another device's crypto store. Native
     /// deletes it; the browser gives each login its own IndexedDB name.
     pub fn fresh_store(dir: &Path) -> String {
@@ -882,8 +918,9 @@ pub struct LoginServer {
     pub homeserver: String,
     /// It offers `m.login.password`.
     pub password: bool,
-    /// It signs in on its own web page: OAuth (MSC3861), or `m.login.sso`
-    /// with `m.login.token`. See [`signin`].
+    /// It signs in on its own web page, in a way this app can finish
+    /// safely: OAuth (MSC3861) anywhere, or `m.login.sso` with
+    /// `m.login.token` in the web app only. See [`signin`].
     pub browser: bool,
     /// The `m.login.sso` identity providers to choose from, as (ID, name).
     /// Empty when the server offers OAuth, which has its own chooser.
@@ -894,6 +931,14 @@ pub struct LoginServer {
 /// wins over the typed homeserver, and either may be a server name (looked up
 /// through `.well-known/matrix/client`) or a URL. Then reads its login flows.
 pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer> {
+    // Only the web app comes back from the browser to an https page; see
+    // `signin::SSO_NEEDS_A_PAGE`.
+    discover_login_for(user, homeserver, cfg!(target_family = "wasm")).await
+}
+
+/// [`discover_login`], for an app that can (`sso`) or cannot finish an
+/// `m.login.sso` sign-in.
+async fn discover_login_for(user: &str, homeserver: &str, sso: bool) -> Result<LoginServer> {
     let user = user.trim();
     let server = match user.strip_prefix('@').and_then(|u| u.split_once(':')) {
         Some((_, server)) if !server.is_empty() => server.to_owned(),
@@ -916,11 +961,23 @@ pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer>
         .context("login flows")?;
     use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
     let homeserver = client.homeserver().to_string();
+    // Only a server that says it has no OAuth is offered `m.login.sso`. One
+    // whose OAuth metadata could not be read is offered neither here, and
+    // `signin::begin` refuses it: its password, if it takes one, still
+    // works as it did.
     let oauth = signin::offers_oauth(&client).await;
-    let sso = flows.flows.iter().find_map(|f| match f {
-        LoginType::Sso(sso) => Some(sso),
-        _ => None,
-    });
+    if oauth.is_err() {
+        warn!("the server's sign-in metadata could not be read; not offering its web sign-in");
+    }
+    let sso = flows
+        .flows
+        .iter()
+        .find_map(|f| match f {
+            LoginType::Sso(found) => Some(found),
+            _ => None,
+        })
+        .filter(|_| sso && matches!(oauth, Ok(false)));
+    let oauth = oauth.unwrap_or(false);
     Ok(LoginServer {
         password: flows
             .flows
@@ -1135,7 +1192,7 @@ impl LoomClient {
         };
         let keeper = match &s.client_id {
             Some(id) => {
-                let keeper = signin::TokenKeeper::watch(&client, &s.store).await?;
+                let keeper = signin::TokenKeeper::watch(&client, &s.store, &data_dir).await?;
                 signin::restore_oauth(&client, id, meta, tokens).await?;
                 keeper
             }
@@ -1357,6 +1414,7 @@ impl LoomClient {
             let mut since: Option<String> = None;
             let mut refused = 0;
             let refusals = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let mut session = client.subscribe_to_session_changes();
             loop {
                 let conflicts = refusals.load(Ordering::Relaxed);
                 let (sent, res) = {
@@ -1395,6 +1453,26 @@ impl LoomClient {
                 if refused >= stale_keys::STRIKES {
                     warn!("the server keeps refusing this device's one-time keys; sync stopped");
                     status.send_replace(stale_keys::STATE.to_owned());
+                    break;
+                }
+                // The SDK says so when the server refuses the access token
+                // and there is nothing to renew it with, or refuses the
+                // refresh token itself. Neither comes back: asking again
+                // every 30 seconds would only send a dead refresh token to
+                // the server for ever (#255). A renewal that merely failed
+                // to get through is not reported this way, and is retried.
+                let mut ended = false;
+                loop {
+                    use tokio::sync::broadcast::error::TryRecvError;
+                    match session.try_recv() {
+                        Ok(matrix_sdk::SessionChange::UnknownToken(_)) => ended = true,
+                        Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                        Err(_) => break,
+                    }
+                }
+                if ended && res.is_err() {
+                    warn!("the server no longer takes this session; sync stopped");
+                    status.send_replace(SIGNED_OUT.to_owned());
                     break;
                 }
                 match res {
@@ -5996,6 +6074,40 @@ mod tests {
         loom.catch_up().await.unwrap();
         assert_eq!(syncs_seen(&server).await.len(), asked);
         loom.stop().await;
+    }
+
+    /// A session the server no longer knows is not asked about for ever:
+    /// sync says so once and stops, for the app to ask to sign in again.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn sync_stops_once_the_server_refuses_the_session() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        server.mock_sync().error_unknown_token(false).mount().await;
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while states.recv().await.unwrap() != crate::SIGNED_OUT {}
+        })
+        .await
+        .unwrap();
+        let asked = syncs_seen(&server).await.len();
+        assert_eq!(asked, 1);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(syncs_seen(&server).await.len(), asked);
+        // Signing out of a session the server already ended still ends it
+        // here: there is nothing left to tell the server.
+        server
+            .mock_logout()
+            .error_unknown_token(false)
+            .mount()
+            .await;
+        loom.logout_here().await.unwrap();
     }
 
     #[cfg(not(target_family = "wasm"))]

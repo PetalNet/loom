@@ -6,13 +6,27 @@
 //! comes back with to [`finish`]. The rules that keep that safe live here:
 //!
 //! - One sign-in waits at a time. A callback is taken only when its `state`
-//!   is the one that sign-in sent out, and only once.
-//! - OAuth goes out with a PKCE challenge whose verifier never leaves this
-//!   process, so a code another app intercepts cannot be exchanged.
-//!   `m.login.sso` has no such proof; it is used only when the server has
-//!   no OAuth.
+//!   is the one that sign-in sent out, only once, and only for
+//!   [`PATIENCE`]. The state is 128 random bits and is compared in constant
+//!   time.
+//! - OAuth goes out with an S256 PKCE challenge whose verifier never leaves
+//!   this process, so a code another app intercepts cannot be exchanged,
+//!   and a code of its own that it sends back in its place is refused by
+//!   the server.
+//! - A server that advertises OAuth is signed in to with OAuth or not at
+//!   all. Nothing falls back to `m.login.sso`: not a refused registration,
+//!   not metadata that could not be read, not a provider the caller names.
+//!   Whoever could cause such a failure could otherwise choose the flow
+//!   with no PKCE.
+//! - `m.login.sso` ends in a login token that anyone who sees the redirect
+//!   can use. It is begun only when the browser comes back to an `https`
+//!   page (the web app), never to an app URL scheme, which any other app
+//!   on the phone can claim.
 //! - Every endpoint comes from the homeserver being signed in to: its own
-//!   `auth_metadata`, or its own `/login/sso/redirect`.
+//!   `auth_metadata`, or its own `/login/sso/redirect`. The homeserver and
+//!   every endpoint are `https`, or plain `http` on this machine itself (a
+//!   development server).
+//! - An answer that names its issuer (RFC 9207) must name this sign-in's.
 //! - Codes and tokens are kept out of errors and logs.
 
 use std::{
@@ -32,7 +46,7 @@ use matrix_sdk::{
     utils::UrlOrQuery,
 };
 use reqwest::Url;
-use tracing::{info, warn};
+use tracing::info;
 use web_time::Instant;
 
 use crate::{LoomClient, SdkResult, StoredSession, build_client, disk};
@@ -45,6 +59,11 @@ const PATIENCE: Duration = Duration::from_secs(30 * 60);
 /// here: one this app never started, a second copy, or one that ran out of
 /// time. The sign-in that is waiting, if any, keeps waiting.
 pub const NOT_OURS: &str = "browser sign-in: not a callback this app is waiting for";
+
+/// What [`begin`] says to an app that comes back through its own URL scheme
+/// when the server has only `m.login.sso`.
+pub const SSO_NEEDS_A_PAGE: &str =
+    "browser sign-in: this server's single sign-on is only safe in the web app";
 
 enum Flow {
     OAuth {
@@ -59,6 +78,8 @@ enum Flow {
 
 struct Pending {
     state: String,
+    /// The OAuth server's name for itself; None for `m.login.sso`.
+    issuer: Option<String>,
     flow: Flow,
     data_dir: PathBuf,
     started: Instant,
@@ -73,16 +94,46 @@ unsafe impl Sync for Slot {}
 static PENDING: Slot = Slot(Mutex::new(None));
 
 /// Whether the homeserver's own discovery advertises OAuth.
-pub(crate) async fn offers_oauth(client: &Client) -> bool {
+///
+/// Only the server saying it has no such endpoint is "no". Any other
+/// failure is an error for the caller to stop on: read as "no", it would
+/// let whoever can make the request fail choose `m.login.sso` instead.
+pub(crate) async fn offers_oauth(client: &Client) -> Result<bool> {
     match client.oauth().server_metadata().await {
-        Ok(_) => true,
+        Ok(_) => Ok(true),
+        Err(e) if e.is_not_supported() => Ok(false),
         Err(e) => {
-            if !e.is_not_supported() {
-                warn!("the server's OAuth metadata could not be read");
-            }
-            false
+            Err(anyhow!("{e:#}")).context("oauth: the server's sign-in metadata could not be read")
         }
     }
+}
+
+/// Whether `url` names this machine itself.
+fn is_loopback(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.parse::<std::net::IpAddr>()
+        .map_or(host == "localhost" || host.ends_with(".localhost"), |ip| {
+            ip.is_loopback()
+        })
+}
+
+/// Whether what is sent to `url` is safe from the network: `https`, or
+/// plain `http` that never leaves this machine.
+fn is_private(url: &Url) -> bool {
+    url.scheme() == "https" || (url.scheme() == "http" && is_loopback(url))
+}
+
+/// Whether two strings are the same, in time that does not depend on where
+/// they differ.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |differs, (x, y)| differs | (x ^ y))
+            == 0
 }
 
 /// A client with no store, for the requests made before a device exists.
@@ -95,11 +146,12 @@ async fn probe(homeserver: &str) -> Result<Client> {
     builder.build().await.sdk().context("discovery")
 }
 
-/// A page to send the user to is `https`, unless the homeserver itself is
-/// plain `http` (a development server).
+/// A page to send the user to is `https`. Plain `http` is taken only on
+/// this machine, and only when the homeserver is there too (a development
+/// server).
 fn check_page(page: &Url, homeserver: &Url) -> Result<()> {
     ensure!(
-        page.scheme() == "https" || (page.scheme() == "http" && homeserver.scheme() == "http"),
+        page.scheme() == "https" || (is_private(page) && is_loopback(homeserver)),
         "browser sign-in: the server's sign-in page is not https"
     );
     Ok(())
@@ -140,33 +192,27 @@ pub async fn begin(
     cancel();
     let redirect = Url::parse(redirect).context("browser sign-in: redirect")?;
     ensure!(
-        redirect.query().is_none() && redirect.fragment().is_none(),
+        redirect.query().is_none()
+            && redirect.fragment().is_none()
+            // An app's own scheme, or a page nothing on the network reads.
+            && (redirect.scheme() != "http" || is_loopback(&redirect)),
         "browser sign-in: redirect"
     );
     let client_uri = Url::parse(client_uri).context("browser sign-in: client")?;
     let server = Url::parse(homeserver).context("discovery")?;
+    ensure!(
+        is_private(&server),
+        "browser sign-in: the homeserver is not https"
+    );
     let probe = probe(homeserver).await?;
 
-    if provider.is_none() && offers_oauth(&probe).await {
-        match begin_oauth(data_dir, homeserver, &server, &redirect, &client_uri, web).await {
-            Ok(url) => return Ok(url),
-            // A server may refuse to register this app (a development
-            // origin, say) and still offer the older flow.
-            Err(e) => {
-                use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
-                let sso = probe
-                    .matrix_auth()
-                    .get_login_types()
-                    .await
-                    .is_ok_and(|r| r.flows.iter().any(|f| matches!(f, LoginType::Sso(_))));
-                if !sso {
-                    return Err(e);
-                }
-                warn!("OAuth sign-in could not start; using m.login.sso");
-            }
-        }
+    // OAuth or nothing, once the server advertises it: see the module's
+    // rules. `provider` only chooses among `m.login.sso` providers.
+    if offers_oauth(&probe).await? {
+        return begin_oauth(data_dir, homeserver, &server, &redirect, &client_uri, web).await;
     }
 
+    ensure!(is_private(&redirect), SSO_NEEDS_A_PAGE);
     let state = CsrfToken::new_random().into_secret();
     let mut back = redirect;
     back.query_pairs_mut().append_pair("state", &state);
@@ -184,6 +230,7 @@ pub async fn begin(
     );
     wait(Pending {
         state,
+        issuer: None,
         flow: Flow::Sso {
             homeserver: homeserver.to_owned(),
         },
@@ -203,6 +250,30 @@ async fn begin_oauth(
 ) -> Result<String> {
     let store = disk::fresh_store(data_dir);
     let (client, crypto_store) = build_client(data_dir, &store, homeserver, true).await?;
+    // For an `https` homeserver the SDK has already refused metadata with
+    // any endpoint that is not `https`. It checks nothing for an `http`
+    // one, so the same rule is applied here to the development case: codes,
+    // the PKCE verifier and tokens go to these addresses.
+    let found = client
+        .oauth()
+        .server_metadata()
+        .await
+        .sdk()
+        .context("oauth")?;
+    let endpoints = [
+        Some(&found.issuer),
+        Some(&found.authorization_endpoint),
+        Some(&found.token_endpoint),
+        Some(&found.revocation_endpoint),
+        found.registration_endpoint.as_ref(),
+    ];
+    for endpoint in endpoints.into_iter().flatten() {
+        ensure!(
+            endpoint.scheme() == "https" || (is_private(endpoint) && is_loopback(server)),
+            "browser sign-in: the server's sign-in page is not https"
+        );
+    }
+    let issuer = found.issuer.to_string();
     // The SDK reads the endpoints from this homeserver's `auth_metadata`,
     // adds the PKCE challenge and a random `state`, and keeps the verifier
     // in `client`, which is why the same client must finish.
@@ -221,6 +292,7 @@ async fn begin_oauth(
     check_page(&data.url, server)?;
     wait(Pending {
         state: data.state.into_secret(),
+        issuer: Some(issuer),
         flow: Flow::OAuth {
             client,
             crypto_store,
@@ -251,7 +323,7 @@ fn claim(state: &str) -> Option<Pending> {
     {
         slot.take();
     }
-    if slot.as_ref().is_some_and(|p| p.state == state) {
+    if slot.as_ref().is_some_and(|p| same(&p.state, state)) {
         slot.take()
     } else {
         None
@@ -291,8 +363,19 @@ pub async fn finish(callback: &str, device_name: &str) -> Result<(LoomClient, St
         bail!(NOT_OURS);
     };
     let secrets = [get("code"), get("loginToken")];
-    let Pending { flow, data_dir, .. } = pending;
+    let Pending {
+        flow,
+        data_dir,
+        issuer,
+        ..
+    } = pending;
     let done = match flow {
+        // The sign-in is used up: its store and client are dropped here.
+        Flow::OAuth { .. } if !get("iss").is_empty() && issuer.as_deref() != Some(get("iss")) => {
+            Err(anyhow!(
+                "browser sign-in: the answer came from another server"
+            ))
+        }
         Flow::OAuth {
             client,
             crypto_store,
@@ -326,7 +409,7 @@ async fn finish_oauth(
     data_dir: PathBuf,
     query: &str,
 ) -> Result<(LoomClient, String)> {
-    let keeper = TokenKeeper::watch(&client, &store).await?;
+    let keeper = TokenKeeper::watch(&client, &store, &data_dir).await?;
     client
         .oauth()
         .finish_login(UrlOrQuery::Query(query.to_owned()))
@@ -334,10 +417,7 @@ async fn finish_oauth(
         .sdk()
         .context("oauth")?;
     let record = record_of(&client, &store).context("oauth: no session")?;
-    info!(
-        user = %client.user_id().map(|u| u.as_str()).unwrap_or_default(),
-        "logged in"
-    );
+    info!("logged in");
     let mut loom = LoomClient::with_crypto_store(client, data_dir, Some(crypto_store));
     loom.tokens = keeper;
     Ok((loom, record))
@@ -379,12 +459,23 @@ pub(crate) async fn restore_oauth(
 /// Keeps an OAuth session's record current. Its access token lasts minutes
 /// and each renewal replaces the refresh token too, so a record that is not
 /// rewritten signs the account out at the next start.
+///
+/// Off the web the record is written here, at once, from the one client a
+/// process has for an account: the app's isolates (its window, a push
+/// callback) each hear of a renewal, and written by them in turn an older
+/// record could land last. On the web each tab seals and stores its own
+/// (see `subscribe_session_record_until`).
 #[derive(Clone)]
 pub struct TokenKeeper {
     record: Arc<tokio::sync::watch::Sender<Option<String>>>,
     /// Newer tokens another tab of the web app saved, until this one needs
     /// them.
     adopted: Arc<Mutex<Option<SessionTokens>>>,
+    /// Set by a sign-out: a renewal that lands during or after it must not
+    /// put back the record the app has removed.
+    retired: Arc<std::sync::atomic::AtomicBool>,
+    /// The session's store name, and where its record is kept.
+    of: Arc<(String, PathBuf)>,
 }
 
 impl Default for TokenKeeper {
@@ -392,16 +483,21 @@ impl Default for TokenKeeper {
         Self {
             record: Arc::new(tokio::sync::watch::channel(None).0),
             adopted: Default::default(),
+            retired: Default::default(),
+            of: Default::default(),
         }
     }
 }
 
 impl TokenKeeper {
     /// Must run before the session is restored or the login finished.
-    pub(crate) async fn watch(client: &Client, store: &str) -> Result<Self> {
-        let keeper = Self::default();
+    pub(crate) async fn watch(client: &Client, store: &str, data_dir: &Path) -> Result<Self> {
+        let keeper = Self {
+            of: Arc::new((store.to_owned(), data_dir.to_path_buf())),
+            ..Self::default()
+        };
         let adopted = keeper.adopted.clone();
-        let (record, store) = (keeper.record.clone(), store.to_owned());
+        let saving = keeper.clone();
         client
             .set_session_callbacks(
                 // Asked when another tab renewed first. Without that tab's
@@ -416,9 +512,7 @@ impl TokenKeeper {
                     }
                 }),
                 Box::new(move |c| {
-                    if let Some(now) = record_of(&c, &store) {
-                        record.send_replace(Some(now));
-                    }
+                    saving.save(&c);
                     Ok(())
                 }),
             )
@@ -435,6 +529,38 @@ impl TokenKeeper {
             .await
             .sdk()?;
         Ok(keeper)
+    }
+
+    /// Keeps `client`'s tokens as they are now, unless signed out.
+    fn save(&self, client: &Client) {
+        use std::sync::atomic::Ordering;
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(now) = record_of(client, &self.of.0) else {
+            return;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(e) = disk::keep_record(&self.of.1, &now) {
+            // Only the kind: the session still works, and its next start
+            // is at risk.
+            tracing::warn!("the renewed session could not be saved: {}", e.kind());
+        }
+        self.record.send_replace(Some(now));
+    }
+
+    /// For a sign-out: nothing more is written to the saved record.
+    pub(crate) fn retire(&self) {
+        self.retired
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// For a sign-out that failed and left the session in use: its record
+    /// is kept again, starting with any renewal that was missed.
+    pub(crate) fn revive(&self, client: &Client) {
+        self.retired
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.save(client);
     }
 }
 
@@ -518,6 +644,17 @@ mod tests {
             .map(|(_, v)| v.into_owned())
     }
 
+    /// The server says it has no OAuth, as Synapse does: the one answer
+    /// that lets `m.login.sso` be used.
+    async fn no_oauth(server: &MatrixMockServer) {
+        server
+            .oauth()
+            .mock_server_metadata()
+            .error_unrecognized()
+            .mount()
+            .await;
+    }
+
     async fn flows(server: &MatrixMockServer, flows: serde_json::Value) {
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/login"))
@@ -530,6 +667,7 @@ mod tests {
     async fn discovery_reports_what_the_server_signs_in_with() {
         let server = MatrixMockServer::new().await;
         server.mock_versions().ok().mount().await;
+        no_oauth(&server).await;
         flows(
             &server,
             json!([
@@ -541,12 +679,24 @@ mod tests {
             ]),
         )
         .await;
-        let found = crate::discover_login("", &server.uri()).await.unwrap();
+        let found = crate::discover_login_for("", &server.uri(), true)
+            .await
+            .unwrap();
         assert!(found.password && found.browser);
         assert_eq!(
             found.providers,
             [("oidc-example".to_owned(), "Example ID".to_owned())]
         );
+        // An app that comes back through a URL scheme is not offered
+        // `m.login.sso`, whose login token any app claiming the scheme
+        // could use. This build is one.
+        for found in [
+            crate::discover_login_for("", &server.uri(), false).await,
+            crate::discover_login("", &server.uri()).await,
+        ] {
+            let found = found.unwrap();
+            assert!(found.password && !found.browser && found.providers.is_empty());
+        }
 
         // matrix.org's shape: no password, OAuth, and the old flow kept for
         // older apps. OAuth has its own chooser, so no provider buttons.
@@ -713,6 +863,7 @@ mod tests {
         let _turn = TURN.lock().await;
         let server = MatrixMockServer::new().await;
         server.mock_versions().ok().mount().await;
+        no_oauth(&server).await;
         Mock::given(method("POST"))
             .and(path("/_matrix/client/v3/login"))
             .and(body_partial_json(json!({
@@ -733,9 +884,9 @@ mod tests {
         let url = begin(
             &data,
             &server.uri(),
-            REDIRECT,
+            WEB_REDIRECT,
             HOME,
-            false,
+            true,
             Some("oidc-example"),
         )
         .await
@@ -745,13 +896,13 @@ mod tests {
             server.uri()
         )));
         let back = param(&url, "redirectUrl").unwrap();
-        assert!(back.starts_with(&format!("{REDIRECT}?state=")));
+        assert!(back.starts_with(&format!("{WEB_REDIRECT}?state=")));
         let state = param(&back, "state").unwrap();
         assert!(state.len() >= 16);
 
         // A token another app pushes at this one, without the state this
         // sign-in sent out, is not used.
-        let e = finish(&format!("{REDIRECT}?loginToken=planted-token"), "Loom")
+        let e = finish(&format!("{WEB_REDIRECT}?loginToken=planted-token"), "Loom")
             .await
             .err()
             .unwrap()
@@ -775,18 +926,19 @@ mod tests {
         let _turn = TURN.lock().await;
         let server = MatrixMockServer::new().await;
         server.mock_versions().ok().mount().await;
+        no_oauth(&server).await;
         let data = dir("cancel");
         let state_of = |url: String| {
             let back = param(&url, "redirectUrl").unwrap();
             param(&back, "state").unwrap()
         };
         let first = state_of(
-            begin(&data, &server.uri(), REDIRECT, HOME, false, Some("a"))
+            begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
                 .await
                 .unwrap(),
         );
         let second = state_of(
-            begin(&data, &server.uri(), REDIRECT, HOME, false, Some("a"))
+            begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
                 .await
                 .unwrap(),
         );
@@ -810,17 +962,50 @@ mod tests {
         assert!(check_page(&page("intent://account.example.org/"), &https).is_err());
         assert!(check_page(&page("javascript:alert(1)"), &http).is_err());
         assert!(check_page(&page("http://127.0.0.1:8008/authorize"), &http).is_ok());
+        // Plain http is this machine or nothing: not a server on the
+        // network, and not a page a local server points at elsewhere.
+        let lan = Url::parse("http://matrix.example.org/").unwrap();
+        assert!(check_page(&page("http://matrix.example.org/authorize"), &lan).is_err());
+        assert!(check_page(&page("http://account.example.org/authorize"), &http).is_err());
+        for (url, loopback) in [
+            ("http://127.0.0.1:8008/", true),
+            ("http://[::1]:8008/", true),
+            ("http://localhost/", true),
+            ("http://matrix.localhost:8008/", true),
+            ("http://localhost.example.org/", false),
+            ("http://127.0.0.1.example.org/", false),
+            ("http://192.168.1.4/", false),
+            ("io.github.petalnet.loom:/signin", false),
+        ] {
+            assert_eq!(is_loopback(&page(url)), loopback, "{url}");
+        }
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+        assert!(!same("", "a") && same("", ""));
 
         let server = MatrixMockServer::new().await;
         let data = dir("redirect");
         for redirect in [
             "io.github.petalnet.loom:/signin?state=fixed",
             "io.github.petalnet.loom:/signin#fragment",
+            "http://loom.example/signin.html",
             "not a url",
         ] {
             let e = begin(&data, &server.uri(), redirect, HOME, false, Some("a")).await;
             assert!(e.is_err(), "{redirect}");
         }
+        // A homeserver reached in the clear is refused before anything is
+        // sent to it.
+        let e = begin(
+            &data,
+            "http://matrix.example.org",
+            WEB_REDIRECT,
+            HOME,
+            true,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("not https"), "{e}");
         let _ = std::fs::remove_dir_all(data);
     }
 
@@ -861,6 +1046,190 @@ mod tests {
         other["user_id"] = "@someone-else:example.org".into();
         assert!(loom.adopt_session_record(&other.to_string()).is_err());
         loom.stop().await;
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    const WEB_REDIRECT: &str = "https://loom.example/app/signin.html";
+
+    fn nothing_waits() -> bool {
+        PENDING.0.lock().unwrap().is_none()
+    }
+
+    /// The downgrade the security review found: a server that advertises
+    /// OAuth is signed in to with OAuth or not at all. A refused
+    /// registration must not send the person through `m.login.sso`, which
+    /// has no PKCE.
+    #[tokio::test]
+    async fn an_oauth_server_never_falls_back_to_sso() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let oauth = server.oauth();
+        oauth.mock_server_metadata().ok().mount().await;
+        oauth
+            .mock_registration()
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "error": "access_denied",
+                "error_description": "this app may not register",
+            })))
+            .mount()
+            .await;
+        flows(&server, json!([{ "type": "m.login.sso" }])).await;
+        let data = dir("downgrade");
+        for redirect in [REDIRECT, WEB_REDIRECT] {
+            let e = begin(&data, &server.uri(), redirect, HOME, false, None).await;
+            assert!(e.is_err(), "{redirect}: {e:?}");
+            assert!(nothing_waits());
+        }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// OAuth metadata that cannot be read is not "no OAuth": the sign-in
+    /// stops, and the lookup that decides which buttons to show offers no
+    /// web sign-in at all. The same for a bare 404, which a proxy in front
+    /// of an OAuth server could send as well as a server without OAuth.
+    #[tokio::test]
+    async fn unreadable_oauth_metadata_stops_the_sign_in() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server
+            .oauth()
+            .mock_server_metadata()
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "errcode": "M_FORBIDDEN", "error": "No",
+            })))
+            .mount()
+            .await;
+        flows(
+            &server,
+            json!([{ "type": "m.login.password" }, { "type": "m.login.sso" }]),
+        )
+        .await;
+        let bare = MatrixMockServer::new().await;
+        bare.mock_versions().ok().mount().await;
+        flows(
+            &bare,
+            json!([{ "type": "m.login.password" }, { "type": "m.login.sso" }]),
+        )
+        .await;
+        let data = dir("unreadable");
+        for server in [&server, &bare] {
+            for provider in [None, Some("oidc-example")] {
+                let e = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, provider).await;
+                assert!(e.is_err(), "{e:?}");
+                assert!(nothing_waits());
+            }
+            let found = crate::discover_login_for("", &server.uri(), true)
+                .await
+                .unwrap();
+            assert!(found.password && !found.browser && found.providers.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// Naming an `m.login.sso` provider is not a way around OAuth either.
+    #[tokio::test]
+    async fn a_provider_does_not_take_an_oauth_server_to_sso() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let oauth = server.oauth();
+        oauth.mock_server_metadata().ok().mount().await;
+        oauth.mock_registration().ok().mount().await;
+        let data = dir("provider");
+        let url = begin(
+            &data,
+            &server.uri(),
+            WEB_REDIRECT,
+            HOME,
+            true,
+            Some("oidc-example"),
+        )
+        .await
+        .unwrap();
+        assert!(
+            url.starts_with(&format!("{}/oauth2/authorize?", server.uri())),
+            "{url}"
+        );
+        assert_eq!(
+            param(&url, "code_challenge_method").as_deref(),
+            Some("S256")
+        );
+        cancel();
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// A login token has no PKCE: whoever receives the redirect can use it.
+    /// Any Android app can claim Loom's URL scheme, so `m.login.sso` is
+    /// only begun when the browser comes back to an https page.
+    #[tokio::test]
+    async fn sso_is_refused_when_the_browser_comes_back_through_an_app_scheme() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        no_oauth(&server).await;
+        let data = dir("scheme");
+        let e = begin(&data, &server.uri(), REDIRECT, HOME, false, Some("a")).await;
+        assert!(e.is_err(), "{e:?}");
+        assert!(nothing_waits());
+        let ok = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a")).await;
+        assert!(ok.is_ok(), "{ok:?}");
+        cancel();
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_left_too_long_takes_no_callback() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        no_oauth(&server).await;
+        let data = dir("late");
+        let url = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
+            .await
+            .unwrap();
+        let state = param(&param(&url, "redirectUrl").unwrap(), "state").unwrap();
+        {
+            let mut slot = PENDING.0.lock().unwrap();
+            let pending = slot.as_mut().unwrap();
+            pending.started = pending
+                .started
+                .checked_sub(PATIENCE + Duration::from_secs(1))
+                .unwrap();
+        }
+        let late = finish(&format!("loginToken=t&state={state}"), "Loom").await;
+        assert_eq!(late.err().unwrap().to_string(), NOT_OURS);
+        assert!(nothing_waits());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// RFC 9207: an answer that names the server it came from must name the
+    /// one this sign-in went to. It is used up either way.
+    #[tokio::test]
+    async fn an_answer_from_another_issuer_is_refused() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let oauth = server.oauth();
+        oauth.mock_server_metadata().ok().mount().await;
+        oauth.mock_registration().ok().mount().await;
+        oauth.mock_token().ok().never().mount().await;
+        let data = dir("issuer");
+        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
+            .await
+            .unwrap();
+        let state = param(&url, "state").unwrap();
+        let e = finish(
+            &format!("code=c&state={state}&iss=https%3A%2F%2Fother.example%2F"),
+            "Loom",
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("another server"), "{e}");
+        assert!(nothing_waits());
         let _ = std::fs::remove_dir_all(data);
     }
 }
