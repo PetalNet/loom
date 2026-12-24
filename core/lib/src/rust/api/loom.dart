@@ -95,6 +95,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Invites a Matrix account to the room.
   Future<void> inviteToRoom({required String roomId, required String userId});
 
+  /// Joins the room that replaced this one and returns its ID. Only for
+  /// the user's own request: an upgraded room is never joined unasked.
+  Future<String> joinSuccessor({required String roomId});
+
   /// Leaves the room, and no other room its state names.
   Future<void> leaveRoom({required String roomId});
 
@@ -175,6 +179,14 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// The room's topic and what this account may change in it (#244).
   Future<RoomDetails> roomDetails({required String roomId});
+
+  /// Where this chat moved to when its room was upgraded (#246), now and
+  /// on every change; None while it has not moved. Only a tombstone from
+  /// someone with the power to send one counts.
+  Stream<RoomMove?> roomMove({
+    required String roomId,
+    required SubscriptionCancellation cancellation,
+  });
 
   Stream<List<RoomSummary>> rooms({
     required SubscriptionCancellation cancellation,
@@ -714,6 +726,29 @@ class RoomDetails {
           canRename == other.canRename &&
           canSetAvatar == other.canSetAvatar &&
           canInvite == other.canInvite;
+}
+
+/// Where a chat went when its room was upgraded (#246): the room that
+/// replaced it, and whether this account is in that room yet.
+class RoomMove {
+  final String successor;
+  final bool joined;
+
+  const RoomMove({
+    required this.successor,
+    required this.joined,
+  });
+
+  @override
+  int get hashCode => successor.hashCode ^ joined.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomMove &&
+          runtimeType == other.runtimeType &&
+          successor == other.successor &&
+          joined == other.joined;
 }
 
 /// A room's pinned messages, oldest message first, and whether this

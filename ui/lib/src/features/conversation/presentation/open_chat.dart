@@ -19,8 +19,18 @@ Set<String> screenIds(Contact p) => {p.id, for (final r in p.routes) r.roomId};
 /// A chat is only ever open once (#391). Opened again from a screen above it,
 /// such as a network on the contact's own page, this returns to the chat
 /// that is already there, so each step back leaves a screen for good.
-void openChat(BuildContext c, LoomSession session, Contact p, {String? room}) {
-  final ProviderContainer scope = ProviderScope.containerOf(c, listen: false);
+///
+/// With [replace] the chat that is showing gives way to this one instead of
+/// staying underneath: for a chat that moved to a new room (#246), where
+/// going back should not land on the room it left.
+void openChat(
+  BuildContext c,
+  LoomSession session,
+  Contact p, {
+  String? room,
+  bool replace = false,
+}) {
+  final scope = ProviderScope.containerOf(c, listen: false);
   if (GoRouter.maybeOf(c) case final router?) {
     final String target = room ?? p.routes.first.roomId;
     final List<String?> open = [
@@ -36,7 +46,10 @@ void openChat(BuildContext c, LoomSession session, Contact p, {String? room}) {
       // whatever was opened on it still in front.
       _leavePagesAbove(c);
       if (top != target) router.go(path);
-    } else if (top == null || c.isWide || open.any(theirs.contains)) {
+    } else if (top == null ||
+        replace ||
+        c.isWide ||
+        open.any(theirs.contains)) {
       // No chat is open, or this person's is, or the window has one chat
       // pane beside the inbox: `go` shows the one chat.
       router.go(path);

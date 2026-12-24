@@ -491,6 +491,21 @@ class LiveSession
   );
 
   @override
+  Stream<RoomMove?> roomMove({required String roomId}) async* {
+    final session = await ready;
+    final stop = await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.roomMove(roomId: roomId, cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
+  Future<String> joinSuccessor({required String roomId}) =>
+      ready.then((h) => h.joinSuccessor(roomId: roomId));
+
+  @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>
       ready.then((h) => h.hideForMe(roomId: roomId, itemId: itemId));
   @override

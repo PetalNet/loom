@@ -152,6 +152,13 @@ pub struct RoomPins {
     pub can_pin: bool,
 }
 
+/// Where a chat went when its room was upgraded (#246): the room that
+/// replaced it, and whether this account is in that room yet.
+pub struct RoomMove {
+    pub successor: String,
+    pub joined: bool,
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -1133,6 +1140,37 @@ impl LoomSession {
     pub async fn set_pinned(&self, room_id: String, event_id: String, on: bool) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_pinned(&room_id, &event_id, on).await }).await
+    }
+
+    /// Where this chat moved to when its room was upgraded (#246), now and
+    /// on every change; None while it has not moved. Only a tombstone from
+    /// someone with the power to send one counts.
+    pub async fn room_move(
+        &self,
+        room_id: String,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Option<RoomMove>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_room_move_until(&room_id, stop, move |to| {
+                sink.add(to.map(|m| RoomMove {
+                    successor: m.successor,
+                    joined: m.joined,
+                }))
+                .is_ok()
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Joins the room that replaced this one and returns its ID. Only for
+    /// the user's own request: an upgraded room is never joined unasked.
+    pub async fn join_successor(&self, room_id: String) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.join_successor(&room_id).await }).await
     }
 
     /// Replaces the account's manual contact links.

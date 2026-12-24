@@ -73,6 +73,15 @@ abstract interface class RoomControl {
     required String eventId,
     required bool on,
   });
+
+  /// Where this chat went when its room was upgraded (#246), or null while
+  /// it has not moved: now and whenever that changes. Only an upgrade made
+  /// by someone allowed to make it counts.
+  Stream<RoomMove?> roomMove({required String roomId});
+
+  /// Joins the room that replaced [roomId] and completes with its ID. Only
+  /// ever for the user's own tap: nothing joins an upgraded room unasked.
+  Future<String> joinSuccessor({required String roomId});
 }
 
 abstract interface class LoomSession {

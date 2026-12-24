@@ -136,6 +136,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<RoomMove?> dco_decode_StreamSink_opt_box_autoadd_room_move_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<RoomPins> dco_decode_StreamSink_room_pins_Sse(dynamic raw);
 
   @protected
@@ -161,6 +166,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyQuote dco_decode_box_autoadd_reply_quote(dynamic raw);
+
+  @protected
+  RoomMove dco_decode_box_autoadd_room_move(dynamic raw);
 
   @protected
   TimelineAction dco_decode_box_autoadd_timeline_action(dynamic raw);
@@ -260,6 +268,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyQuote? dco_decode_opt_box_autoadd_reply_quote(dynamic raw);
 
   @protected
+  RoomMove? dco_decode_opt_box_autoadd_room_move(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -309,6 +320,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails dco_decode_room_details(dynamic raw);
+
+  @protected
+  RoomMove dco_decode_room_move(dynamic raw);
 
   @protected
   RoomPins dco_decode_room_pins(dynamic raw);
@@ -469,6 +483,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<RoomMove?> sse_decode_StreamSink_opt_box_autoadd_room_move_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<RoomPins> sse_decode_StreamSink_room_pins_Sse(
     SseDeserializer deserializer,
   );
@@ -502,6 +521,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyQuote sse_decode_box_autoadd_reply_quote(SseDeserializer deserializer);
+
+  @protected
+  RoomMove sse_decode_box_autoadd_room_move(SseDeserializer deserializer);
 
   @protected
   TimelineAction sse_decode_box_autoadd_timeline_action(
@@ -619,6 +641,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RoomMove? sse_decode_opt_box_autoadd_room_move(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -680,6 +705,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails sse_decode_room_details(SseDeserializer deserializer);
+
+  @protected
+  RoomMove sse_decode_room_move(SseDeserializer deserializer);
 
   @protected
   RoomPins sse_decode_room_pins(SseDeserializer deserializer);
@@ -854,6 +882,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_opt_box_autoadd_room_move_Sse(
+    RustStreamSink<RoomMove?> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_room_pins_Sse(
     RustStreamSink<RoomPins> self,
     SseSerializer serializer,
@@ -895,6 +929,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_reply_quote(
     ReplyQuote self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_room_move(
+    RoomMove self,
     SseSerializer serializer,
   );
 
@@ -1043,6 +1083,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_room_move(
+    RoomMove? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -1111,6 +1157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_room_details(RoomDetails self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_move(RoomMove self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_pins(RoomPins self, SseSerializer serializer);

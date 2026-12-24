@@ -1,0 +1,451 @@
+//! Upgraded rooms (#246): a room that was replaced by a new one
+//! (`m.room.tombstone`), and the new room that names it (`predecessor` in
+//! `m.room.create`).
+//!
+//! Both are room state, which other people write, so neither is taken on
+//! its own word:
+//!
+//! - A tombstone counts only when whoever sent it has the power to send one
+//!   in that room.
+//! - The old room leaves the room list only once this account is in the new
+//!   room and the new room's `m.room.create` names the old one back. A
+//!   tombstone that points at some other room this account is in hides
+//!   nothing, and neither does a room that claims to replace one.
+//! - Nothing here joins a room by itself. [`LoomClient::join_successor`]
+//!   runs when the user asks, and joins the one room the tombstone names.
+use crate::{LoomClient, SdkResult, Stale, SubscriptionStop, raw_state};
+use anyhow::{Context, Result, ensure};
+use matrix_sdk::{
+    RoomState,
+    ruma::{
+        OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomId, UserId,
+        events::StateEventType,
+    },
+};
+use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm};
+
+/// How many rooms on from a new room are checked for a chain of upgrades
+/// that leads back to the old one.
+const CHAIN_LIMIT: usize = 16;
+
+/// Where a chat went when its room was upgraded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomMove {
+    /// The room that replaced this one.
+    pub successor: String,
+    /// This account is in that room.
+    pub joined: bool,
+}
+
+/// A tombstone that counts: see [`tombstone`].
+struct Tombstone {
+    successor: OwnedRoomId,
+    sender: OwnedUserId,
+}
+
+/// The room's tombstone, when this account is in the room and the event's
+/// sender has the power to send one there. A homeserver only accepts the
+/// event from such a sender; this does not rest on that.
+async fn tombstone(room: &matrix_sdk::Room) -> Option<Tombstone> {
+    // In memory: all but a few rooms stop here, without a read of the store.
+    if room.state() != RoomState::Joined || !room.is_tombstoned() {
+        return None;
+    }
+    let event = raw_state(room, "m.room.tombstone")
+        .await
+        .into_iter()
+        .find(|e| e["state_key"] == "")?;
+    let sender = UserId::parse(event["sender"].as_str()?).ok()?;
+    let successor = RoomId::parse(event["content"]["replacement_room"].as_str()?).ok()?;
+    if successor == room.room_id() {
+        return None;
+    }
+    room.power_levels_or_default()
+        .await
+        .user_can_send_state(&sender, StateEventType::RoomTombstone)
+        .then_some(Tombstone { successor, sender })
+}
+
+/// Whether the room list leaves this room out: it was upgraded, this account
+/// is in the room that replaced it, and that room names this one as the
+/// room it replaced.
+pub(crate) async fn replaced(room: &matrix_sdk::Room) -> bool {
+    let Some(Tombstone { successor, .. }) = tombstone(room).await else {
+        return false;
+    };
+    let client = room.client();
+    let Some(next) = client.get_room(&successor) else {
+        return false;
+    };
+    if next.state() != RoomState::Joined
+        || next
+            .predecessor_room()
+            .is_none_or(|p| p.room_id != room.room_id())
+    {
+        return false;
+    }
+    // Rooms that name each other in a ring would each hide the one before,
+    // and all of them would be gone.
+    let mut at = next;
+    for _ in 0..CHAIN_LIMIT {
+        let Some(on) = at.successor_room() else {
+            return true;
+        };
+        if on.room_id == room.room_id() {
+            return false;
+        }
+        match client.get_room(&on.room_id) {
+            Some(room) => at = room,
+            None => return true,
+        }
+    }
+    false
+}
+
+async fn move_of(room: &matrix_sdk::Room) -> Option<RoomMove> {
+    let Tombstone { successor, .. } = tombstone(room).await?;
+    let joined = room
+        .client()
+        .get_room(&successor)
+        .is_some_and(|next| next.state() == RoomState::Joined);
+    Some(RoomMove {
+        successor: successor.into(),
+        joined,
+    })
+}
+
+impl LoomClient {
+    /// Where this chat moved to, or None for a room that was not upgraded.
+    pub async fn room_move(&self, room_id: &str) -> Result<Option<RoomMove>> {
+        Ok(move_of(&self.room(room_id)?).await)
+    }
+
+    /// Calls `on_move` with where this chat moved to (None while it has not)
+    /// now and whenever that changes: the room is upgraded, or this account
+    /// joins or leaves the new room. Runs until `on_move` returns false or
+    /// `stop` is cancelled.
+    pub async fn subscribe_room_move_until(
+        &self,
+        room_id: &str,
+        stop: SubscriptionStop,
+        on_move: impl Fn(Option<RoomMove>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
+        let room = self.room(room_id)?;
+        // The tombstone and the power levels are this room's state. Joining
+        // the new room is news of another room, which the sync loop reports.
+        let mut info = room.subscribe_info();
+        let mut changes = self.changes.subscribe();
+        self.spawn_subscription(stop, async move {
+            use tokio::sync::broadcast::error::RecvError;
+            let mut sent = None;
+            loop {
+                let now = move_of(&room).await;
+                if sent.as_ref() != Some(&now) {
+                    if !on_move(now.clone()) {
+                        return;
+                    }
+                    sent = Some(now);
+                }
+                tokio::select! {
+                    changed = info.next() => if changed.is_none() { return },
+                    update = changes.recv() => match update {
+                        Ok(_) | Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => return,
+                    },
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Joins the room that replaced this one and returns its ID. For the
+    /// user's own request only: nothing calls this on a room's say-so.
+    ///
+    /// The server is told to ask the tombstone sender's homeserver, which
+    /// is in the new room, as the room's ID alone may not say where it is.
+    pub async fn join_successor(&self, room_id: &str) -> Result<String> {
+        let room = self.room(room_id)?;
+        let Tombstone { successor, sender } =
+            tombstone(&room).await.context("This chat has not moved")?;
+        let mut via: Vec<OwnedServerName> = vec![sender.server_name().to_owned()];
+        if let Some(home) = room.room_id().server_name()
+            && !via.iter().any(|s| s == home)
+        {
+            via.push(home.to_owned());
+        }
+        let joined = self
+            .client
+            .join_room_by_id_or_alias(&OwnedRoomOrAliasId::from(successor.clone()), &via)
+            .await
+            .sdk()?;
+        ensure!(
+            joined.room_id() == successor,
+            "The server joined a different room"
+        );
+        let _ = self.changes.send(Stale {
+            all: false,
+            rooms: [room.room_id().to_owned(), successor.clone()].into(),
+        });
+        Ok(successor.into())
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::RoomMove;
+    use crate::{
+        LoomClient,
+        room_details::tests::{ROOM, sync},
+    };
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::{Value, json};
+    use wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    const NEW: &str = "!walks2:loom.test";
+    const FAMILY: &str = "!family:loom.test";
+
+    /// A room's state: made by Noor, this account in it, and `more`.
+    fn state(me: &str, predecessor: Option<&str>, more: Vec<Value>) -> Value {
+        let mut create = json!({"room_version": "10", "creator": "@noor:loom.test"});
+        if let Some(old) = predecessor {
+            create["predecessor"] = json!({"room_id": old, "event_id": "$last"});
+        }
+        let mut events = vec![
+            json!({"type": "m.room.create", "state_key": "", "content": create}),
+            json!({"type": "m.room.member", "state_key": me, "sender": me,
+                "content": {"membership": "join"}}),
+            json!({"type": "m.room.power_levels", "state_key": "",
+                "content": {"users": {"@noor:loom.test": 100, "@mallory:loom.test": 0},
+                    "state_default": 50, "events": {"m.room.tombstone": 100}}}),
+        ];
+        events.extend(more);
+        for (i, e) in events.iter_mut().enumerate() {
+            e["event_id"] = json!(format!("$state{i}"));
+            e["origin_server_ts"] = json!(100 + i);
+            if e.get("sender").is_none() {
+                e["sender"] = json!("@noor:loom.test");
+            }
+        }
+        json!({"state": {"events": events}})
+    }
+
+    fn tombstone(sender: &str, to: &str) -> Value {
+        json!({"type": "m.room.tombstone", "state_key": "", "sender": sender,
+            "content": {"body": "This room has been replaced", "replacement_room": to}})
+    }
+
+    async fn client() -> (MatrixMockServer, matrix_sdk::Client, LoomClient, String) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        (server, client, loom, me)
+    }
+
+    /// The IDs of the rooms the room list shows, in order of ID.
+    async fn listed(loom: &LoomClient) -> Vec<String> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = crate::SubscriptionStop::default();
+        loom.subscribe_rooms_until(stop.clone(), move |rooms| tx.send(rooms).is_ok())
+            .await
+            .unwrap();
+        let rows = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        stop.cancel();
+        let mut ids: Vec<_> = rows.into_iter().map(|r| r.id).collect();
+        ids.sort();
+        ids
+    }
+
+    /// Counts the joins the server is asked for.
+    async fn count_joins(
+        server: &MatrixMockServer,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        Mock::given(method("POST"))
+            .and(path_regex(r".*/join/.*"))
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.url.to_string());
+                ResponseTemplate::new(200).set_body_json(json!({"room_id": NEW}))
+            })
+            .mount(server.server())
+            .await;
+        asked
+    }
+
+    #[tokio::test]
+    async fn an_upgraded_room_leaves_the_list_once_this_account_is_in_the_room_that_names_it() {
+        let (server, client, loom, me) = client().await;
+        let joins = count_joins(&server).await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: state(&me, None, vec![tombstone("@noor:loom.test", NEW)])}}),
+        )
+        .await;
+        // Upgraded, and this account has not followed: the old room stays,
+        // and says where it went.
+        assert_eq!(listed(&loom).await, [ROOM]);
+        assert_eq!(
+            loom.room_move(ROOM).await.unwrap(),
+            Some(RoomMove {
+                successor: NEW.into(),
+                joined: false
+            })
+        );
+        sync(
+            &server,
+            &client,
+            json!({"join": {NEW: state(&me, Some(ROOM), vec![])}}),
+        )
+        .await;
+        assert_eq!(listed(&loom).await, [NEW]);
+        assert_eq!(
+            loom.room_move(ROOM).await.unwrap(),
+            Some(RoomMove {
+                successor: NEW.into(),
+                joined: true
+            })
+        );
+        assert_eq!(loom.room_move(NEW).await.unwrap(), None);
+        // Nothing above joined anything.
+        assert!(joins.lock().unwrap().is_empty());
+    }
+
+    /// The server would refuse this event. If one arrives anyway, such as
+    /// from a server that does not check, it moves nothing.
+    #[tokio::test]
+    async fn a_tombstone_from_someone_without_the_power_to_send_it_is_not_followed() {
+        let (server, client, loom, me) = client().await;
+        let joins = count_joins(&server).await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {
+                ROOM: state(&me, None, vec![tombstone("@mallory:loom.test", NEW)]),
+                NEW: state(&me, Some(ROOM), vec![]),
+            }}),
+        )
+        .await;
+        assert_eq!(listed(&loom).await, [NEW, ROOM]);
+        assert_eq!(loom.room_move(ROOM).await.unwrap(), None);
+        assert!(loom.join_successor(ROOM).await.is_err());
+        assert!(joins.lock().unwrap().is_empty());
+    }
+
+    /// Whoever may send a tombstone can point it at any room. A room this
+    /// account is in for other reasons does not make the old one go away,
+    /// and a room that claims to replace another hides nothing either.
+    #[tokio::test]
+    async fn a_tombstone_and_a_predecessor_each_hide_nothing_alone() {
+        let (server, client, loom, me) = client().await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {
+                ROOM: state(&me, None, vec![tombstone("@noor:loom.test", FAMILY)]),
+                FAMILY: state(&me, None, vec![]),
+                NEW: state(&me, Some(FAMILY), vec![]),
+            }}),
+        )
+        .await;
+        assert_eq!(listed(&loom).await, [FAMILY, NEW, ROOM]);
+        // The old room still says where its tombstone points.
+        assert_eq!(
+            loom.room_move(ROOM).await.unwrap(),
+            Some(RoomMove {
+                successor: FAMILY.into(),
+                joined: true
+            })
+        );
+        assert_eq!(loom.room_move(FAMILY).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn rooms_that_replace_each_other_in_a_ring_all_stay_listed() {
+        let (server, client, loom, me) = client().await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {
+                ROOM: state(&me, Some(NEW), vec![tombstone("@noor:loom.test", NEW)]),
+                NEW: state(&me, Some(ROOM), vec![tombstone("@noor:loom.test", ROOM)]),
+            }}),
+        )
+        .await;
+        assert_eq!(listed(&loom).await, [NEW, ROOM]);
+        // A room cannot replace itself.
+        let (server, client, loom, me) = self::client().await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: state(&me, Some(ROOM), vec![tombstone("@noor:loom.test", ROOM)])}}),
+        )
+        .await;
+        assert_eq!(listed(&loom).await, [ROOM]);
+        assert_eq!(loom.room_move(ROOM).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn joining_is_asked_for_and_joins_the_one_room_the_tombstone_names() {
+        let (server, client, loom, me) = client().await;
+        let joins = count_joins(&server).await;
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: state(&me, None, vec![])}}),
+        )
+        .await;
+        // Not upgraded: there is nowhere to go.
+        assert!(loom.join_successor(ROOM).await.is_err());
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_room_move_until(ROOM, Default::default(), move |m| tx.send(m).is_ok())
+            .await
+            .unwrap();
+        let mut next = async || {
+            tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+                .await
+                .expect("nothing reported")
+                .expect("subscription ended")
+        };
+        assert_eq!(next().await, None);
+        let mut moved = tombstone("@noor:loom.test", NEW);
+        moved["event_id"] = json!("$moved");
+        moved["origin_server_ts"] = json!(900);
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: {"timeline": {"events": [moved]}}}}),
+        )
+        .await;
+        assert_eq!(
+            next().await,
+            Some(RoomMove {
+                successor: NEW.into(),
+                joined: false
+            })
+        );
+        assert!(joins.lock().unwrap().is_empty());
+
+        assert_eq!(loom.join_successor(ROOM).await.unwrap(), NEW);
+        let asked = joins.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(asked[0].contains("walks2"), "{asked:?}");
+        // By way of the server of whoever moved the chat.
+        assert!(asked[0].contains("loom.test"), "{asked:?}");
+        assert_eq!(
+            next().await,
+            Some(RoomMove {
+                successor: NEW.into(),
+                joined: true
+            })
+        );
+    }
+}

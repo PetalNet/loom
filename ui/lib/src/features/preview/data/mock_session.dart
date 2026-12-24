@@ -1280,6 +1280,39 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
+  /// Rooms that were upgraded, old to new. The preview has none of its own.
+  final _movedTo = <String, String>{};
+
+  /// The upgraded rooms whose new room was joined, for tests.
+  final followed = <String>[];
+
+  /// Upgrades [roomId] to the room [to], as its admin would.
+  void moveRoom(String roomId, {required String to}) {
+    _movedTo[roomId] = to;
+    _updates.add(null);
+  }
+
+  @override
+  Stream<RoomMove?> roomMove({required String roomId}) => _watch(() {
+    final to = _movedTo[roomId];
+    if (to == null) return null;
+    return RoomMove(
+      successor: to,
+      joined:
+          followed.contains(roomId) ||
+          _people.any((p) => p.routes.any((r) => r.roomId == to)),
+    );
+  });
+
+  @override
+  Future<String> joinSuccessor({required String roomId}) async {
+    final to = _movedTo[roomId];
+    if (to == null) throw StateError("This chat has not moved");
+    followed.add(roomId);
+    _updates.add(null);
+    return to;
+  }
+
   @override
   Future<void> leaveRoom({required String roomId}) async {
     final i = _people.indexWhere(

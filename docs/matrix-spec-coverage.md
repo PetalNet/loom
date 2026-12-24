@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **27 are full, 21 partial and 16 missing** (the first
+**Summary.** Of 64 items, **27 are full, 22 partial and 15 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -81,7 +81,7 @@ the row's status is the same and only its references were refreshed.
 | `m.room.member` (join/leave/invite/kick/ban/displayname/avatar) | Partial | No | partial | Core builds "X joined/left/was invited/was removed/was banned" (`lib.rs:1908-1921`) and "profile changed" (`lib.rs:1922`), but the UI drops `"state"` (`room_events.dart:182`) | Members are used for faces and mentions (core `lib.rs:1592` `mention_candidates`). Invite and leave are on a Matrix group's details page (core `room_details.rs` `invite_to_room`, `leave_room`, which leaves that one room only); no kick or ban. If name-change notices are ever shown they must be opt-in. | #241, #245 | |
 | `m.room.power_levels` | No | No | missing | no match for `power_level` or `can_redact` in `core/src` or `ui/lib` | Not consulted before showing edit or delete either. | #245 | |
 | `m.room.encryption` | Partial | No | partial | `encrypted` flag core `lib.rs:3093`, only cached by the UI (`ui/lib/src/features/inbox/data/room_list.dart:56`); the SDK encrypts in encrypted rooms | The details page of a chat on Matrix itself says "End-to-end encrypted" or "Not encrypted" at the top (`RoomAboutCard`). No indicator in the chat itself or on a bridged chat; can't enable. | #241, #244, #414 | Was not shown anywhere. |
-| `m.room.tombstone` | No | No | missing | no match for `tombstone`, `successor` or `predecessor` | Upgraded rooms aren't followed or merged. | #246 | |
+| `m.room.tombstone` | Yes | No | partial | core `upgrade.rs`: `replaced` drops an upgraded room from the room list once this account is in the room that replaced it and that room's `m.room.create` names it as `predecessor`; `subscribe_room_move_until` and `join_successor` behind the banner `ui/lib/src/features/conversation/presentation/moved_banner.dart` | A tombstone counts only from a sender with the power to send it, and the new room is joined only on the banner's Join. The old room's history can't be opened once it has left the list. Can't upgrade a room. | #246 | Was missing. |
 | `m.room.join_rules` | No | No | missing | no match for `join_rule` | | #245 | |
 | `m.room.history_visibility` | No | No | missing | no match for `history_visibility` | | #245 | |
 | `m.room.canonical_alias` | Partial | No | partial | Only as a display-name source: core `lib.rs:2663`, SDK `cached_display_name` (`lib.rs:2913`) | Alias not shown, can't be set or joined. | #245 | |
@@ -151,7 +151,7 @@ Open, with only the plumbing done:
 - #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
 
 Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
-#244, #245, #246, #248, #251 (only this account's own presence is set),
+#244, #245, #248, #251 (only this account's own presence is set),
 #252, #253, #254, #255, #256, #257, #258, #262, #413, #414.
 
 ## Rules from the 23 December review that apply to these rows

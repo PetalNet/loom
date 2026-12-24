@@ -14,6 +14,7 @@ export "package:loom_spike/src/rust/api/loom.dart"
         RecoverySetupState,
         ReplyQuote,
         RoomDetails,
+        RoomMove,
         RoomPins,
         RoomSummary,
         Tapback,
