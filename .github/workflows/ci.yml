@@ -267,9 +267,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # Most tests wait on timeouts rather than the CPU, so more run at once than
+      # the runner has cores.
       - name: Test the core
         working-directory: core
-        run: cargo nextest run --locked
+        run: cargo nextest run --locked --test-threads 8
 
   web:
     runs-on: ubuntu-latest
