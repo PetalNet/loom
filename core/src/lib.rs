@@ -6335,6 +6335,16 @@ mod tests {
         tracing::callsite::rebuild_interest_cache();
     }
 
+    /// A server for a test that counts requests. The usual ones are used
+    /// again from test to test, and a client left over from the last one may
+    /// still be asking.
+    #[cfg(not(target_family = "wasm"))]
+    async fn own_server() -> matrix_sdk::test_utils::mocks::MatrixMockServer {
+        matrix_sdk::test_utils::mocks::MatrixMockServer::from_server(
+            wiremock::MockServer::builder().start().await,
+        )
+    }
+
     /// The /sync requests the mock server has seen, as (since, timeout).
     #[cfg(not(target_family = "wasm"))]
     async fn syncs_seen(
@@ -6358,14 +6368,13 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn sync_stops_once_the_server_keeps_refusing_this_devices_keys() {
-        use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use serde_json::json;
         use std::time::Duration;
         use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
         // The loop runs on the core's own threads, so the layer that reads
         // the SDK's log has to be the process's.
         count_key_conflicts();
-        let server = MatrixMockServer::new().await;
+        let server = own_server().await;
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client, std::env::temp_dir());
         server
@@ -6414,9 +6423,8 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn sync_stops_once_the_server_refuses_the_session() {
-        use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use std::time::Duration;
-        let server = MatrixMockServer::new().await;
+        let server = own_server().await;
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client, std::env::temp_dir());
         server.mock_sync().error_unknown_token(false).mount().await;
@@ -6493,10 +6501,9 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn tabs_sharing_a_store_long_poll_outside_its_lock() {
-        use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use serde_json::json;
         use std::time::Duration;
-        let server = MatrixMockServer::new().await;
+        let server = own_server().await;
         let client = server.client_builder().build().await;
         let mut loom = super::LoomClient::new(client, std::env::temp_dir());
         loom.store_holder = Some("tab-one".to_owned());
