@@ -14,6 +14,7 @@ import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../ghost/ghost_ui.dart";
+import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../media/presentation/shared_media.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
@@ -29,6 +30,7 @@ import "../application/chat.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
 import "../application/presence.dart";
+import "trust_lock.dart";
 import "typing.dart";
 
 /// Per the mocks: 64 dp, a 40 dp avatar with its badge, the name, and a
@@ -73,6 +75,13 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       ),
       actions: [
         GhostHeaderPill(session: session, target: p.id, rooms: shownRooms),
+        // What protects the chat on show: the network in use, not the
+        // person as a whole (#414).
+        TrustLock(
+          session: session,
+          room: roomMapProvider(session).select((rooms) => rooms[route.roomId]),
+          cached: roomsFromCacheProvider(session),
+        ),
         if (direct) _CallButton(session: session, person: p, current: route),
         PopupMenuButton<_MenuAction>(
           tooltip: "More options",

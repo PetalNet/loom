@@ -1,6 +1,8 @@
 // Verifying someone else from their contact page (#257): one card that says
 // whether they are verified and, when they are not, starts the emoji compare
 // in the shared verification dialog.
+import "dart:async";
+
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -30,9 +32,19 @@ class VerifyPersonCard extends HookWidget {
       () => v == null || user == null ? null : v.trustOf(userId: user),
       [v, user],
     );
-    // Asked again after a compare, which is what changes the answer.
+    // Asked again after a compare, and whenever anyone's identity changes, so
+    // the page does not go on saying "Verified" under a lock that warns.
     final ValueNotifier<Future<UserTrust>?> again =
         useState<Future<UserTrust>?>(null);
+    useEffect(() {
+      final Object source = session;
+      if (v == null || user == null || source is! RoomTrustSource) return null;
+      final StreamSubscription<void> changes = source.trustChanges().listen(
+        (_) => again.value = v.trustOf(userId: user),
+        onError: (Object _) {},
+      );
+      return () => unawaited(changes.cancel());
+    }, [v, user, session]);
     final UserTrust? trust = useFuture(again.value ?? first).data;
     final VerifyPerson? p = person;
     final bool show =

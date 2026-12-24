@@ -109,7 +109,7 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
   }
 }
 
-class _Chats extends MockLoom {
+class _Chats extends MockLoom implements RoomTrustSource {
   new(this._rooms, this.account);
   final List<RoomSummary> _rooms;
   final _Account account;
@@ -119,6 +119,12 @@ class _Chats extends MockLoom {
   Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
   @override
   DeviceVerification? get verification => account;
+  final changes = StreamController<void>.broadcast();
+  @override
+  Future<RoomTrust> roomTrust({required String roomId}) async =>
+      throw StateError("not what these tests are about");
+  @override
+  Stream<void> trustChanges() => changes.stream;
 }
 
 RoomSummary _dm(String id, String name, String network, {String? dmUser}) =>
@@ -522,6 +528,18 @@ void main() {
     }
 
     await open("Mira Okafor");
+    check(find.text("Verify Mira Okafor")).findsOne();
+    // Verified elsewhere, and then their identity changes: the open page
+    // follows both.
+    for (final verified in [true, false]) {
+      account.trust["@mira:loom.test"] = UserTrust(
+        verified: verified,
+        canVerify: true,
+      );
+      session.changes.add(null);
+      await t.pumpAndSettle();
+      check(find.text("Verified")).findsExactly(verified ? 1 : 0);
+    }
     check(find.text("Verify Mira Okafor")).findsOne();
     await open("Odo Vance");
     check(find.text("Networks")).findsOne();

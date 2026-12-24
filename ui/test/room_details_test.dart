@@ -4,8 +4,13 @@ import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/room_details.dart";
+import "package:loom_ui_shell/src/features/conversation/domain/chat_trust.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/people/presentation/room_details.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -17,8 +22,27 @@ const _theo = "!theo-matrix:example.org";
 const _topic = "Saturday loops around the reservoir. Bring water.";
 
 /// The preview account with a room's details and encryption set by the test.
-class _Account extends MockLoom {
-  new({this.allowed = true, this.plain = const {}, this.topic});
+class _Account extends MockLoom implements RoomTrustSource {
+  new({
+    this.allowed = true,
+    this.plain = const {},
+    this.topic,
+    this.trust,
+    this.unjoined = false,
+  });
+
+  /// What the core says of every room's people, or null for no answer.
+  RoomTrust? trust;
+  final changes = StreamController<void>.broadcast();
+
+  /// Every room is an invitation.
+  final bool unjoined;
+
+  @override
+  Future<RoomTrust> roomTrust({required String roomId}) async =>
+      trust ?? (throw StateError("the core has no answer"));
+  @override
+  Stream<void> trustChanges() => changes.stream;
 
   /// Whether this account's power level allows renaming and inviting.
   final bool allowed;
@@ -91,7 +115,7 @@ class _Account extends MockLoom {
           dmIdentifiers: r.dmIdentifiers,
           isDirect: r.isDirect,
           markedUnread: r.markedUnread,
-          invite: r.invite,
+          invite: unjoined || r.invite,
           isSpace: r.isSpace,
           isChannel: r.isChannel,
           server: r.server,
@@ -149,7 +173,7 @@ void main() {
     "a Matrix group's page says it is encrypted and gives its topic",
     (tester) async {
       await _open(tester, _Account(), _walks);
-      check(_count("End-to-end encrypted")).equals(1);
+      check(_count("Encrypted, not checked")).equals(1);
       check(_count("Not encrypted")).equals(0);
       check(_count("Topic")).equals(1);
       check(_count(_topic)).equals(1);
@@ -161,7 +185,123 @@ void main() {
   ) async {
     await _open(tester, _Account(plain: {_walks}), _walks);
     check(_count("Not encrypted")).equals(1);
-    check(_count("End-to-end encrypted")).equals(0);
+    check(_count("Encrypted, not checked")).equals(0);
+  });
+
+  testWidgets("the line says what the chat's lock says, whatever that is", (
+    tester,
+  ) async {
+    RoomTrust trust({
+      bool verified = true,
+      bool changed = false,
+      bool unsigned = false,
+      bool complete = true,
+      bool current = true,
+      bool ownChanged = false,
+    }) => RoomTrust(
+      people: [
+        PersonTrust(
+          userId: "@theo:example.org",
+          name: "Theo Ellis",
+          verified: verified,
+          changed: changed,
+          onBridge: false,
+          canVerify: true,
+          unsignedDevices: unsigned,
+        ),
+      ],
+      complete: complete,
+      unreadable: const [],
+      current: current,
+      ownChanged: ownChanged,
+      ownUnsignedDevices: false,
+    );
+    // The room card and the lock of the same chat, side by side.
+    Future<void> show(_Account session, {bool cached = false}) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            ...previewOverrides(session),
+            if (cached)
+              roomsFromCacheProvider.overrideWith((ref, session) => true),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              appBar: AppBar(
+                actions: [
+                  TrustLock(
+                    session: session,
+                    room: roomMapProvider(session).select((r) => r[_theo]),
+                    cached: roomsFromCacheProvider(session),
+                  ),
+                ],
+              ),
+              body: RoomAboutCard(
+                session: session,
+                roomId: _theo,
+                encryption: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void says(String title, TrustLevel level) {
+      check(because: title, find.byTooltip(title).evaluate()).length.equals(1);
+      check(because: title, _count(title)).equals(1);
+      check(because: title, [
+        for (final i in tester.widgetList<TrustIcon>(find.byType(TrustIcon)))
+          i.level,
+      ]).deepEquals([level, level]);
+    }
+
+    for (final (RoomTrust? answer, String title, TrustLevel level) in [
+      (trust(), "Encrypted and verified", TrustLevel.verified),
+      (trust(verified: false), "Encrypted, not verified", TrustLevel.own),
+      (trust(unsigned: true), "Encrypted, unverified session", TrustLevel.own),
+      (trust(complete: false), "Encrypted, not verified", TrustLevel.own),
+      (trust(current: false), "Encrypted, not checked", TrustLevel.own),
+      (
+        trust(verified: false, changed: true),
+        "Identity changed",
+        TrustLevel.exposed,
+      ),
+      (
+        trust(verified: false, ownChanged: true),
+        "Your identity changed",
+        TrustLevel.exposed,
+      ),
+      (null, "Encrypted, not checked", TrustLevel.own),
+    ]) {
+      await show(_Account(trust: answer));
+      says(title, level);
+    }
+    await show(_Account(trust: trust(), plain: {_theo}));
+    says("Not encrypted", TrustLevel.exposed);
+    // A row restored from the saved list, and one not joined yet, earn
+    // nothing, whatever they say of themselves.
+    for (final plain in <Set<String>>[
+      {},
+      {_theo},
+    ]) {
+      await show(_Account(trust: trust(), plain: plain), cached: true);
+      says("Encryption not known yet", TrustLevel.thirdParty);
+      await show(_Account(trust: trust(), plain: plain, unjoined: true));
+      says("Not joined yet", TrustLevel.thirdParty);
+    }
+
+    // It follows a change while the page is open.
+    final session = _Account(trust: trust());
+    await show(session);
+    says("Encrypted and verified", TrustLevel.verified);
+    session
+      ..trust = trust(verified: false, changed: true)
+      ..changes.add(null);
+    await tester.pumpAndSettle();
+    says("Identity changed", TrustLevel.exposed);
   });
 
   testWidgets("a person's page gives their Matrix chat's encryption", (
@@ -189,7 +329,7 @@ void main() {
     "a bridged group makes no claim about encryption and cannot be left here",
     (tester) async {
       await _open(tester, _Account(topic: "Test strips and timers"), _darkroom);
-      check(_count("End-to-end encrypted")).equals(0);
+      check(_count("Encrypted, not checked")).equals(0);
       check(_count("Not encrypted")).equals(0);
       // Its topic is still its topic.
       check(_count("Test strips and timers")).equals(1);
@@ -364,7 +504,7 @@ void main() {
     await tester.tap(find.text("Cancel"));
     await tester.pumpAndSettle();
     check(await listed()).isTrue();
-    check(_count("End-to-end encrypted")).equals(1);
+    check(_count("Encrypted, not checked")).equals(1);
 
     // A refusal keeps the page and the chat.
     session.refuse = true;
@@ -386,7 +526,7 @@ void main() {
     await tester.tap(find.text("Leave"));
     await tester.pumpAndSettle();
     check(await listed()).isFalse();
-    check(_count("End-to-end encrypted")).equals(0);
+    check(_count("Encrypted, not checked")).equals(0);
     check(_count("Open")).equals(1);
   });
 }

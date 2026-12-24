@@ -13,6 +13,7 @@ import "package:flutter/foundation.dart"
         StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderListenable;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -22,17 +23,22 @@ import "../../../components/loom_dialog.dart";
 import "../../../components/pick_photo.dart";
 import "../../../components/unfold.dart";
 import "../../conversation/application/room_details.dart";
+import "../../conversation/domain/chat_trust.dart";
+import "../../conversation/presentation/trust_lock.dart";
+import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
 
-/// Whether the room is encrypted, said plainly at the top of its page, and
-/// its topic under that.
+/// Who can read the room, said plainly at the top of its page, and its topic
+/// under that.
 ///
 /// The encryption line is only for a room on Matrix itself ([encryption]):
 /// a bridged chat's Matrix room says nothing about the network beyond the
-/// bridge. The topic is whatever someone in the room wrote, so it is drawn
-/// as plain text: no links, no formatting. With nothing to show the card
-/// takes no room, and a topic that arrives opens it rather than popping in.
+/// bridge. It is the lock of the chat's header in words (#414), read from the
+/// same place, so the two never disagree. The topic is whatever someone in
+/// the room wrote, so it is drawn as plain text: no links, no formatting.
+/// With nothing to show the card takes no room, and a topic that arrives
+/// opens it rather than popping in.
 class RoomAboutCard extends HookConsumerWidget {
   const new({
     required this.session,
@@ -52,24 +58,30 @@ class RoomAboutCard extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool? encrypted = encryption
-        ? ref.watch(
-            roomMapProvider(session)
-                .select((rooms) => rooms[roomId]?.encrypted),
+    final ProviderListenable<RoomSummary?> row = roomMapProvider(session)
+        .select((rooms) => rooms[roomId]);
+    final bool known = encryption && ref.watch(row) != null;
+    final ChatTrust? trust = encryption
+        ? watchChatTrust(
+            ref,
+            session,
+            ref.watch(row),
+            cached: ref.watch(roomsFromCacheProvider(session)),
           )
         : null;
     final String? topic = ref
         .watch(roomDetailsProvider((session, roomId)))
         .value
         ?.topic;
-    // What each part showed stays drawn while it folds away.
+    // What each part showed stays drawn while it folds away, except that
+    // nothing is claimed any more for a room that is gone.
     final ObjectRef<String?> keptTopic = useRef<String?>(null);
     if (topic != null) keptTopic.value = topic;
-    final ObjectRef<bool?> keptEncrypted = useRef<bool?>(null);
-    if (encrypted != null) keptEncrypted.value = encrypted;
-    final bool? lock = keptEncrypted.value;
+    final ObjectRef<bool> drawn = useRef(false);
+    if (known) drawn.value = true;
+    final ChatTrust? lock = drawn.value ? trust : null;
     return Unfold(
-      open: encrypted != null || topic != null,
+      open: known || topic != null,
       child: Padding(
         padding: padding,
         child: Material(
@@ -79,7 +91,7 @@ class RoomAboutCard extends HookConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (lock != null) _Encryption(encrypted: lock),
+              if (lock != null) _Encryption(lock),
               Unfold(
                 open: topic != null,
                 child: _Topic(keptTopic.value ?? "", divided: lock != null),
@@ -103,8 +115,8 @@ class RoomAboutCard extends HookConsumerWidget {
 }
 
 class _Encryption extends StatelessWidget {
-  const new({required this.encrypted});
-  final bool encrypted;
+  const new(this.trust);
+  final ChatTrust trust;
 
   @override
   Widget build(BuildContext context) {
@@ -120,15 +132,10 @@ class _Encryption extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: encrypted ? cs.primaryContainer : cs.errorContainer,
+                color: cs.surfaceContainerHighest,
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                encrypted ? Symbols.lock_rounded : Symbols.lock_open_rounded,
-                size: 20,
-                fill: 1,
-                color: encrypted ? cs.onPrimaryContainer : cs.onErrorContainer,
-              ),
+              child: TrustIcon(trust.level, size: 20),
             ),
             Expanded(
               child: Column(
@@ -136,19 +143,17 @@ class _Encryption extends StatelessWidget {
                 spacing: 2,
                 children: [
                   Text(
-                    encrypted ? "End-to-end encrypted" : "Not encrypted",
+                    trust.title,
                     style: type(
                       15,
                       FontWeight.w600,
-                      encrypted ? cs.onSurface : cs.error,
+                      trust.level == TrustLevel.exposed
+                          ? cs.error
+                          : cs.onSurface,
                     ),
                   ),
                   Text(
-                    encrypted
-                        ? "Only the people in this chat can read its "
-                              "messages."
-                        : "The servers this chat runs on can read its "
-                              "messages.",
+                    trust.summary,
                     style: type(13, FontWeight.w400, cs.onSurfaceVariant),
                   ),
                 ],
@@ -163,9 +168,7 @@ class _Encryption extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(
-      FlagProperty("encrypted", value: encrypted, ifTrue: "encrypted"),
-    );
+    properties.add(DiagnosticsProperty<ChatTrust>("trust", trust));
   }
 }
 

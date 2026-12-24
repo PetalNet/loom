@@ -18,6 +18,10 @@ without warning. The web version is unstable. Desktop and iOS are planned.
 - End-to-end encryption, key backup, recovery setup, and device and person
   verification, through
   [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+- A lock in every chat's header that says who can read it: verified
+  end-to-end, encrypted to your own devices or bridge, readable by a hosted
+  bridge or the network, or not encrypted. Tap it for the chain of parties in
+  between and the plain facts about that network
 - Replies, edits, reactions, drafts, voice messages
 - Sign-in codes shown as digits you tap to copy, with old ones tucked into
   their own view instead of deleted

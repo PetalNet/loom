@@ -6,6 +6,7 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/data/saved_identity.dart";
@@ -53,7 +54,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await PrefsStorage(prefs).write(
-        "rooms.$user",
+        roomCacheKey(user),
         jsonEncode([
           {
             "id": "!one:example.org",
@@ -94,13 +95,65 @@ void main() {
     },
   );
 
+  test("a saved room list is marked as saved, and one from before the "
+      "key had a version is not read", () async {
+    Map<String, Object?> row(String id, String name) => {
+      "id": id,
+      "name": name,
+      "unread": 0,
+      "e2ee": true,
+      "net": "signal",
+      "host": "local",
+      "dm": true,
+    };
+    SharedPreferences.setMockInitialValues({});
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // An older build wrote this, and called the room's bridge the user's
+    // own on the shape of its ID.
+    await PrefsStorage(prefs).write(
+      "rooms.$user",
+      jsonEncode([row("!old:ba_x.local-signal.localhost", "Before")]),
+      offlineCache,
+    );
+    Future<(IList<RoomSummary>?, bool)> launch() async {
+      final session = LiveSession.restoring(user, "phone", () async => null);
+      final container = ProviderContainer.test(
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(prefs),
+          accountProvider.overrideWithBuild((_, _) async => session),
+        ],
+      );
+      final ProviderSubscription<AsyncValue<IList<RoomSummary>>> rooms =
+          container.listen(roomListProvider(session), (_, _) {});
+      final ProviderSubscription<bool> saved = container.listen(
+        roomsFromCacheProvider(session),
+        (_, _) {},
+      );
+      await container.pump();
+      await pumpEventQueue();
+      return (rooms.read().value, saved.read());
+    }
+
+    check(await launch()).equals((null, false));
+    check(PrefsStorage(prefs).read("rooms.$user")).isNull();
+
+    await PrefsStorage(prefs).write(
+      roomCacheKey(user),
+      jsonEncode([row("!new:beeper.local", "After")]),
+      offlineCache,
+    );
+    final (IList<RoomSummary>? rooms, bool saved) = await launch();
+    check(rooms!.single.name).equals("After");
+    check(saved).isTrue();
+  });
+
   test(
     "an account filter isolates cached previews, counts and actions",
     () async {
       SharedPreferences.setMockInitialValues({});
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await PrefsStorage(prefs).write(
-        "rooms.$user",
+        roomCacheKey(user),
         jsonEncode([
           for (final work in [false, true])
             {

@@ -13,8 +13,8 @@ undecryptable messages with key-backup rescue, self-verification with recovery,
 sign out, device management and profile editing. The gaps fall in three groups:
 
 - **Information the core has but the UI does not draw.** Emote and notice
-  styling, thread indicators and every state event. The encryption flag is on
-  the details page only. `RoomEvents` still skips every `kind == "state"` entry
+  styling, thread indicators and every state event. `RoomEvents` still skips
+  every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
 - **Room management that has no code at all.** Joining (other than by
   accepting an invite or following an upgrade), creating rooms, room
@@ -78,7 +78,7 @@ the row's status is the same and only its references were refreshed.
 | `m.room.avatar` | Partial | Yes | partial | core `lib.rs:2938` (room avatar, DM-peer fallback) | Set from a Matrix group's details page when the power level allows (core `room_details.rs` `set_room_avatar`), uploaded without the file's metadata (core `photo.rs`). | #44, #45 (closed), #118 (open); #241, #244 | Could not be set. |
 | `m.room.member` (join/leave/invite/kick/ban/displayname/avatar) | Partial | No | partial | Core builds "X joined/left/was invited/was removed/was banned" (`lib.rs:1908-1921`) and "profile changed" (`lib.rs:1922`), but the UI drops `"state"` (`room_events.dart:182`) | Members are used for faces and mentions (core `lib.rs:1592` `mention_candidates`). Invite and leave are on a Matrix group's details page (core `room_details.rs` `invite_to_room`, `leave_room`, which leaves that one room only); no kick or ban. If name-change notices are ever shown they must be opt-in. | #241, #245 | |
 | `m.room.power_levels` | Partial | No | partial | core `room_details.rs` `permissions` (rename, photo, invite), `pins.rs` `can_pin`, `upgrade.rs` `tombstone` (the power of whoever sent it) | Decides which of those controls are listed; inviting and pinning read it again in the core before sending. Not consulted before showing edit or delete, not shown, and can't be changed. | #245 | Was never read. |
-| `m.room.encryption` | Partial | No | partial | `encrypted` flag core `lib.rs:3093`, only cached by the UI (`ui/lib/src/features/inbox/data/room_list.dart:56`); the SDK encrypts in encrypted rooms | The details page of a chat on Matrix itself says "End-to-end encrypted" or "Not encrypted" at the top (`RoomAboutCard`). No indicator in the chat itself or on a bridged chat; can't enable. | #241, #244, #414 | Was not shown anywhere. |
+| `m.room.encryption` | Partial | Partial | partial | `encrypted` flag from the SDK's room state in the core's `summarize`; the chat header's lock and its card, and the line at the top of the details page of a chat on Matrix itself, read it with the core's `room_trust` and `bridge_host` (`ui/lib/src/features/conversation/domain/chat_trust.dart`); the SDK encrypts in encrypted rooms | The two always say the same, and claim nothing for a room read from the saved list or not joined yet. Can't enable; the enable event isn't shown. | #241, #244, #414 | Was not shown anywhere. |
 | `m.room.tombstone` | Yes | No | partial | core `upgrade.rs`: `subscribe_room_move_until` and `join_successor` behind the banner `ui/lib/src/features/conversation/presentation/moved_banner.dart` | A tombstone counts only from a sender with the power to send it. The new room is joined only on the banner's Join, after a dialog that names it. The two are treated as one upgrade (`linked`) only when the new room's `m.room.create` names the old one back. The old room stays in the list, so its history stays within reach, and its settings are not carried over; the new chat has no link back to it. Can't upgrade a room. | #246 | Was missing. |
 | `m.room.join_rules` | No | No | missing | no match for `join_rule` | | #245 | |
 | `m.room.history_visibility` | No | No | missing | no match for `history_visibility` | | #245 | |

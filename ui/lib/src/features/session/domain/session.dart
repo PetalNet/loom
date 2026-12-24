@@ -93,6 +93,20 @@ abstract interface class PresenceSource {
   Stream<PersonPresence?> presence({required String userId});
 }
 
+/// What the SDK holds about the people in a chat, for its lock (#414). A
+/// session without it cannot check anyone, and its chats say so.
+abstract interface class RoomTrustSource {
+  /// Everyone else who has joined or been invited to [roomId] and whether
+  /// the SDK's identity for each is verified, with this device's own keys.
+  Future<RoomTrust> roomTrust({required String roomId});
+
+  /// Emits when anyone's identity or sessions change, when someone joins,
+  /// leaves or is invited, and when the answer stops or starts being about
+  /// now: [roomTrust] may answer differently. A live session also emits
+  /// once as soon as it is listening.
+  Stream<void> trustChanges();
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();

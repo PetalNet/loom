@@ -10,6 +10,8 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
     show Conversation;
 import "package:loom_ui_shell/src/features/conversation/presentation/invite_view.dart"
     show InviteMark;
+import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart"
+    show TrustLock;
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart"
     show selectedChatProvider;
 import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart"
@@ -180,6 +182,8 @@ void main() {
     check(find.widgetWithText(FilledButton, "Accept")).findsOne();
     check(find.widgetWithText(FilledButton, "Decline")).findsOne();
     check(find.byType(TextField)).findsNothing();
+    // All there is of the room is the inviter's word, so no lock (#414).
+    check(find.byType(TrustLock)).findsNothing();
     // Only Ignore is offered for an invite.
     await t.tap(find.byTooltip("More options"));
     await t.pumpAndSettle();
@@ -193,6 +197,7 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Accept")).findsNothing();
     check(find.byType(TextField)).findsOne();
+    check(find.byType(TrustLock)).findsOne();
     // Now it is the room's own name.
     check(find.text("Allotment rota")).findsAtLeast(1);
   });

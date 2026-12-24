@@ -27,7 +27,8 @@ class LiveSession
         RoomControl,
         RoomInvites,
         AccountAlerts,
-        ReadMarkers {
+        ReadMarkers,
+        RoomTrustSource {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -327,6 +328,15 @@ class LiveSession
   @override
   Future<UserTrust> trustOf({required String userId}) =>
       ready.then((h) => h.userTrust(userId: userId));
+
+  @override
+  Future<RoomTrust> roomTrust({required String roomId}) =>
+      ready.then((h) => h.roomTrust(roomId: roomId));
+
+  @override
+  Stream<void> trustChanges() async* {
+    yield* (await ready).trustChanges();
+  }
 
   @override
   Future<VerificationSnapshot> verificationState({required String flowId}) =>

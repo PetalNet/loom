@@ -8,7 +8,9 @@ import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/app/wallpaper.dart";
 import "package:loom_ui_shell/src/components/deferred.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/conversation/domain/chat_trust.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -231,6 +233,57 @@ void main() {
           check(apart(s.secondaryContainer, s.surfaceContainer))
               .isGreaterThan(4.5);
           check(apart(s.error, s.primary)).isGreaterThan(5);
+        });
+      }
+    }
+  });
+
+  // #414: only an unencrypted room or a changed identity takes the error
+  // colour, so it has to be told from the ordinary lock at a glance.
+  group("the lock's warning stands out", () {
+    for (final String? name in [null, ...wallpapers.keys]) {
+      for (final night in [false, true]) {
+        testWidgets("on ${name ?? "Loom's own"}, ${night ? "dark" : "light"}", (
+          t,
+        ) async {
+          await t.pumpWidget(
+            MaterialApp(
+              theme: theme(
+                night: night,
+                wallpaper: name == null ? null : palette(name),
+              ),
+              home: Scaffold(
+                body: Row(
+                  children: [
+                    for (final level in TrustLevel.values) TrustIcon(level),
+                  ],
+                ),
+              ),
+            ),
+          );
+          final List<Color> colors = [
+            for (final Icon i in t.widgetList<Icon>(find.byType(Icon)))
+              i.color!,
+          ];
+          final Color warns = colors.removeLast();
+          check(colors.toSet()).length.equals(1);
+          final Color plain = colors.first;
+          final double apart = Cam16.fromInt(warns.toARGB32())
+              .distance(Cam16.fromInt(plain.toARGB32()));
+          printOnFailure("$apart apart");
+          // Under 5 would be taken for one colour. Loom's own are 10 apart
+          // in dark, where both are pale; a red palette's 11, a grey one's 9.
+          check(apart).isGreaterThan(8);
+          // The header, scrolled or not, and the details page's circle.
+          final ColorScheme s = _shown(t);
+          for (final Color ground in [
+            s.surface,
+            s.surfaceContainer,
+            s.surfaceContainerHighest,
+          ]) {
+            check(_contrast(warns, ground)).isGreaterOrEqual(4.5);
+            check(_contrast(plain, ground)).isGreaterOrEqual(4.5);
+          }
         });
       }
     }

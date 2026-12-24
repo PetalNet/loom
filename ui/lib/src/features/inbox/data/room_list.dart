@@ -3,6 +3,8 @@ import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/provider_utils.dart";
@@ -13,6 +15,24 @@ import "../../session/domain/session.dart";
 
 part "room_list.g.dart";
 
+/// Where an account's room list is saved. The version is part of the key:
+/// a list an older build saved is never read by one whose core says
+/// something different about a room. `v2` (#414): before it, a room's
+/// bridge host could be `local` on the shape of its room ID alone.
+String roomCacheKey(String userId) => "rooms.v2.$userId";
+
+/// Whether the room list on show is the one saved on the device, with the
+/// live list still to come. What a saved row says about encryption, the
+/// network and who runs a bridge was true of an earlier run: a chat's lock
+/// counts none of it (#414).
+final ProviderFamily<bool, LoomSession> roomsFromCacheProvider = Provider
+    .autoDispose
+    .family<bool, LoomSession>(
+      (ref, session) => ref.watch(
+        roomListProvider(session).select((rooms) => rooms.isFromCache),
+      ),
+    );
+
 /// The room list, cached on the device so the inbox paints before sync.
 @Riverpod(retry: noRetry)
 class RoomList extends _$RoomList {
@@ -20,9 +40,13 @@ class RoomList extends _$RoomList {
   Stream<IList<RoomSummary>> build(LoomSession session) {
     ref.retainSession(session);
     if (ref.watch(cacheStorageProvider) case final storage?) {
+      // The list saved before the key had a version is not read, or kept.
+      unawaited(
+        Future<void>.sync(() => storage.delete("rooms.${session.userId()}")),
+      );
       persist(
         storage,
-        key: "rooms.${session.userId()}",
+        key: roomCacheKey(session.userId()),
         options: offlineCache,
         encode: (rooms) => jsonEncode([for (final r in rooms) _room(r)]),
         decode: (raw) => [
