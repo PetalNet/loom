@@ -4,8 +4,10 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/unfold.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_search.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline_view.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart"
     show roomMapProvider;
@@ -14,6 +16,7 @@ import "package:loom_ui_shell/src/features/people/presentation/contact_search_pa
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
 
 /// A session whose server search is scripted, and which notes each ask.
@@ -45,13 +48,18 @@ class _Searched extends MockLoom {
     return pages.removeAt(0);
   }
 
+  /// What paging back brings, and whether it reached the chat's start.
+  bool Function(String room)? onPage;
+  final pagedRooms = <String>[];
+
   @override
   Future<bool> paginateBack({
     required String roomId,
     required int count,
   }) async {
     paged++;
-    return true;
+    pagedRooms.add(roomId);
+    return onPage?.call(roomId) ?? true;
   }
 }
 
@@ -69,7 +77,9 @@ void main() {
       ..pages = []
       ..down = false
       ..open.clear()
-      ..paged = 0;
+      ..paged = 0
+      ..pagedRooms.clear()
+      ..onPage = null;
   });
 
   Event event(
@@ -78,9 +88,10 @@ void main() {
     int day = 1,
     bool own = false,
     String kind = "text",
+    String? inRoom,
   }) => Event(
     id: id,
-    roomId: room,
+    roomId: inRoom ?? room,
     eventId: "\$$id",
     body: body,
     time: DateTime(2026, 3, day, 12),
@@ -111,6 +122,25 @@ void main() {
     check(
       searchableCount(loaded),
     ).equals((readable: 3, undecrypted: 1));
+  });
+
+  test("a message found by the server and on the device is listed once", () {
+    // The server names a message by its event ID, the device by its row.
+    final server = serverFound(
+      [
+        MessageHit(
+          roomId: room,
+          eventId: r"$a",
+          sender: "@ines:example.org",
+          body: "The ferry leaves at nine",
+          ts: BigInt.from(loaded.first.time.millisecondsSinceEpoch),
+        ),
+      ],
+      me: session.userId(),
+      name: (_) => "Ines",
+    );
+    final found = mergeFound(server, searchLoaded(loaded, "ferry"));
+    check(found.map((m) => m.id)).deepEquals(["b", r"$a"]);
   });
 
   test("what could not be searched is said in plain words", () {
@@ -322,6 +352,42 @@ void main() {
     ).findsOne();
   });
 
+  testWidgets(
+    "a server that stops answering does not list its hits a second time",
+    (t) async {
+      session.pages = [
+        MessageSearchPage(
+          hits: [
+            MessageHit(
+              roomId: room,
+              eventId: r"$a",
+              sender: "@ines:example.org",
+              body: "The ferry leaves at nine",
+              ts: BigInt.from(loaded.first.time.millisecondsSinceEpoch),
+            ),
+          ],
+          nextBatch: "more",
+        ),
+      ];
+      await show(t, encrypted: false);
+      await t.enterText(find.byType(TextField), "ferry");
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      check(find.byType(ListTile)).findsOne();
+
+      // The next page fails: the loaded messages are searched as well, and
+      // the one the server already found is among them.
+      session.down = true;
+      await t.tap(find.text("Show earlier matches"));
+      await t.pumpAndSettle();
+      check(
+        find.textContaining("The server did not answer the search."),
+      ).findsOne();
+      check(find.byType(ListTile)).findsExactly(2);
+      check(find.textContaining("leaves at nine")).findsOne();
+    },
+  );
+
   testWidgets("the contact page opens its search", (t) async {
     await t.binding.setSurfaceSize(const Size(420, 860));
     addTearDown(() => t.binding.setSurfaceSize(null));
@@ -347,9 +413,13 @@ void main() {
     check(find.text("Search messages with ${person.name}")).findsOne();
   });
 
-  testWidgets("the chat steps through hits handed to it, by event ID", (
-    t,
-  ) async {
+  /// The one chat open on [who], whose loaded messages are [history].
+  Future<ProviderContainer> chat(
+    WidgetTester t,
+    Contact who,
+    ValueNotifier<IList<Event>> history, {
+    String? initialRoom,
+  }) async {
     await t.binding.setSurfaceSize(const Size(420, 860));
     addTearDown(() => t.binding.setSurfaceSize(null));
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -360,26 +430,35 @@ void main() {
       ProviderScope(
         overrides: [
           ...previewOverrides(session),
-          mergedConversationProvider(
-            session,
-            person.id,
-          ).overrideWithValue(AsyncData(loaded.toIList())),
+          mergedConversationProvider(session, who.id).overrideWith((ref) {
+            history.addListener(ref.invalidateSelf);
+            ref.onDispose(() => history.removeListener(ref.invalidateSelf));
+            return AsyncData(history.value);
+          }),
         ],
         child: MaterialApp(
           home: Conversation(
             session: session,
-            person: person,
-            initialRoom: room,
+            person: who,
+            initialRoom: initialRoom ?? who.routes.first.roomId,
           ),
         ),
       ),
     );
     await t.pumpAndSettle();
+    return ProviderScope.containerOf(t.element(find.byType(Conversation)));
+  }
+
+  /// The message the chat jumped to and lit up.
+  (String, String)? lit(ProviderContainer scope, Contact who) =>
+      scope.read(timelineViewProvider(session, who.id)).flash;
+
+  testWidgets("the chat steps through hits handed to it, by event ID", (
+    t,
+  ) async {
+    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
     check(find.byTooltip("Older match")).findsNothing();
 
-    final scope = ProviderScope.containerOf(
-      t.element(find.byType(Conversation)),
-    );
     // The server names a message by its event ID; the loaded timeline by
     // its row.
     scope
@@ -387,14 +466,172 @@ void main() {
         .show(rooms: {room}, keys: [(room, "b"), (room, r"$a")], at: 0);
     await t.pumpAndSettle();
     check(find.text("1 of 2")).findsOne();
+    check(lit(scope, person)).equals((room, "b"));
     await t.tap(find.byTooltip("Older match"));
     await t.pumpAndSettle();
     check(find.text("2 of 2")).findsOne();
+    check(lit(scope, person)).equals((room, "a"));
 
     await t.tap(find.byTooltip("Done"));
     await t.pumpAndSettle();
     check(find.byTooltip("Older match")).findsNothing();
     check(scope.read(foundInChatProvider)).isNull();
+  });
+
+  /// More messages than a screen holds, so the chat is not at its top and
+  /// pages back for nothing but a hit.
+  List<Event> screens(String inRoom, String about) => [
+    for (var i = 0; i < 40; i++)
+      event(
+        "$about$i",
+        "A long note about the $about, number $i",
+        day: 10 + i,
+        inRoom: inRoom,
+      ),
+  ];
+
+  testWidgets("a hit older than what is loaded is paged back to", (t) async {
+    final history = ValueNotifier(screens(room, "kite").toIList());
+    // Two pages back: the first brings something else, the second the hit.
+    final earlier = [
+      event("filler", "Nothing about boats", day: 0),
+      event("old", "Last ferry of the season", day: -1),
+    ];
+    session.onPage = (_) {
+      if (earlier.isNotEmpty) {
+        history.value = [earlier.removeAt(0), ...history.value].toIList();
+      }
+      return false;
+    };
+    final scope = await chat(t, person, history);
+    check(session.paged).equals(0);
+    check(find.text("Last ferry of the season")).findsNothing();
+
+    scope
+        .read(foundInChatProvider.notifier)
+        .show(rooms: {room}, keys: [(room, r"$old")], at: 0);
+    await t.pumpAndSettle();
+    check(find.text("1 of 1")).findsOne();
+    check(earlier).isEmpty();
+    check(find.text("Last ferry of the season")).findsOne();
+    check(lit(scope, person)).equals((room, "old"));
+  });
+
+  testWidgets("a hit that is nowhere stops the paging at the chat's start", (
+    t,
+  ) async {
+    session.onPage = (_) => true;
+    final scope = await chat(
+      t,
+      person,
+      ValueNotifier(screens(room, "kite").toIList()),
+    );
+    check(session.paged).equals(0);
+    scope
+        .read(foundInChatProvider.notifier)
+        .show(rooms: {room}, keys: [(room, r"$nowhere")], at: 0);
+    await t.pumpAndSettle();
+    check(session.paged).equals(1);
+    check(lit(scope, person)).isNull();
+  });
+
+  testWidgets(
+    "a hit in another of the person's chats moves the chat to that one",
+    (t) async {
+      final both = session.book.contacts.firstWhere(
+        (p) => p.kind == Kind.chats && p.routes.length == 2,
+      );
+      final first = both.routes.first.roomId;
+      final second = both.routes.last.roomId;
+      // Neither chat has anything earlier, and says so each time it is
+      // asked.
+      session.onPage = (_) => false;
+      final history = ValueNotifier(
+        [...screens(first, "pier"), ...screens(second, "quay")].toIList(),
+      );
+      final scope = await chat(t, both, history, initialRoom: first);
+      // One network at a time.
+      final prefs = scope.read(controlProvider(session));
+      await prefs.set("combined", false);
+      addTearDown(() => prefs.set("combined", null));
+      await t.pumpAndSettle();
+      check(find.textContaining("pier, number 39")).findsOne();
+      check(find.textContaining("quay")).findsNothing();
+
+      scope
+          .read(foundInChatProvider.notifier)
+          .show(
+            rooms: {first, second},
+            keys: [(first, "pier20"), (second, r"$quay20")],
+            at: 0,
+          );
+      await t.pumpAndSettle();
+      check(lit(scope, both)).equals((first, "pier20"));
+
+      await t.tap(find.byTooltip("Older match"));
+      await t.pumpAndSettle();
+      check(find.text("2 of 2")).findsOne();
+      check(find.textContaining("quay, number 20")).findsOne();
+      check(find.textContaining("pier")).findsNothing();
+      check(lit(scope, both)).equals((second, "quay20"));
+
+      await t.tap(find.byTooltip("Newer match"));
+      await t.pumpAndSettle();
+      check(find.text("1 of 2")).findsOne();
+      check(find.textContaining("pier, number 20")).findsOne();
+      check(find.textContaining("quay")).findsNothing();
+      check(lit(scope, both)).equals((first, "pier20"));
+      // Nothing went looking for a hit in the chat it is not in.
+      check(session.pagedRooms).isEmpty();
+    },
+  );
+
+  testWidgets("the match bar opens and closes with the timeline", (t) async {
+    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
+    final bar = find.ancestor(
+      of: find.text("1 of 2"),
+      matching: find.byType(Unfold),
+    );
+
+    scope
+        .read(foundInChatProvider.notifier)
+        .show(rooms: {room}, keys: [(room, "b"), (room, "a")], at: 0);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    final opening = t.getSize(bar).height;
+    await t.pumpAndSettle();
+    final open = t.getSize(bar).height;
+    check(open).isGreaterThan(40);
+    check(opening)
+      ..isGreaterThan(0)
+      ..isLessThan(open);
+
+    await t.tap(find.byTooltip("Done"));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    // Still there, saying what it said, while it closes.
+    check(t.getSize(bar).height)
+      ..isGreaterThan(0)
+      ..isLessThan(open);
+    await t.pumpAndSettle();
+    check(bar).findsNothing();
+  });
+
+  testWidgets("with reduced motion the match bar is there at once", (t) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
+    scope
+        .read(foundInChatProvider.notifier)
+        .show(rooms: {room}, keys: [(room, "b"), (room, "a")], at: 0);
+    await t.pump();
+    await t.pump();
+    final bar = find.ancestor(
+      of: find.text("1 of 2"),
+      matching: find.byType(Unfold),
+    );
+    check(t.getSize(bar).height).isGreaterThan(40);
   });
 }
 

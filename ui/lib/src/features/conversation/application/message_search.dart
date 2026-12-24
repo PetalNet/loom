@@ -7,9 +7,12 @@ import "../domain/sender_label.dart";
 ///
 /// `id` is the row's own ID when the message came from the loaded timeline,
 /// and its Matrix event ID when the server found it: the chat takes either.
+/// `eventId` is the Matrix event ID wherever the message has one, which is
+/// what tells the two apart from being the same message.
 typedef FoundMessage = ({
   String roomId,
   String id,
+  String? eventId,
   String body,
   DateTime time,
 
@@ -38,6 +41,7 @@ List<FoundMessage> searchLoaded(Iterable<Event> loaded, String term) {
         (
           roomId: e.roomId,
           id: e.id,
+          eventId: e.eventId,
           body: e.body,
           time: e.time,
           sender: e.delivery == Delivery.received ? eventSenderLabel(e) : null,
@@ -57,6 +61,7 @@ List<FoundMessage> serverFound(
     (
       roomId: h.roomId,
       id: h.eventId,
+      eventId: h.eventId,
       body: h.body,
       time: DateTime.fromMillisecondsSinceEpoch(h.ts.toInt(), isUtc: true),
       sender: h.sender == me ? null : name(h.sender),
@@ -64,7 +69,8 @@ List<FoundMessage> serverFound(
 ];
 
 /// [server] and [local] hits as one list, newest first. A message both
-/// found (a room searched both ways) is listed once.
+/// found (a room searched both ways) is listed once, as the server's hit:
+/// the two name it differently, so its event ID is what is compared.
 List<FoundMessage> mergeFound(
   List<FoundMessage> server,
   List<FoundMessage> local,
@@ -72,7 +78,7 @@ List<FoundMessage> mergeFound(
   final seen = <(String, String)>{};
   return [
     for (final m in [...server, ...local])
-      if (seen.add((m.roomId, m.id))) m,
+      if (seen.add((m.roomId, m.eventId ?? m.id))) m,
   ]..sort((a, b) => b.time.compareTo(a.time));
 }
 
