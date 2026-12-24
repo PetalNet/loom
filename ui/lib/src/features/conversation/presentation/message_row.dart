@@ -145,8 +145,10 @@ class _MessageRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (LoomSession session, String personId) = ref.watch(
-      currentChatProvider.select((c) => (c.session, c.person.id)),
+    final (LoomSession session, String personId, bool channel) = ref.watch(
+      currentChatProvider.select(
+        (c) => (c.session, c.person.id, c.person.kind == Kind.channels),
+      ),
     );
     // A new registry can change what every adapter allows (link previews,
     // members).
@@ -276,6 +278,7 @@ class _MessageRow extends ConsumerWidget {
                 e: e,
                 child: SwipeToReply(
                   own: own,
+                  channel: channel,
                   onReply: carries(e.roomId, (r) => r.replies)
                       ? () => composer.startReply(aim?.photo ?? e)
                       : null,

@@ -707,15 +707,20 @@ class ReplyQuoteView extends StatelessWidget {
 /// the hover actions). On desktop a sideways trackpad or Shift+wheel scroll
 /// pulls it the same way and lets go when the fingers lift: when three
 /// deltas in a row shrink into the trackpad's momentum, whose tail is
-/// ignored, or after 80 ms without one (Eli 12-03, 12-09).
+/// ignored, or after 80 ms without one (Eli 12-03, 12-09). In a channel
+/// every message goes left, theirs too, as a drag right leaves it (#466).
 class SwipeToReply extends HookWidget {
   const new({
     required this.own,
     required this.onReply,
     required this.child,
+    this.channel = false,
     super.key,
   });
   final bool own;
+
+  /// In a channel, where the pull is away from the drag that leaves it.
+  final bool channel;
 
   /// Null where the network carries no replies (#402): nothing pulls.
   final VoidCallback? onReply;
@@ -728,6 +733,7 @@ class SwipeToReply extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(DiagnosticsProperty<bool>("channel", channel))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply));
   }
 
@@ -745,7 +751,10 @@ class SwipeToReply extends HookWidget {
       back.addListener(tick);
       return () => back.removeListener(tick);
     }, const []);
-    final sign = own ? -1.0 : 1.0;
+    final bool leftward = channel
+        ? Directionality.of(c) == TextDirection.ltr
+        : own;
+    final sign = leftward ? -1.0 : 1.0;
     final double pulled = (dx.value * sign).clamp(0.0, threshold);
     final bool armed = pulled >= threshold;
     final ColorScheme s = Theme.of(c).colorScheme;
@@ -839,8 +848,8 @@ class SwipeToReply extends HookWidget {
           children: [
             if (pulled > 4)
               Positioned(
-                left: own ? null : 0,
-                right: own ? 0 : null,
+                left: leftward ? null : 0,
+                right: leftward ? 0 : null,
                 width: pulled,
                 child: Opacity(
                   opacity: (pulled / threshold).clamp(0.0, 1.0),

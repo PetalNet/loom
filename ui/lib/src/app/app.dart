@@ -1,5 +1,6 @@
 import "dart:async";
 import "dart:convert";
+import "dart:ui" show FlutterView;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
@@ -7,7 +8,10 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         StringProperty,
-        kDebugMode;
+        TargetPlatform,
+        defaultTargetPlatform,
+        kDebugMode,
+        kIsWeb;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -36,6 +40,8 @@ import "../features/session/domain/session.dart";
 import "../features/settings/application/preferences.dart";
 import "../features/verification/presentation/onboarding.dart";
 import "../shared/debug.dart";
+import "channel_history.dart";
+import "leave_swipe.dart";
 import "screens.dart";
 import "shell.dart";
 import "splash.dart";
@@ -54,7 +60,7 @@ class LoomApp extends HookConsumerWidget {
             routes: [
               GoRoute(
                 path: "room/:id",
-                pageBuilder: (_, state) => NoTransitionPage<void>(
+                pageBuilder: (_, state) => LeaveSwipePage(
                   key: state.pageKey,
                   child: _AccountHome(room: state.pathParameters["id"]),
                 ),
@@ -182,8 +188,31 @@ class LoomApp extends HookConsumerWidget {
       // n is the listener's own parameter, not a field.
       // ignore_keys: n
     }, [notify, session]);
+    // On an iPhone, Safari's edge swipe fights leaving a channel by a drag.
+    final RouterConfig<Object> config = useMemoized(
+      () => kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? withoutChannelHistory(
+              router,
+              isChannel: (room) => switch (ref.read(accountProvider).value) {
+                final LoomSession s? =>
+                  ref
+                      .read(contactsProvider(s))
+                      .any(
+                        (p) =>
+                            p.kind == Kind.channels &&
+                            p.routes.any((r) => r.roomId == room),
+                      ),
+                null => false,
+              },
+              when: () {
+                final FlutterView view = View.of(c);
+                return view.physicalSize.width / view.devicePixelRatio < wide;
+              },
+            )
+          : router,
+    );
     return MaterialApp.router(
-      routerConfig: router,
+      routerConfig: config,
       debugShowCheckedModeBanner: false,
       title: "Loom",
       theme: theme(night: false),

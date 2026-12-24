@@ -50,6 +50,25 @@ The root `analysis_options.yaml` covers all three; a workspace loads analyzer pl
 
 The six pins sit below the status bar. The floating toolbar moves between Search, Chats and Channels, by a tap or by a swipe along the bar, and starts a new chat. The bar stays in place while the page under it changes, and Back in Search returns to the window it was opened over. Archive and Low are search filters. Network preferences are local to this device and user. Notification preferences are stored for a future push consumer; this shell does not deliver push alerts.
 
+### Leaving a channel by a drag
+
+On a phone, a channel (a conversation filed in the Channels tab, `Kind.channels`) slides away under a finger dragged towards the end of the line, and the inbox under it moves back into place (#466). Leaving is what Back does: the same page is popped, so the tab, scroll position, draft and unread marks are the same. `lib/src/app/leave_swipe.dart` holds all of it: `LeaveSwipePage` is the route of `/room/<id>`, the drag moves that route's own transition, and the open chat turns it on with `useLeaveSwipe`. A chat moved to Channels, or back, while it is open gains or loses the drag there and then.
+
+| Drag starts on | In a channel, right | In a channel, left | In a chat, right | In a chat, left |
+|---|---|---|---|---|
+| Someone else's message | Leaves | Reply | Reply | Times |
+| Your message | Leaves | Reply | Nothing | Reply |
+| Blank space between messages | Leaves | Times | Nothing | Times |
+| Header | Leaves | Nothing | Nothing | Nothing |
+| Message bar, empty, more than one network | Switches network | Switches network | Switches network | Switches network |
+| Message bar, empty, one network | Leaves | Nothing | Nothing | Nothing |
+| Message bar with text in it | The field's own | The field's own | The field's own | The field's own |
+| A row that scrolls sideways, a voice note's waveform | Its own | Its own | Its own | Its own |
+
+Directions swap in a right-to-left layout for everything but a chat's reply. The drag is decided once, after the usual touch slop: it must go at least one and a half times as far sideways as up or down, or the list scrolls. Half the screen or a flick leaves; anything less springs back, and the slide can be caught again until it ends. It is off beside the inbox in a wide window, while a voice note records or text in the field is selected, under anything on top of the channel, from Android's own swipe edges, and for a mouse. Back is there for everyone else.
+
+**Browser history.** On an iPhone, Safari goes back on a swipe from the screen's edge whenever there is history, so `lib/src/app/channel_history.dart` lets a step between the inbox and a channel replace the history entry instead of adding one. The address still names the channel, so its link can be shared and a reload stays in it. The cost is that the browser's own Back, in a channel, goes to what came before the inbox. Every step with a chat in it keeps its entry, so after a chat has been open there is history again and the edge swipe goes back to it. Android and computers keep all their entries; Chrome on Android is told with `overscroll-behavior-x` not to go back on a sideways drag while a channel is open, and the system's edge swipe is left to Android.
+
 ## UI sources and licences
 
 - **Ported:** [OpenBubbles Flutter, descended from BlueBubbles](https://github.com/OpenBubbles/openbubbles-app/tree/eed1b6332efbb17adbf5ebfa2263ad770169f75e), **Apache-2.0**. The iOS-skin `TailClipper`, `TextBubble`, `MessageHolder`, `TimestampSeparator`, `DeliveredIndicator`, `ReactionClipper`, `Reaction`, `ConversationTextField`, and `CupertinoConversationTile` supply the presentation. `third_party/openbubbles/` contains the upstream LICENSE, Loom’s attribution NOTICE (no upstream project NOTICE exists at that revision), and six upstream tapback glyphs. Licence and notice ship in the APK. This is not a port of the Kotlin Play build.

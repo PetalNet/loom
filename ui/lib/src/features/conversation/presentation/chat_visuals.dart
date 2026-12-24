@@ -2,6 +2,7 @@ import "dart:math" as math;
 
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/leave_swipe.dart";
 import "../../../app/theme.dart";
 import "bar_glass.dart";
 import "bubble_style.dart";
@@ -91,17 +92,26 @@ Widget messageBubble(
 /// The message bar: one Material 3 surfaceContainer pill. History fades
 /// through its top edge (#392), so its fill is [BarGlass], not a flat colour.
 /// With [swipe], a sideways drag anywhere on it switches network while the
-/// box is empty (#389).
+/// box is empty (#389). Where [leave] says so, a channel's leave drag may
+/// start on it instead (#466).
 Widget composerSurface(
   BuildContext c, {
   required Widget child,
   NetworkSwipe? swipe,
+  bool Function()? leave,
 }) => Container(
   constraints: const BoxConstraints(minHeight: 48),
   decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
   clipBehavior: Clip.antiAlias,
   child: BarGlass(
-    child: NetworkSwipeArea(swipe: swipe, enabled: swipe != null, child: child),
+    child: LeaveSwipeArea(
+      when: leave ?? () => false,
+      child: NetworkSwipeArea(
+        swipe: swipe,
+        enabled: swipe != null,
+        child: child,
+      ),
+    ),
   ),
 );
 Widget composerField(

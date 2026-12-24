@@ -19,6 +19,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
+import "../../../app/leave_swipe.dart";
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
@@ -152,6 +153,20 @@ class ChatPage extends HookConsumerWidget {
       ref.read(receiptsProvider.notifier).look(current: current);
       return null;
     }, [current]);
+    // A channel slides away under a finger (#466); a chat never does.
+    useLeaveSwipe(
+      c,
+      enabled: person.kind == Kind.channels && !c.isWide,
+      when: () {
+        final ComposerState state = ref.read(composerProvider);
+        final TextSelection selection = controls.text.draft.selection;
+        return !state.recording &&
+            !state.capturing &&
+            !(controls.text.field.hasFocus &&
+                selection.isValid &&
+                !selection.isCollapsed);
+      },
+    );
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );

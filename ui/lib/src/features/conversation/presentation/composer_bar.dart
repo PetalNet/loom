@@ -245,6 +245,7 @@ class ComposerBar extends HookConsumerWidget {
             child: composerSurface(
               c,
               swipe: wideSwipe ? controls.swipe : null,
+              leave: () => !wideSwipe && controls.swipe.idle.value,
               // With a hardware keyboard, Enter sends and Shift+Enter
               // adds a line.
               child: CallbackShortcuts(

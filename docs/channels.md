@@ -22,6 +22,10 @@ its design references. Written for #42, #248 and #436, December 2026.
   "Still in Chats" with one button, Move all to Channels. This is still a
   deliberate press; it is the only way a chat changes tab besides its own
   hold menu.
+- **A channel is left by a drag; a chat is not.** On a phone, dragging right
+  anywhere in an open channel slides it away to the inbox (#466), so swipe to
+  reply goes left on every message there. Chats keep their own swipes. The
+  table of what each drag does is in [`ui/README.md`](../ui/README.md).
 
 ## Matrix spaces (#248)
 
