@@ -604,7 +604,9 @@ class AddressBook extends ChangeNotifier {
       }
     }
     for (final RoomSummary r in rooms) {
-      if (r.isSpace) continue;
+      // An invite is nobody yet (#242): it is no saved person's room, and
+      // nothing it says about itself is written to the contacts.
+      if (r.isSpace || r.invite) continue;
       final String seed = local.putIfAbsent(
         r.id,
         () => r.id.startsWith("local:")
@@ -650,7 +652,7 @@ class AddressBook extends ChangeNotifier {
         if (store.root(source) case final main when main != source)
           store.get("account/$source"): main,
     };
-    for (final RoomSummary r in rooms.where((r) => r.isDirect)) {
+    for (final RoomSummary r in rooms.where((r) => r.isDirect && !r.invite)) {
       final String id = sources[r.id]!;
       final String? owner = byAccount[r.dmUser];
       if (owner != null &&
@@ -692,8 +694,24 @@ class AddressBook extends ChangeNotifier {
       (members[main] ??= []).add(id);
       if (store.saved(main)) groups.putIfAbsent(main, () => []);
     }
-    cards = [];
-    names = {};
+    cards = [
+      for (final r in rooms)
+        if (r.invite)
+          Contact(
+            // Its own, so it can never be the card of a saved person whose
+            // room this was.
+            id: "invite:${r.id}",
+            name: inviterName(r),
+            kind: Kind.chats,
+            routes: [
+              Endpoint(roomId: r.id, network: Network.matrix, handle: r.id),
+            ],
+          ),
+    ];
+    names = {
+      for (final r in rooms)
+        if (r.invite) r.id: inviterName(r),
+    };
     for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;

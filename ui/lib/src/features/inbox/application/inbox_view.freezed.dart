@@ -16,7 +16,9 @@ T _$identity<T>(T value) => value;
 mixin _$InboxFilter {
 
 /// Search, Chats and Channels are the bar's three destinations (#386).
- String get tab;/// Search has folders of its own.
+ String get tab;/// Which of Chats' views shows (#242).
+ ChatsView get view;/// Search looks everywhere, with one filter of its own for the bridges'
+/// chats, which no view lists.
  String get folder; String get query;/// Search's login, by its scope.
  String? get account;
 /// Create a copy of InboxFilter
@@ -30,20 +32,20 @@ $InboxFilterCopyWith<InboxFilter> get copyWith => _$InboxFilterCopyWithImpl<Inbo
 @override
 bool operator ==(Object other) {
   final _this = this as InboxFilter;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxFilter&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.folder, _this.folder) || other.folder == _this.folder)&&(identical(other.query, _this.query) || other.query == _this.query)&&(identical(other.account, _this.account) || other.account == _this.account));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxFilter&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.view, _this.view) || other.view == _this.view)&&(identical(other.folder, _this.folder) || other.folder == _this.folder)&&(identical(other.query, _this.query) || other.query == _this.query)&&(identical(other.account, _this.account) || other.account == _this.account));
 }
 
 
 @override
 int get hashCode {
   final _this = this as InboxFilter;
-  return Object.hash(runtimeType,_this.tab,_this.folder,_this.query,_this.account);
+  return Object.hash(runtimeType,_this.tab,_this.view,_this.folder,_this.query,_this.account);
 }
 
 @override
 String toString() {
   final _this = this as InboxFilter;
-  return 'InboxFilter(tab: ${_this.tab}, folder: ${_this.folder}, query: ${_this.query}, account: ${_this.account})';
+  return 'InboxFilter(tab: ${_this.tab}, view: ${_this.view}, folder: ${_this.folder}, query: ${_this.query}, account: ${_this.account})';
 }
 
 
@@ -54,7 +56,7 @@ abstract mixin class $InboxFilterCopyWith<$Res>  {
   factory $InboxFilterCopyWith(InboxFilter value, $Res Function(InboxFilter) _then) = _$InboxFilterCopyWithImpl;
 @useResult
 $Res call({
- String tab, String folder, String query, String? account
+ String tab, ChatsView view, String folder, String query, String? account
 });
 
 
@@ -71,10 +73,11 @@ class _$InboxFilterCopyWithImpl<$Res>
 
 /// Create a copy of InboxFilter
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? tab = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? tab = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
   return _then(InboxFilter(
 tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
+as String,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as ChatsView,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
 as String,query: null == query ? _self.query : query // ignore: cast_nullable_to_non_nullable
 as String,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
 as String?,
@@ -162,10 +165,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String tab,  String folder,  String query,  String? account)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String tab,  ChatsView view,  String folder,  String query,  String? account)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InboxFilter() when $default != null:
-return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
   return orElse();
 
 }
@@ -183,10 +186,10 @@ return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String tab,  String folder,  String query,  String? account)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String tab,  ChatsView view,  String folder,  String query,  String? account)  $default,) {final _that = this;
 switch (_that) {
 case _InboxFilter():
-return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -203,10 +206,10 @@ return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String tab,  String folder,  String query,  String? account)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String tab,  ChatsView view,  String folder,  String query,  String? account)?  $default,) {final _that = this;
 switch (_that) {
 case _InboxFilter() when $default != null:
-return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
   return null;
 
 }
@@ -218,12 +221,15 @@ return $default(_that.tab,_that.folder,_that.query,_that.account);case _:
 
 
 class _InboxFilter extends InboxFilter {
-  const _InboxFilter({required this.tab, this.folder = "All", this.query = "", this.account}): super._();
+  const _InboxFilter({required this.tab, this.view = ChatsView.recent, this.folder = "All", this.query = "", this.account}): super._();
   
 
 /// Search, Chats and Channels are the bar's three destinations (#386).
 @override final  String tab;
-/// Search has folders of its own.
+/// Which of Chats' views shows (#242).
+@override@JsonKey() final  ChatsView view;
+/// Search looks everywhere, with one filter of its own for the bridges'
+/// chats, which no view lists.
 @override@JsonKey() final  String folder;
 @override@JsonKey() final  String query;
 /// Search's login, by its scope.
@@ -239,18 +245,18 @@ _$InboxFilterCopyWith<_InboxFilter> get copyWith => __$InboxFilterCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxFilter&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.folder, folder) || other.folder == folder)&&(identical(other.query, query) || other.query == query)&&(identical(other.account, account) || other.account == account));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxFilter&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.view, view) || other.view == view)&&(identical(other.folder, folder) || other.folder == folder)&&(identical(other.query, query) || other.query == query)&&(identical(other.account, account) || other.account == account));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,tab,folder,query,account);
+    return Object.hash(runtimeType,tab,view,folder,query,account);
 }
 
 @override
 String toString() {
-    return 'InboxFilter(tab: $tab, folder: $folder, query: $query, account: $account)';
+    return 'InboxFilter(tab: $tab, view: $view, folder: $folder, query: $query, account: $account)';
 }
 
 
@@ -261,7 +267,7 @@ abstract mixin class _$InboxFilterCopyWith<$Res> implements $InboxFilterCopyWith
   factory _$InboxFilterCopyWith(_InboxFilter value, $Res Function(_InboxFilter) _then) = __$InboxFilterCopyWithImpl;
 @override @useResult
 $Res call({
- String tab, String folder, String query, String? account
+ String tab, ChatsView view, String folder, String query, String? account
 });
 
 
@@ -278,10 +284,11 @@ class __$InboxFilterCopyWithImpl<$Res>
 
 /// Create a copy of InboxFilter
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? tab = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? tab = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
   return _then(_InboxFilter(
 tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
+as String,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as ChatsView,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
 as String,query: null == query ? _self.query : query // ignore: cast_nullable_to_non_nullable
 as String,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
 as String?,
@@ -609,7 +616,8 @@ mixin _$InboxView {
  IList<String> get visible;/// Chats in a Matrix space or a bridged community that are still in
 /// Chats: Channels lists them under their space so it can be browsed, and
 /// sent over in one go (#248).
- IList<String> get waiting;/// Pins lead Chats and Channels, by the person's ID and in their order.
+ IList<String> get waiting;/// Invites nobody has answered yet, whichever view shows.
+ int get invites;/// Pins lead Chats and Channels, by the person's ID and in their order.
  IList<String> get pinIds; IMap<String, InboxPin> get pins;
 /// Create a copy of InboxView
 /// with the given fields replaced by the non-null parameter values.
@@ -622,20 +630,20 @@ $InboxViewCopyWith<InboxView> get copyWith => _$InboxViewCopyWithImpl<InboxView>
 @override
 bool operator ==(Object other) {
   final _this = this as InboxView;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxView&&(identical(other.loaded, _this.loaded) || other.loaded == _this.loaded)&&(identical(other.failed, _this.failed) || other.failed == _this.failed)&&(identical(other.entries, _this.entries) || other.entries == _this.entries)&&const DeepCollectionEquality().equals(other.visible, _this.visible)&&const DeepCollectionEquality().equals(other.waiting, _this.waiting)&&const DeepCollectionEquality().equals(other.pinIds, _this.pinIds)&&(identical(other.pins, _this.pins) || other.pins == _this.pins));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxView&&(identical(other.loaded, _this.loaded) || other.loaded == _this.loaded)&&(identical(other.failed, _this.failed) || other.failed == _this.failed)&&(identical(other.entries, _this.entries) || other.entries == _this.entries)&&const DeepCollectionEquality().equals(other.visible, _this.visible)&&const DeepCollectionEquality().equals(other.waiting, _this.waiting)&&(identical(other.invites, _this.invites) || other.invites == _this.invites)&&const DeepCollectionEquality().equals(other.pinIds, _this.pinIds)&&(identical(other.pins, _this.pins) || other.pins == _this.pins));
 }
 
 
 @override
 int get hashCode {
   final _this = this as InboxView;
-  return Object.hash(runtimeType,_this.loaded,_this.failed,_this.entries,const DeepCollectionEquality().hash(_this.visible),const DeepCollectionEquality().hash(_this.waiting),const DeepCollectionEquality().hash(_this.pinIds),_this.pins);
+  return Object.hash(runtimeType,_this.loaded,_this.failed,_this.entries,const DeepCollectionEquality().hash(_this.visible),const DeepCollectionEquality().hash(_this.waiting),_this.invites,const DeepCollectionEquality().hash(_this.pinIds),_this.pins);
 }
 
 @override
 String toString() {
   final _this = this as InboxView;
-  return 'InboxView(loaded: ${_this.loaded}, failed: ${_this.failed}, entries: ${_this.entries}, visible: ${_this.visible}, waiting: ${_this.waiting}, pinIds: ${_this.pinIds}, pins: ${_this.pins})';
+  return 'InboxView(loaded: ${_this.loaded}, failed: ${_this.failed}, entries: ${_this.entries}, visible: ${_this.visible}, waiting: ${_this.waiting}, invites: ${_this.invites}, pinIds: ${_this.pinIds}, pins: ${_this.pins})';
 }
 
 
@@ -646,7 +654,7 @@ abstract mixin class $InboxViewCopyWith<$Res>  {
   factory $InboxViewCopyWith(InboxView value, $Res Function(InboxView) _then) = _$InboxViewCopyWithImpl;
 @useResult
 $Res call({
- bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, IList<String> pinIds, IMap<String, InboxPin> pins
+ bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
 });
 
 
@@ -663,14 +671,15 @@ class _$InboxViewCopyWithImpl<$Res>
 
 /// Create a copy of InboxView
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? pinIds = null,Object? pins = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
   return _then(InboxView(
 loaded: null == loaded ? _self.loaded : loaded // ignore: cast_nullable_to_non_nullable
 as bool,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
 as bool,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxEntry>,visible: null == visible ? _self.visible : visible // ignore: cast_nullable_to_non_nullable
 as IList<String>,waiting: null == waiting ? _self.waiting : waiting // ignore: cast_nullable_to_non_nullable
-as IList<String>,pinIds: null == pinIds ? _self.pinIds : pinIds // ignore: cast_nullable_to_non_nullable
+as IList<String>,invites: null == invites ? _self.invites : invites // ignore: cast_nullable_to_non_nullable
+as int,pinIds: null == pinIds ? _self.pinIds : pinIds // ignore: cast_nullable_to_non_nullable
 as IList<String>,pins: null == pins ? _self.pins : pins // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxPin>,
   ));
@@ -757,10 +766,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InboxView() when $default != null:
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.pinIds,_that.pins);case _:
+return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   return orElse();
 
 }
@@ -778,10 +787,10 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  IList<String> pinIds,  IMap<String, InboxPin> pins)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)  $default,) {final _that = this;
 switch (_that) {
 case _InboxView():
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.pinIds,_that.pins);case _:
+return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -798,10 +807,10 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,) {final _that = this;
 switch (_that) {
 case _InboxView() when $default != null:
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.pinIds,_that.pins);case _:
+return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   return null;
 
 }
@@ -813,7 +822,7 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 
 
 class _InboxView implements InboxView {
-  const _InboxView({required this.loaded, required this.failed, required this.entries, required this.visible, required this.waiting, required this.pinIds, required this.pins});
+  const _InboxView({required this.loaded, required this.failed, required this.entries, required this.visible, required this.waiting, required this.invites, required this.pinIds, required this.pins});
   
 
 /// Whether the room list has loaded, or failed.
@@ -827,6 +836,8 @@ class _InboxView implements InboxView {
 /// Chats: Channels lists them under their space so it can be browsed, and
 /// sent over in one go (#248).
 @override final  IList<String> waiting;
+/// Invites nobody has answered yet, whichever view shows.
+@override final  int invites;
 /// Pins lead Chats and Channels, by the person's ID and in their order.
 @override final  IList<String> pinIds;
 @override final  IMap<String, InboxPin> pins;
@@ -841,18 +852,18 @@ _$InboxViewCopyWith<_InboxView> get copyWith => __$InboxViewCopyWithImpl<_InboxV
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxView&&(identical(other.loaded, loaded) || other.loaded == loaded)&&(identical(other.failed, failed) || other.failed == failed)&&(identical(other.entries, entries) || other.entries == entries)&&const DeepCollectionEquality().equals(other.visible, visible)&&const DeepCollectionEquality().equals(other.waiting, waiting)&&const DeepCollectionEquality().equals(other.pinIds, pinIds)&&(identical(other.pins, pins) || other.pins == pins));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxView&&(identical(other.loaded, loaded) || other.loaded == loaded)&&(identical(other.failed, failed) || other.failed == failed)&&(identical(other.entries, entries) || other.entries == entries)&&const DeepCollectionEquality().equals(other.visible, visible)&&const DeepCollectionEquality().equals(other.waiting, waiting)&&(identical(other.invites, invites) || other.invites == invites)&&const DeepCollectionEquality().equals(other.pinIds, pinIds)&&(identical(other.pins, pins) || other.pins == pins));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,loaded,failed,entries,const DeepCollectionEquality().hash(visible),const DeepCollectionEquality().hash(waiting),const DeepCollectionEquality().hash(pinIds),pins);
+    return Object.hash(runtimeType,loaded,failed,entries,const DeepCollectionEquality().hash(visible),const DeepCollectionEquality().hash(waiting),invites,const DeepCollectionEquality().hash(pinIds),pins);
 }
 
 @override
 String toString() {
-    return 'InboxView(loaded: $loaded, failed: $failed, entries: $entries, visible: $visible, waiting: $waiting, pinIds: $pinIds, pins: $pins)';
+    return 'InboxView(loaded: $loaded, failed: $failed, entries: $entries, visible: $visible, waiting: $waiting, invites: $invites, pinIds: $pinIds, pins: $pins)';
 }
 
 
@@ -863,7 +874,7 @@ abstract mixin class _$InboxViewCopyWith<$Res> implements $InboxViewCopyWith<$Re
   factory _$InboxViewCopyWith(_InboxView value, $Res Function(_InboxView) _then) = __$InboxViewCopyWithImpl;
 @override @useResult
 $Res call({
- bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, IList<String> pinIds, IMap<String, InboxPin> pins
+ bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
 });
 
 
@@ -880,14 +891,15 @@ class __$InboxViewCopyWithImpl<$Res>
 
 /// Create a copy of InboxView
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? pinIds = null,Object? pins = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
   return _then(_InboxView(
 loaded: null == loaded ? _self.loaded : loaded // ignore: cast_nullable_to_non_nullable
 as bool,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
 as bool,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxEntry>,visible: null == visible ? _self.visible : visible // ignore: cast_nullable_to_non_nullable
 as IList<String>,waiting: null == waiting ? _self.waiting : waiting // ignore: cast_nullable_to_non_nullable
-as IList<String>,pinIds: null == pinIds ? _self.pinIds : pinIds // ignore: cast_nullable_to_non_nullable
+as IList<String>,invites: null == invites ? _self.invites : invites // ignore: cast_nullable_to_non_nullable
+as int,pinIds: null == pinIds ? _self.pinIds : pinIds // ignore: cast_nullable_to_non_nullable
 as IList<String>,pins: null == pins ? _self.pins : pins // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxPin>,
   ));

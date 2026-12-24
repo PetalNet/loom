@@ -43,6 +43,7 @@ import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/presentation/body_text.dart";
+import "../../conversation/presentation/invite_view.dart" show InviteMark;
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
 import "../../conversation/presentation/open_chat.dart";
 import "../../ghost/ghost_ui.dart";
@@ -64,6 +65,7 @@ import "../application/room_reads.dart";
 import "chat_menu.dart";
 import "pin_drag.dart";
 import "swipe_row.dart";
+import "view_switcher.dart";
 
 part "channels_view.dart";
 part "inbox_list.dart";
@@ -128,8 +130,14 @@ class _InboxPage extends HookConsumerWidget {
     }, [registry, roomIds]);
     // Held here, so a row that scrolls away keeps what it said.
     ref.listen(inboxActionsProvider, (_, _) {});
-    final ({bool searching, String tab}) filter = ref.watch(
-      inboxFiltersProvider.select((f) => (tab: f.tab, searching: f.searching)),
+    final ({bool home, bool searching, String tab}) filter = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (
+          tab: f.tab,
+          searching: f.searching,
+          home: f.view == ChatsView.recent,
+        ),
+      ),
     );
     @Dependencies([InboxFilters])
     InboxFilter current() => ref.read(inboxFiltersProvider);
@@ -194,6 +202,26 @@ class _InboxPage extends HookConsumerWidget {
       }());
     }
 
+    // Swaps the Chats view the way a tab changes: the list fades out, the
+    // view changes while nothing shows, and the new one fades in.
+    @Dependencies([InboxPicks, InboxFilters])
+    void show(ChatsView view) {
+      if (view == current().view) return;
+      ref.read(preferencesProvider.notifier).tick();
+      final Duration out = c.motion * (0.5 * reveal.value);
+      final Duration enter = c.motion * 1.2;
+      unawaited(() async {
+        if (reveal.value == 1) side.value = 0;
+        await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
+        if (!c.mounted) return;
+        side.value = 0;
+        if (scroll.hasClients) scroll.jumpTo(0);
+        ref.read(inboxPicksProvider.notifier).clear();
+        ref.read(inboxFiltersProvider.notifier).show(view);
+        await reveal.animateTo(1, duration: enter, curve: Curves.easeOutCubic);
+      }());
+    }
+
     @Dependencies([InboxPicks, InboxFilters])
     void select(String name) {
       if (name == current().tab && reveal.value == 1) {
@@ -216,12 +244,15 @@ class _InboxPage extends HookConsumerWidget {
     return Scaffold(
       // Back from Search is the window it was opened over.
       body: PopScope<void>(
-        canPop: !filter.searching && !picking,
+        canPop: !filter.searching && !picking && filter.home,
         onPopInvokedWithResult: (popped, _) {
           if (popped) return;
           // Back first lets go of the ticked chats.
           if (picking) {
             ref.read(inboxPicksProvider.notifier).clear();
+          } else if (!filter.searching) {
+            // Back from a view of Chats is Recent.
+            show(ChatsView.recent);
           } else {
             go(window.value);
           }
@@ -246,7 +277,9 @@ class _InboxPage extends HookConsumerWidget {
                       children: [
                         if (filter.searching)
                           _SearchBar(onBack: () => go(window.value)),
-                        Expanded(child: _InboxList(scroll: scroll)),
+                        Expanded(
+                          child: _InboxList(scroll: scroll, onView: show),
+                        ),
                       ],
                     ),
                   ),
@@ -405,6 +438,7 @@ class _InboxRow extends HookWidget {
     this.compact = false,
     this.hashTile = false,
     this.ticked = false,
+    this.invite = false,
     this.onPick,
   });
   final LoomSession session;
@@ -433,6 +467,10 @@ class _InboxRow extends HookWidget {
   /// In a compact row, lead with a tonal # tile in place of the avatar:
   /// the card's header already shows whose channel it is.
   final bool hashTile;
+
+  /// An invite nobody has answered (#242): the name is the sender's full
+  /// Matrix ID, wrapped and never cut short, and there is no photo.
+  final bool invite;
   final VoidCallback onTap;
 
   /// Opens the row menu from [BuildContext]: at a right-click's global
@@ -545,12 +583,14 @@ class _InboxRow extends HookWidget {
                 enabled: hero,
                 child: Hero(
                   tag: contact.id,
-                  child: Avatar(
-                    contact,
-                    size: 40,
-                    active: roomId,
-                    unread: unread,
-                  ),
+                  child: invite
+                      ? const InviteMark(size: 40)
+                      : Avatar(
+                          contact,
+                          size: 40,
+                          active: roomId,
+                          unread: unread,
+                        ),
                 ),
               ),
               40,
@@ -569,6 +609,7 @@ class _InboxRow extends HookWidget {
               delivery: delivery,
               query: query,
               failed: failed,
+              invite: invite,
               covered: hero && hovered.value && actions.isNotEmpty,
             ),
           ),
@@ -683,6 +724,7 @@ class _InboxRow extends HookWidget {
       ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
       ..add(FlagProperty("hashTile", value: hashTile, ifTrue: "hashTile"))
       ..add(FlagProperty("ticked", value: ticked, ifTrue: "ticked"))
+      ..add(FlagProperty("invite", value: invite, ifTrue: "invite"))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onPick", onPick))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
@@ -745,6 +787,7 @@ class _RowText extends ConsumerWidget {
     this.delivery = Delivery.received,
     this.query = "",
     this.failed = false,
+    this.invite = false,
     this.covered = false,
   });
   final LoomSession session;
@@ -771,19 +814,23 @@ class _RowText extends ConsumerWidget {
   /// A pin, mute or other menu change didn't save: the preview line says so.
   final bool failed;
 
+  /// An unanswered invite: a full Matrix ID, then what it says it is to, as
+  /// plain text.
+  final bool invite;
+
   /// The hover actions sit over the time and count, which hide meanwhile.
   final bool covered;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final String name =
-        ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
-    final ColorScheme cs = Theme.of(c).colorScheme;
-    final bool bold = unread > 0;
-    final bool own =
-        delivery != Delivery.received && delivery != Delivery.system;
-    final String text = preview.value ?? "";
-    final ({IconData? icon, String text}) parsed = media != null
+    final name = ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
+    final cs = Theme.of(c).colorScheme;
+    final bold = unread > 0;
+    final own = delivery != Delivery.received && delivery != Delivery.system;
+    final text = preview.value ?? "";
+    final parsed = invite
+        ? (icon: null, text: text)
+        : media != null
         ? mediaPreview(media!)
         : previewPresentation(text);
     final String shown = own ? "You: ${parsed.text}" : parsed.text;
@@ -808,8 +855,10 @@ class _RowText extends ConsumerWidget {
                   ).copyWith(letterSpacing: .15),
                   cs.primary,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                // The server part, at the end, is what tells one sender from
+                // another, so an ID takes the lines it needs.
+                maxLines: invite ? null : 1,
+                overflow: invite ? null : TextOverflow.ellipsis,
               ),
             ),
             GhostMark(session: session, contact: contact),
@@ -903,7 +952,7 @@ class _RowText extends ConsumerWidget {
                         ),
                       )
                     : Text.rich(
-                        query.isEmpty
+                        query.isEmpty && !invite
                             ? bodySpan(
                                 flatText(shown),
                                 type(
@@ -963,6 +1012,7 @@ class _RowText extends ConsumerWidget {
       ..add(EnumProperty<Delivery>("delivery", delivery))
       ..add(StringProperty("query", query))
       ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
+      ..add(FlagProperty("invite", value: invite, ifTrue: "invite"))
       ..add(FlagProperty("covered", value: covered, ifTrue: "covered"));
   }
 }

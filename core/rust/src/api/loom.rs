@@ -72,7 +72,12 @@ pub struct RoomSummary {
     pub member_count: Option<u32>,
     pub is_direct: bool,
     pub marked_unread: bool,
+    /// An invite not answered yet: its name is the inviter's word, and it
+    /// carries no avatar, bridge or people.
     pub invite: bool,
+    /// Who sent the invite, as a full Matrix ID. None when it does not say:
+    /// such an invite can only be declined.
+    pub inviter: Option<String>,
     /// A space, not a chat; the inbox hides these.
     pub is_space: bool,
     /// A bridged community channel (Discord guild or Slack workspace
@@ -616,6 +621,7 @@ impl LoomSession {
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
                             invite: r.invite,
+                            inviter: r.inviter,
                             is_space: r.is_space,
                             is_channel: r.is_channel,
                             server: r.server,
@@ -902,6 +908,18 @@ impl LoomSession {
             .await
         })
         .await
+    }
+
+    /// Joins a room this account was invited to. Loom never joins unasked.
+    pub async fn accept_invite(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.accept_invite(&room_id).await }).await
+    }
+
+    /// Declines an invite: leaves the room and forgets it.
+    pub async fn decline_invite(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.decline_invite(&room_id).await }).await
     }
 
     pub async fn set_low_priority(&self, room_id: String, on: bool) -> Result<()> {

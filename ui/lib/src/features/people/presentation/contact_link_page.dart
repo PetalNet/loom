@@ -230,7 +230,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     final Contact p =
         book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
     final Set<String> directRooms = book.rooms
-        .where((r) => r.isDirect)
+        .where((r) => r.isDirect && !r.invite)
         .map((r) => r.id)
         .toSet();
 

@@ -951,7 +951,7 @@ void main() {
   });
 
   testWidgets(
-    "last chat clears the floating bar; Low and Archive are in Search",
+    "last chat clears the floating bar; Low and Archive are views of Chats",
     (tester) async {
       tester.view.devicePixelRatio = 450 / 160;
       tester.view.physicalSize = const Size(1080, 2340);
@@ -972,12 +972,15 @@ void main() {
       );
       final ui.Rect fab = tester.getRect(find.byType(FloatingActionButton));
       check(last.bottom).isLessOrEqual(fab.top);
-      check(find.text("Low")).findsNothing();
-      await tester.tap(find.byTooltip("Search"));
+      check(find.text("Low priority")).findsNothing();
+      // The switcher stays at the top of a list scrolled to its end.
+      await tester.tap(find.byTooltip("Change view"));
       await tester.pumpAndSettle();
-      await tester.tap(find.text("Low"));
+      await tester.tap(find.text("Low priority"));
       await tester.pumpAndSettle();
       check(find.text("Rowan Chen")).findsOne();
+      await tester.tap(find.byTooltip("Change view"));
+      await tester.pumpAndSettle();
       await tester.tap(find.text("Archive"));
       await tester.pumpAndSettle();
       check(find.text("Alex Bell")).findsOne();

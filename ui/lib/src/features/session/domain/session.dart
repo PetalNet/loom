@@ -383,7 +383,9 @@ enum Kind { chats, channels, agents }
 
 /// [bridges] holds bridge bots' management chats: out of Chats, but one
 /// filter away in search (Parker: Beeper hiding them "drives me bananas").
-enum Folder { inbox, archive, low, bridges }
+/// [invites] holds the rooms this account was invited to and has not
+/// answered (#242): never a chat until accepted.
+enum Folder { inbox, archive, low, bridges, invites }
 
 enum Delivery { received, sent, delivered, read, queued, failed, system }
 
@@ -702,6 +704,15 @@ abstract interface class DeviceVerification {
     required String flowId,
     required VerificationAction action,
   });
+}
+
+/// Answering a room invite (#242). Loom never accepts one itself.
+abstract interface class RoomInvites {
+  /// Joins the room.
+  Future<void> acceptInvite({required String roomId});
+
+  /// Leaves the room and forgets it.
+  Future<void> declineInvite({required String roomId});
 }
 
 abstract interface class EventAnnotations {

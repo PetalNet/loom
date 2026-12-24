@@ -62,6 +62,9 @@ Future<LoomSession> restoreSession({
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>>
 abstract class LoomSession implements RustOpaqueInterface {
+  /// Joins a room this account was invited to. Loom never joins unasked.
+  Future<void> acceptInvite({required String roomId});
+
   Future<String> accountDevices();
 
   Future<String> accountProfile();
@@ -73,6 +76,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   Stream<BigInt> contactsUpdates({
     required SubscriptionCancellation cancellation,
   });
+
+  /// Declines an invite: leaves the room and forgets it.
+  Future<void> declineInvite({required String roomId});
 
   Future<E2eeStatus> e2EeStatus();
 
@@ -946,7 +952,14 @@ class RoomSummary {
   final int? memberCount;
   final bool isDirect;
   final bool markedUnread;
+
+  /// An invite not answered yet: its name is the inviter's word, and it
+  /// carries no avatar, bridge or people.
   final bool invite;
+
+  /// Who sent the invite, as a full Matrix ID. None when it does not say:
+  /// such an invite can only be declined.
+  final String? inviter;
 
   /// A space, not a chat; the inbox hides these.
   final bool isSpace;
@@ -1021,6 +1034,7 @@ class RoomSummary {
     required this.isDirect,
     required this.markedUnread,
     required this.invite,
+    this.inviter,
     required this.isSpace,
     required this.isChannel,
     this.server,
@@ -1064,6 +1078,7 @@ class RoomSummary {
       isDirect.hashCode ^
       markedUnread.hashCode ^
       invite.hashCode ^
+      inviter.hashCode ^
       isSpace.hashCode ^
       isChannel.hashCode ^
       server.hashCode ^
@@ -1109,6 +1124,7 @@ class RoomSummary {
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&
           invite == other.invite &&
+          inviter == other.inviter &&
           isSpace == other.isSpace &&
           isChannel == other.isChannel &&
           server == other.server &&

@@ -48,19 +48,49 @@ final class MockSignIn implements SignIn {
       throw const FormatException("Use preview code 123456.");
     }
     _request = null;
-    return MockLoom(typingDemo: true, longMessages: true);
+    return MockLoom(
+      typingDemo: true,
+      longMessages: true,
+      invites: previewInvites,
+    );
   }
 }
 
+/// An invite in the offline preview: a room or a space, the name it gives
+/// itself and the full Matrix ID of whoever sent it, when it says.
+typedef MockInvite = ({
+  String roomId,
+  String name,
+  String? inviter,
+  bool space,
+});
+
+/// The invite the offline preview opens with, so its Invites view, the
+/// envelope beside the switcher and the Accept and Decline bar can be tried.
+const previewInvites = <MockInvite>[
+  (
+    roomId: "!allotment:example.org",
+    name: "Allotment rota",
+    inviter: "@juno:example.org",
+    space: false,
+  ),
+];
+
 class MockLoom
-    implements LoomSession, EventAnnotations, RoomControl, PresenceSource {
+    implements
+        LoomSession,
+        EventAnnotations,
+        RoomControl,
+        PresenceSource,
+        RoomInvites {
   new({
     DateTime? now,
     this.typingDemo = false,
     this.replyLines = false,
     this.longMessages = false,
     this.spaces = const {},
-  }) {
+    List<MockInvite> invites = const [],
+  }) : _invites = [...invites] {
     final DateTime base = now ?? DateTime.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
@@ -1000,9 +1030,58 @@ echo "$sheets sheets written to $out"''';
     yield "synced";
   }
 
+  /// Invites nobody has answered, and the rooms of the accepted ones.
+  final List<MockInvite> _invites;
+  final _accepted = <MockInvite>[];
+
+  @override
+  Future<void> acceptInvite({required String roomId}) async {
+    final MockInvite invite = _invites.firstWhere((i) => i.roomId == roomId);
+    _invites.remove(invite);
+    _accepted.add(invite);
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> declineInvite({required String roomId}) async {
+    _invites.removeWhere((i) => i.roomId == roomId);
+    _updates.add(null);
+  }
+
+  RoomSummary _invited(MockInvite i, {required bool pending}) => RoomSummary(
+    id: i.roomId,
+    name: i.name,
+    encrypted: true,
+    unread: BigInt.zero,
+    lastMessage: pending ? "Invite" : null,
+    lastTs: BigInt.from(
+      day.add(const Duration(hours: 9)).millisecondsSinceEpoch,
+    ),
+    lastRead: false,
+    previewSettled: true,
+    network: "matrix",
+    dmIdentifiers: const [],
+    isDirect: false,
+    markedUnread: false,
+    invite: pending,
+    inviter: pending ? i.inviter : null,
+    isSpace: i.space,
+    isChannel: false,
+    isBridgeBot: false,
+    favourite: false,
+    lowPriority: false,
+    muted: false,
+    archived: false,
+    faces: const [],
+    reactions: true,
+  );
+
   @override
   Stream<List<RoomSummary>> rooms() => _watch(() {
-    final rows = <RoomSummary>[];
+    final rows = <RoomSummary>[
+      for (final i in _invites) _invited(i, pending: true),
+      for (final i in _accepted) _invited(i, pending: false),
+    ];
     for (final Contact p in _people) {
       for (final Endpoint r in p.routes) {
         final Event? e = _events[p.id]!

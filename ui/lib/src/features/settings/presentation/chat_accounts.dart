@@ -199,7 +199,10 @@ class AssignChats extends HookConsumerWidget {
         .values
         .where(
           (r) =>
-              networkOf(r.network) == network && p.account(r.id) != localApple,
+              networkOf(r.network) == network &&
+              // Not a chat until it is accepted (#242).
+              !r.invite &&
+              p.account(r.id) != localApple,
         )
         .toList();
     final TextEditingController search = useTextEditingController();

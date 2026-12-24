@@ -24,7 +24,8 @@ class LiveSession
         RestoringDevice,
         PresenceControl,
         PresenceSource,
-        RoomControl {
+        RoomControl,
+        RoomInvites {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -388,6 +389,12 @@ class LiveSession
   @override
   Future<void> setArchived({required String roomId, required bool on}) =>
       ready.then((h) => h.setArchived(roomId: roomId, on_: on));
+  @override
+  Future<void> acceptInvite({required String roomId}) =>
+      ready.then((h) => h.acceptInvite(roomId: roomId));
+  @override
+  Future<void> declineInvite({required String roomId}) =>
+      ready.then((h) => h.declineInvite(roomId: roomId));
   @override
   Stream<List<Typer>> typing({required String roomId}) async* {
     yield* (await ready).typing(roomId: roomId);

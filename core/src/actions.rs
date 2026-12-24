@@ -368,6 +368,38 @@ impl LoomClient {
         Ok(())
     }
 
+    /// Joins a room this account was invited to (#242). Only ever called
+    /// for the user's own tap: Loom never joins on its own.
+    pub async fn accept_invite(&self, room_id: &str) -> Result<()> {
+        let room = self.room(room_id)?;
+        ensure!(
+            room.state() != matrix_sdk::RoomState::Invited || crate::inviter(&room).await.is_some(),
+            "the invite does not say who sent it"
+        );
+        room.join().await.sdk()?;
+        self.room_changed(&room);
+        Ok(())
+    }
+
+    /// Turns an invite down: leaves the room, then forgets it so the server
+    /// stops listing it. A forget that fails leaves a declined invite, which
+    /// is still declined.
+    pub async fn decline_invite(&self, room_id: &str) -> Result<()> {
+        let room = self.room(room_id)?;
+        room.leave().await.sdk()?;
+        let _ = room.forget().await;
+        self.room_changed(&room);
+        Ok(())
+    }
+
+    /// Has the room list read this room again.
+    fn room_changed(&self, room: &matrix_sdk::Room) {
+        let _ = self.changes.send(crate::Stale {
+            all: false,
+            rooms: [room.room_id().to_owned()].into(),
+        });
+    }
+
     pub async fn set_low_priority(&self, room_id: &str, on: bool) -> Result<()> {
         self.room(room_id)?
             .set_is_low_priority(on, None)
@@ -662,6 +694,12 @@ impl LoomClient {
         self.catch_up().await?;
         let event = EventId::parse(event_id)?;
         let room = self.room(RoomId::parse(room_id)?.as_str())?;
+        // An invite nobody has answered waits in the inbox (#242). Its name,
+        // its people and their photos are the inviter's to choose, so it
+        // never posts a notification that could pass for somebody else's.
+        if room.state() == matrix_sdk::RoomState::Invited {
+            return Ok(PushResult::Filtered);
+        }
         // A queued push may arrive after the user muted this room.
         if room.user_defined_notification_mode().await
             == Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute)

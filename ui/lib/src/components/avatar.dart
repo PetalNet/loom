@@ -124,9 +124,11 @@ class Avatar extends ConsumerWidget {
         ? (bot: false, avatar: null, faces: null)
         : ref.watch(
             roomMapProvider(session).select((rooms) {
+              // Nothing an unanswered invite names is fetched (#242).
               final Iterable<RoomSummary> linked = p.routes
                   .map((r) => rooms[r.roomId])
-                  .nonNulls;
+                  .nonNulls
+                  .where((r) => !r.invite);
               return (
                 bot: linked.isNotEmpty && linked.every(ownBridgeBot),
                 avatar: linked.map((r) => r.avatar).nonNulls.firstOrNull,

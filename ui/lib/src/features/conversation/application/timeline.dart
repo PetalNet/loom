@@ -42,6 +42,14 @@ class Timeline extends _$Timeline {
   @override
   Stream<IList<Event>> build(LoomSession session, String roomId) {
     ref.retainSessionFor(session, _chatGrace);
+    // An invite nobody has answered has no timeline to read: nothing of the
+    // room is fetched or cached until it is accepted (#242). The screen
+    // shows the invite meanwhile, so this stays loading.
+    if (ref.watch(
+      roomMapProvider(session).select((all) => all[roomId]?.invite ?? false),
+    )) {
+      return const Stream.empty();
+    }
     final String me = session.userId();
     final NetworkAdapter adapter = ref
         .watch(networkRegistryProvider(session))

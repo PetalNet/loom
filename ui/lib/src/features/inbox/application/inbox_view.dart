@@ -3,6 +3,8 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart" show IconData;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../components/search_text.dart";
@@ -24,6 +26,35 @@ LoomSession inboxSession(Ref ref) => throw UnimplementedError();
 @Riverpod(dependencies: [])
 String inboxStart(Ref ref) => throw UnimplementedError();
 
+/// What the Chats list shows (#242): the inbox itself, or one of the places
+/// a chat can be put out of it. One switcher is the only way in to each, so
+/// Search has no folders of its own for them. Later views (companies and
+/// promotions, spam) are further values here.
+enum ChatsView {
+  recent("Recent", Symbols.schedule_rounded),
+  unread("Unread", Symbols.mark_chat_unread_rounded),
+  invites("Invites", Symbols.mail_rounded),
+  archive("Archive", Symbols.archive_rounded),
+  low("Low priority", Symbols.low_priority_rounded);
+
+  new(this.label, this.icon);
+  final String label;
+  final IconData icon;
+
+  /// Whether [row] is listed in this view.
+  bool lists(ThreadRow row) => switch (this) {
+    recent => row.folder == Folder.inbox,
+    unread => row.folder == Folder.inbox && row.unread > 0,
+    invites => row.folder == Folder.invites,
+    archive => row.folder == Folder.archive,
+    low => row.folder == Folder.low,
+  };
+
+  /// Recent and Unread are the Chats list; the others list whatever was put
+  /// there, channels included.
+  bool get everyKind => this != recent && this != unread;
+}
+
 /// What the inbox is narrowed to.
 @freezed
 abstract class InboxFilter with _$InboxFilter {
@@ -31,7 +62,11 @@ abstract class InboxFilter with _$InboxFilter {
     /// Search, Chats and Channels are the bar's three destinations (#386).
     required String tab,
 
-    /// Search has folders of its own.
+    /// Which of Chats' views shows (#242).
+    @Default(ChatsView.recent) ChatsView view,
+
+    /// Search looks everywhere, with one filter of its own for the bridges'
+    /// chats, which no view lists.
     @Default("All") String folder,
     @Default("") String query,
 
@@ -43,9 +78,10 @@ abstract class InboxFilter with _$InboxFilter {
 
   bool get searching => tab == "Search";
   bool get channels => tab == "Channels";
+  bool get chats => tab == "Chats";
 
-  /// The tab, or Search's folder.
-  String get name => searching ? folder : tab;
+  /// The Chats list itself, not one of its other views.
+  bool get recent => chats && view == ChatsView.recent;
 }
 
 @Riverpod(dependencies: [inboxStart])
@@ -55,6 +91,7 @@ class InboxFilters extends _$InboxFilters {
 
   /// Goes to a tab. Search starts afresh each time.
   void go(String tab) => state = InboxFilter(tab: tab);
+  void show(ChatsView view) => state = state.copyWith(view: view);
   void folder(String folder) => state = state.copyWith(folder: folder);
   void query(String query) => state = state.copyWith(query: query);
   void account(String? account) => state = state.copyWith(account: account);
@@ -100,6 +137,9 @@ abstract class InboxView with _$InboxView {
     /// sent over in one go (#248).
     required IList<String> waiting,
 
+    /// Invites nobody has answered yet, whichever view shows.
+    required int invites,
+
     /// Pins lead Chats and Channels, by the person's ID and in their order.
     required IList<String> pinIds,
     required IMap<String, InboxPin> pins,
@@ -114,7 +154,7 @@ InboxView inboxView(Ref ref) {
   final AsyncValue<IList<ThreadRow>> rows = ref.watch(
     inboxRowsProvider(
       session,
-      all: filter.tab == "Chats",
+      all: filter.chats && !filter.view.everyKind,
       account: filter.account,
     ),
   );
@@ -122,19 +162,20 @@ InboxView inboxView(Ref ref) {
     addressBookProvider(session)
         .select((b) => (pins: b.pinIds.lock, cards: b.cards.lock)),
   );
-  final IList<ThreadRow> data = rows.value ?? const IListConst<ThreadRow>([]);
-  final String query = filter.query.toLowerCase();
-  final Folder folder = switch (filter.name) {
-    "Archive" => Folder.archive,
-    "Low" => Folder.low,
-    "Bridges" => Folder.bridges,
-    _ => Folder.inbox,
-  };
+  final data = rows.value ?? const IListConst<ThreadRow>([]);
+  final query = filter.query.toLowerCase();
+  bool listed(ThreadRow r) => searching
+      ? filter.folder == "All" || r.folder == Folder.bridges
+      : filter.chats
+      ? filter.view.lists(r)
+      : r.folder == Folder.inbox;
   bool named(ThreadRow r) => r.contact.name.toLowerCase().contains(query);
   final List<ThreadRow> matches = [
     for (final r in data)
-      if ((searching && filter.folder == "All" || r.folder == folder) &&
-          (searching || r.contact.kind.name == filter.tab.toLowerCase()) &&
+      if (listed(r) &&
+          (searching ||
+              filter.chats && filter.view.everyKind ||
+              r.contact.kind.name == filter.tab.toLowerCase()) &&
           (named(r) ||
               flatText(previewOf(r.latest.body)).toLowerCase().contains(query)))
         r,
@@ -170,18 +211,22 @@ InboxView inboxView(Ref ref) {
     }
   }
   // Pins belong to contacts of either kind, so Chats and Channels each
-  // lead with their own; the Archive, Low and Bridges folders list theirs
-  // as rows.
+  // lead with their own; every other view of Chats and the Bridges filter
+  // list theirs as rows.
   final bool showPins =
-      !searching ||
-      filter.account != null && filter.folder == "All" && query.isEmpty;
+      filter.recent ||
+      filter.channels ||
+      searching &&
+          filter.account != null &&
+          filter.folder == "All" &&
+          query.isEmpty;
   final Map<String, InboxEntry> byPerson = {
     for (final r in visible)
       entries[r.contact.id]!.person.id: entries[r.contact.id]!,
   };
   // A contact without a chat yet is a person, so it pins in Chats.
   final Map<String, Contact> cards = {
-    if (showPins && filter.account == null && filter.tab == "Chats")
+    if (showPins && filter.account == null && filter.recent)
       for (final card in book.cards)
         if (card.routes.isEmpty) card.id: card,
   };
@@ -207,6 +252,9 @@ InboxView inboxView(Ref ref) {
           r.contact.id,
     ].lock,
     waiting: waiting.lock,
+    invites: filter.chats
+        ? data.where((r) => r.folder == Folder.invites).length
+        : 0,
     pinIds: pinIds.toIList(),
     pins: IMap({
       for (final id in pinIds)

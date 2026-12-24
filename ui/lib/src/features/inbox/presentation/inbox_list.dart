@@ -136,7 +136,9 @@ class _FolderChips extends ConsumerWidget {
     return Wrap(
       spacing: 8,
       children: [
-        for (final f in ["All", "Archive", "Low", "Bridges"])
+        // Archive and Low priority are views of Chats (#242); a search
+        // covers them.
+        for (final f in ["All", "Bridges"])
           // Segmented like stock3's choices: tonal
           // stadiums, no outlines.
           ChoiceChip(
@@ -158,20 +160,29 @@ class _FolderChips extends ConsumerWidget {
 /// The page of the inbox's current tab.
 @Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
 class _InboxList extends ConsumerWidget {
-  const new({required this.scroll});
+  const new({required this.scroll, required this.onView});
   final ScrollController scroll;
+
+  /// Shows another view of Chats.
+  final ValueChanged<ChatsView> onView;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(inboxSessionProvider);
-    final (:bool searching, :bool channels) = ref.watch(
+    final (:bool searching, :bool channels, :bool chats) = ref.watch(
       inboxFiltersProvider.select(
-        (f) => (searching: f.searching, channels: f.channels),
+        (f) => (searching: f.searching, channels: f.channels, chats: f.chats),
       ),
     );
-    final (:IList<String> visible, :bool pins, :bool waiting) = ref.watch(
+    final (
+      :bool loaded,
+      :IList<String> visible,
+      :bool pins,
+      :bool waiting,
+    ) = ref.watch(
       inboxViewProvider.select(
         (v) => (
+          loaded: v.loaded,
           visible: v.visible,
           pins: v.pinIds.isNotEmpty,
           waiting: v.waiting.isNotEmpty,
@@ -196,25 +207,14 @@ class _InboxList extends ConsumerWidget {
                 ),
               ] else
                 const SliverToBoxAdapter(child: NewVersionBar()),
-              if (pins && !channels) ...[
-                const _PinGrid(),
-                if (visible.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        _gutter + 12,
-                        12,
-                        _gutter + 12,
-                        0,
-                      ),
-                      child: Text(
-                        "Recent",
-                        style: type(14, FontWeight.w500, c.muted),
-                      ),
-                    ),
-                  ),
-              ],
-              const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              if (pins && !channels) const _PinGrid(),
+              // The view switcher heads the Chats list (#242), pins or none.
+              // It stays at the top while the rows scroll on under it, so
+              // the view on screen is always named and one tap from another.
+              if (chats && loaded)
+                PinnedHeaderSliver(child: _ViewHeading(onView: onView))
+              else
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
               if (!searching)
                 SliverToBoxAdapter(child: HistoryProgress(session)),
               if (visible.isEmpty && !(channels ? waiting : pins))
@@ -259,7 +259,67 @@ class _InboxList extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<ScrollController>("scroll", scroll));
+    properties
+      ..add(DiagnosticsProperty<ScrollController>("scroll", scroll))
+      ..add(ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView));
+  }
+}
+
+/// The Chats list's heading: the view switcher and, on Recent while invites
+/// wait, an envelope with their count beside it.
+@Dependencies([inboxView, InboxFilters])
+class _ViewHeading extends ConsumerWidget {
+  const new({required this.onView});
+  final ValueChanged<ChatsView> onView;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final ChatsView view = ref.watch(
+      inboxFiltersProvider.select((f) => f.view),
+    );
+    final int invites = ref.watch(inboxViewProvider.select((v) => v.invites));
+    return ColoredBox(
+      color: Theme.of(c).scaffoldBackgroundColor,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(_gutter + 12, 6, _gutter, 0),
+        child: SizedBox(
+          height: 40,
+          child: Row(
+            spacing: 4,
+            children: [
+              InboxViewSwitcher(view: view, invites: invites, onPick: onView),
+              AnimatedSwitcher(
+                duration: c.motion,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, shown) => FadeTransition(
+                  opacity: shown,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.8, end: 1).animate(shown),
+                    child: child,
+                  ),
+                ),
+                child: view == ChatsView.recent && invites > 0
+                    ? InviteCount(
+                        key: const ValueKey("invite count"),
+                        count: invites,
+                        onTap: () => onView(ChatsView.invites),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView),
+    );
   }
 }
 
@@ -288,12 +348,34 @@ class _EmptyInbox extends ConsumerWidget {
             "No matches",
             "Try a name, a number or words from a message.",
           )
-        : filter.name == "Archive"
-        ? const EmptyState(
-            Symbols.archive_rounded,
-            "Nothing archived",
-            "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
-          )
+        : filter.chats
+        ? switch (filter.view) {
+            ChatsView.recent => const EmptyState(
+              Symbols.chat_rounded,
+              "No chats yet",
+              "Start one with +, or connect a network in Settings.",
+            ),
+            ChatsView.unread => const EmptyState(
+              Symbols.done_all_rounded,
+              "All caught up",
+              "Chats with unread messages show up here.",
+            ),
+            ChatsView.invites => const EmptyState(
+              Symbols.mail_rounded,
+              "No invites",
+              "When someone invites you to a chat, it waits here until you accept or decline.",
+            ),
+            ChatsView.archive => const EmptyState(
+              Symbols.archive_rounded,
+              "Nothing archived",
+              "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
+            ),
+            ChatsView.low => const EmptyState(
+              Symbols.low_priority_rounded,
+              "Nothing in Low priority",
+              "Long-press a chat and pick Move to Low to keep it out of the way.",
+            ),
+          }
         : filter.channels
         ? const EmptyState(
             Symbols.tag_rounded,
@@ -451,6 +533,37 @@ class _InboxTile extends ConsumerWidget {
     );
     final String? open = _openChatId(c, ref);
     final bool selected = open != null && (id == open || person.id == open);
+    // An invite is not a chat yet (#242): it opens to be answered, and has
+    // nothing to swipe, hold, tick or hover for.
+    if (r.folder == Folder.invites) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: _RowFill(selected: selected, ticked: false),
+            ),
+          ),
+          _InboxRow(
+            session: session,
+            contact: r.contact,
+            roomId: room,
+            time: r.latest.time,
+            delivery: r.latest.delivery,
+            unread: 0,
+            preview: AsyncData(r.latest.body),
+            query: query,
+            failed: false,
+            selected: selected,
+            invite: true,
+            onTap: () => _open(c, ref, entry),
+            onMenu: null,
+            actions: const [],
+            onAction: (_) {},
+          ),
+        ],
+      );
+    }
     final InboxActions actions = ref.watch(inboxActionsProvider.notifier);
 
     void swipe(SwipeChoice action) {

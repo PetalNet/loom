@@ -14,6 +14,7 @@ import "package:flutter/foundation.dart"
         kIsWeb;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -24,8 +25,10 @@ import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
+import "../../inbox/application/inbox_rows.dart" show selectedChatProvider;
 import "../../inbox/application/room_reads.dart";
 import "../../networks/registry.dart";
+import "../../people/application/people.dart" show contactsProvider;
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
@@ -38,6 +41,7 @@ import "chat_header.dart";
 import "chat_history.dart";
 import "chat_messages.dart";
 import "composer_bar.dart";
+import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
 import "network_chips.dart";
@@ -45,7 +49,10 @@ import "pinned_banner.dart";
 import "select_text.dart";
 import "typing.dart";
 
-class Conversation extends StatelessWidget {
+/// A chat's screen. While the chat is an invite nobody has answered, that is
+/// the invite (#242): the chat below is not built, so nothing of the room is
+/// read, paged, sent or fetched until it is accepted.
+class Conversation extends HookConsumerWidget {
   const new({
     required this.session,
     required this.person,
@@ -61,7 +68,54 @@ class Conversation extends StatelessWidget {
   final List<(String, String)> matches;
 
   @override
-  Widget build(BuildContext context) => ProviderScope(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final String id = initialRoom ?? person.routes.first.roomId;
+    final (:RoomSummary? invite, :bool gone) = ref.watch(
+      roomMapProvider(session).select(
+        (rooms) => (
+          invite: switch (rooms[id]) {
+            final RoomSummary room? when room.invite => room,
+            _ => null,
+          },
+          // Declined, or a space, which is never a chat to stay on.
+          gone: rooms[id]?.isSpace ?? true,
+        ),
+      ),
+    );
+    // The invite this screen opened on, kept while an answered one leaves
+    // the room list before the screen has closed.
+    final ObjectRef<RoomSummary?> opened = useRef<RoomSummary?>(null);
+    if (invite != null) opened.value = invite;
+    final RoomSummary? first = opened.value;
+    if (first == null) return _chat(person);
+    // Accepted, the room may turn out to be somebody already here.
+    final Contact? owner = ref
+        .watch(contactsProvider(session))
+        .where((p) => p.routes.any((r) => r.roomId == id))
+        .firstOrNull;
+    // One fades into the other.
+    return AnimatedSwitcher(
+      duration: context.motion,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: (current, previous) =>
+          Stack(fit: StackFit.expand, children: [...previous, ?current]),
+      child: invite != null || gone
+          ? InviteView(
+              key: const ValueKey("invite"),
+              session: session,
+              tag: person.id,
+              room: first,
+              onGone: () => _close(context, ref),
+            )
+          : KeyedSubtree(
+              key: ValueKey("chat ${owner?.id}"),
+              child: _chat(owner ?? person),
+            ),
+    );
+  }
+
+  Widget _chat(Contact person) => ProviderScope(
     overrides: [
       currentChatProvider.overrideWithValue((
         session: session,
@@ -72,6 +126,14 @@ class Conversation extends StatelessWidget {
     ],
     child: const ChatPage(),
   );
+
+  /// Leaves a chat that is no more, such as a declined invite.
+  static void _close(BuildContext c, WidgetRef ref) {
+    if (!c.mounted) return;
+    if (GoRouter.maybeOf(c) case final router?) return router.go("/");
+    ref.read(selectedChatProvider.notifier).open(null);
+    if (!c.isWide) Navigator.of(c).maybePop();
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {

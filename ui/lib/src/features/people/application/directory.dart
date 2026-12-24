@@ -1,6 +1,7 @@
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 
+import "../../networks/registry.dart" show roomMapProvider;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "address_book.dart";
@@ -24,10 +25,16 @@ final ProviderFamily<DirectoryPeople, LoomSession> directoryProvider = Provider
     .autoDispose
     .family<DirectoryPeople, LoomSession>((ref, session) {
       if (ref.watch(offlinePreviewProvider)) {
+        final Map<String, RoomSummary> rooms = ref.watch(
+          roomMapProvider(session),
+        );
         return (
           contacts: [
             for (final p in ref.watch(contactsProvider(session)))
-              if (p.kind == Kind.chats) p,
+              // An invite nobody has answered is no one to write to (#242).
+              if (p.kind == Kind.chats &&
+                  !p.routes.any((r) => rooms[r.roomId]?.invite ?? false))
+                p,
           ],
           fromChats: <Contact>[],
           profiles: false,
@@ -36,7 +43,7 @@ final ProviderFamily<DirectoryPeople, LoomSession> directoryProvider = Provider
       final AddressBook book = ref.watch(addressBookProvider(session));
       final Set<String> direct = {
         for (final r in book.rooms)
-          if (r.isDirect) r.id,
+          if (r.isDirect && !r.invite) r.id,
       };
       final saved = <Contact>[];
       final fromChats = <Contact>[];

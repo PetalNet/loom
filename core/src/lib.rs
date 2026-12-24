@@ -195,7 +195,13 @@ pub struct RoomSummary {
     pub is_direct: bool,
     /// The user flagged the room unread (`m.marked_unread`).
     pub marked_unread: bool,
+    /// An invite this account has not answered. Everything such a room says
+    /// about itself is the inviter's word, so its row carries no media and
+    /// no bridge, people or folder of its own (#242).
     pub invite: bool,
+    /// Who sent the invite, as a full Matrix ID. None for any other room, and
+    /// for an invite that does not say, which can only be declined.
+    pub inviter: Option<String>,
     /// A space (`m.room.create` type `m.space`), such as Beeper's
     /// per-account bridge spaces; not a chat.
     pub is_space: bool,
@@ -1282,6 +1288,10 @@ impl LoomClient {
                     // A fill that failed or timed out touches no room, so
                     // this is read on every pass, not cached with the row.
                     row.preview_settled |= fill.lock().unwrap().tried(&id);
+                    // An ignored person's invite asks for no answer (#252).
+                    if row.inviter.as_ref().is_some_and(|by| muted.contains(by)) {
+                        continue;
+                    }
                     out.push(row);
                 }
                 let favourites = client
@@ -1397,6 +1407,10 @@ impl LoomClient {
     /// holds up the rest.
     pub async fn fill_preview(&self, room_id: &str) -> Result<()> {
         let room = self.room(room_id)?;
+        // Nothing of a room is asked for before its invite is accepted (#242).
+        if room.state() == matrix_sdk::RoomState::Invited {
+            return Ok(());
+        }
         // Lazy loading skips the member events that name who left.
         if is_alone(&room) && !room.are_members_synced() && room.sync_members().await.is_ok() {
             let _ = self.changes.send(Stale {
@@ -4155,7 +4169,7 @@ async fn summarize_in(
         _ => false,
     };
     let features = features(room).await;
-    RoomSummary {
+    let row = RoomSummary {
         id: room.room_id().to_string(),
         name,
         preview_settled: last_message.is_some() || local_bridge.is_some(),
@@ -4185,6 +4199,7 @@ async fn summarize_in(
         is_direct,
         marked_unread: room.is_marked_unread(),
         invite: room.state() == matrix_sdk::RoomState::Invited,
+        inviter: None,
         is_space: room.is_space(),
         is_channel,
         server,
@@ -4222,7 +4237,68 @@ async fn summarize_in(
         edits: features.edits,
         deletes: features.deletes,
         locations: features.locations,
+    };
+    if !row.invite {
+        return row;
     }
+    let inviter = inviter(room).await;
+    unanswered_invite(row, inviter)
+}
+
+/// Who sent this account's invite to `room`: the sender of its own membership
+/// event, which the homeserver vouches for. Only that field is read. The
+/// content is the inviter's to write, and one mistyped field in it must not
+/// hide who they are, or an ignored person could still get through. None
+/// when there is no sender to name.
+pub(crate) async fn inviter(room: &matrix_sdk::Room) -> Option<String> {
+    use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as R;
+    let me = room.own_user_id();
+    let sender = match room
+        .get_state_event(StateEventType::RoomMember, me.as_str())
+        .await
+    {
+        Ok(Some(R::Stripped(event))) => event.get_field::<String>("sender"),
+        Ok(Some(R::Sync(event))) => event.get_field::<String>("sender"),
+        Ok(None) => return None,
+        Err(e) => {
+            warn!("invite: {e}");
+            return None;
+        }
+    };
+    matrix_sdk::ruma::UserId::parse(sender.ok()??)
+        .ok()
+        .map(|id| id.to_string())
+}
+
+/// The row of an invite nobody has answered (#242). Its name, avatar, bridge
+/// and people are whatever the inviter put in the invite, so the row keeps
+/// the name as text and drops the rest: nothing remote is fetched for it, it
+/// is never merged into a person or filed as a bridge's chat, and it shows as
+/// plain Matrix until it is accepted and the room's real state arrives.
+fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSummary {
+    row.inviter = inviter;
+    row.preview_settled = true;
+    row.avatar = None;
+    row.faces = Vec::new();
+    row.network = "matrix".into();
+    row.bridge_name = None;
+    row.bridge_icon = None;
+    row.bridge_account = None;
+    row.bridge_host = None;
+    row.local_bridge = None;
+    row.dm_user = None;
+    row.direct_member = None;
+    row.dm_identifiers = Vec::new();
+    row.server = None;
+    row.is_channel = false;
+    row.is_bridge_bot = false;
+    row.last_sender = None;
+    row.favourite = false;
+    row.pin_order = None;
+    row.low_priority = false;
+    row.muted = false;
+    row.archived = false;
+    row
 }
 
 /// What the room's network can carry, from its bridge's
@@ -5628,6 +5704,153 @@ mod tests {
                 (row.is_channel, row.is_bridge_bot),
                 (channel, management),
                 "{name}"
+            );
+        }
+    }
+
+    /// An invite is the inviter's word (#242): the row names who sent it by
+    /// full Matrix ID and carries none of the avatar, bridge or people the
+    /// invite claims. Accepting joins; declining leaves and forgets.
+    #[tokio::test]
+    async fn an_invite_names_its_inviter_and_carries_nothing_remote() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_owned();
+        let state = |kind: &str, key: &str, content: serde_json::Value| json!({"type": kind, "state_key": key, "sender": "@mira:else.test", "content": content});
+        let invite = |name: &str| {
+            json!({"invite_state": {"events": [
+                state("m.room.name", "", json!({"name": name})),
+                state("m.room.avatar", "", json!({"url": "mxc://else.test/room"})),
+                state("m.bridge", "x", json!({"protocol": {"id": "whatsapp", "displayname": "WhatsApp",
+                    "avatar_url": "mxc://else.test/bridge"}, "com.beeper.room_type": "dm"})),
+                state("m.room.member", "@mira:else.test", json!({"membership": "join",
+                    "displayname": "Your bank", "avatar_url": "mxc://else.test/face",
+                    "com.beeper.bridge.is_bridge_bot": true})),
+                state("m.room.member", me.as_str(), json!({"membership": "invite"})),
+            ]}})
+        };
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"invite": {
+                    "!yes:else.test": invite("Tea club"), "!no:else.test": invite("Free prizes")}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let yes = RoomId::parse("!yes:else.test").unwrap();
+        let no = RoomId::parse("!no:else.test").unwrap();
+        let row = super::summarize(&client.get_room(&yes).unwrap(), &serde_json::Value::Null).await;
+        assert!(row.invite);
+        assert_eq!(row.name, "Tea club");
+        assert_eq!(row.inviter.as_deref(), Some("@mira:else.test"));
+        assert_eq!(
+            (
+                &row.avatar,
+                &row.bridge_icon,
+                &row.bridge_name,
+                row.faces.len()
+            ),
+            (&None, &None, &None, 0)
+        );
+        assert_eq!(row.network, "matrix");
+        assert_eq!((&row.dm_user, row.dm_identifiers.len()), (&None, 0));
+        assert!(!row.is_bridge_bot && !row.is_channel && !row.archived);
+
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        server.mock_room_join(&yes).ok().mock_once().mount().await;
+        loom.accept_invite(yes.as_str()).await.unwrap();
+        assert_eq!(
+            client.get_room(&yes).unwrap().state(),
+            matrix_sdk::RoomState::Joined
+        );
+        // Nothing is asked of the room that was not answered: no endpoint
+        // for its messages or members is mounted, so a request would fail.
+        loom.fill_preview(no.as_str()).await.unwrap();
+        assert!(!loom.fill.lock().unwrap().tried(&no));
+        // A push for the invite that is still open says nothing.
+        assert!(matches!(
+            loom.notification(no.as_str(), "$invite").await.unwrap(),
+            super::actions::PushResult::Filtered
+        ));
+        server.mock_room_leave().ok(&*no).mock_once().mount().await;
+        server.mock_room_forget().ok().mock_once().mount().await;
+        loom.decline_invite(no.as_str()).await.unwrap();
+        assert!(client.get_room(&no).is_none());
+    }
+
+    /// Who sent an invite is read from the event's own sender, so content
+    /// that does not parse hides nobody (#242): an ignored person's invite
+    /// stays out, and one with no usable sender is listed but not accepted.
+    #[tokio::test]
+    async fn a_malformed_invite_still_says_who_sent_it_or_cannot_be_accepted() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::{Value, json};
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_owned();
+        let invite = |sender: Value, content: Value| {
+            json!({"invite_state": {"events": [
+                {"type": "m.room.name", "state_key": "", "sender": "@juno:else.test", "content": {"name": "Tea club"}},
+                {"type": "m.room.member", "state_key": me, "sender": sender, "content": content},
+            ]}})
+        };
+        let good = json!({"membership": "invite"});
+        let direct = json!({"membership": "invite", "is_direct": "yes"});
+        let named = json!({"membership": "invite", "displayname": 5});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"invite": {
+                    "!plain:else.test": invite(json!("@mira:else.test"), good.clone()),
+                    "!direct:else.test": invite(json!("@mira:else.test"), direct.clone()),
+                    "!named:else.test": invite(json!("@mira:else.test"), named),
+                    "!juno:else.test": invite(json!("@juno:else.test"), direct),
+                    "!nobody:else.test": invite(json!(7), good.clone()),
+                    "!nonsense:else.test": invite(json!("mira"), good),
+                }}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        super::LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users": {"@mira:else.test": {}}}),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms);
+        })
+        .await
+        .unwrap();
+        let mut rows: Vec<_> = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.id, r.inviter))
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                ("!juno:else.test".into(), Some("@juno:else.test".into())),
+                ("!nobody:else.test".to_owned(), None),
+                ("!nonsense:else.test".into(), None),
+            ]
+        );
+        for id in ["!nobody:else.test", "!nonsense:else.test"] {
+            let id = RoomId::parse(id).unwrap();
+            server.mock_room_join(&id).ok().expect(0).mount().await;
+            loom.accept_invite(id.as_str()).await.unwrap_err();
+            assert_eq!(
+                client.get_room(&id).unwrap().state(),
+                matrix_sdk::RoomState::Invited
             );
         }
     }

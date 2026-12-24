@@ -4,6 +4,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
@@ -20,12 +21,15 @@ void main() {
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: Inbox(session: session, search: true)),
+        child: MaterialApp(home: Inbox(session: session)),
       ),
     );
     await t.pumpAndSettle();
     await container.read(controlProvider(session)).set("swipe.left", "archive");
-    await t.tap(find.widgetWithText(ChoiceChip, "Archive"));
+    // Archive is a view of Chats (#242).
+    await t.tap(find.byType(InboxViewSwitcher));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Archive"));
     await t.pumpAndSettle();
     // The sample account has one archived chat.
     final Finder row = find.byKey(const ValueKey("alex"));

@@ -4,6 +4,7 @@ import "dart:convert";
 import "package:collection/collection.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
 
+import "../../../shared/untrusted_text.dart";
 import "../../session/domain/session.dart";
 
 part "people_book.freezed.dart";
@@ -74,6 +75,20 @@ PeopleLinks splitRooms(PeopleLinks p, Set<String> rooms) => PeopleLinks(
   apart: {...p.apart, ...rooms},
 );
 
+/// Who an unanswered invite is listed under (#242): whoever sent it, by full
+/// Matrix ID. The name the chat gives itself is the inviter's to choose, so
+/// it could be the name of somebody already here; it is only ever shown as
+/// what the invite says ([invitedTo]).
+String inviterName(RoomSummary invite) =>
+    visibleId(invite.inviter ?? "Unknown sender");
+
+/// What an unanswered invite says it is to.
+String invitedTo(RoomSummary invite) {
+  final to = invite.isSpace ? "space" : "chat";
+  final String name = plainName(invite.name);
+  return name.isEmpty ? "Invite to a $to" : "Invite to a $to called “$name”";
+}
+
 class PeopleBook {
   new(
     this.contacts,
@@ -122,15 +137,20 @@ class PeopleBook {
         ).directory(extra),
       ];
     }
-    // Spaces are containers, not chats.
-    final List<RoomSummary> rooms = [...all.where((r) => !r.isSpace)];
+    // Spaces are containers, not chats; an invite to one is still there to
+    // answer (#242).
+    final List<RoomSummary> rooms = [
+      ...all.where((r) => !r.isSpace || r.invite),
+    ];
     // One person per set of DMs that share an exact phone number or email
     // (decision 8). Usernames and names never merge; groups stay their own.
     final List<int> parent = [for (var i = 0; i < rooms.length; i++) i];
     int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
     final owner = <String, int>{};
     for (final (i, r) in rooms.indexed) {
-      if (!r.isDirect || links.apart.contains(r.id)) continue;
+      // An invite's handles are the inviter's word: it stays its own row
+      // until it is accepted (#242).
+      if (!r.isDirect || r.invite || links.apart.contains(r.id)) continue;
       for (final String key in r.dmIdentifiers.map(mergeKey).nonNulls) {
         final int j = owner.putIfAbsent(key, () => i);
         parent[root(i)] = root(j);
@@ -138,7 +158,8 @@ class PeopleBook {
     }
     // Then the people combined by hand.
     final Map<String, int> index = {
-      for (final (i, r) in rooms.indexed) r.id: i,
+      for (final (i, r) in rooms.indexed)
+        if (!r.invite) r.id: i,
     };
     for (final Set<String> l in links.links) {
       final List<int> present = l.map((id) => index[id]).nonNulls.toList();
@@ -160,7 +181,9 @@ class PeopleBook {
             id: g.length == 1
                 ? newest.id
                 : "person:${(g.map((r) => r.id).toList()..sort()).first}",
-            name: g.length == 1 && newest.isBridgeBot
+            name: newest.invite
+                ? inviterName(newest)
+                : g.length == 1 && newest.isBridgeBot
                 ? bridgeChatName(
                     newest,
                     hosted: twice.contains(networkOf(newest.network)),
@@ -224,15 +247,16 @@ class PeopleBook {
           pinned:
               pins.contains(p.id) ||
               (!canonical && group.any((r) => r.favourite)),
-          folder:
-              folders[p.id] ??
-              (group.every((r) => r.isBridgeBot)
-                  ? Folder.bridges
-                  : group.every((r) => r.archived)
-                  ? Folder.archive
-                  : group.every((r) => r.lowPriority)
-                  ? Folder.low
-                  : Folder.inbox),
+          folder: group.every((r) => r.invite)
+              ? Folder.invites
+              : folders[p.id] ??
+                    (group.every((r) => r.isBridgeBot)
+                        ? Folder.bridges
+                        : group.every((r) => r.archived)
+                        ? Folder.archive
+                        : group.every((r) => r.lowPriority)
+                        ? Folder.low
+                        : Folder.inbox),
           muted: group.every((r) => r.muted),
           // A manual flag keeps a read conversation bold without inflating
           // actual message counts across merged routes.
@@ -243,12 +267,15 @@ class PeopleBook {
             id: r.id,
             roomId: r.id,
             body: switch ((r.lastMessage, r.localBridge)) {
+              _ when r.invite => invitedTo(r),
               (final String text?, _) => plain(text),
               (null, final String local?) => onAnotherDevice(local),
               _ => "",
             },
             time: DateTime.fromMillisecondsSinceEpoch(r.lastTs?.toInt() ?? 0),
-            delivery: r.lastSender != me
+            delivery: r.invite
+                ? Delivery.system
+                : r.lastSender != me
                 ? Delivery.received
                 : r.lastRead
                 ? Delivery.read

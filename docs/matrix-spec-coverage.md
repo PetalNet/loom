@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **28 are full, 23 partial and 13 missing** (the first
+**Summary.** Of 64 items, **29 are full, 22 partial and 13 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -13,11 +13,12 @@ undecryptable messages with key-backup rescue, self-verification with recovery,
 sign out, device management and profile editing. The gaps fall in three groups:
 
 - **Information the core has but the UI does not draw.** Emote and notice
-  styling, thread indicators, every state event and invites. The encryption
-  flag is on the details page only. `RoomEvents` still skips every `kind == "state"` entry
+  styling, thread indicators and every state event. The encryption flag is on
+  the details page only. `RoomEvents` still skips every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
-- **Room management that has no code at all.** Joining, creating rooms, room
-  settings, changing power levels, spaces, ignoring users and SSO login.
+- **Room management that has no code at all.** Joining (other than by
+  accepting an invite or following an upgrade), creating rooms, room
+  settings, changing power levels and SSO login.
 - **Event types that show only a placeholder.** Polls, calls, stickers and live
   location.
 
@@ -96,7 +97,7 @@ the row's status is the same and only its references were refreshed.
 | Push rules | Partial | Partial | partial | Room mute through `notification_settings` (core `actions.rs:365` `set_muted`); in-app notices follow push rules (core `actions.rs:704` `install_notice_handler`, test `in_app_notifications_follow_push_rules`) | No global, keyword or mention-rule settings on the server. | #253 | |
 | Spaces (`m.space.child` / `m.space.parent`) | No | No | missing | no match for `space_child`, `m.space` or `SpaceRoomList` | Spaces are only hidden (row above). | #42, #103 (Beeper channels only); #248 | |
 | Knocks | No | No | missing | Only `KnockAccepted` shown as "joined" text (core `lib.rs:1912`) | No knock, or accepting a knock. | #242 | |
-| Invites (accept/decline) | Partial | No | partial | Invited rooms listed (core `lib.rs:1051`), "Invite" preview (`lib.rs:3014`), `invite` flag (`lib.rs:3105`) | The UI reads `invite` only to leave such rooms out of group lists (`ui/lib/src/features/people/domain/group_people.dart:25`); no join or leave function in the bridge API. | #242 | |
+| Invites (accept/decline) | Yes | Yes | full | Core `summarize_in` and `unanswered_invite` (`inviter`, and no avatar, bridge or people for an unanswered invite); `accept_invite` and `decline_invite` (core `actions.rs`); the Chats list's Invites view and envelope (`ui/lib/src/features/inbox/presentation/view_switcher.dart`); `InviteView` on the chat screen (`ui/lib/src/features/conversation/presentation/invite_view.dart`) | An invite, to a room or a space, is never joined automatically and nothing of its room is fetched before Accept. It posts no notification. Decline leaves and forgets; Ignore in the menu also ignores the sender. Knocking is the row above. | #242 | |
 | Calls (`m.call.*`, MatrixRTC) | Placeholder | No | missing | Room-list fallback preview "Call" (core `lib.rs:2785`); timeline call events fall to `"(unsupported event)"` (`lib.rs:1926`) | Matrix calls are wanted, as a later feature. Today the call button only hands the phone number to the phone app. | #254, #397 | |
 | Key verification | Partial | Partial | partial | Self SAS: core `actions.rs:810-940`, one screen for it in `ui/lib/src/features/verification/presentation/verification_page.dart` with `verify_sheet.dart` | No verifying other users. | #48, #49, #415 (closed); #257, #414 | Device verification now has one screen (#415). |
 | Cross-signing / key backup / recovery | Partial | Partial | partial | core `lib.rs:1619` `recover`, UI `verification_page.dart:39` and `ui/lib/src/features/verification/presentation/onboarding.dart:133`; status core `lib.rs:1664` `e2ee_status` | `auto_enable_cross_signing: false`, `auto_enable_backups: false` (core `lib.rs:538-540`); no setup of a new recovery key or cross-signing. | #48 (closed); #257 | |
