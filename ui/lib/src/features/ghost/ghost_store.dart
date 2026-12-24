@@ -4,6 +4,7 @@ import "dart:math" as math;
 
 import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
+import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/legacy.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -15,6 +16,8 @@ import "../settings/application/control.dart";
 import "../settings/data/control_events.dart"
     if (dart.library.js_interop) "../settings/data/control_events_web.dart";
 
+part "ghost_store.freezed.dart";
+
 /// An "until turned off" end time: the latest a [DateTime] can hold.
 const ghostForever = 8640000000000000;
 
@@ -24,9 +27,21 @@ String ghostKey(String user) =>
 
 /// Ghost Mode on this device: one Everywhere switch and one flag per
 /// contact or group. Nothing else; no watermarks, no account rules.
-@immutable
-class GhostState {
-  const new({this.globalUntil, this.chats = const {}, this.rooms = const {}});
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class GhostState with _$GhostState {
+  const factory({
+    /// Null when off, [ghostForever] for "until turned off", else epoch ms.
+    int? globalUntil,
+
+    /// Contact ID, or room ID for a group or unlinked chat, to its end time.
+    @Default(<String, int>{}) Map<String, int> chats,
+
+    /// Room ID to its chat target for the ghosted chats, so code with no
+    /// address book (a background isolate) still covers every linked route.
+    @Default(<String, String>{}) Map<String, String> rooms,
+  }) = _GhostState;
+
+  const new _();
 
   factory decode(String raw) {
     final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -36,16 +51,6 @@ class GhostState {
       rooms: Map<String, String>.from(data["rooms"] as Map? ?? const {}),
     );
   }
-
-  /// Null when off, [ghostForever] for "until turned off", else epoch ms.
-  final int? globalUntil;
-
-  /// Contact ID, or room ID for a group or unlinked chat, to its end time.
-  final Map<String, int> chats;
-
-  /// Room ID to its chat target for the ghosted chats, so code with no
-  /// address book (a background isolate) still covers every linked route.
-  final Map<String, String> rooms;
 
   String encode() => jsonEncode({
     "global": ?globalUntil,
@@ -68,20 +73,6 @@ class GhostState {
       },
     );
   }
-
-  @override
-  bool operator ==(Object other) =>
-      other is GhostState &&
-      other.globalUntil == globalUntil &&
-      mapEquals(other.chats, chats) &&
-      mapEquals(other.rooms, rooms);
-
-  @override
-  int get hashCode => Object.hash(
-    globalUntil,
-    Object.hashAllUnordered(chats.entries.map((e) => (e.key, e.value))),
-    Object.hashAllUnordered(rooms.entries.map((e) => (e.key, e.value))),
-  );
 }
 
 const _legacyFields = {"ghost", "boundary", "suppressed", "cleared"};

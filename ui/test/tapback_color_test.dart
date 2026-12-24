@@ -20,30 +20,18 @@ void main() {
     Map<String, List<String>> reactions = const {},
     Map<String, String> mine = const {},
     List<ReadReceipt> readers = const [],
-  }) => (
+  }) => Event(
     roomId: roomId,
     id: id,
     eventId: id,
     body: "",
     time: DateTime(2026),
     delivery: own ? Delivery.sent : Delivery.received,
-    written: null,
-    uploadPercent: null,
-    readAt: null,
     reactions: reactions,
-    media: null,
-    reply: null,
     readers: readers,
-    rejected: null,
     myReactions: mine,
     tapbacks: {},
-    geo: null,
-    html: null,
     sender: sender ?? (own ? me : ines),
-    senderName: null,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
   );
 
   Color fill(Event e, String key) =>

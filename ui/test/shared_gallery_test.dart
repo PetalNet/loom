@@ -30,35 +30,24 @@ Event _event(
   String mime, {
   DateTime? time,
   int? seconds,
-}) => (
+}) => Event(
   id: id,
   roomId: room,
   eventId: id,
   body: id,
   time: time ?? DateTime(2026),
   delivery: Delivery.received,
-  written: null,
-  uploadPercent: null,
-  readAt: null,
   media: MediaInfo(
     source: id,
     filename: id,
     mimetype: mime,
     durationMs: seconds == null ? null : BigInt.from(seconds * 1000),
   ),
-  geo: null,
-  html: null,
-  reply: null,
   sender: "@a:x",
-  senderName: null,
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
   readers: [],
   reactions: {},
   myReactions: {},
   tapbacks: {},
-  rejected: null,
 );
 
 void main() {

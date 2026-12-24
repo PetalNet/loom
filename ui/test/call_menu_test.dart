@@ -49,9 +49,17 @@ Widget _host(IList<CallOption> options) => MaterialApp(
 void main() {
   test("one call per phone number, the network in use first", () {
     const routes = <Endpoint>[
-      (roomId: "!sms", network: Network.messages, handle: "tel:+15550100200"),
-      (roomId: "!dc", network: Network.discord, handle: "wren#0042"),
-      (roomId: "!wa", network: Network.whatsapp, handle: "tel:+15550100300"),
+      Endpoint(
+        roomId: "!sms",
+        network: Network.messages,
+        handle: "tel:+15550100200",
+      ),
+      Endpoint(roomId: "!dc", network: Network.discord, handle: "wren#0042"),
+      Endpoint(
+        roomId: "!wa",
+        network: Network.whatsapp,
+        handle: "tel:+15550100300",
+      ),
     ];
     final all = callOptions(
       dialer: true,
@@ -82,7 +90,11 @@ void main() {
         dialer: true,
         handles: const ["mailto:wren@example.org", "discord:wren"],
         routes: const [
-          (roomId: "!dc", network: Network.discord, handle: "wren#0042"),
+          Endpoint(
+            roomId: "!dc",
+            network: Network.discord,
+            handle: "wren#0042",
+          ),
         ],
       ),
     ).isEmpty();
@@ -94,7 +106,7 @@ void main() {
         dialer: false,
         handles: const ["tel:+15550100200"],
         routes: const [
-          (
+          Endpoint(
             roomId: "!sms",
             network: Network.messages,
             handle: "tel:+15550100300",

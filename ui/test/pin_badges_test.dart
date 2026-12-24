@@ -13,7 +13,7 @@ void main() {
     "a pin past three accounts has two marks, newest in front, with overflow and a filter",
     (tester) async {
       final session = MockLoom();
-      final Contact contact = (
+      final Contact contact = Contact(
         id: "test-pin",
         kind: Kind.chats,
         name: "Maya",
@@ -24,7 +24,7 @@ void main() {
             Network.instagram,
             Network.whatsapp,
           ])
-            (roomId: n.name, network: n, handle: n.name),
+            Endpoint(roomId: n.name, network: n, handle: n.name),
         ],
       );
       Widget pin({String? only}) => ProviderScope(

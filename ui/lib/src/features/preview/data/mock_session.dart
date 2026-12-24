@@ -73,7 +73,7 @@ class MockLoom implements LoomSession, EventAnnotations {
     ]) {
       final routes = nets
           .map(
-            (n) => (
+            (n) => Endpoint(
               roomId: "!$id-${n.name}:example.org",
               network: n,
               handle: switch (n) {
@@ -85,33 +85,15 @@ class MockLoom implements LoomSession, EventAnnotations {
             ),
           )
           .toList();
-      _people.add((id: id, name: name, routes: routes, kind: kind));
+      _people.add(Contact(id: id, name: name, routes: routes, kind: kind));
       _unread[id] = unread;
       _events[id] = [
-        (
+        Event(
           id: "$id-0",
           roomId: routes.first.roomId,
           body: last,
           time: day.add(Duration(minutes: mins)),
           delivery: Delivery.received,
-          written: null,
-          uploadPercent: null,
-          readAt: null,
-          reactions: const <String, List<String>>{},
-          media: null,
-          reply: null,
-          readers: const <ReadReceipt>[],
-          rejected: null,
-          myReactions: const <String, String>{},
-          tapbacks: const <String, Tapback>{},
-          eventId: null,
-          geo: null,
-          html: null,
-          sender: null,
-          senderName: null,
-          senderAvatar: null,
-          kind: "text",
-          edited: false,
         ),
       ];
     }
@@ -348,16 +330,12 @@ class MockLoom implements LoomSession, EventAnnotations {
         ("camera", 540),
         ("brick", 545),
       ].indexed)
-        (
+        Event(
           id: "june-photo$i",
           roomId: _people.firstWhere((p) => p.id == "june").routes.first.roomId,
           time: day.add(Duration(minutes: mins)),
           body: photos[photo]!,
           delivery: Delivery.received,
-          written: null,
-          uploadPercent: null,
-          readAt: null,
-          reactions: const <String, List<String>>{},
           media: MediaInfo(
             source: photo,
             filename: "$photo.jpg",
@@ -366,82 +344,40 @@ class MockLoom implements LoomSession, EventAnnotations {
             height: 512,
             size: BigInt.from(photo == "camera" ? 45416 : 31605),
           ),
-          reply: null,
-          readers: const <ReadReceipt>[],
-          rejected: null,
-          myReactions: const <String, String>{},
-          tapbacks: const <String, Tapback>{},
-          eventId: null,
-          geo: null,
-          html: null,
-          sender: null,
-          senderName: null,
-          senderAvatar: null,
-          kind: "text",
-          edited: false,
         ),
     ]);
     // A video, so the preview demos playback in the lightbox (lightbox2).
-    _events["june"]!.insert(2, (
-      id: "june-video",
-      roomId: _people.firstWhere((p) => p.id == "june").routes.first.roomId,
-      time: day.add(const Duration(minutes: 547)),
-      body: "Launch reel",
-      delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
-      media: MediaInfo(
-        source: "launch.webm",
-        thumbnail: "launch",
-        filename: "launch.webm",
-        mimetype: "video/webm",
-        width: 640,
-        height: 360,
-        size: BigInt.from(582843),
-        durationMs: BigInt.from(6000),
+    _events["june"]!.insert(
+      2,
+      Event(
+        id: "june-video",
+        roomId: _people.firstWhere((p) => p.id == "june").routes.first.roomId,
+        time: day.add(const Duration(minutes: 547)),
+        body: "Launch reel",
+        delivery: Delivery.received,
+        media: MediaInfo(
+          source: "launch.webm",
+          thumbnail: "launch",
+          filename: "launch.webm",
+          mimetype: "video/webm",
+          width: 640,
+          height: 360,
+          size: BigInt.from(582843),
+          durationMs: BigInt.from(6000),
+        ),
       ),
-      reply: null,
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: null,
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
-    ));
+    );
     // A shared article, so the preview demos the link card (#172).
-    _events["june"]!.insert(_events["june"]!.length - 1, (
-      id: "june-link",
-      roomId: _people.firstWhere((p) => p.id == "june").routes.first.roomId,
-      time: day.add(const Duration(minutes: 549)),
-      body: "https://www.androidauthority.com/google-messages-web-new-ui-rcs-group-controls-3742511/?utm_source=share&utm_medium=social&fbclid=IwAR0x",
-      delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
-      media: null,
-      reply: null,
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: null,
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
-    ));
+    _events["june"]!.insert(
+      _events["june"]!.length - 1,
+      Event(
+        id: "june-link",
+        roomId: _people.firstWhere((p) => p.id == "june").routes.first.roomId,
+        time: day.add(const Duration(minutes: 549)),
+        body: "https://www.androidauthority.com/google-messages-web-new-ui-rcs-group-controls-3742511/?utm_source=share&utm_medium=social&fbclid=IwAR0x",
+        delivery: Delivery.received,
+      ),
+    );
     final prior = [
       (0, 535, false, "Did you see the listening room is open again?"),
       (0, 536, false, "They kept the old speakers."),
@@ -456,30 +392,13 @@ class MockLoom implements LoomSession, EventAnnotations {
     _events["ines"]!.insertAll(
       0,
       prior.indexed.map(
-        (v) => (
+        (v) => Event(
           id: "ines-p${v.$1}",
           roomId: routes[v.$2.$1].roomId,
           time: day.add(Duration(minutes: v.$2.$2)),
           body: v.$2.$4,
           delivery: v.$2.$3 ? Delivery.read : Delivery.received,
-          written: null,
-          uploadPercent: null,
           readAt: v.$2.$3 ? day.add(Duration(minutes: v.$2.$2 + 1)) : null,
-          reactions: const <String, List<String>>{},
-          media: null,
-          reply: null,
-          readers: const <ReadReceipt>[],
-          rejected: null,
-          myReactions: const <String, String>{},
-          tapbacks: const <String, Tapback>{},
-          eventId: null,
-          geo: null,
-          html: null,
-          sender: null,
-          senderName: null,
-          senderAvatar: null,
-          kind: "text",
-          edited: false,
         ),
       ),
     );
@@ -519,86 +438,45 @@ class MockLoom implements LoomSession, EventAnnotations {
         ),
         (null, null, null, 466, "I’m in.", null),
       ].indexed)
-        (
+        Event(
           id: "walk-$n",
           roomId: walk.roomId,
           time: day.add(Duration(minutes: mins)),
           body: body,
           delivery: who == null ? Delivery.read : Delivery.received,
-          written: null,
-          uploadPercent: null,
-          readAt: null,
-          reactions: const <String, List<String>>{},
-          media: null,
           reply: quote,
-          readers: const <ReadReceipt>[],
-          rejected: null,
-          myReactions: const <String, String>{},
-          tapbacks: const <String, Tapback>{},
-          eventId: null,
-          geo: null,
-          html: null,
           sender: who == null ? null : "@$who:example.org",
           senderName: name,
           senderAvatar: face,
-          kind: "text",
-          edited: false,
         ),
     ]);
     final last = _events["weekenders"]!.removeLast();
-    _events["weekenders"]!.add((
-      id: last.id,
-      roomId: last.roomId,
-      time: last.time,
-      body: "Meet at the west gate at ten?",
-      delivery: last.delivery,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
-      media: null,
-      reply: null,
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: null,
-      html: null,
-      sender: "@theo:example.org",
-      senderName: "Theo Ellis",
-      senderAvatar: "grass",
-      kind: "text",
-      edited: false,
-    ));
+    _events["weekenders"]!.add(
+      Event(
+        id: last.id,
+        roomId: last.roomId,
+        time: last.time,
+        body: "Meet at the west gate at ten?",
+        delivery: last.delivery,
+        sender: "@theo:example.org",
+        senderName: "Theo Ellis",
+        senderAvatar: "grass",
+      ),
+    );
     if (replyLines) _addReplyLines(add);
     if (longMessages) _addLongMessages(add);
     // A received location, so the preview shows the incoming card too.
-    _events["ines"]!.insert(7, (
-      id: "ines-geo",
-      roomId: routes[1].roomId,
-      time: day.add(const Duration(minutes: 568)),
-      body: "Location: 38.64880, -90.31080",
-      delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
-      media: null,
-      reply: null,
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: "geo:38.6488,-90.3108;u=20",
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
-    ));
+    _events["ines"]!.insert(
+      7,
+      Event(
+        id: "ines-geo",
+        roomId: routes[1].roomId,
+        time: day.add(const Duration(minutes: 568)),
+        body: "Location: 38.64880, -90.31080",
+        delivery: Delivery.received,
+        geo: "geo:38.6488,-90.3108;u=20",
+      ),
+    );
   }
 
   /// The preview shows Inés typing; tests leave it off so frames settle.
@@ -646,17 +524,12 @@ class MockLoom implements LoomSession, EventAnnotations {
     ];
     Event at(int n) {
       final (who, body, target) = lines[n];
-      return (
+      return Event(
         id: "swap-$n",
         roomId: room,
         time: day.add(Duration(minutes: 600 + n)),
         body: body,
         delivery: who == null ? Delivery.read : Delivery.received,
-        written: null,
-        uploadPercent: null,
-        readAt: null,
-        reactions: const <String, List<String>>{},
-        media: null,
         reply: target == null
             ? null
             : ReplyQuote(
@@ -668,18 +541,8 @@ class MockLoom implements LoomSession, EventAnnotations {
                 senderName: people[lines[target].$1],
                 body: lines[target].$2,
               ),
-        readers: const <ReadReceipt>[],
-        rejected: null,
-        myReactions: const <String, String>{},
-        tapbacks: const <String, Tapback>{},
-        eventId: null,
-        geo: null,
-        html: null,
         sender: who == null ? null : "@$who:example.org",
         senderName: people[who],
-        senderAvatar: null,
-        kind: "text",
-        edited: false,
       );
     }
 
@@ -798,16 +661,12 @@ echo "$sheets sheets written to $out"''';
       (int, String)? reply,
       // Whose message [reply] answers: the other side's, unless said.
       bool? toMine,
-    }) => (
+    }) => Event(
       id: "long-$n",
       roomId: room,
       time: day.add(Duration(minutes: 584 + n)),
       body: body,
       delivery: own ? Delivery.read : Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
       media: media,
       reply: switch (reply) {
         (final target, final quoted) => ReplyQuote(
@@ -817,18 +676,7 @@ echo "$sheets sheets written to $out"''';
         ),
         null => null,
       },
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: null,
       html: html,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
     );
     events
       ..clear()
@@ -1385,16 +1233,14 @@ echo "$sheets sheets written to $out"''';
   }) async {
     final uri = Uri.parse(url);
     if (uri.host != "www.androidauthority.com") return null;
-    return (
+    return LinkPreview(
       url: Uri.parse(url.split("?").first),
       removed: [...uri.queryParameters.keys],
-      lookalike: null,
       title:
           "Google Messages for web could get a new UI, RCS group "
           "controls, and mentions",
       siteName: "Android Authority",
       image: Uint8List.fromList(await mediaBytes(source: "launch")),
-      icon: null,
     );
   }
 
@@ -1418,31 +1264,7 @@ echo "$sheets sheets written to $out"''';
       final i = events.indexWhere((e) => e.roomId == roomId && e.id == itemId);
       if (i < 0) continue;
       final e = events[i];
-      events[i] = (
-        id: e.id,
-        roomId: e.roomId,
-        time: e.time,
-        body: body.trim(),
-        delivery: e.delivery,
-        written: e.written,
-        uploadPercent: e.uploadPercent,
-        readAt: e.readAt,
-        reactions: e.reactions,
-        media: e.media,
-        reply: e.reply,
-        readers: e.readers,
-        rejected: e.rejected,
-        myReactions: e.myReactions,
-        tapbacks: e.tapbacks,
-        eventId: e.eventId,
-        geo: e.geo,
-        html: e.html,
-        sender: e.sender,
-        senderName: e.senderName,
-        senderAvatar: e.senderAvatar,
-        kind: "text",
-        edited: false,
-      );
+      events[i] = e.copyWith(body: body.trim(), kind: "text", edited: false);
     }
     _updates.add(null);
   }
@@ -1470,31 +1292,16 @@ echo "$sheets sheets written to $out"''';
     final last = _events.values
         .map((v) => v.last.time)
         .reduce((a, b) => a.isAfter(b) ? a : b);
-    _events[p.id]!.add((
-      id: transactionId,
-      roomId: roomId,
-      time: last.add(const Duration(minutes: 1)),
-      body: body.trim(),
-      delivery: Delivery.sent,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const <String, List<String>>{},
-      media: null,
-      reply: null,
-      readers: const <ReadReceipt>[],
-      rejected: null,
-      myReactions: const <String, String>{},
-      tapbacks: const <String, Tapback>{},
-      eventId: null,
-      geo: geo,
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
-    ));
+    _events[p.id]!.add(
+      Event(
+        id: transactionId,
+        roomId: roomId,
+        time: last.add(const Duration(minutes: 1)),
+        body: body.trim(),
+        delivery: Delivery.sent,
+        geo: geo,
+      ),
+    );
     _updates.add(null);
   }
 }

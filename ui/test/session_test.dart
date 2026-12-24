@@ -1090,31 +1090,22 @@ void main() {
       (_) async => null,
     );
     // Item IDs only hold for one timeline session; the event ID does not change.
-    RoomDrafts(store, session.userId()).write(room, "On it", (
-      roomId: room,
-      id: "item-from-last-session",
-      eventId: r"$photo",
-      body: "Photo",
-      time: DateTime(2026, 12, 6),
-      delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: {},
-      media: null,
-      reply: null,
-      readers: [],
-      rejected: null,
-      myReactions: {},
-      tapbacks: {},
-      geo: null,
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
-    ));
+    RoomDrafts(store, session.userId()).write(
+      room,
+      "On it",
+      Event(
+        roomId: room,
+        id: "item-from-last-session",
+        eventId: r"$photo",
+        body: "Photo",
+        time: DateTime(2026, 12, 6),
+        delivery: Delivery.received,
+        reactions: {},
+        readers: [],
+        myReactions: {},
+        tapbacks: {},
+      ),
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -1505,7 +1496,7 @@ void ageTests() {
   testWidgets("four networks show two marks and +2, inside the avatar", (
     tester,
   ) async {
-    final p = (
+    final p = Contact(
       id: "fan",
       name: "Fan Out",
       kind: Kind.chats,
@@ -1516,7 +1507,7 @@ void ageTests() {
           Network.discord,
           Network.instagram,
         ].indexed)
-          (roomId: "!$i:x", network: n, handle: "h$i"),
+          Endpoint(roomId: "!$i:x", network: n, handle: "h$i"),
       ],
     );
     await tester.pumpWidget(
@@ -1534,12 +1525,15 @@ void ageTests() {
                   children: [
                     Avatar(p, size: 40),
                     Avatar(p, size: 64),
-                    Avatar((
-                      id: "one",
-                      name: "One Net",
-                      kind: Kind.chats,
-                      routes: [p.routes.first],
-                    ), size: 40),
+                    Avatar(
+                      Contact(
+                        id: "one",
+                        name: "One Net",
+                        kind: Kind.chats,
+                        routes: [p.routes.first],
+                      ),
+                      size: 40,
+                    ),
                   ],
                 ),
               ),

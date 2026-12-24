@@ -1,27 +1,33 @@
 import "dart:async";
 import "dart:typed_data";
 
+import "package:freezed_annotation/freezed_annotation.dart";
 import "package:http/http.dart" as http;
 
 import "../data/dto.dart";
 
 export "../data/dto.dart";
 
+part "session.freezed.dart";
+
 /// What a linked page says about itself (#172). `url` is where the link
 /// ends up, after redirects and without trackers, `removed` names the
 /// trackers taken out, and `image` is downloaded. `lookalike` names the
 /// site a lookalike link imitates; such a preview has no title or image.
-typedef LinkPreview = ({
-  Uri url,
-  List<String> removed,
-  String? lookalike,
-  String? title,
-  String? siteName,
-  Uint8List? image,
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class LinkPreview with _$LinkPreview {
+  const factory({
+    required Uri url,
+    required List<String> removed,
+    String? lookalike,
+    String? title,
+    String? siteName,
+    Uint8List? image,
 
-  /// The site's icon, for the card's source row.
-  Uint8List? icon,
-});
+    /// The site's icon, for the card's source row.
+    Uint8List? icon,
+  }) = _LinkPreview;
+}
 
 /// The device from the account record, available before sync resumes.
 abstract interface class RestoringDevice {
@@ -305,83 +311,107 @@ enum Folder { inbox, archive, low, bridges }
 
 enum Delivery { received, sent, delivered, read, queued, failed, system }
 
-typedef Endpoint = ({String roomId, Network network, String handle});
-typedef Contact = ({String id, String name, List<Endpoint> routes, Kind kind});
-typedef Event = ({
-  String id,
-  String roomId,
-  String body,
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class Endpoint with _$Endpoint {
+  const factory({
+    required String roomId,
+    required Network network,
+    required String handle,
+  }) = _Endpoint;
+}
 
-  /// The server's time, which orders the timeline.
-  DateTime time,
-  Delivery delivery,
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class Contact with _$Contact {
+  const factory({
+    required String id,
+    required String name,
+    required List<Endpoint> routes,
+    required Kind kind,
+  }) = _Contact;
+}
 
-  /// When it was written, if it waited for a connection before it was sent
-  /// (#461).
-  DateTime? written,
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class Event with _$Event {
+  const factory({
+    required String id,
+    required String roomId,
+    required String body,
 
-  /// Transient SDK upload progress for an outgoing local echo. Even at 100
-  /// the server may still be processing the message.
-  int? uploadPercent,
-  DateTime? readAt,
+    /// The server's time, which orders the timeline.
+    required DateTime time,
+    required Delivery delivery,
 
-  /// Who reacted with each key, oldest first.
-  Map<String, List<String>> reactions,
-  MediaInfo? media,
-  ReplyQuote? reply,
+    /// When it was written, if it waited for a connection before it was sent
+    /// (#461).
+    DateTime? written,
 
-  /// Readers whose read receipt sits on this event (their latest read).
-  List<ReadReceipt> readers,
+    /// Transient SDK upload progress for an outgoing local echo. Even at 100
+    /// the server may still be processing the message.
+    int? uploadPercent,
+    DateTime? readAt,
 
-  /// Set when the bridge rejected this message for good (FAIL_PERMANENT):
-  /// its reason, shown instead of "Tap to retry".
-  String? rejected,
+    /// Who reacted with each key, oldest first.
+    @Default(<String, List<String>>{}) Map<String, List<String>> reactions,
+    MediaInfo? media,
+    ReplyQuote? reply,
 
-  /// This account's reactions by key: sending, sent, delivered, failed or
-  /// failed_permanent.
-  Map<String, String> myReactions,
+    /// Readers whose read receipt sits on this event (their latest read).
+    @Default(<ReadReceipt>[]) List<ReadReceipt> readers,
 
-  /// This account's tapbacks by key with their receipt step (#5).
-  Map<String, Tapback> tapbacks,
+    /// Set when the bridge rejected this message for good (FAIL_PERMANENT):
+    /// its reason, shown instead of "Tap to retry".
+    String? rejected,
 
-  /// The Matrix event ID once the server has it; replies point at it.
-  String? eventId,
+    /// This account's reactions by key: sending, sent, delivered, failed or
+    /// failed_permanent.
+    @Default(<String, String>{}) Map<String, String> myReactions,
 
-  /// A shared location: its RFC 5870 `geo:` URI.
-  String? geo,
+    /// This account's tapbacks by key with their receipt step (#5).
+    @Default(<String, Tapback>{}) Map<String, Tapback> tapbacks,
 
-  /// The sanitized HTML `formatted_body` of a text, notice or emote, drawn
-  /// instead of [body] when present (#29).
-  String? html,
+    /// The Matrix event ID once the server has it; replies point at it.
+    String? eventId,
 
-  /// Who sent it (a Matrix user ID), their display name and avatar (a media
-  /// source for `mediaBytes`); groups show the name and avatar.
-  String? sender,
-  String? senderName,
-  String? senderAvatar,
+    /// A shared location: its RFC 5870 `geo:` URI.
+    String? geo,
 
-  /// The core's kind: "text", "notice", "emote", "image", "file", "state",
-  /// "redacted", "utd" and so on; emotes and notices draw differently (#233).
-  /// A call is "call_voice", "call_video" or "call", and its body is the
-  /// whole line to show (#254). A room change is "state_join",
-  /// "state_leave", "state_profile", "state_room" or "state_lock", also with
-  /// its whole line as the body; it is here only when the user turned room
-  /// changes on (#241).
-  String kind,
+    /// The sanitized HTML `formatted_body` of a text, notice or emote, drawn
+    /// instead of [body] when present (#29).
+    String? html,
 
-  /// Whether the sender edited it since sending (#234).
-  bool edited,
-});
-typedef ThreadRow = ({
-  Contact contact,
-  Event latest,
-  int unread,
-  bool pinned,
-  Folder folder,
+    /// Who sent it (a Matrix user ID), their display name and avatar (a media
+    /// source for `mediaBytes`); groups show the name and avatar.
+    String? sender,
+    String? senderName,
+    String? senderAvatar,
 
-  /// Every room of this row is muted.
-  bool muted,
-});
+    /// The core's kind: "text", "notice", "emote", "image", "file", "state",
+    /// "redacted", "utd" and so on; emotes and notices draw differently (#233).
+    /// A call is "call_voice", "call_video" or "call", and its body is the
+    /// whole line to show (#254). A room change is "state_join",
+    /// "state_leave", "state_profile", "state_room" or "state_lock", also with
+    /// its whole line as the body; it is here only when the user turned room
+    /// changes on (#241).
+    @Default("text") String kind,
+
+    /// Whether the sender edited it since sending (#234).
+    @Default(false) bool edited,
+  }) = _Event;
+}
+
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class ThreadRow with _$ThreadRow {
+  const factory({
+    required Contact contact,
+    required Event latest,
+    required int unread,
+    required bool pinned,
+    required Folder folder,
+
+    /// Every room of this row is muted.
+    required bool muted,
+  }) = _ThreadRow;
+}
 
 /// Maps the core's bridge protocol ID to a Network: the one mapping for
 /// every platform (#102). The IDs are the ones the bridges declare (bridgev2's

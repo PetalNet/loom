@@ -51,12 +51,7 @@ extension PeopleBookOf on Ref {
           : [
               for (final p in b.contacts)
                 if (moves[p.id] case final on?)
-                  (
-                    id: p.id,
-                    name: p.name,
-                    routes: p.routes,
-                    kind: on ? Kind.channels : Kind.chats,
-                  )
+                  p.copyWith(kind: on ? Kind.channels : Kind.chats)
                 else
                   p,
             ],

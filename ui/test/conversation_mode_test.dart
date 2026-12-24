@@ -125,10 +125,14 @@ void main() {
   test("sender labels show login only for collisions and stay stable when reordered", () {
     final prefs = Control("test", null);
     addTearDown(prefs.dispose);
-    const a = (roomId: "a", network: Network.imessage, handle: "peer");
-    const b = (roomId: "b", network: Network.imessage, handle: "peer");
-    const discord = (roomId: "work", network: Network.discord, handle: "peer");
-    const personal = (
+    const a = Endpoint(roomId: "a", network: Network.imessage, handle: "peer");
+    const b = Endpoint(roomId: "b", network: Network.imessage, handle: "peer");
+    const discord = Endpoint(
+      roomId: "work",
+      network: Network.discord,
+      handle: "peer",
+    );
+    const personal = Endpoint(
       roomId: "personal",
       network: Network.discord,
       handle: "peer",
@@ -156,17 +160,21 @@ void main() {
     check(senderLabels(prefs, [a, discord], senderLabel: label)["a"])
         .equals("iMessage");
     // One login, two chats: the number or address each goes to.
-    const phone = (
+    const phone = Endpoint(
       roomId: "p",
       network: Network.messages,
       handle: "tel:+15550100",
     );
-    const mail = (
+    const mail = Endpoint(
       roomId: "m",
       network: Network.messages,
       handle: "mailto:sam@example.org",
     );
-    const bare = (roomId: "r", network: Network.messages, handle: "!r:x");
+    const bare = Endpoint(
+      roomId: "r",
+      network: Network.messages,
+      handle: "!r:x",
+    );
     final to = senderLabels(
       prefs,
       [phone, mail, bare],

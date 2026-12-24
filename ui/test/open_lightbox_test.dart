@@ -28,16 +28,13 @@ class _Bytes extends MockLoom {
   }) async => _png;
 }
 
-final Event _photo = (
+final Event _photo = Event(
   id: "p",
   roomId: "!fixture:example.test",
   eventId: "p",
   body: "tide.png",
   time: DateTime(2026),
   delivery: Delivery.received,
-  written: null,
-  uploadPercent: null,
-  readAt: null,
   media: const MediaInfo(
     source: "open-lightbox-test",
     filename: "tide.png",
@@ -45,19 +42,11 @@ final Event _photo = (
     width: 1,
     height: 1,
   ),
-  geo: null,
-  html: null,
-  reply: null,
   sender: "@fixture:example.test",
-  senderName: null,
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
   readers: [],
   reactions: {},
   myReactions: {},
   tapbacks: {},
-  rejected: null,
 );
 
 void main() {

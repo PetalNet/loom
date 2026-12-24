@@ -372,14 +372,11 @@ class _Slow extends MockLoom {
     final uri = Uri.parse(url);
     if (uri.host == "none.example") return null;
     if (uri.host == "first.example") await first.future;
-    return (
+    return LinkPreview(
       url: uri,
       removed: const <String>[],
-      lookalike: null,
       title: "${uri.host} title",
-      siteName: null,
       image: Uint8List.fromList(await mediaBytes(source: "launch")),
-      icon: null,
     );
   }
 }
@@ -391,13 +388,9 @@ class _Lookalike extends MockLoom {
     required http.Client client,
     required String url,
     String? shown,
-  }) async => (
+  }) async => LinkPreview(
     url: Uri.parse("https://androidauth0rity-login.com/verify"),
     removed: const <String>[],
     lookalike: "androidauthority.com",
-    title: null,
-    siteName: null,
-    image: null,
-    icon: null,
   );
 }

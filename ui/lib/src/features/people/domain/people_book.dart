@@ -2,8 +2,11 @@ import "dart:collection";
 import "dart:convert";
 
 import "package:collection/collection.dart";
+import "package:freezed_annotation/freezed_annotation.dart";
 
 import "../../session/domain/session.dart";
+
+part "people_book.freezed.dart";
 
 /// The identity a handle merges on: exact phone (`tel:`) or email
 /// (`mailto:`) only, never usernames.
@@ -21,13 +24,19 @@ String? mergeKey(String handle) {
 /// `dev.petalnet.loom.people` so every device of the account agrees. Each
 /// link is a set of room IDs shown as one person; an apart room never
 /// merges on a shared phone number or email.
-typedef PeopleLinks = ({List<Set<String>> links, Set<String> apart});
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class PeopleLinks with _$PeopleLinks {
+  const factory({
+    required List<Set<String>> links,
+    required Set<String> apart,
+  }) = _PeopleLinks;
+}
 
-const PeopleLinks noLinks = (links: [], apart: {});
+const PeopleLinks noLinks = PeopleLinks(links: [], apart: {});
 
 PeopleLinks parseLinks(String json) {
   final m = jsonDecode(json) as Map<String, Object?>;
-  return (
+  return PeopleLinks(
     links: [
       for (final l in m["links"] as List? ?? const [])
         {...(l as List).cast<String>()},
@@ -49,12 +58,15 @@ PeopleLinks combineRooms(PeopleLinks p, Set<String> rooms) {
   for (final l in p.links) {
     l.any(rooms.contains) ? joined.addAll(l) : rest.add(l);
   }
-  return (links: [...rest, joined], apart: p.apart.difference(joined));
+  return PeopleLinks(
+    links: [...rest, joined],
+    apart: p.apart.difference(joined),
+  );
 }
 
 /// Shows each of [rooms] on its own again, including rooms that shared a
 /// phone number or email.
-PeopleLinks splitRooms(PeopleLinks p, Set<String> rooms) => (
+PeopleLinks splitRooms(PeopleLinks p, Set<String> rooms) => PeopleLinks(
   links: [
     for (final l in p.links)
       if (!l.any(rooms.contains)) l,
@@ -83,10 +95,7 @@ class PeopleBook {
       return [
         for (final p in contacts)
           if (p.routes.any((r) => allowed.contains(r.roomId)))
-            (
-              id: p.id,
-              name: p.name,
-              kind: p.kind,
+            p.copyWith(
               routes: p.routes
                   .where((r) => allowed.contains(r.roomId))
                   .toList(),
@@ -142,7 +151,7 @@ class PeopleBook {
     return [
       for (final g in groups.values)
         if (g case [final newest, ...])
-          (
+          Contact(
             // Stable while rooms reorder: keyed by the smallest room ID.
             id: g.length == 1
                 ? newest.id
@@ -168,7 +177,7 @@ class PeopleBook {
             kind: g.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
             routes: [
               for (final r in g)
-                (
+                Endpoint(
                   roomId: r.id,
                   network: networkOf(r.network),
                   handle: r.dmIdentifiers.firstOrNull ?? r.id,
@@ -195,61 +204,45 @@ class PeopleBook {
       final r = group.first;
       final pending = group.where((room) => !readRooms.contains(room.id));
       final unread = pending.fold<int>(0, (n, room) => n + room.unread.toInt());
-      rows.add((
-        contact: p,
-        // Live rows take pins and Low from the rooms' Matrix tags.
-        pinned:
-            pins.contains(p.id) ||
-            (!canonical && group.any((r) => r.favourite)),
-        folder:
-            folders[p.id] ??
-            (group.every((r) => r.isBridgeBot)
-                ? Folder.bridges
-                : group.every((r) => r.archived)
-                ? Folder.archive
-                : group.every((r) => r.lowPriority)
-                ? Folder.low
-                : Folder.inbox),
-        muted: group.every((r) => r.muted),
-        // A manual flag keeps a read conversation bold without inflating
-        // actual message counts across merged routes.
-        unread: unread == 0 && pending.any((room) => room.markedUnread)
-            ? 1
-            : unread,
-        latest: (
-          id: r.id,
-          roomId: r.id,
-          body: switch ((r.lastMessage, r.localBridge)) {
-            (final text?, _) => plain(text),
-            (null, final local?) => onAnotherDevice(local),
-            _ => "",
-          },
-          time: DateTime.fromMillisecondsSinceEpoch(r.lastTs?.toInt() ?? 0),
-          delivery: r.lastSender != me
-              ? Delivery.received
-              : r.lastRead
-              ? Delivery.read
-              : Delivery.sent,
-          written: null,
-          uploadPercent: null,
-          readAt: null,
-          reactions: const <String, List<String>>{},
-          media: null,
-          reply: null,
-          readers: const <ReadReceipt>[],
-          rejected: null,
-          myReactions: const <String, String>{},
-          tapbacks: const <String, Tapback>{},
-          eventId: null,
-          geo: null,
-          html: null,
-          sender: null,
-          senderName: null,
-          senderAvatar: null,
-          kind: "text",
-          edited: false,
+      rows.add(
+        ThreadRow(
+          contact: p,
+          // Live rows take pins and Low from the rooms' Matrix tags.
+          pinned:
+              pins.contains(p.id) ||
+              (!canonical && group.any((r) => r.favourite)),
+          folder:
+              folders[p.id] ??
+              (group.every((r) => r.isBridgeBot)
+                  ? Folder.bridges
+                  : group.every((r) => r.archived)
+                  ? Folder.archive
+                  : group.every((r) => r.lowPriority)
+                  ? Folder.low
+                  : Folder.inbox),
+          muted: group.every((r) => r.muted),
+          // A manual flag keeps a read conversation bold without inflating
+          // actual message counts across merged routes.
+          unread: unread == 0 && pending.any((room) => room.markedUnread)
+              ? 1
+              : unread,
+          latest: Event(
+            id: r.id,
+            roomId: r.id,
+            body: switch ((r.lastMessage, r.localBridge)) {
+              (final text?, _) => plain(text),
+              (null, final local?) => onAnotherDevice(local),
+              _ => "",
+            },
+            time: DateTime.fromMillisecondsSinceEpoch(r.lastTs?.toInt() ?? 0),
+            delivery: r.lastSender != me
+                ? Delivery.received
+                : r.lastRead
+                ? Delivery.read
+                : Delivery.sent,
+          ),
         ),
-      ));
+      );
     }
     return rows..sort(
       (a, b) => rank[a.latest.roomId]!.compareTo(rank[b.latest.roomId]!),

@@ -61,9 +61,8 @@ List<Event> archiveEvents(OpenBubblesNetwork network, String me, String id) {
   if (chat == null) return const [];
   return [
     for (final m in chat.messages)
-      (
+      Event(
         id: m.id,
-        eventId: null,
         roomId: id,
         time: m.time,
         body: m.text.isEmpty && m.hasAttachments
@@ -72,21 +71,6 @@ List<Event> archiveEvents(OpenBubblesNetwork network, String me, String id) {
         delivery: m.mine ? Delivery.sent : Delivery.received,
         sender: m.mine ? me : m.sender,
         senderName: m.mine ? null : m.sender,
-        senderAvatar: null,
-        reactions: const <String, List<String>>{},
-        myReactions: const <String, String>{},
-        tapbacks: const <String, Tapback>{},
-        readers: const <ReadReceipt>[],
-        media: null,
-        reply: null,
-        readAt: null,
-        rejected: null,
-        written: null,
-        uploadPercent: null,
-        kind: "text",
-        html: null,
-        geo: null,
-        edited: false,
       ),
   ];
 }

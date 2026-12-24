@@ -19,7 +19,7 @@ LinkPreview _preview(
   String? lookalike,
   Uint8List? image,
   Uint8List? icon,
-}) => (
+}) => LinkPreview(
   url: Uri.parse(url),
   removed: const ["utm_source"],
   lookalike: lookalike,

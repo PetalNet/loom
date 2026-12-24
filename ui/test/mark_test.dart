@@ -197,12 +197,13 @@ void main() {
   testWidgets("a mark a chat gains grows in beside the ones it had", (
     t,
   ) async {
-    Contact chat(List<Network> nets) => (
+    Contact chat(List<Network> nets) => Contact(
       id: "tide",
       name: "Tide Pool",
       kind: Kind.chats,
       routes: [
-        for (final n in nets) (roomId: "!${n.name}:x", network: n, handle: ""),
+        for (final n in nets)
+          Endpoint(roomId: "!${n.name}:x", network: n, handle: ""),
       ],
     );
     Widget row(List<Network> nets, {bool still = false}) => ProviderScope(

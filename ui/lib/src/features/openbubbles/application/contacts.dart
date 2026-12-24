@@ -126,7 +126,7 @@ List<Event> localEvents(
         : messages[reply];
     final read = mine && row["receipt"] == "read";
     final uncertain = row["status"] == "uncertain";
-    return (
+    return Event(
       id: guid,
       roomId: roomId,
       eventId: guid,
@@ -135,11 +135,8 @@ List<Event> localEvents(
       edited: !removed && row["edited"] == true,
       sender: mine ? me : d.peer,
       senderName: mine ? null : appleHandleLabel(d.peer),
-      senderAvatar: null,
       reactions: reactions,
       myReactions: own,
-      tapbacks: const <String, Tapback>{},
-      html: null,
       geo: removed ? null : _sharedPoint(row["text"] as String?),
       kind: removed
           ? "redacted"
@@ -152,9 +149,6 @@ List<Event> localEvents(
               _ => "file",
             },
       media: media,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
       readers: [if (read) ReadReceipt(userId: d.peer)],
       delivery: !mine
           ? Delivery.received

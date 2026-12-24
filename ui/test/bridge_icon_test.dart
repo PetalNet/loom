@@ -151,18 +151,20 @@ void main() {
           container: container,
           child: const MaterialApp(
             home: Center(
-              child: Avatar((
-                id: "sam",
-                name: "Sam",
-                kind: Kind.chats,
-                routes: [
-                  (
-                    network: Network.bridge,
-                    roomId: "!pager:server",
-                    handle: "sam",
-                  ),
-                ],
-              )),
+              child: Avatar(
+                Contact(
+                  id: "sam",
+                  name: "Sam",
+                  kind: Kind.chats,
+                  routes: [
+                    Endpoint(
+                      network: Network.bridge,
+                      roomId: "!pager:server",
+                      handle: "sam",
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

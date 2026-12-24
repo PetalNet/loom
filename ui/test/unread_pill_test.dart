@@ -4,30 +4,12 @@ import "package:loom_ui_shell/src/features/conversation/presentation/chat_histor
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
-  Event e(String id, Delivery delivery) => (
+  Event e(String id, Delivery delivery) => Event(
     id: id,
     roomId: "!r:x",
     body: id,
     time: DateTime.utc(2026, 12, 8),
     delivery: delivery,
-    written: null,
-    uploadPercent: null,
-    readAt: null,
-    reactions: const {},
-    media: null,
-    reply: null,
-    readers: const [],
-    rejected: null,
-    myReactions: const {},
-    tapbacks: const {},
-    eventId: null,
-    geo: null,
-    html: null,
-    sender: null,
-    senderName: null,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
   );
 
   // #28: the SDK counts only others' messages, so your own replies and room

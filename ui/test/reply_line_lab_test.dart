@@ -15,30 +15,20 @@ import "package:shared_preferences/shared_preferences.dart";
 // Rows marked "own" are yours. A target is the row a message replies to.
 List<Event> chat(List<int?> targets, {Set<int> own = const {}}) => [
   for (final (i, target) in targets.indexed)
-    (
+    Event(
       roomId: "room",
       id: "$i",
       eventId: "$i",
       body: "Message $i",
       time: DateTime(2026, 1, 1, 9, i),
       delivery: own.contains(i) ? Delivery.sent : Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
       reactions: {},
-      media: null,
       reply: target == null ? null : ReplyQuote(eventId: "$target"),
       readers: [],
-      rejected: null,
       myReactions: {},
       tapbacks: {},
-      geo: null,
-      html: null,
       sender: own.contains(i) ? null : "@fern:example.org",
       senderName: own.contains(i) ? null : "Fern Abel",
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
     ),
 ];
 
@@ -256,29 +246,19 @@ void main() {
 
 extension on (Event, ReplyQuote) {
   /// The event, as a reply.
-  Event apply() => (
+  Event apply() => Event(
     roomId: $1.roomId,
     id: $1.id,
     eventId: $1.eventId,
     body: $1.body,
     time: $1.time,
     delivery: $1.delivery,
-    written: null,
-    uploadPercent: null,
-    readAt: null,
     reactions: {},
-    media: null,
     reply: $2,
     readers: [],
-    rejected: null,
     myReactions: {},
     tapbacks: {},
-    geo: null,
-    html: null,
     sender: $1.sender,
     senderName: $1.senderName,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
   );
 }

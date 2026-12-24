@@ -78,16 +78,13 @@ Future<Size> _shown(
   t.view.devicePixelRatio = dpr;
   t.view.physicalSize = viewport * dpr;
   addTearDown(t.view.reset);
-  Event photo(String id) => (
+  Event photo(String id) => Event(
     id: id,
     roomId: "!r:x",
     eventId: id,
     body: "shot.png",
     time: DateTime(2026),
     delivery: Delivery.received,
-    written: null,
-    uploadPercent: null,
-    readAt: null,
     // The lightbox caches bytes by source, so each image needs its own.
     media: MediaInfo(
       source: "$id$w×$h@$dpr",
@@ -96,19 +93,11 @@ Future<Size> _shown(
       width: w,
       height: h,
     ),
-    geo: null,
-    html: null,
-    reply: null,
     sender: "@a:x",
-    senderName: null,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
     readers: [],
     reactions: {},
     myReactions: {},
     tapbacks: {},
-    rejected: null,
   );
   await t.runAsync(() async {
     await t.pumpWidget(

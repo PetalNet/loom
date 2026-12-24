@@ -596,8 +596,8 @@ class Inbox extends HookConsumerWidget {
         // Only by hand, and only undone by hand: a server's own channels
         // stay in Channels (#426).
         toChannels: switch ((fullByRoom[r.latest.roomId] ?? r).contact) {
-          (kind: Kind.chats, id: _, name: _, routes: _) => true,
-          (kind: Kind.channels, :final id, name: _, routes: _)
+          Contact(kind: Kind.chats, id: _, name: _, routes: _) => true,
+          Contact(kind: Kind.channels, :final id, name: _, routes: _)
               when book.channelMoves[id] ?? false =>
             false,
           _ => null,

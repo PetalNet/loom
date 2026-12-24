@@ -50,7 +50,7 @@ Future<LinkPreview?> fetchLinkPreview(
     load(json["icon"] as String?),
   ).wait;
   if (title == null && bytes == null && lookalike == null) return null;
-  return (
+  return LinkPreview(
     url: Uri.parse(json["final_url"] as String? ?? url),
     removed: [...?(json["removed"] as List<Object?>?)?.whereType<String>()],
     lookalike: lookalike,

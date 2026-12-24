@@ -9,59 +9,24 @@ void main() {
     String id,
     int minute, [
     Delivery delivery = Delivery.received,
-  ]) => (
+  ]) => Event(
     id: id,
     roomId: room,
     body: id,
     time: DateTime.utc(2026, 12, 6, 0, minute),
     delivery: delivery,
-    written: null,
-    uploadPercent: null,
-    readAt: null,
-    reactions: const {},
-    media: null,
-    reply: null,
-    readers: const [],
-    rejected: null,
-    myReactions: const {},
-    tapbacks: const {},
-    eventId: null,
-    geo: null,
-    html: null,
-    sender: null,
-    senderName: null,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
   );
 
   // Eli 12-08: one reader counts once under a message, with their newest
   // read, however many receipts of theirs land before your next message.
   test("a reader with several receipts is seen once, at their newest", () {
-    Event at(String id, Delivery d, List<ReadReceipt> readers) => (
+    Event at(String id, Delivery d, List<ReadReceipt> readers) => Event(
       id: id,
       roomId: "dm",
       body: id,
       time: DateTime.utc(2026, 12, 8),
       delivery: d,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
-      reactions: const {},
-      media: null,
-      reply: null,
       readers: readers,
-      rejected: null,
-      myReactions: const {},
-      tapbacks: const {},
-      eventId: null,
-      geo: null,
-      html: null,
-      sender: null,
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
     );
     final unthreaded = ReadReceipt(userId: "@parker:x", ts: BigInt.from(1));
     final main = ReadReceipt(userId: "@parker:x", ts: BigInt.from(2));

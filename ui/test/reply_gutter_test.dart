@@ -11,30 +11,18 @@ void main() {
       nearbyReplyLines(
         [
           for (final (i, target) in targets.indexed)
-            (
+            Event(
               roomId: "room",
               id: "$i",
               eventId: "$i",
               body: "",
               time: DateTime(2026),
               delivery: own.contains(i) ? Delivery.sent : Delivery.received,
-              written: null,
-              uploadPercent: null,
-              readAt: null,
               reactions: {},
-              media: null,
               reply: target == null ? null : ReplyQuote(eventId: "$target"),
               readers: [],
-              rejected: null,
               myReactions: {},
               tapbacks: {},
-              geo: null,
-              html: null,
-              sender: null,
-              senderName: null,
-              senderAvatar: null,
-              kind: "text",
-              edited: false,
             ),
         ],
         gutter: (e) => e.delivery == Delivery.received,

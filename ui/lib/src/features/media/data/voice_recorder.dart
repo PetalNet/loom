@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart";
+import "package:freezed_annotation/freezed_annotation.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:record/record.dart";
 
@@ -9,14 +10,18 @@ import "voice_source_io.dart"
     if (dart.library.js_interop) "voice_source_web.dart"
     as source;
 
-class VoiceDraft {
-  const new({required this.file, required this.durationMs, this.bars});
-  final XFile file;
-  final int durationMs;
+part "voice_recorder.freezed.dart";
 
-  /// How loud it was over time, from 0 to 1: the waveform the recorder drew.
-  /// Null for a draft restored from disk, or one recorded in silence.
-  final List<double>? bars;
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class VoiceDraft with _$VoiceDraft {
+  const factory({
+    required XFile file,
+    required int durationMs,
+
+    /// How loud it was over time, from 0 to 1: the waveform the recorder drew.
+    /// Null for a draft restored from disk, or one recorded in silence.
+    List<double>? bars,
+  }) = _VoiceDraft;
 }
 
 /// How loud the microphone is while recording: one level from 0 to 1 every

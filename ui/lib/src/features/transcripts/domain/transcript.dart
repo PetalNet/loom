@@ -2,17 +2,24 @@ import "dart:convert";
 import "dart:math" as math;
 import "dart:typed_data";
 
+import "package:freezed_annotation/freezed_annotation.dart";
+
+part "transcript.freezed.dart";
+
 /// A word and when it is said, in milliseconds from the start of the note.
 typedef Word = ({String text, int start, int end});
 
 /// What the device keeps for a note. An unfinished one resumes from its last
 /// word. The levels draw its waveform; ones saved before there were any have
 /// none.
-typedef SavedTranscript = ({
-  List<Word> words,
-  Uint8List? levels,
-  bool complete,
-});
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class SavedTranscript with _$SavedTranscript {
+  const factory({
+    required List<Word> words,
+    required bool complete,
+    Uint8List? levels,
+  }) = _SavedTranscript;
+}
 
 String encodeTranscript(
   List<Word> words, {
@@ -32,7 +39,7 @@ SavedTranscript? decodeTranscript(String json) {
   try {
     final m = jsonDecode(json) as Map<String, Object?>;
     if (m["v"] != 1) return null;
-    return (
+    return SavedTranscript(
       words: [
         for (final w in m["w"]! as List)
           if (w case [final String text, final int start, final int end])

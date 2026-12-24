@@ -59,35 +59,24 @@ void main() {
     final person = session.book.contacts.firstWhere((p) => p.id == "ines");
     final room = person.routes.first.roomId;
     const source = '{"url":"mxc://example.test/audit"}';
-    final Event file = (
+    final Event file = Event(
       id: "file",
       roomId: room,
       eventId: "file",
       body: "here is an outsider audit",
       time: DateTime(2026),
       delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
       // A bridged name can carry a path; only the last part is used.
       media: const MediaInfo(
         source: source,
         filename: r"../dir\audit.md",
         mimetype: "text/markdown",
       ),
-      geo: null,
-      html: null,
-      reply: null,
       sender: "@sender:example.org",
-      senderName: null,
-      senderAvatar: null,
-      kind: "text",
-      edited: false,
       readers: [],
       reactions: {},
       myReactions: {},
       tapbacks: {},
-      rejected: null,
     );
     await t.pumpWidget(
       ProviderScope(

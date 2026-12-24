@@ -8,27 +8,27 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 
-const Endpoint _matrix = (
+const Endpoint _matrix = Endpoint(
   roomId: "!one:example.test",
   network: Network.matrix,
   handle: "@ada:example.test",
 );
-const Endpoint _signal = (
+const Endpoint _signal = Endpoint(
   roomId: "!two:example.test",
   network: Network.signal,
   handle: "+15550100",
 );
-const Endpoint _discord = (
+const Endpoint _discord = Endpoint(
   roomId: "!three:example.test",
   network: Network.discord,
   handle: "ada#0001",
 );
-const Endpoint _slack = (
+const Endpoint _slack = Endpoint(
   roomId: "!four:example.test",
   network: Network.slack,
   handle: "ada",
 );
-const Endpoint _telegram = (
+const Endpoint _telegram = Endpoint(
   roomId: "!five:example.test",
   network: Network.telegram,
   handle: "ada_t",

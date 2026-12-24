@@ -90,7 +90,7 @@ class LinkPreviewCache {
       };
       return (
         at: DateTime.fromMillisecondsSinceEpoch(m["at"]! as int),
-        preview: (
+        preview: LinkPreview(
           url: Uri.parse(m["url"]! as String),
           removed: (m["rm"]! as List<Object?>).cast<String>(),
           lookalike: m["like"] as String?,

@@ -16,30 +16,14 @@ import "package:material_ui/material_ui.dart";
 const _room = "!theo-matrix:example.org";
 const _theo = "@theo:example.org";
 
-Event _event({String? sender = _theo, bool own = false}) => (
+Event _event({String? sender = _theo, bool own = false}) => Event(
   id: "one",
   roomId: _room,
   eventId: r"$one",
   body: "Recorder's ready.",
   time: DateTime(2026),
   delivery: own ? Delivery.sent : Delivery.received,
-  written: null,
-  uploadPercent: null,
-  readAt: null,
-  media: null,
-  geo: null,
-  html: null,
-  reply: null,
   sender: sender,
-  senderName: null,
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
-  readers: const [],
-  reactions: const {},
-  myReactions: const {},
-  tapbacks: const {},
-  rejected: null,
 );
 
 void main() {

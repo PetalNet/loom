@@ -705,24 +705,27 @@ class AddressBook extends ChangeNotifier {
       for (final r in group) {
         names[r.id] = name;
       }
-      cards.add((
-        id: id,
-        name: name,
-        // A chat moved by hand stays where it was put (#426); every other
-        // one follows its rooms.
-        kind:
-            (store.get("channel/$id") as bool? ?? group.any((r) => r.isChannel))
-            ? Kind.channels
-            : Kind.chats,
-        routes: [
-          for (final r in group)
-            (
-              roomId: r.id,
-              network: networkOf(r.network),
-              handle: r.dmIdentifiers.firstOrNull ?? r.id,
-            ),
-        ],
-      ));
+      cards.add(
+        Contact(
+          id: id,
+          name: name,
+          // A chat moved by hand stays where it was put (#426); every other
+          // one follows its rooms.
+          kind:
+              (store.get("channel/$id") as bool? ??
+                  group.any((r) => r.isChannel))
+              ? Kind.channels
+              : Kind.chats,
+          routes: [
+            for (final r in group)
+              Endpoint(
+                roomId: r.id,
+                network: networkOf(r.network),
+                handle: r.dmIdentifiers.firstOrNull ?? r.id,
+              ),
+          ],
+        ),
+      );
     }
     final moves = IMap({
       for (final id in store.ids("channel"))

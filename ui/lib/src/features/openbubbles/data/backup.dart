@@ -2,39 +2,37 @@ import "dart:async";
 import "dart:convert";
 
 import "package:flutter/foundation.dart";
+import "package:freezed_annotation/freezed_annotation.dart";
 
-class Backup {
-  const new({required this.chats, required this.skipped});
-  final List<BackupChat> chats;
-  final int skipped;
+part "backup.freezed.dart";
+
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class Backup with _$Backup {
+  const factory({
+    required List<BackupChat> chats,
+    required int skipped,
+  }) = _Backup;
 }
 
-class BackupChat {
-  const new({
-    required this.id,
-    required this.title,
-    required this.messages,
-  });
-  final String id;
-  final String title;
-  final List<BackupMessage> messages;
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class BackupChat with _$BackupChat {
+  const factory({
+    required String id,
+    required String title,
+    required List<BackupMessage> messages,
+  }) = _BackupChat;
 }
 
-class BackupMessage {
-  const new({
-    required this.id,
-    required this.sender,
-    required this.text,
-    required this.mine,
-    required this.time,
-    required this.hasAttachments,
-  });
-  final String id;
-  final String sender;
-  final String text;
-  final bool mine;
-  final DateTime time;
-  final bool hasAttachments;
+@Freezed(makeCollectionsUnmodifiable: false)
+abstract class BackupMessage with _$BackupMessage {
+  const factory({
+    required String id,
+    required String sender,
+    required String text,
+    required bool mine,
+    required DateTime time,
+    required bool hasAttachments,
+  }) = _BackupMessage;
 }
 
 const _invalid = FormatException("Choose a complete OpenBubbles chat backup.");

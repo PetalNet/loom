@@ -27,7 +27,7 @@ void main() {
     Delivery? delivery,
     DateTime? readAt,
     DateTime? written,
-  }) => (
+  }) => Event(
     id: id,
     roomId: room,
     eventId: id,
@@ -35,22 +35,13 @@ void main() {
     time: DateTime(2026, 1, 5, 9, 41),
     delivery: delivery ?? (own ? Delivery.sent : Delivery.received),
     written: written,
-    uploadPercent: null,
     readAt: readAt,
     media: media,
-    geo: null,
-    html: null,
-    reply: null,
     sender: "@sender:example.org",
-    senderName: null,
-    senderAvatar: null,
-    kind: "text",
-    edited: false,
     readers: [],
     reactions: {},
     myReactions: {},
     tapbacks: {},
-    rejected: null,
   );
   const photo = MediaInfo(
     source: "launch",

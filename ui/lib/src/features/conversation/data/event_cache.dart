@@ -42,7 +42,7 @@ Map<String, Object?> eventToJson(Event e) => {
   "ed": e.edited,
 };
 
-Event eventFromJson(Map<String, Object?> m) => (
+Event eventFromJson(Map<String, Object?> m) => Event(
   id: m["id"]! as String,
   roomId: m["room"]! as String,
   body: m["body"]! as String,
@@ -53,23 +53,13 @@ Event eventFromJson(Map<String, Object?> m) => (
     final int ts => DateTime.fromMillisecondsSinceEpoch(ts),
     _ => null,
   },
-  uploadPercent: null,
-  readAt: null,
   // Older caches stored counts under "r"; they reload without reactions.
   reactions: {
     for (final MapEntry(:key, :value)
         in (m["rs"] as Map<String, Object?>? ?? {}).entries)
       key: (value! as List<Object?>).cast<String>(),
   },
-  media: null,
-  reply: null,
-  readers: const <ReadReceipt>[],
-  rejected: null,
-  myReactions: const <String, String>{},
-  tapbacks: const <String, Tapback>{},
   eventId: m["eid"] as String?,
-  geo: null,
-  html: null,
   sender: m["s"] as String?,
   senderName: m["sn"] as String?,
   senderAvatar: m["sa"] as String?,

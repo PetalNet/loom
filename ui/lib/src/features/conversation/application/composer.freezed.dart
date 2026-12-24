@@ -69,7 +69,7 @@ $Res call({
 });
 
 
-
+$VoiceDraftCopyWith<$Res>? get voice;$EventCopyWith<$Res>? get reactTo;$EventCopyWith<$Res>? get reply;$EventCopyWith<$Res>? get editing;
 
 }
 /// @nodoc
@@ -103,7 +103,55 @@ as Event?,editing: freezed == editing ? _self.editing : editing // ignore: cast_
 as Event?,
   ));
 }
+/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$VoiceDraftCopyWith<$Res>? get voice {
+    if (_self.voice == null) {
+    return null;
+  }
 
+  return $VoiceDraftCopyWith<$Res>(_self.voice!, (value) {
+    return _then(_self.copyWith(voice: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get reactTo {
+    if (_self.reactTo == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.reactTo!, (value) {
+    return _then(_self.copyWith(reactTo: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get reply {
+    if (_self.reply == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.reply!, (value) {
+    return _then(_self.copyWith(reply: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get editing {
+    if (_self.editing == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.editing!, (value) {
+    return _then(_self.copyWith(editing: value));
+  });
+}
 }
 
 
@@ -311,7 +359,7 @@ $Res call({
 });
 
 
-
+@override $VoiceDraftCopyWith<$Res>? get voice;@override $EventCopyWith<$Res>? get reactTo;@override $EventCopyWith<$Res>? get reply;@override $EventCopyWith<$Res>? get editing;
 
 }
 /// @nodoc
@@ -346,7 +394,55 @@ as Event?,
   ));
 }
 
+/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$VoiceDraftCopyWith<$Res>? get voice {
+    if (_self.voice == null) {
+    return null;
+  }
 
+  return $VoiceDraftCopyWith<$Res>(_self.voice!, (value) {
+    return _then(_self.copyWith(voice: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get reactTo {
+    if (_self.reactTo == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.reactTo!, (value) {
+    return _then(_self.copyWith(reactTo: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get reply {
+    if (_self.reply == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.reply!, (value) {
+    return _then(_self.copyWith(reply: value));
+  });
+}/// Create a copy of ComposerState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EventCopyWith<$Res>? get editing {
+    if (_self.editing == null) {
+    return null;
+  }
+
+  return $EventCopyWith<$Res>(_self.editing!, (value) {
+    return _then(_self.copyWith(editing: value));
+  });
+}
 }
 
 // dart format on

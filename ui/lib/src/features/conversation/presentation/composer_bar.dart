@@ -782,8 +782,13 @@ class _ReplyBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:session, person: (:name, id: _, routes: _, kind: _), room: _) = ref
-        .watch(currentChatProvider);
+    final (
+      :session,
+      person: Contact(:name, id: _, routes: _, kind: _),
+      room: _,
+    ) = ref.watch(
+      currentChatProvider,
+    );
     final group = ref.watch(chatRoomsProvider.select((r) => r.group));
     final composer = ref.watch(composerProvider.notifier);
     final preview = eventPreview(r, previewOf);

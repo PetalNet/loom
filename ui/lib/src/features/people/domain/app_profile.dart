@@ -74,30 +74,12 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
       e.html == null ? null : emoteHtmlAs(e.html!, was, now),
     );
     if (sender == null && identical(reply, e.reply) && html == e.html) return e;
-    return (
-      id: e.id,
-      roomId: e.roomId,
+    return e.copyWith(
       body: emoteLineAs(e.body, was, now),
-      time: e.time,
-      delivery: e.delivery,
-      written: e.written,
-      uploadPercent: e.uploadPercent,
-      readAt: e.readAt,
-      reactions: e.reactions,
-      media: e.media,
       reply: reply,
-      readers: e.readers,
-      rejected: e.rejected,
-      myReactions: e.myReactions,
-      tapbacks: e.tapbacks,
-      eventId: e.eventId,
-      geo: e.geo,
       html: html,
-      sender: e.sender,
       senderName: sender?.name ?? e.senderName,
       senderAvatar: sender?.avatar ?? e.senderAvatar,
-      kind: e.kind,
-      edited: e.edited,
     );
   }
 

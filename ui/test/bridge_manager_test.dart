@@ -276,10 +276,10 @@ void main() {
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
     );
-    Contact chat(String id) => (
+    Contact chat(String id) => Contact(
       id: id,
       name: "Signal bridge",
-      routes: [(roomId: id, network: Network.signal, handle: "")],
+      routes: [Endpoint(roomId: id, network: Network.signal, handle: "")],
       kind: Kind.chats,
     );
     await t.pumpWidget(

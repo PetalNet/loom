@@ -51,16 +51,13 @@ void main() {
     String kind = "text",
     Map<String, List<String>> reactions = const {},
     String? unsized,
-  }) => (
+  }) => Event(
     id: id,
     roomId: room,
     eventId: id,
     body: id,
     time: start.add(Duration(seconds: seconds)),
     delivery: delivery ?? (own ? Delivery.sent : Delivery.received),
-    written: null,
-    uploadPercent: null,
-    readAt: null,
     media: photo
         ? MediaInfo(
             source:
@@ -75,19 +72,13 @@ void main() {
             caption: caption,
           )
         : null,
-    geo: null,
-    html: null,
     reply: reply,
     sender: own ? "@me:example.org" : sender,
-    senderName: null,
-    senderAvatar: null,
     kind: kind,
-    edited: false,
     readers: [],
     reactions: reactions,
     myReactions: {},
     tapbacks: {},
-    rejected: null,
   );
 
   group("which photos stack", () {

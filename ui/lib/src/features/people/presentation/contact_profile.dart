@@ -97,7 +97,7 @@ Future<void> openAccountProfile(
         ? _Profile(session, card)
         : _Profile(
             session,
-            (
+            Contact(
               id: userId,
               name: name,
               routes: const [],
@@ -1139,14 +1139,14 @@ class _ProfileState extends ConsumerState<_Profile> {
                                         ),
                                       )
                                       .firstOrNull ??
-                                  (
+                                  Contact(
                                     id: g.id,
                                     name: g.name,
                                     kind: g.isChannel
                                         ? Kind.channels
                                         : Kind.chats,
                                     routes: [
-                                      (
+                                      Endpoint(
                                         roomId: g.id,
                                         network: networkOf(g.network),
                                         handle: g.id,
@@ -2082,11 +2082,11 @@ class _CommonGroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final net = networkOf(room.network);
-    final groupContact = (
+    final groupContact = Contact(
       id: room.id,
       name: room.name,
       kind: room.isChannel ? Kind.channels : Kind.chats,
-      routes: [(roomId: room.id, network: net, handle: room.id)],
+      routes: [Endpoint(roomId: room.id, network: net, handle: room.id)],
     );
     return Material(
       color: cs.surfaceContainer,

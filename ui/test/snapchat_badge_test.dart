@@ -25,14 +25,20 @@ void main() {
           container: container,
           child: MaterialApp(
             home: Center(
-              child: Avatar((
-                id: "sam",
-                name: "Sam",
-                kind: Kind.chats,
-                routes: [
-                  (network: net, roomId: "!snap:example.test", handle: "sam"),
-                ],
-              )),
+              child: Avatar(
+                Contact(
+                  id: "sam",
+                  name: "Sam",
+                  kind: Kind.chats,
+                  routes: [
+                    Endpoint(
+                      network: net,
+                      roomId: "!snap:example.test",
+                      handle: "sam",
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

@@ -133,13 +133,13 @@ class _Chat {
         ).single.id;
       }
       final original = session.book.contacts.firstWhere((p) => p.id == "ines");
-      final Contact person = (
+      final Contact person = Contact(
         id: original.id,
         name: original.name,
         kind: original.kind,
         routes: [
           if (unified) ...original.routes,
-          (roomId: room, network: Network.imessage, handle: route.peer),
+          Endpoint(roomId: room, network: Network.imessage, handle: route.peer),
         ],
       );
       await t.pumpWidget(

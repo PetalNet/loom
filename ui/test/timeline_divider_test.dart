@@ -23,30 +23,15 @@ Event _event(
   DateTime time, {
   String? body,
   Delivery delivery = Delivery.received,
-}) => (
+}) => Event(
   id: id,
   roomId: room,
   body: body ?? id,
   time: time,
   delivery: delivery,
-  written: null,
-  uploadPercent: null,
-  readAt: null,
-  reactions: const {},
-  media: null,
-  reply: null,
-  readers: const [],
-  rejected: null,
-  myReactions: const {},
-  tapbacks: const {},
   eventId: id,
-  geo: null,
-  html: null,
   sender: "@robin:x",
   senderName: "Robin",
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
 );
 
 /// A chat whose history starts when [reached] says so.

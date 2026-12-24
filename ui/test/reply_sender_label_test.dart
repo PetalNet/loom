@@ -22,30 +22,16 @@ Event _event(
   String? senderName,
   bool own = false,
   ReplyQuote? reply,
-}) => (
+}) => Event(
   id: id,
   roomId: roomId,
   eventId: id,
   body: id,
   time: DateTime(2026),
   delivery: own ? Delivery.sent : Delivery.received,
-  written: null,
-  uploadPercent: null,
-  readAt: null,
-  media: null,
-  geo: null,
-  html: null,
   reply: reply,
   sender: sender,
   senderName: senderName,
-  senderAvatar: null,
-  kind: "text",
-  edited: false,
-  readers: const [],
-  reactions: const {},
-  myReactions: const {},
-  tapbacks: const {},
-  rejected: null,
 );
 
 void main() {

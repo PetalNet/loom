@@ -522,12 +522,12 @@ class _ChatTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final ink = selected ? colors.onSecondaryContainer : colors.onSurface;
     final avatar = Avatar(
-      (
+      Contact(
         id: room.id,
         name: room.name,
         kind: room.isChannel ? Kind.channels : Kind.chats,
         routes: [
-          (
+          Endpoint(
             roomId: room.id,
             network: networkOf(room.network),
             handle: room.dmIdentifiers.firstOrNull ?? room.id,

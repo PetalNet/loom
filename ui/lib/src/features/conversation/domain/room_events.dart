@@ -224,16 +224,12 @@ class RoomEvents {
   }
 
   Event _event(TimelineEntry e, Event? was) {
-    // Keep the old collections when equal, so an event whose entry changed
-    // elsewhere can still compare equal to the old one.
-    T same<T extends Object>(T? kept, T next) =>
-        kept != null && _sameIn(kept, next) ? kept : next;
     // An emote reads as one line with its sender, wherever it is shown or
     // copied (#233).
     final emote = e.kind == "emote"
         ? senderLabel(e.senderName, e.sender)
         : null;
-    final Event now = (
+    final now = Event(
       id: e.id,
       roomId: roomId,
       body: e.kind == "utd"
@@ -258,21 +254,20 @@ class RoomEvents {
             },
       written: _writtenAt(e),
       uploadPercent: _uploadPercent(e),
-      readAt: null,
-      reactions: same(was?.reactions, e.reactions),
+      reactions: e.reactions,
       media: e.media,
       reply: e.reply,
-      readers: same(was?.readers, [
+      readers: [
         for (final r in e.readReceipts)
           if (r.userId != me) r,
-      ]),
+      ],
       rejected: e.delivery == "failed_permanent"
           ? (e.bridgeStatus?.message ??
                 e.bridgeStatus?.reason ??
                 "Not delivered")
           : null,
-      myReactions: same(was?.myReactions, e.reactionStates),
-      tapbacks: same(was?.tapbacks, e.tapbacks),
+      myReactions: e.reactionStates,
+      tapbacks: e.tapbacks,
       eventId: e.eventId,
       geo: e.geoUri,
       html: emote != null && e.html != null

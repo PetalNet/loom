@@ -17,10 +17,12 @@ void main() {
     final session = MockLoom();
     final contacts = [
       for (final name in ["Zoe", "alex"])
-        (
+        Contact(
           id: name,
           name: name,
-          routes: [(roomId: name, network: Network.matrix, handle: "@$name")],
+          routes: [
+            Endpoint(roomId: name, network: Network.matrix, handle: "@$name"),
+          ],
           kind: Kind.chats,
         ),
     ].lock;

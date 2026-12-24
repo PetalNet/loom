@@ -98,30 +98,20 @@ void main() {
     final session = _Stickers();
     final person = session.book.contacts.firstWhere((p) => p.id == "ines");
     final room = person.routes.first.roomId;
-    final Event sticker = (
+    final Event sticker = Event(
       id: "sticker",
       roomId: room,
       eventId: "sticker",
       body: "A cat waving",
       time: DateTime(2026),
       delivery: Delivery.received,
-      written: null,
-      uploadPercent: null,
-      readAt: null,
       media: const MediaInfo(source: _source, filename: ""),
-      geo: null,
-      html: null,
-      reply: null,
       sender: "@sender:example.org",
-      senderName: null,
-      senderAvatar: null,
       kind: "sticker",
-      edited: false,
       readers: [],
       reactions: {},
       myReactions: {},
       tapbacks: {},
-      rejected: null,
     );
     await t.pumpWidget(
       ProviderScope(

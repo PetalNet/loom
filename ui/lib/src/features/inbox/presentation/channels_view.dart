@@ -135,7 +135,7 @@ class _ChannelsView extends HookConsumerWidget {
           server: key != null,
           rows: value.rows..sort(newest),
           waiting: value.waiting..sort(newest),
-          route: routeOf((value.rows.firstOrNull ?? value.waiting.first)),
+          route: routeOf(value.rows.firstOrNull ?? value.waiting.first),
           unread: value.rows
               .where((r) => !r.muted)
               .fold(0, (sum, r) => sum + r.unread),

@@ -56,12 +56,16 @@ void main() {
       ..setMockMethodCallHandler(record, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(record, null));
     final chat = backup.chats.first;
-    final Contact person = (
+    final Contact person = Contact(
       id: chat.id,
       name: chat.title,
       kind: Kind.chats,
       routes: [
-        (roomId: archiveRoomId(chat), network: Network.imessage, handle: ""),
+        Endpoint(
+          roomId: archiveRoomId(chat),
+          network: Network.imessage,
+          handle: "",
+        ),
       ],
     );
     await t.pumpWidget(
