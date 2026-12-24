@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `room_move`, `session`, `typer`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `room_move`, `session`, `shared`, `typer`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
@@ -34,6 +34,55 @@ Future<LoginServer> discoverLogin({
   user: user,
   homeserver: homeserver,
 );
+
+/// Starts a sign-in on the homeserver's own web page (OAuth, else
+/// `m.login.sso`) and returns the URL to open in the browser. `redirect` is
+/// where the browser comes back to and `client_uri` the app's home page;
+/// `web` says the app is the web app. `shown` is the `LoginServer::page` the
+/// person was shown: a page on any other server is refused. See `loom_core::signin`.
+Future<String> browserSignInUrl({
+  required String dataDir,
+  required String homeserver,
+  required String shown,
+  required String redirect,
+  required String clientUri,
+  required bool web,
+  String? provider,
+}) => RustLib.instance.api.crateApiLoomBrowserSignInUrl(
+  dataDir: dataDir,
+  homeserver: homeserver,
+  shown: shown,
+  redirect: redirect,
+  clientUri: clientUri,
+  web: web,
+  provider: provider,
+);
+
+/// Finishes that sign-in with the URL (or its query) the browser came back
+/// with. Fails with `loom_core::signin::NOT_OURS`, and keeps waiting, for
+/// a callback that is not the waiting sign-in's own.
+Future<(LoomSession, String)> browserSignInFinish({
+  required String dataDir,
+  required String callback,
+  required String deviceName,
+}) => RustLib.instance.api.crateApiLoomBrowserSignInFinish(
+  dataDir: dataDir,
+  callback: callback,
+  deviceName: deviceName,
+);
+
+/// Stops waiting for the browser: a later callback is refused.
+Future<void> browserSignInCancel() =>
+    RustLib.instance.api.crateApiLoomBrowserSignInCancel();
+
+/// Saves the record a login returned, then deletes the stores it does not
+/// name (see `loom_core::keep_sign_in`), and stops the client the login
+/// replaced. The web app has sealed and saved the record itself by now.
+Future<void> keepSignIn({required String dataDir, required String record}) =>
+    RustLib.instance.api.crateApiLoomKeepSignIn(
+      dataDir: dataDir,
+      record: record,
+    );
 
 /// Matrix password login (m.login.password) against any homeserver URL.
 /// Like `beeper_login`, returns the session record for the app to keep and
@@ -61,8 +110,20 @@ Future<LoomSession> restoreSession({
   record: record,
 );
 
+/// Starts handing the core's faults to `sink`, for error reports the person
+/// has turned on (#96). Until this is called nothing is collected.
+Stream<CoreFault> coreFaults() => RustLib.instance.api.crateApiLoomCoreFaults();
+
+/// Stops what `core_faults` started.
+Future<void> stopCoreFaults() =>
+    RustLib.instance.api.crateApiLoomStopCoreFaults();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>>
 abstract class LoomSession implements RustOpaqueInterface {
+  /// For a login that succeeded but is not wanted after all, before its
+  /// record is saved. See `LoomClient::abandon`.
+  Future<void> abandon();
+
   /// Joins a room this account was invited to. Loom never joins unasked.
   Future<void> acceptInvite({required String roomId});
 
@@ -71,6 +132,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<String> accountProfile();
 
   Future<AlertRules> addAlertKeyword({required String word});
+
+  /// Web: the record another tab saved for this session. False if it holds
+  /// nothing this tab has not had.
+  Future<bool> adoptSessionRecord({required String record});
 
   /// The account's push rules (#253): what alerts by default in chats of
   /// two people and in larger ones, and the keywords.
@@ -272,6 +337,9 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
+  /// Which saved session record is this session's own.
+  Future<SavedAs> savedAs();
+
   /// Asks the homeserver for messages containing `term` in `room_ids`,
   /// newest first (#256). Only joined rooms known not to be encrypted are
   /// asked about, and the page names them: a server cannot read the
@@ -311,6 +379,12 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Starts or stops this account's typing notice in the room (#249).
   Future<void> sendTyping({required String roomId, required bool typing});
+
+  /// The session record to keep in place of the saved one, each time an
+  /// OAuth session's tokens are renewed.
+  Stream<String> sessionRecords({
+    required SubscriptionCancellation cancellation,
+  });
 
   /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings it back.
   Future<void> setArchived({required String roomId, required bool on_});
@@ -524,6 +598,38 @@ class BridgeStatus {
           message == other.message;
 }
 
+/// One place in the core that warned, failed or panicked: the module, the
+/// source file and the line, and none of the log's text. See
+/// `loom_core::faults`.
+class CoreFault {
+  /// "warning", "error" or "fatal".
+  final String level;
+  final String target;
+  final String file;
+  final int line;
+
+  const CoreFault({
+    required this.level,
+    required this.target,
+    required this.file,
+    required this.line,
+  });
+
+  @override
+  int get hashCode =>
+      level.hashCode ^ target.hashCode ^ file.hashCode ^ line.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoreFault &&
+          runtimeType == other.runtimeType &&
+          level == other.level &&
+          target == other.target &&
+          file == other.file &&
+          line == other.line;
+}
+
 class E2eeStatus {
   final String deviceId;
   final String recovery;
@@ -597,10 +703,31 @@ class LoginServer {
   final String homeserver;
   final bool password;
 
-  const LoginServer({required this.homeserver, required this.password});
+  /// The server signs in on its own web page: `browser_sign_in_url`.
+  final bool browser;
+
+  /// The server that page is on, to show before it opens and to hand to
+  /// `browser_sign_in_url`; None without one.
+  final String? page;
+
+  /// Providers to offer one button each for; empty for a single button.
+  final List<SsoProvider> providers;
+
+  const LoginServer({
+    required this.homeserver,
+    required this.password,
+    required this.browser,
+    this.page,
+    required this.providers,
+  });
 
   @override
-  int get hashCode => homeserver.hashCode ^ password.hashCode;
+  int get hashCode =>
+      homeserver.hashCode ^
+      password.hashCode ^
+      browser.hashCode ^
+      page.hashCode ^
+      providers.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -608,7 +735,10 @@ class LoginServer {
       other is LoginServer &&
           runtimeType == other.runtimeType &&
           homeserver == other.homeserver &&
-          password == other.password;
+          password == other.password &&
+          browser == other.browser &&
+          page == other.page &&
+          providers == other.providers;
 }
 
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
@@ -1708,6 +1838,50 @@ class RoomsEdit {
           start == other.start &&
           remove == other.remove &&
           insert == other.insert;
+}
+
+/// Which saved session record is a session's own.
+class SavedAs {
+  final String user;
+  final String device;
+  final String store;
+
+  const SavedAs({
+    required this.user,
+    required this.device,
+    required this.store,
+  });
+
+  @override
+  int get hashCode => user.hashCode ^ device.hashCode ^ store.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedAs &&
+          runtimeType == other.runtimeType &&
+          user == other.user &&
+          device == other.device &&
+          store == other.store;
+}
+
+/// An `m.login.sso` identity provider to sign in through.
+class SsoProvider {
+  final String id;
+  final String name;
+
+  const SsoProvider({required this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SsoProvider &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
 }
 
 @freezed

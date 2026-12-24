@@ -277,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RoomSummary> dco_decode_list_room_summary(dynamic raw);
 
   @protected
+  List<SsoProvider> dco_decode_list_sso_provider(dynamic raw);
+
+  @protected
   List<TimelineEntry> dco_decode_list_timeline_entry(dynamic raw);
 
   @protected
@@ -422,6 +425,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomsEdit dco_decode_rooms_edit(dynamic raw);
+
+  @protected
+  SavedAs dco_decode_saved_as(dynamic raw);
+
+  @protected
+  SsoProvider dco_decode_sso_provider(dynamic raw);
 
   @protected
   SuccessorJoin dco_decode_successor_join(dynamic raw);
@@ -748,6 +757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RoomSummary> sse_decode_list_room_summary(SseDeserializer deserializer);
 
   @protected
+  List<SsoProvider> sse_decode_list_sso_provider(SseDeserializer deserializer);
+
+  @protected
   List<TimelineEntry> sse_decode_list_timeline_entry(
     SseDeserializer deserializer,
   );
@@ -923,6 +935,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomsEdit sse_decode_rooms_edit(SseDeserializer deserializer);
+
+  @protected
+  SavedAs sse_decode_saved_as(SseDeserializer deserializer);
+
+  @protected
+  SsoProvider sse_decode_sso_provider(SseDeserializer deserializer);
 
   @protected
   SuccessorJoin sse_decode_successor_join(SseDeserializer deserializer);
@@ -1334,6 +1352,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sso_provider(
+    List<SsoProvider> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_timeline_entry(
     List<TimelineEntry> self,
     SseSerializer serializer,
@@ -1537,6 +1561,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rooms_edit(RoomsEdit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_saved_as(SavedAs self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sso_provider(SsoProvider self, SseSerializer serializer);
 
   @protected
   void sse_encode_successor_join(SuccessorJoin self, SseSerializer serializer);
