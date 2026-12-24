@@ -4,6 +4,7 @@ import "dart:convert";
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/mac_code.dart";
 
@@ -131,6 +132,7 @@ void main() {
       List<Completer<void>> held, {
       Completer<void>? poll,
       Set<String> reject = const {},
+      int Function()? stamp,
     }) async {
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
@@ -152,7 +154,7 @@ void main() {
             messages.add({
               ...command,
               "mine": true,
-              "time": 5,
+              "time": stamp?.call() ?? 5,
               "status": "submitted",
             });
           }
@@ -221,6 +223,49 @@ void main() {
       check(await second).isTrue();
       check(network.chats[route]!.values.map((r) => r["status"]))
           .deepEquals(["submitted", "submitted"]);
+    });
+
+    testWidgets("keeps the place it was tapped out in while sends drain", (
+      t,
+    ) async {
+      final sent = <Wire>[];
+      final held = <Completer<void>>[];
+      // The worker stamps each message as it is handed over, long after a
+      // later one was tapped out.
+      final network = await worker(
+        sent,
+        held,
+        stamp: () => DateTime.now().millisecondsSinceEpoch + 60000,
+      );
+      List<Object?> order() => [
+        for (final e in localEvents(
+          "@me:example.org",
+          "room",
+          route,
+          network.chats[route]!,
+        ))
+          e.body,
+      ];
+      final answers = [
+        for (final text in ["One", "Two", "Three"]) network.send(route, text),
+      ];
+      final tapped = [
+        for (final row in network.chats[route]!.values) row["time"],
+      ];
+      check(order()).deepEquals(["One", "Two", "Three"]);
+      for (var i = 0; i < 3; i++) {
+        await t.pump();
+        held[i].complete();
+        check(await answers[i]).isTrue();
+        check(order()).deepEquals(["One", "Two", "Three"]);
+      }
+      check(network.chats[route]!.values.map((r) => r["status"]))
+          .deepEquals(["submitted", "submitted", "submitted"]);
+      // A later poll brings the worker's rows again; they still do not move.
+      await network.request("poll");
+      check(order()).deepEquals(["One", "Two", "Three"]);
+      check(network.chats[route]!.values.map((r) => r["time"]))
+          .deepEquals(tapped);
     });
 
     testWidgets("leaves the chat again when the worker turns it away", (

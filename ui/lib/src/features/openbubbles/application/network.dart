@@ -444,6 +444,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
       "replyTo": ?replyTo,
     };
     (chats[route] ??= {})[id] = echo;
+    _tapped[id] = echo["time"]! as int;
+    if (_tapped.length > 512) _tapped.remove(_tapped.keys.first);
     notifyListeners();
     final sent = await _inTurn("send", {
       "id": id,
@@ -454,10 +456,18 @@ class OpenBubblesNetwork extends ChangeNotifier {
     });
     if (!sent && identical(chats[route]?[id], echo)) {
       chats[route]!.remove(id);
+      _tapped.remove(id);
       if (!_closed) notifyListeners();
     }
     return sent;
   }
+
+  /// When each message sent from here was tapped out. The worker stamps a
+  /// message as it is handed over, which for one that waited its turn is
+  /// later than a message tapped after it and still waiting. The chat is in
+  /// time order, so the row keeps the time it was shown with and never
+  /// trades places with its neighbours while the queue drains (#447).
+  final _tapped = <String, int>{};
 
   Future<void> _outbox = Future.value();
   Completer<void>? _idle;
@@ -626,7 +636,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
           sender: row[mine ? "sender" : "recipient"]! as String,
           peer: row[mine ? "recipient" : "sender"]! as String,
         );
-        (chats[route] ??= {})[row["id"]! as String] = row;
+        final id = row["id"]! as String;
+        final tapped = mine ? _tapped[id] : null;
+        (chats[route] ??= {})[id] = tapped == null
+            ? row
+            : {...row, "time": tapped};
       }
       if (type == "stop") chats.clear();
       if (connected) {
