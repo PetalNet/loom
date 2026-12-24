@@ -560,7 +560,6 @@ void main() {
         ],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: who,
             initialRoom: initialRoom ?? who.routes.first.roomId,
           ),

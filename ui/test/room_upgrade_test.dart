@@ -90,11 +90,7 @@ void main() {
           child: MaterialApp(
             home: MediaQuery(
               data: MediaQueryData(disableAnimations: still),
-              child: Conversation(
-                session: session,
-                person: group,
-                initialRoom: _group,
-              ),
+              child: Conversation(person: group, initialRoom: _group),
             ),
           ),
         ),
@@ -231,7 +227,7 @@ void main() {
       await show(t, live: true);
       // Opened from the inbox, as a phone does.
       final Element under = t.element(find.byType(Conversation));
-      openChat(under, session, group, room: _group);
+      openChat(under, group, room: _group);
       await t.pumpAndSettle();
       session
         ..arriving = const Contact(

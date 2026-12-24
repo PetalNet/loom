@@ -24,6 +24,7 @@ import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/review.dart" show ReviewPick;
 import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/data/saved_identity.dart"
     if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
 import "../../session/domain/session.dart";
@@ -109,8 +110,7 @@ class Composer extends _$Composer {
 
   @override
   ComposerState build() {
-    final ChatEntry chat = ref.read(currentChatProvider);
-    _session = chat.session;
+    _session = ref.read(currentSessionProvider);
     _controls = ref.watch(chatControlsProvider);
     ref
       ..listen(

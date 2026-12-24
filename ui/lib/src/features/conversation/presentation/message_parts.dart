@@ -33,6 +33,7 @@ import "../../media/data/save_photo.dart";
 import "../../media/presentation/audio_player.dart";
 import "../../media/presentation/photo_problem.dart";
 import "../../media/presentation/waveform.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_text.dart";
@@ -47,7 +48,6 @@ String _noteId(LoomSession session, MediaInfo media) =>
 /// the core. Audio gets an inline player and other files keep their download action.
 class MediaView extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.media,
     this.onOpen,
     this.radius = 12,
@@ -59,7 +59,6 @@ class MediaView extends HookConsumerWidget {
     this.cell,
     super.key,
   });
-  final LoomSession session;
   final MediaInfo media;
   final bool audio;
 
@@ -93,7 +92,6 @@ class MediaView extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen))
       ..add(DiagnosticsProperty<bool>("audio", audio))
@@ -135,15 +133,10 @@ class MediaView extends HookConsumerWidget {
   /// of the picture itself. Until that has loaded, the sender's info.w/h
   /// stands in, so the placeholder usually has the final size already. Only a
   /// picture beyond 1:3 or 4:1 is cropped, to keep a tile that can be tapped.
-  static Size tileSize(
-    BuildContext c,
-    WidgetRef ref,
-    LoomSession session,
-    MediaInfo m,
-  ) {
+  static Size tileSize(BuildContext c, WidgetRef ref, MediaInfo m) {
     final double maxW = tileWidth(c);
     final Size? pixels = _hasPicture(m)
-        ? ref.watch(_pixels(session, m)).value
+        ? ref.watch(_pixels(ref.watch(currentSessionProvider), m)).value
         : null;
     final double aspect = switch ((m.width, m.height)) {
       _ when pixels != null => pixels.aspectRatio,
@@ -171,6 +164,7 @@ class MediaView extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     // A photo that arrives while its chat is open can fail its first
     // download; retry after 2, 4 and 8 s, then on a tap, instead of
     // keeping the broken tile until the chat is reopened.
@@ -433,7 +427,6 @@ class MediaView extends HookConsumerWidget {
           borderRadius: BorderRadius.circular(radius),
         ),
         child: TileSizeBuilder(
-          session: session,
           media: media,
           builder: (_, size, child) => sized(size, child),
           child: content,
@@ -442,21 +435,18 @@ class MediaView extends HookConsumerWidget {
     );
   }
 
-  void _open(BuildContext c) => Navigator.of(c).push(
-    MaterialPageRoute<void>(
-      builder: (_) => _FullPhoto(session: session, media: media),
-    ),
-  );
+  void _open(BuildContext c) => Navigator.of(c)
+      .push(MaterialPageRoute<void>(builder: (_) => _FullPhoto(media: media)));
 }
 
 /// Full-size view: the original file, not the thumbnail.
 class _FullPhoto extends HookConsumerWidget {
-  const new({required this.session, required this.media});
-  final LoomSession session;
+  const new({required this.media});
   final MediaInfo media;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     // What Save did, in place of the name for a few seconds.
     final ValueNotifier<String?> notice = useState<String?>(null);
     useEffect(() {
@@ -507,9 +497,7 @@ class _FullPhoto extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<MediaInfo>("media", media));
+    properties.add(DiagnosticsProperty<MediaInfo>("media", media));
   }
 }
 
@@ -519,13 +507,11 @@ class _FullPhoto extends HookConsumerWidget {
 /// with its shape known, and reduced motion, show it at once.
 class TileSizeBuilder extends ConsumerWidget {
   const new({
-    required this.session,
     required this.media,
     required this.builder,
     required this.child,
     super.key,
   });
-  final LoomSession session;
   final MediaInfo media;
   final ValueWidgetBuilder<Size> builder;
   final Widget child;
@@ -534,7 +520,6 @@ class TileSizeBuilder extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(
         ObjectFlagProperty<ValueWidgetBuilder<Size>>.has("builder", builder),
@@ -543,7 +528,7 @@ class TileSizeBuilder extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) => TweenAnimationBuilder<Size?>(
-    tween: SizeTween(end: MediaView.tileSize(c, ref, session, media)),
+    tween: SizeTween(end: MediaView.tileSize(c, ref, media)),
     duration: MediaQuery.disableAnimationsOf(c) ? Duration.zero : arrivalMotion,
     curve: Easing.standard,
     builder: (c, size, child) => builder(c, size!, child),
@@ -555,13 +540,11 @@ class TileSizeBuilder extends ConsumerWidget {
 /// thumbnail, or [fallback] while it loads, if it cannot, or for a file.
 class QuoteThumb extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.media,
     this.size = 40,
     this.fallback = const SizedBox.shrink(),
     super.key,
   });
-  final LoomSession session;
   final MediaInfo media;
   final double size;
   final Widget fallback;
@@ -570,7 +553,6 @@ class QuoteThumb extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DoubleProperty("size", size));
   }
@@ -587,6 +569,7 @@ class QuoteThumb extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final int px = (size * MediaQuery.devicePixelRatioOf(c)).ceil();
     final AsyncValue<Uint8List>? bytes = shows(media)
         ? ref.watch(
@@ -630,18 +613,8 @@ class QuoteThumb extends HookConsumerWidget {
 /// it in their [hue] unless it was yours. It wears threads4's root ghost
 /// style: a thin outline and on-surface-variant text.
 class ReplyQuoteView extends StatelessWidget {
-  const new({
-    required this.quote,
-    this.name,
-    this.hue,
-    this.onTap,
-    this.session,
-    super.key,
-  });
+  const new({required this.quote, this.name, this.hue, this.onTap, super.key});
   final ReplyQuote quote;
-
-  /// Loads the original's thumbnail when it is a photo or video.
-  final LoomSession? session;
 
   /// Who wrote the original; null when you did.
   final String? name;
@@ -655,8 +628,7 @@ class ReplyQuoteView extends StatelessWidget {
       ..add(DiagnosticsProperty<ReplyQuote>("quote", quote))
       ..add(StringProperty("name", name))
       ..add(ColorProperty("hue", hue))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
-      ..add(DiagnosticsProperty<LoomSession?>("session", session));
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap));
   }
 
   @override
@@ -666,10 +638,7 @@ class ReplyQuoteView extends StatelessWidget {
       quote,
       (body) => previewOf(plain(body)),
     );
-    final bool hasThumb =
-        session != null &&
-        quote.media != null &&
-        QuoteThumb.shows(quote.media!);
+    final bool hasThumb = quote.media != null && QuoteThumb.shows(quote.media!);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -712,7 +681,6 @@ class ReplyQuoteView extends StatelessWidget {
                 ),
                 if (hasThumb)
                   QuoteThumb(
-                    session: session!,
                     media: quote.media!,
                     fallback: Container(
                       width: 40,

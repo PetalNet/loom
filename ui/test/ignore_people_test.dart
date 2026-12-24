@@ -61,7 +61,10 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ),
     );
     final Finder row = find.text("Ignore this person");
     MessageChoice? picked;

@@ -65,7 +65,6 @@ class RoomAboutCard extends HookConsumerWidget {
     final ChatTrust? trust = encryption
         ? watchChatTrust(
             ref,
-            session,
             ref.watch(row),
             cached: ref.watch(roomsFromCacheProvider(session)),
           )

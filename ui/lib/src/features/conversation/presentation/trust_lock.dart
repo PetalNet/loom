@@ -22,6 +22,7 @@ import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../verification/presentation/verification_page.dart";
 import "../../verification/presentation/verify_sheet.dart";
@@ -137,10 +138,10 @@ final StreamProviderFamily<RoomTrust?, RoomTrustKey> roomTrustProvider =
 /// saved on the device, is not asked about: it is not known yet.
 ChatTrust watchChatTrust(
   WidgetRef ref,
-  LoomSession session,
   RoomSummary? room, {
   required bool cached,
 }) {
+  final LoomSession session = ref.watch(currentSessionProvider);
   final RoomTrust? trust = room == null || cached
       ? null
       : _answer(ref.watch(roomTrustProvider(_trustKey(session, room))));
@@ -199,13 +200,7 @@ class TrustIcon extends StatelessWidget {
 /// it holds was true of an earlier run, so it earns nothing until the live
 /// list arrives.
 class TrustLock extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.room,
-    required this.cached,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.room, required this.cached, super.key});
   final ProviderListenable<RoomSummary?> room;
   final ProviderListenable<bool> cached;
 
@@ -213,7 +208,6 @@ class TrustLock extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final ChatTrust trust = watchChatTrust(
       ref,
-      session,
       ref.watch(room),
       cached: ref.watch(cached),
     );
@@ -222,8 +216,7 @@ class TrustLock extends ConsumerWidget {
       onPressed: () => unawaited(
         showLoomDialog<void>(
           context: c,
-          builder: (_) =>
-              _TrustCard(session: session, room: room, cached: cached, page: c),
+          builder: (_) => _TrustCard(room: room, cached: cached, page: c),
         ),
       ),
       icon: TrustIcon(trust.level),
@@ -234,20 +227,13 @@ class TrustLock extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<ProviderListenable<RoomSummary?>>("room", room))
       ..add(DiagnosticsProperty<ProviderListenable<bool>>("cached", cached));
   }
 }
 
 class _TrustCard extends HookConsumerWidget {
-  const new({
-    required this.session,
-    required this.room,
-    required this.cached,
-    required this.page,
-  });
-  final LoomSession session;
+  const new({required this.room, required this.cached, required this.page});
   final ProviderListenable<RoomSummary?> room;
   final ProviderListenable<bool> cached;
 
@@ -256,9 +242,10 @@ class _TrustCard extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final RoomSummary? r = ref.watch(room);
     final bool saved = ref.watch(cached);
-    final ChatTrust trust = watchChatTrust(ref, session, r, cached: saved);
+    final ChatTrust trust = watchChatTrust(ref, r, cached: saved);
     final RoomTrust? raw = r == null || saved
         ? null
         : _answer(ref.watch(roomTrustProvider(_trustKey(session, r))));
@@ -530,7 +517,6 @@ class _TrustCard extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<ProviderListenable<RoomSummary?>>("room", room))
       ..add(DiagnosticsProperty<ProviderListenable<bool>>("cached", cached))
       ..add(DiagnosticsProperty<BuildContext>("page", page));

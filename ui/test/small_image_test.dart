@@ -190,7 +190,7 @@ void main() {
         body: SizedBox(
           width: 240,
           height: 240,
-          child: MediaView(session: session, media: photo.media!),
+          child: MediaView(media: photo.media!),
         ),
       ),
     ]) {

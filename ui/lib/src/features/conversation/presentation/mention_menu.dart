@@ -1,7 +1,6 @@
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
         IntProperty,
         IterableProperty,
         ObjectFlagProperty;
@@ -15,6 +14,7 @@ import "../../../shared/shown_id.dart";
 import "../../composer/presentation/mentions.dart";
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "sender_face.dart";
 
@@ -26,18 +26,17 @@ import "sender_face.dart";
 class MentionMenu extends ConsumerWidget {
   const new({
     super.key,
-    required this.session,
     required this.people,
     required this.highlight,
     required this.onPick,
   });
-  final LoomSession session;
   final List<Typer> people;
   final int highlight;
   final ValueChanged<Typer> onPick;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme s = Theme.of(c).colorScheme;
     final Profiles profiles = ref.watch(profilesProvider(session));
     return ConstrainedBox(
@@ -79,12 +78,7 @@ class MentionMenu extends ConsumerWidget {
                             ),
                           )
                         else
-                          SenderFace(
-                            session: session,
-                            name: p.name,
-                            avatar: p.avatar,
-                            size: 28,
-                          ),
+                          SenderFace(name: p.name, avatar: p.avatar, size: 28),
                         Flexible(
                           child: Text(
                             mentionLabel(p.name, p.userId),
@@ -118,7 +112,6 @@ class MentionMenu extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<Typer>("people", people))
       ..add(IntProperty("highlight", highlight))
       ..add(ObjectFlagProperty<ValueChanged<Typer>>.has("onPick", onPick));

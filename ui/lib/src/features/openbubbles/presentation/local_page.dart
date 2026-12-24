@@ -25,8 +25,11 @@ import "../data/mac_code.dart";
 import "backup_section.dart";
 import "cloud_page.dart";
 
-Widget _badge(LoomSession session) =>
-    const AccountMark(network: Network.imessage, scope: localApple, size: 34);
+const _badge = AccountMark(
+  network: Network.imessage,
+  scope: localApple,
+  size: 34,
+);
 
 class LocalIMessagePage extends HookConsumerWidget {
   const new({super.key});
@@ -44,13 +47,13 @@ class LocalIMessagePage extends HookConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 12, 28, 4),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(28, 12, 28, 4),
               child: Row(
                 spacing: 14,
                 children: [
-                  _badge(session),
-                  const Expanded(
+                  _badge,
+                  Expanded(
                     child: Text(
                       "OpenBubbles chats stay on this phone, separate from Matrix and Beeper.",
                     ),
@@ -421,7 +424,7 @@ class LocalChatRow extends ConsumerWidget {
     return SettingsRow(
       appleHandleLabel(route.peer),
       detail: "iMessage · ${appleHandleLabel(route.sender)}",
-      leading: _badge(session),
+      leading: _badge,
       onTap: () =>
           c.openPage<void>(DirectPage(sender: route.sender, peer: route.peer)),
     );
@@ -509,12 +512,7 @@ class DirectPage extends HookConsumerWidget {
         ),
       );
     }
-    return Conversation(
-      key: ValueKey(id),
-      session: session,
-      person: person,
-      initialRoom: id,
-    );
+    return Conversation(key: ValueKey(id), person: person, initialRoom: id);
   }
 
   @override

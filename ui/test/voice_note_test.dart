@@ -28,7 +28,10 @@ Widget _tile({
   String? waveform = "13579bdfdb97531",
   FakeSpeech? speech,
 }) => ProviderScope(
-  overrides: [transcriptsProvider.overrideWithValue(speech?.transcripts)],
+  overrides: [
+    ...previewOverrides(Quiet()),
+    transcriptsProvider.overrideWithValue(speech?.transcripts),
+  ],
   child: MaterialApp(
     theme: theme(night: true),
     home: MediaQuery(
@@ -43,7 +46,6 @@ Widget _tile({
           child: SizedBox(
             width: width,
             child: MediaView(
-              session: Quiet(),
               audio: true,
               media: MediaInfo(
                 source: "note",
@@ -292,11 +294,7 @@ void main() {
             transcriptsProvider.overrideWithValue(speech.transcripts),
           ],
           child: MaterialApp(
-            home: Conversation(
-              session: session,
-              person: person,
-              initialRoom: room,
-            ),
+            home: Conversation(person: person, initialRoom: room),
           ),
         ),
       );

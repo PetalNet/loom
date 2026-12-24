@@ -36,6 +36,7 @@ import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "../application/chat.dart";
@@ -82,9 +83,8 @@ class ComposerBar extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
@@ -563,9 +563,8 @@ class ComposerBar extends HookConsumerWidget {
   }
 
   Future<void> _attach(BuildContext c, WidgetRef ref, String action) async {
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final Composer composer = ref.read(composerProvider.notifier);
     switch (action) {
       case "Camera":
@@ -729,15 +728,13 @@ bool? _roomMention(AsyncValue<bool> answer) =>
 /// The @ picker (M3 menu, no mock): above the composer at the field's start,
 /// a row per person with their face, name and handle; arrows move the
 /// highlight, Enter or Tab picks, Esc closes it.
-@Dependencies([currentChat, chatRoute, chatAdapter, chatControls])
+@Dependencies([chatRoute, chatAdapter, chatControls])
 class _MentionPicker extends ConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(
-      currentChatProvider.select((c) => c.session),
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ComposerText text = ref.watch(
@@ -771,7 +768,6 @@ class _MentionPicker extends ConsumerWidget {
                 child: ValueListenableBuilder(
                   valueListenable: text.mentionRow,
                   builder: (c, pick, _) => MentionMenu(
-                    session: session,
                     people: matches,
                     highlight: pick.clamp(0, matches.length - 1),
                     onPick: (p) => text.completeMention(query, p),
@@ -795,13 +791,8 @@ class _ReplyBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (
-      :LoomSession session,
-      person: Contact(:String name, id: _, routes: _, kind: _),
-      room: _,
-    ) = ref.watch(
-      currentChatProvider,
-    );
+    final (person: Contact(:String name, id: _, routes: _, kind: _), room: _) =
+        ref.watch(currentChatProvider);
     final bool group = ref.watch(chatRoomsProvider.select((r) => r.group));
     final Composer composer = ref.watch(composerProvider.notifier);
     final PreviewPresentation preview = eventPreview(r, previewOf);
@@ -835,7 +826,6 @@ class _ReplyBar extends ConsumerWidget {
             ),
           if (thumb)
             QuoteThumb(
-              session: session,
               media: r.media!,
               size: 28,
               fallback: Container(

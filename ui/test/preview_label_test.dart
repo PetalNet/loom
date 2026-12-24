@@ -7,6 +7,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_par
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -123,14 +124,10 @@ void main() {
     (tester) async {
       Future<void> pumpQuote(ReplyQuote quote) => tester.pumpWidget(
         ProviderScope(
+          overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
           child: MaterialApp(
             home: Scaffold(
-              body: ReplyQuoteView(
-                quote: quote,
-                name: "Ava",
-                hue: Colors.blue,
-                session: MockLoom(),
-              ),
+              body: ReplyQuoteView(quote: quote, name: "Ava", hue: Colors.blue),
             ),
           ),
         ),

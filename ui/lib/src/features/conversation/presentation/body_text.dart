@@ -233,7 +233,6 @@ List<BodyBlock> useLinkedBody(
   TextStyle style, {
   required Color link,
   String? html,
-  LoomSession? session,
   String? me,
   Typer? Function(String userId)? mentioned,
 }) {
@@ -272,7 +271,6 @@ List<BodyBlock> useLinkedBody(
               recognizerFor: recognizerFor,
               revealSpoilers: revealed.value,
               onSpoiler: spoilerTap,
-              session: session,
               me: me,
               mentioned: mentioned,
             )) ??

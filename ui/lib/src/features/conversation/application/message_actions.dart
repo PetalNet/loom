@@ -9,6 +9,7 @@ import "../../media/data/save_attachment.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -56,9 +57,8 @@ class MessageActions extends _$MessageActions {
 
   @override
   void build() {
-    final (LoomSession session, String id) = ref.watch(
-      currentChatProvider.select((c) => (c.session, c.person.id)),
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final String id = ref.watch(currentChatProvider.select((c) => c.person.id));
     ref.listen(timelineListProvider(session, id), (_, list) {
       if (_favorites.isEmpty) return;
       for (final e in list) {
@@ -69,7 +69,7 @@ class MessageActions extends _$MessageActions {
     });
   }
 
-  LoomSession get _session => ref.read(currentChatProvider).session;
+  LoomSession get _session => ref.read(currentSessionProvider);
   ChatAdapter chat(String room) =>
       ref.read(networkRegistryProvider(_session)).forRoom(room).chat;
 
@@ -143,9 +143,8 @@ class MessageActions extends _$MessageActions {
 
   Future<void> hide(Event e) async {
     final (String, String) key = (e.roomId, e.id);
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final TimelineView view = ref.read(
       timelineViewProvider(session, person.id).notifier,
     )..hide(key);

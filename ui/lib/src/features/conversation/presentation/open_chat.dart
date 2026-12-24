@@ -23,13 +23,7 @@ Set<String> screenIds(Contact p) => {p.id, for (final r in p.routes) r.roomId};
 /// With [replace] the chat that is showing gives way to this one instead of
 /// staying underneath: for a chat that moved to a new room (#246), where
 /// going back should not land on the room it left.
-void openChat(
-  BuildContext c,
-  LoomSession session,
-  Contact p, {
-  String? room,
-  bool replace = false,
-}) {
+void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
   final ProviderContainer scope = ProviderScope.containerOf(c, listen: false);
   if (GoRouter.maybeOf(c) case final router?) {
     final String target = room ?? p.routes.first.roomId;
@@ -72,7 +66,7 @@ void openChat(
   }
   unawaited(
     c.openPage<void>(
-      Conversation(session: session, person: p, initialRoom: room),
+      Conversation(person: p, initialRoom: room),
       // Naming the chat it takes the place of makes that one leave as this
       // opens.
       screen: Screen("chat", {...screenIds(p), if (replace) ?showing}),

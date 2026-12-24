@@ -193,7 +193,6 @@ Future<void> _chat(WidgetTester t, _Runs session, {String who = "theo"}) async {
       overrides: previewOverrides(session),
       child: MaterialApp(
         home: Conversation(
-          session: session,
           person: person,
           initialRoom: person.routes.first.roomId,
         ),
@@ -471,7 +470,10 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(
-      const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ),
     );
     Future<void> open({required bool own, required bool deleteOther}) async {
       unawaited(

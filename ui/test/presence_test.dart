@@ -117,11 +117,7 @@ void main() {
             }),
           ],
           child: MaterialApp(
-            home: Conversation(
-              session: session,
-              person: person,
-              initialRoom: _room,
-            ),
+            home: Conversation(person: person, initialRoom: _room),
           ),
         ),
       );

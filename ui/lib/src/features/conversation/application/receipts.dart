@@ -7,6 +7,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../ghost/ghost_store.dart";
 import "../../inbox/application/room_reads.dart";
 import "../../push/data/web_notify.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "chat.dart";
@@ -77,9 +78,8 @@ class Receipts extends _$Receipts {
   }
 
   void _send() {
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final (room: String? shown, :IList<Event> events) = ref.read(
       shownTimelineProvider,
     );

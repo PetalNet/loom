@@ -11,6 +11,7 @@ import "../../../components/unfold.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart" show contactsProvider;
 import "../../people/domain/people_book.dart" show sameName;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "../application/codes.dart";
@@ -217,12 +218,12 @@ class CodeBody extends HookWidget {
 /// message gave. It is only ever an offer. Nothing is saved without Save,
 /// and Not now is remembered for that chat.
 class SaveSenderSuggestion extends HookConsumerWidget {
-  const new({required this.session, required this.person, super.key});
-  final LoomSession session;
+  const new({required this.person, super.key});
   final Contact person;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ({String name, String roomId})? asked = ref.watch(
       codeSendersProvider.select((names) {
         for (final Endpoint r in person.routes) {
@@ -353,8 +354,6 @@ class SaveSenderSuggestion extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person));
+    properties.add(DiagnosticsProperty<Contact>("person", person));
   }
 }

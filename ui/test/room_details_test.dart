@@ -256,7 +256,6 @@ void main() {
               appBar: AppBar(
                 actions: [
                   TrustLock(
-                    session: session,
                     room: roomMapProvider(session).select((r) => r[_theo]),
                     cached: roomsFromCacheProvider(session),
                   ),

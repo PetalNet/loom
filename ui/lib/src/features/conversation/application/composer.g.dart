@@ -50,7 +50,7 @@ final class ComposerProvider
   static final $allTransitiveDependencies3 = shownRoomProvider;
   static final $allTransitiveDependencies4 = chatControlsProvider;
   static final $allTransitiveDependencies5 =
-      ChatControlsProvider.$allTransitiveDependencies1;
+      ChatControlsProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$composerHash();
@@ -68,7 +68,7 @@ final class ComposerProvider
   }
 }
 
-String _$composerHash() => r'021f7d90639867a4c54ce908858db07ecbe861e9';
+String _$composerHash() => r'401b5cdbd7e2f55454d290e526a17336c9837080';
 
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.

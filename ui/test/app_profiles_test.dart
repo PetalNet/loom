@@ -417,7 +417,7 @@ void main() {
                   .firstOrNull;
               return person == null
                   ? const SizedBox()
-                  : Conversation(session: s, person: person);
+                  : Conversation(person: person);
             },
           ),
         ),
@@ -494,7 +494,7 @@ void main() {
                   .firstOrNull;
               return person == null
                   ? const SizedBox()
-                  : Conversation(session: s, person: person);
+                  : Conversation(person: person);
             },
           ),
         ),
@@ -569,7 +569,7 @@ void main() {
                   .firstOrNull;
               return person == null
                   ? const SizedBox()
-                  : Conversation(session: s, person: person);
+                  : Conversation(person: person);
             },
           ),
         ),
@@ -626,7 +626,7 @@ void main() {
                     .firstOrNull;
                 return person == null
                     ? const SizedBox()
-                    : Conversation(session: s, person: person);
+                    : Conversation(person: person);
               },
             ),
           ),
@@ -694,7 +694,7 @@ void main() {
                     .firstOrNull;
                 return person == null
                     ? const SizedBox()
-                    : Conversation(session: s, person: person);
+                    : Conversation(person: person);
               },
             ),
           ),

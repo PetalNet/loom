@@ -103,7 +103,7 @@ void main() {
   ) async {
     final MockLoom session = await open(t, "weekenders");
     final Contact theo = named(session, "theo");
-    openChat(t.element(chat), session, theo);
+    openChat(t.element(chat), theo);
     await t.pumpAndSettle();
     check(t.widget<Conversation>(chat).person.name).equals("Theo Ellis");
     openContactProfile(t.element(chat), theo).ignore();

@@ -57,7 +57,7 @@ final class MessageDialogsProvider
       ChatRouteProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies3 = chatControlsProvider;
   static final $allTransitiveDependencies4 =
-      ChatControlsProvider.$allTransitiveDependencies1;
+      ChatControlsProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies5 = shownTimelineProvider;
   static final $allTransitiveDependencies6 =
       ShownTimelineProvider.$allTransitiveDependencies1;
@@ -80,7 +80,7 @@ final class MessageDialogsProvider
   }
 }
 
-String _$messageDialogsHash() => r'4cede1412aa15bea3a96a309393aa2e90a94f035';
+String _$messageDialogsHash() => r'1aad4e9deec1c991effa7f498c6f67b19359c3fc';
 
 /// What a message opens over the chat: its menu, the reaction picker, the
 /// lightbox. They belong to the page, not to the row, which may scroll away

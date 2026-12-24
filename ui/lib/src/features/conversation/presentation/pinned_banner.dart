@@ -10,6 +10,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/pins.dart";
 import "pinned_banner.dart" as prefix0;
@@ -22,14 +23,16 @@ String pinSender(PinnedMessage m) =>
     m.isOwn ? "You" : m.senderName ?? shownLocalpart(m.sender);
 
 /// The pinned messages of the rooms a chat shows, oldest message first.
-List<RoomPin> pinsOf(WidgetRef ref, LoomSession session, List<String> rooms) =>
-    [
-      for (final room in rooms)
-        for (final message
-            in ref.watch(roomPinsProvider((session, room))).value?.messages ??
-                const <PinnedMessage>[])
-          (room: room, message: message),
-    ]..sort((a, b) => a.message.ts.compareTo(b.message.ts));
+List<RoomPin> pinsOf(WidgetRef ref, List<String> rooms) {
+  final LoomSession session = ref.watch(currentSessionProvider);
+  return [
+    for (final room in rooms)
+      for (final message
+          in ref.watch(roomPinsProvider((session, room))).value?.messages ??
+              const <PinnedMessage>[])
+        (room: room, message: message),
+  ]..sort((a, b) => a.message.ts.compareTo(b.message.ts));
+}
 
 /// The strip under a chat's header that shows its pinned messages (#247),
 /// one at a time and the newest first. A tap goes to the message shown and
@@ -37,13 +40,11 @@ List<RoomPin> pinsOf(WidgetRef ref, LoomSession session, List<String> rooms) =>
 /// pinned and folds away with the last.
 class PinnedBanner extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.rooms,
     required this.onOpen,
     required this.seeking,
     super.key,
   });
-  final LoomSession session;
 
   /// The rooms on screen, whose pins this shows.
   final List<String> rooms;
@@ -58,7 +59,7 @@ class PinnedBanner extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final List<prefix0.RoomPin> now = pinsOf(ref, session, rooms);
+    final List<prefix0.RoomPin> now = pinsOf(ref, rooms);
     // What it showed stays drawn while it folds away.
     final ObjectRef<List<prefix0.RoomPin>> kept = useRef(const <RoomPin>[]);
     if (now.isNotEmpty) kept.value = now;
@@ -94,7 +95,6 @@ class PinnedBanner extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<String>("rooms", rooms))
       ..add(
         ObjectFlagProperty<Future<void> Function(RoomPin)>.has(

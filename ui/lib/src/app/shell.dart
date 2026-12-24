@@ -117,7 +117,6 @@ class Shell extends HookConsumerWidget {
             // The sender is part of a conversation, not its identity. A
             // route change should preserve the scroll anchor and selection.
             key: ValueKey((session, person.id)),
-            session: session,
             person: person,
             initialRoom: room ?? selected?.roomId,
           );

@@ -123,7 +123,7 @@ void main() {
     check(other).not((r) => r.equals(ines.routes.first.roomId));
     await tapHeader(t, ines);
     check(profile).findsOne();
-    openChat(t.element(profile), session, ines, room: other);
+    openChat(t.element(profile), ines, room: other);
     await t.pumpAndSettle();
     check(profile).findsNothing();
     check(chat).findsOne();
@@ -184,7 +184,7 @@ void main() {
     final String other = ines.routes.last.roomId;
     await tapHeader(t, ines);
     check(profile).findsOne();
-    openChat(t.element(profile), session, ines, room: other);
+    openChat(t.element(profile), ines, room: other);
     await t.pumpAndSettle();
     check(profile).findsNothing();
     check(shown(t)).equals(other);

@@ -39,11 +39,7 @@ void main() {
           deviceSettingsProvider.overrideWithValue(store),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: first.roomId,
-          ),
+          home: Conversation(person: person, initialRoom: first.roomId),
         ),
       ),
     );
@@ -209,11 +205,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            home: Conversation(
-              session: session,
-              person: person,
-              initialRoom: a,
-            ),
+            home: Conversation(person: person, initialRoom: a),
           ),
         ),
       );

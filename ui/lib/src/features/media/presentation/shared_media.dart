@@ -204,12 +204,7 @@ class SharedMediaPage extends ConsumerWidget {
                     key: ValueKey(e.id),
                     label: _isVideo(media) ? "Video" : "Photo",
                     onTap: () => unawaited(_open(c, ref, live, e)),
-                    child: MediaView(
-                      session: session,
-                      media: media,
-                      radius: 0,
-                      grid: true,
-                    ),
+                    child: MediaView(media: media, radius: 0, grid: true),
                   );
                 },
               ),

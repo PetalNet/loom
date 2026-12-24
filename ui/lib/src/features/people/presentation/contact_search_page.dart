@@ -192,7 +192,6 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   }
 
   void _open(List<FoundMessage> hits, int index) {
-    final LoomSession session = ref.read(currentSessionProvider);
     FocusScope.of(context).unfocus();
     ref
         .read(foundInChatProvider.notifier)
@@ -201,7 +200,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
           keys: [for (final h in hits) (h.roomId, h.id)],
           at: index,
         );
-    openChat(context, session, widget.person, room: hits[index].roomId);
+    openChat(context, widget.person, room: hits[index].roomId);
   }
 
   @override

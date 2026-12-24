@@ -203,11 +203,7 @@ void main() {
           ).overrideWith((ref) => AsyncData(ref.watch(_feed))),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: room,
-          ),
+          home: Conversation(person: person, initialRoom: room),
         ),
       ),
     );
@@ -661,7 +657,6 @@ void main() {
           home: Align(
             alignment: Alignment.topLeft,
             child: PhotoStack(
-              session: session,
               photos: photos,
               aim: aim,
               arrival: Arrival(joined: 1)..expire(),

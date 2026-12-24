@@ -61,11 +61,7 @@ void main() {
     await show(
       t,
       session,
-      Conversation(
-        session: session,
-        person: person,
-        initialRoom: person.routes.first.roomId,
-      ),
+      Conversation(person: person, initialRoom: person.routes.first.roomId),
     );
     final Finder list = find.byWidgetPredicate(
       (w) => w is CustomScrollView && w.reverse,
@@ -119,11 +115,7 @@ void main() {
       await show(
         t,
         session,
-        Conversation(
-          session: session,
-          person: person,
-          initialRoom: person.routes.first.roomId,
-        ),
+        Conversation(person: person, initialRoom: person.routes.first.roomId),
       );
       final Finder list = find.byWidgetPredicate(
         (w) => w is CustomScrollView && w.reverse,
@@ -250,11 +242,7 @@ void main() {
     await show(
       t,
       session,
-      Conversation(
-        session: session,
-        person: person,
-        initialRoom: person.routes.first.roomId,
-      ),
+      Conversation(person: person, initialRoom: person.routes.first.roomId),
     );
     final Finder list = find.byWidgetPredicate(
       (w) => w is CustomScrollView && w.reverse,

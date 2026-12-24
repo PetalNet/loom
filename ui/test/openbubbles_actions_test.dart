@@ -164,11 +164,7 @@ class _Chat {
             contactsProvider(session).overrideWithValue([person].lock),
           ],
           child: MaterialApp(
-            home: Conversation(
-              session: session,
-              person: person,
-              initialRoom: room,
-            ),
+            home: Conversation(person: person, initialRoom: room),
           ),
         ),
       );

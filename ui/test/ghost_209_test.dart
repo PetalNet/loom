@@ -94,7 +94,6 @@ class _Chat {
         container: container,
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: target,
             initialRoom: target.routes.first.roomId,
           ),

@@ -413,7 +413,7 @@ void main() {
         ProviderScope(
           overrides: [...previewOverrides(s)],
           child: MaterialApp(
-            home: Conversation(key: ValueKey(id), session: s, person: p),
+            home: Conversation(key: ValueKey(id), person: p),
           ),
         ),
       );
@@ -523,10 +523,11 @@ void main() {
   ) async {
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
+        child: const MaterialApp(
           home: Scaffold(
             body: ReplyQuoteView(
-              quote: const ReplyQuote(
+              quote: ReplyQuote(
                 eventId: r"$photo",
                 sender: "@ava:example.org",
                 senderName: "Ava",
@@ -539,7 +540,6 @@ void main() {
               ),
               name: "Ava",
               hue: Colors.blue,
-              session: MockLoom(),
             ),
           ),
         ),
@@ -602,15 +602,12 @@ void main() {
     var opened = false;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
         child: MaterialApp(
           home: Center(
             child: SizedBox(
               width: 160,
-              child: MediaView(
-                session: MockLoom(),
-                media: video,
-                onOpen: () => opened = true,
-              ),
+              child: MediaView(media: video, onOpen: () => opened = true),
             ),
           ),
         ),
@@ -634,11 +631,11 @@ void main() {
       );
       Widget app({required bool shown}) => ProviderScope(
         key: ValueKey(name),
+        overrides: previewOverrides(s),
         child: MaterialApp(
           home: Center(
             child: shown
                 ? MediaView(
-                    session: s,
                     media: MediaInfo(
                       source: name,
                       filename: "photo.png",
@@ -679,10 +676,10 @@ void main() {
       final s = _LateMedia();
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
+          overrides: [accountProvider.overrideWithBuild((_, _) => s)],
+          child: const MaterialApp(
             home: MediaView(
-              session: s,
-              media: const MediaInfo(
+              media: MediaInfo(
                 source: "photo",
                 filename: "photo.png",
                 mimetype: "image/png",
@@ -714,7 +711,7 @@ void main() {
         ProviderScope(
           overrides: [...previewOverrides(s)],
           child: MaterialApp(
-            home: Conversation(key: ValueKey(id), session: s, person: person),
+            home: Conversation(key: ValueKey(id), person: person),
           ),
         ),
       );
@@ -745,9 +742,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: dm),
-        ),
+        child: MaterialApp(home: Conversation(person: dm)),
       ),
     );
     await tester.pumpAndSettle();
@@ -791,9 +786,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: dm),
-        ),
+        child: MaterialApp(home: Conversation(person: dm)),
       ),
     );
     await tester.pumpAndSettle();
@@ -811,9 +804,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: studio),
-        ),
+        child: MaterialApp(home: Conversation(person: studio)),
       ),
     );
     await tester.pumpAndSettle();
@@ -835,9 +826,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: dm),
-        ),
+        child: MaterialApp(home: Conversation(person: dm)),
       ),
     );
     await tester.pumpAndSettle();
@@ -857,9 +846,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: dm),
-        ),
+        child: MaterialApp(home: Conversation(person: dm)),
       ),
     );
     await tester.pumpAndSettle();
@@ -895,9 +882,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(s)],
-        child: MaterialApp(
-          home: Conversation(session: s, person: dm),
-        ),
+        child: MaterialApp(home: Conversation(person: dm)),
       ),
     );
     await tester.pumpAndSettle();
@@ -1062,7 +1047,6 @@ void main() {
             child: MaterialApp(
               home: Conversation(
                 key: ValueKey(room),
-                session: session,
                 person: p,
                 initialRoom: room,
               ),
@@ -1118,7 +1102,7 @@ void main() {
           ...previewOverrides(session),
         ],
         child: MaterialApp(
-          home: Conversation(session: session, person: p, initialRoom: room),
+          home: Conversation(person: p, initialRoom: room),
         ),
       ),
     );
@@ -1165,7 +1149,6 @@ void main() {
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.single.roomId,
           ),
@@ -1205,7 +1188,6 @@ void main() {
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
           home: Conversation(
-            session: s,
             person: p,
             initialRoom: p.routes
                 .firstWhere((r) => r.network == Network.chat)

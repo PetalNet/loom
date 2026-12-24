@@ -54,11 +54,7 @@ void main() {
       ProviderScope(
         overrides: previewOverrides(session),
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: room,
-          ),
+          home: Conversation(person: person, initialRoom: room),
         ),
       ),
     );

@@ -288,7 +288,7 @@ final class ShownRoomProvider
   }
 }
 
-String _$shownRoomHash() => r'ac6d9efcbc6c5fa20213f05a85432865af792890';
+String _$shownRoomHash() => r'e518e87df77836c2d14eba9114a37a7ab50988f5';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -352,7 +352,7 @@ final class ShownTimelineProvider
   }
 }
 
-String _$shownTimelineHash() => r'0cef9f204d591c900e17e9575f6bcda2c1c2449b';
+String _$shownTimelineHash() => r'167c9e993fcab6ad2566498b9ff71c6a396fc5f6';
 
 /// Whether the network the chat sends on has lost its connection.
 
@@ -371,10 +371,7 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
         retry: null,
         name: r'chatOfflineProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          currentChatProvider,
-          chatRouteProvider,
-        ],
+        dependencies: <ProviderOrFamily>[chatRouteProvider],
         $allTransitiveDependencies: <ProviderOrFamily>[
           ChatOfflineProvider.$allTransitiveDependencies0,
           ChatOfflineProvider.$allTransitiveDependencies1,
@@ -382,8 +379,9 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
         ],
       );
 
-  static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = chatRouteProvider;
+  static final $allTransitiveDependencies0 = chatRouteProvider;
+  static final $allTransitiveDependencies1 =
+      ChatRouteProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       ChatRouteProvider.$allTransitiveDependencies1;
 
@@ -409,7 +407,7 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatOfflineHash() => r'5177926945cf3db10fe263e5dffbb3aba6a3c4d0';
+String _$chatOfflineHash() => r'8898d155d5d062baadffed6c6cd7e687619e8f30';
 
 /// Whether that network's last status was a failure, lasting or not.
 
@@ -428,10 +426,7 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
         retry: null,
         name: r'chatFailingProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          currentChatProvider,
-          chatRouteProvider,
-        ],
+        dependencies: <ProviderOrFamily>[chatRouteProvider],
         $allTransitiveDependencies: <ProviderOrFamily>[
           ChatFailingProvider.$allTransitiveDependencies0,
           ChatFailingProvider.$allTransitiveDependencies1,
@@ -439,8 +434,9 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
         ],
       );
 
-  static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = chatRouteProvider;
+  static final $allTransitiveDependencies0 = chatRouteProvider;
+  static final $allTransitiveDependencies1 =
+      ChatRouteProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       ChatRouteProvider.$allTransitiveDependencies1;
 
@@ -466,7 +462,7 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatFailingHash() => r'5e2699f7e720e889a5eeb7090cc0cbaa789d7441';
+String _$chatFailingHash() => r'8681298aa28528ff59d217ab0bab36f6c0f57313';
 
 /// Another room's update (a message elsewhere, its unread count) leaves this
 /// as it was.
@@ -527,7 +523,7 @@ final class ChatRoomsProvider
   }
 }
 
-String _$chatRoomsHash() => r'44cdc4cde1203eeeac75671582d91fe6025a3fe2';
+String _$chatRoomsHash() => r'7dca3057fa714c33214d55fe45873c0639d1aa15';
 
 /// Each of the chat's networks by the name to show, by room.
 
@@ -583,7 +579,7 @@ final class NetworkNamesProvider
   }
 }
 
-String _$networkNamesHash() => r'00a83746b80022bbb24d168a3d22c9b02f52d65a';
+String _$networkNamesHash() => r'f6011024bb2ff73fc80005b3c446688fd96c1d52';
 
 /// Their latest message here.
 
@@ -643,7 +639,7 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
   }
 }
 
-String _$heardHash() => r'6496dca6a97fe276ec7657c12044614787e71231';
+String _$heardHash() => r'90b17857040a4350f62dee7ad9d35a20716328f9';
 
 /// How the network the chat sends on talks to it.
 
@@ -663,10 +659,7 @@ final class ChatAdapterProvider
         retry: null,
         name: r'chatAdapterProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          currentChatProvider,
-          chatRouteProvider,
-        ],
+        dependencies: <ProviderOrFamily>[chatRouteProvider],
         $allTransitiveDependencies: <ProviderOrFamily>[
           ChatAdapterProvider.$allTransitiveDependencies0,
           ChatAdapterProvider.$allTransitiveDependencies1,
@@ -674,8 +667,9 @@ final class ChatAdapterProvider
         ],
       );
 
-  static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = chatRouteProvider;
+  static final $allTransitiveDependencies0 = chatRouteProvider;
+  static final $allTransitiveDependencies1 =
+      ChatRouteProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       ChatRouteProvider.$allTransitiveDependencies1;
 
@@ -701,4 +695,4 @@ final class ChatAdapterProvider
   }
 }
 
-String _$chatAdapterHash() => r'746e13915f959037931dbf9ff7de8eff92fa90bd';
+String _$chatAdapterHash() => r'cf5022d7350a41673660ea4c7b962303ebca5117';

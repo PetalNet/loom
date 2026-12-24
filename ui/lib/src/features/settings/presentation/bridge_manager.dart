@@ -112,7 +112,7 @@ class _BridgePage extends ConsumerWidget {
         if (e.delivery != Delivery.system)
           (own: e.delivery != Delivery.received, body: e.body),
     ]);
-    void open() => openChat(c, session, chat, room: roomId);
+    void open() => openChat(c, chat, room: roomId);
     Future<void> run(BridgeAction action) async {
       if (action.confirm &&
           !await c.confirm(

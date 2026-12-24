@@ -64,7 +64,6 @@ void main() {
         ],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: who ?? person,
             initialRoom: events.first.roomId,
           ),

@@ -59,7 +59,6 @@ void main() {
         child: MaterialApp(
           theme: ThemeData(fontFamily: "Schibsted Grotesk"),
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
           ),
@@ -113,7 +112,6 @@ void main() {
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
           ),
@@ -161,7 +159,6 @@ void main() {
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
           ),
@@ -203,7 +200,6 @@ void main() {
           overrides: [...previewOverrides(session)],
           child: MaterialApp(
             home: Conversation(
-              session: session,
               person: person,
               initialRoom: person.routes.first.roomId,
             ),
@@ -303,7 +299,6 @@ Future<void> _openWide(WidgetTester t, MockLoom session) async {
       child: MaterialApp(
         theme: ThemeData(fontFamily: "Schibsted Grotesk"),
         home: Conversation(
-          session: session,
           person: person,
           initialRoom: person.routes.first.roomId,
         ),

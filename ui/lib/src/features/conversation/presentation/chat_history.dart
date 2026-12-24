@@ -8,6 +8,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../app/theme.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
@@ -115,9 +116,8 @@ class ChatHistory extends _$ChatHistory {
         final ChatMatches? held = _held;
         scheduleMicrotask(() => handed.done(held));
       });
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final (:String? room, :IList<Event> events) = ref.read(
       shownTimelineProvider,
     );
@@ -160,9 +160,8 @@ class ChatHistory extends _$ChatHistory {
 
   /// The open time, the jump flash and what was hidden here (#291).
   TimelineView get _view {
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     return ref.read(timelineViewProvider(session, person.id).notifier);
   }
 
@@ -242,9 +241,8 @@ class ChatHistory extends _$ChatHistory {
 
   Future<void> _older() async {
     final int version = _generation;
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final String? shown = ref.read(shownRoomProvider);
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     state = state.copyWith(paging: true);

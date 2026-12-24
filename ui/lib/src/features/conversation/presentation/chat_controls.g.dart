@@ -22,10 +22,7 @@ final class ChatControlsProvider
         retry: null,
         name: r'chatControlsProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[
-          currentChatProvider,
-          chatAdapterProvider,
-        ],
+        dependencies: <ProviderOrFamily>[chatAdapterProvider],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatControlsProvider.$allTransitiveDependencies0,
           ChatControlsProvider.$allTransitiveDependencies1,
@@ -34,8 +31,9 @@ final class ChatControlsProvider
         },
       );
 
-  static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = chatAdapterProvider;
+  static final $allTransitiveDependencies0 = chatAdapterProvider;
+  static final $allTransitiveDependencies1 =
+      ChatAdapterProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       ChatAdapterProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies3 =
@@ -63,4 +61,4 @@ final class ChatControlsProvider
   }
 }
 
-String _$chatControlsHash() => r'9033819c77532695a765f5619d35e19419a512f0';
+String _$chatControlsHash() => r'c20a404327057f1e3c9f96548aa4497514a3d68a';

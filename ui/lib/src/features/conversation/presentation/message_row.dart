@@ -19,6 +19,7 @@ import "../../../components/ago.dart";
 import "../../../components/identity.dart";
 import "../../../shared/browser_menu.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/chat.dart";
@@ -112,8 +113,9 @@ class MessageRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (LoomSession session, String personId) = ref.watch(
-      currentChatProvider.select((c) => (c.session, c.person.id)),
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final String personId = ref.watch(
+      currentChatProvider.select((c) => c.person.id),
     );
     final RowKey key = ref.watch(currentRowKeyProvider);
     final TimelineRow? r = ref.watch(
@@ -147,9 +149,10 @@ class _MessageRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (LoomSession session, String personId, bool channel) = ref.watch(
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (String personId, bool channel) = ref.watch(
       currentChatProvider.select(
-        (c) => (c.session, c.person.id, c.person.kind == Kind.channels),
+        (c) => (c.person.id, c.person.kind == Kind.channels),
       ),
     );
     // A new registry can change what every adapter allows (link previews,
@@ -273,7 +276,6 @@ class _MessageRow extends ConsumerWidget {
                 time: writtenClock(e),
                 status: status,
                 own: own,
-                session: session,
                 face: face,
                 shown: !joinsNext,
                 e: e,
@@ -342,7 +344,6 @@ class _MessageRow extends ConsumerWidget {
                                     ),
                                   )
                                 : PhotoStack(
-                                    session: session,
                                     photos: stack.unlockView,
                                     arrival: anchors.joins[key],
                                     aim: aim,
@@ -378,7 +379,6 @@ class _MessageRow extends ConsumerWidget {
                       0,
                     ),
                     child: ReactionPills(
-                      session: session,
                       roomId: m.roomId,
                       personId: personId,
                       loadMembers: actions.chat(m.roomId).members,
@@ -590,8 +590,9 @@ class _QuotePill extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (LoomSession session, String peerName) = ref.watch(
-      currentChatProvider.select((c) => (c.session, c.person.name)),
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final String peerName = ref.watch(
+      currentChatProvider.select((c) => c.person.name),
     );
     final Event? original = row.original;
     final String me = session.userId();
@@ -614,7 +615,6 @@ class _QuotePill extends ConsumerWidget {
           quote: quote,
           name: mine ? null : name,
           hue: nameHue(quote.sender ?? original?.sender ?? name ?? ""),
-          session: session,
           onTap: original == null
               ? null
               : () => unawaited(
@@ -644,7 +644,6 @@ class _QuotePill extends ConsumerWidget {
               alignment: AlignmentDirectional.centerStart,
               child: SenderFace(
                 key: face,
-                session: session,
                 name: name ?? "",
                 avatar: original?.senderAvatar,
                 size: 18,

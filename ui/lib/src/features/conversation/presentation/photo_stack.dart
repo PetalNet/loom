@@ -153,7 +153,6 @@ class StackAim extends ChangeNotifier {
 /// they make room. Reduced motion shows the new layout at once.
 class PhotoStack extends ConsumerStatefulWidget {
   const new({
-    required this.session,
     required this.photos,
     required this.onOpen,
     required this.onMenu,
@@ -161,7 +160,6 @@ class PhotoStack extends ConsumerStatefulWidget {
     this.aim,
     super.key,
   }) : assert(photos.length > 1, "one photo is a tile, not a stack");
-  final LoomSession session;
 
   /// Oldest first; every one has media.
   final List<Event> photos;
@@ -186,7 +184,6 @@ class PhotoStack extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<String>("photos", photos.map((e) => e.id)))
       ..add(ObjectFlagProperty<ValueChanged<Event>>.has("onOpen", onOpen))
       ..add(
@@ -285,7 +282,6 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
     final Size first = _tile ??= MediaView.tileSize(
       c,
       ref,
-      widget.session,
       photos.first.media!,
     );
     return LayoutBuilder(
@@ -368,7 +364,6 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
             children: [
               MediaView(
                 key: ValueKey((photo.roomId, photo.id)),
-                session: widget.session,
                 media: photo.media!,
                 cell: to[i].box.size,
                 onOpen: () => widget.onOpen(photo),

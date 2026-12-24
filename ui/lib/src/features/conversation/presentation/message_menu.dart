@@ -20,6 +20,7 @@ import "../../../components/ago.dart";
 import "../../../components/context_menu.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/unfold.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/members.dart";
 import "body_blocks.dart";
@@ -70,21 +71,17 @@ const quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
 /// A text bubble as the timeline draws it, for the long-press lift and the
 /// confirm dialog. Yours is primaryContainer, theirs surfaceContainerHigh,
 /// and one that calls on you carries the timeline's wash (#239).
-class PlainBubble extends StatelessWidget {
+class PlainBubble extends ConsumerWidget {
   const new(
     this.text, {
     required this.own,
     this.html,
-    this.session,
     this.room,
     this.mention = false,
     this.shadow = false,
     super.key,
   });
 
-  /// Whose media the HTML's inline images come from; without it their alt
-  /// text shows.
-  final LoomSession? session;
   final String text;
   final bool own;
 
@@ -100,7 +97,8 @@ class PlainBubble extends StatelessWidget {
   final bool shadow;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme s = Theme.of(c).colorScheme;
     final TextStyle style = bubbleText(
       own ? s.onPrimaryContainer : s.onSurface,
@@ -112,8 +110,7 @@ class PlainBubble extends StatelessWidget {
               html!,
               style,
               link: own ? s.onPrimaryContainer : s.primary,
-              session: session,
-              me: session?.userId(),
+              me: session.userId(),
               mentioned: names,
             );
       return rich == null ? Text(text, style: style) : BodyBlocks(rich);
@@ -140,9 +137,8 @@ class PlainBubble extends StatelessWidget {
             : null,
       ),
       // Only a message that mentions someone needs the room's people.
-      child: switch ((session, room)) {
-        (final LoomSession session?, final String room?)
-            when (html ?? "").contains("matrix.to/#/") =>
+      child: switch (room) {
+        final String room? when (html ?? "").contains("matrix.to/#/") =>
           Consumer(
             builder: (_, ref, _) =>
                 body(ref.watch(mentionNamesProvider((session, room)))),
@@ -161,8 +157,7 @@ class PlainBubble extends StatelessWidget {
       ..add(DiagnosticsProperty<String?>("html", html))
       ..add(DiagnosticsProperty<bool>("shadow", shadow))
       ..add(DiagnosticsProperty<bool>("mention", mention))
-      ..add(StringProperty("room", room))
-      ..add(DiagnosticsProperty<LoomSession?>("session", session));
+      ..add(StringProperty("room", room));
   }
 }
 
@@ -175,9 +170,6 @@ Future<MessageChoice?> showMessageMenu(
   required bool own,
   required Rect from,
   Rect? at,
-
-  /// For the inline images in the message shown above the menu.
-  LoomSession? session,
 
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
@@ -279,7 +271,6 @@ Future<MessageChoice?> showMessageMenu(
     transitionDuration: context.motion,
     pageBuilder: (c, _, _) => _MessageMenu(
       event: event,
-      session: session,
       own: own,
       from: from,
       entries: entries,
@@ -334,7 +325,6 @@ Future<void> showMessageInfo(BuildContext context, Event e) {
 class _MessageMenu extends StatefulWidget {
   const new({
     required this.event,
-    required this.session,
     required this.own,
     required this.from,
     required this.entries,
@@ -344,7 +334,6 @@ class _MessageMenu extends StatefulWidget {
     required this.shortcuts,
   });
   final Event event;
-  final LoomSession? session;
   final bool own;
   final Rect from;
   final List<MenuEntry<MessageAction>> entries;
@@ -361,7 +350,6 @@ class _MessageMenu extends StatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Event>("event", event))
-      ..add(DiagnosticsProperty<LoomSession?>("session", session))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(IterableProperty<String>("shortcuts", shortcuts))
@@ -499,7 +487,6 @@ class _MessageMenuState extends State<_MessageMenu> {
           widget.event.body,
           own: own,
           html: widget.event.html,
-          session: widget.session,
           room: widget.event.roomId,
           mention: widget.event.mentionsMe,
           shadow: true,

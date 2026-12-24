@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/expandable_
 import "package:loom_ui_shell/src/features/conversation/presentation/html_body.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/inline_image.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:material_ui/material_ui.dart";
 
 const _style = TextStyle(fontSize: 16, height: 21 / 16);
@@ -72,13 +73,11 @@ void main() {
   );
 
   test("an mxc image in a message is drawn in the line", () {
-    final s = _Emoji();
     final TextSpan span = htmlBlocks(
       'Nice <img data-mx-emoticon src="mxc://example.test/parrot" '
       'alt=":parrot:" title=":parrot:" height="32"> one',
       _style,
       link: _link,
-      session: s,
     )!.single.span;
     final InlineImageSpan image = _images(span).single;
     check(image.source).equals(_parrot);
@@ -88,20 +87,8 @@ void main() {
   });
 
   test("alt text stands in for what can't or shouldn't be drawn", () {
-    final s = _Emoji();
-    String? text(String html, {bool session = true}) => htmlBlocks(
-      html,
-      _style,
-      link: _link,
-      session: session ? s : null,
-    )?.single.span.toPlainText();
-    // No session to fetch with.
-    check(
-      text(
-        '<img src="mxc://example.test/parrot" alt=":parrot:">',
-        session: false,
-      ),
-    ).equals(":parrot:");
+    String? text(String html) =>
+        htmlBlocks(html, _style, link: _link)?.single.span.toPlainText();
     // Never a web address: that would tell its server who read the message.
     check(text('<img src="https://example.test/a.png" alt="chart">'))
         .equals("chart");
@@ -112,7 +99,6 @@ void main() {
         'alt="the twist"></span>',
       ),
     ).equals("the twist");
-    check(s.asked).isEmpty();
   });
 
   testWidgets("holds its space, then shows the image; a failed one stays a "
@@ -125,10 +111,10 @@ void main() {
       'height="480">',
       _style,
       link: _link,
-      session: s,
     )!;
     await t.pumpWidget(
       ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => s)],
         child: MaterialApp(
           home: Center(
             child: DefaultTextStyle(

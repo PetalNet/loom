@@ -234,12 +234,7 @@ void main() {
             ...previewOverrides(account),
           ],
           child: MaterialApp(
-            home: Conversation(
-              key: key,
-              session: account,
-              person: p,
-              initialRoom: chat,
-            ),
+            home: Conversation(key: key, person: p, initialRoom: chat),
           ),
         ),
       );
@@ -294,7 +289,7 @@ void main() {
             ...previewOverrides(account),
           ],
           child: MaterialApp(
-            home: Conversation(session: account, person: p, initialRoom: chat),
+            home: Conversation(person: p, initialRoom: chat),
           ),
         ),
       );
@@ -339,7 +334,7 @@ void main() {
           ...previewOverrides(account),
         ],
         child: MaterialApp(
-          home: Conversation(session: account, person: p, initialRoom: chat),
+          home: Conversation(person: p, initialRoom: chat),
         ),
       ),
     );

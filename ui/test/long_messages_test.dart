@@ -32,10 +32,7 @@ void main() {
       ProviderScope(
         overrides: previewOverrides(session),
         child: MaterialApp(
-          home: Consumer(
-            builder: (_, ref, _) =>
-                Conversation(session: session, person: person),
-          ),
+          home: Consumer(builder: (_, ref, _) => Conversation(person: person)),
         ),
       ),
     );

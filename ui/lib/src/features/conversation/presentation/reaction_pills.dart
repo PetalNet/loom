@@ -2,7 +2,6 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
         FlagProperty,
         IterableProperty,
         ObjectFlagProperty,
@@ -14,6 +13,7 @@ import "package:material_ui/material_ui.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
@@ -25,7 +25,6 @@ import "tapback.dart";
 class ReactionPills extends ConsumerWidget {
   const new({
     super.key,
-    required this.session,
     required this.roomId,
     required this.personId,
     required this.loadMembers,
@@ -35,7 +34,6 @@ class ReactionPills extends ConsumerWidget {
     required this.onToggle,
   });
 
-  final LoomSession session;
   final String roomId;
   final String personId;
   final bool loadMembers;
@@ -46,6 +44,7 @@ class ReactionPills extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final IList<Typer>? members = loadMembers
         ? ref.watch(shownMembersProvider((session, roomId)))
         : null;
@@ -91,12 +90,7 @@ class ReactionPills extends ConsumerWidget {
             : (info?.name.isNotEmpty ?? false
                   ? info!.name
                   : formatSenderId(id));
-        return SenderFace(
-          session: session,
-          name: display,
-          avatar: info?.avatar,
-          size: size,
-        );
+        return SenderFace(name: display, avatar: info?.avatar, size: size);
       },
     );
   }
@@ -105,7 +99,6 @@ class ReactionPills extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("roomId", roomId))
       ..add(StringProperty("personId", personId))
       ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))

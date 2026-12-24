@@ -198,7 +198,6 @@ class BackupHistory extends HookConsumerWidget {
                                       unawaited(
                                         c.openPage<void>(
                                           Conversation(
-                                            session: session,
                                             person: person,
                                             initialRoom: room,
                                             matches: [

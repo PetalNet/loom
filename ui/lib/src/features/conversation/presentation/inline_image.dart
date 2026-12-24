@@ -10,6 +10,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../components/small_image.dart";
 import "../../media/application/media.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "mention_pill.dart";
 
@@ -56,21 +57,14 @@ Size inlineImageSize({
 /// text scales it along with the letters around it.
 class InlineImageSpan extends WidgetSpan {
   new({
-    required this.session,
     required this.source,
     required this.alt,
     required this.size,
     required this.fontSize,
   }) : super(
          alignment: PlaceholderAlignment.middle,
-         child: InlineImage(
-           session: session,
-           source: source,
-           alt: alt,
-           size: size,
-         ),
+         child: InlineImage(source: source, alt: alt, size: size),
        );
-  final LoomSession session;
 
   /// `MediaSource` JSON for `mediaBytes`.
   final String source;
@@ -90,7 +84,6 @@ class InlineImageSpan extends WidgetSpan {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("source", source))
       ..add(StringProperty("alt", alt))
       ..add(DiagnosticsProperty<Size>("size", size))
@@ -121,19 +114,18 @@ List<PlaceholderDimensions> inlineImageDimensions(
 /// A screen reader says [alt] in each case.
 class InlineImage extends ConsumerWidget {
   const new({
-    required this.session,
     required this.source,
     required this.alt,
     required this.size,
     super.key,
   });
-  final LoomSession session;
   final String source;
   final String alt;
   final Size size;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<Uint8List> bytes = ref.watch(
       mediaBytesProvider(session, source),
     );
@@ -184,7 +176,6 @@ class InlineImage extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("source", source))
       ..add(StringProperty("alt", alt))
       ..add(DiagnosticsProperty<Size>("size", size));

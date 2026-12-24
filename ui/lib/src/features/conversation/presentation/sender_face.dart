@@ -1,9 +1,5 @@
 import "package:flutter/foundation.dart"
-    show
-        DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
-        DoubleProperty,
-        StringProperty;
+    show DiagnosticPropertiesBuilder, DoubleProperty, StringProperty;
 import "package:flutter/services.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -18,7 +14,6 @@ import "time_reveal.dart";
 /// of a run shows the face, the rest keep the slot so the run lines up.
 /// Every bubble, with a face or not, gets its [TimeSlot] here.
 Widget withFace({
-  required LoomSession session,
   required bool face,
   required bool shown,
   required Event e,
@@ -33,11 +28,7 @@ Widget withFace({
   child: face
       ? faceRow(
           shown
-              ? SenderFace(
-                  session: session,
-                  name: eventSenderLabel(e),
-                  avatar: e.senderAvatar,
-                )
+              ? SenderFace(name: eventSenderLabel(e), avatar: e.senderAvatar)
               : const SizedBox(width: 28),
           child,
         )
@@ -90,14 +81,7 @@ class SenderName extends StatelessWidget {
 
 /// A 28 dp face: their Matrix avatar when they have one, else an initial.
 class SenderFace extends StatelessWidget {
-  const new({
-    required this.session,
-    required this.name,
-    this.avatar,
-    this.size = 28,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.name, this.avatar, this.size = 28, super.key});
   final String name;
   final String? avatar;
   final double size;
@@ -118,7 +102,6 @@ class SenderFace extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("name", name))
       ..add(StringProperty("avatar", avatar))
       ..add(DoubleProperty("size", size));

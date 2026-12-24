@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -57,11 +58,11 @@ void main() {
     final s = _Stickers();
     await t.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        overrides: [accountProvider.overrideWithBuild((_, _) => s)],
+        child: const MaterialApp(
           home: Center(
             child: MediaView(
-              session: s,
-              media: const MediaInfo(source: _source, filename: ""),
+              media: MediaInfo(source: _source, filename: ""),
               sticker: true,
               label: "A cat waving",
             ),
@@ -125,11 +126,7 @@ void main() {
           ).overrideWithValue(AsyncData([sticker].toIList())),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: room,
-          ),
+          home: Conversation(person: person, initialRoom: room),
         ),
       ),
     );

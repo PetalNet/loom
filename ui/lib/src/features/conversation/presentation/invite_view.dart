@@ -12,6 +12,7 @@ import "../../../components/rounded_menu_item.dart";
 import "../../../components/unfold.dart";
 import "../../people/application/ignored.dart";
 import "../../people/domain/people_book.dart" show invitedTo, inviterName;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 
 /// What the chat screen shows for an invite nobody has answered (#242).
@@ -25,13 +26,11 @@ import "../../session/domain/session.dart";
 /// declined. Accepting turns this same screen into the chat.
 class InviteView extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.tag,
     required this.room,
     required this.onGone,
     super.key,
   });
-  final LoomSession session;
 
   /// The hero tag the invite's row in the list has too.
   final String tag;
@@ -45,6 +44,7 @@ class InviteView extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     // The answer on its way, and the one that failed last.
     final ValueNotifier<_Answer?> sending = useState<_Answer?>(null);
     final ValueNotifier<_Answer?> failed = useState<_Answer?>(null);
@@ -238,7 +238,6 @@ class InviteView extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("tag", tag))
       ..add(DiagnosticsProperty<RoomSummary>("room", room))
       ..add(ObjectFlagProperty<VoidCallback>.has("onGone", onGone));

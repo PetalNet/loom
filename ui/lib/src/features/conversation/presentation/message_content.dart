@@ -14,6 +14,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 import "../../composer/data/location.dart";
 import "../../media/presentation/link_card.dart";
 import "../../networks/chat_adapter.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/members.dart";
@@ -85,9 +86,7 @@ class MessageContent extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final Event e = event;
     final own = e.delivery != Delivery.received;
-    final LoomSession session = ref.watch(
-      currentChatProvider.select((c) => c.session),
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
     final MessageDialogs dialogs = ref.watch(messageDialogsProvider.notifier);
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
     final ColorScheme scheme = Theme.of(c).colorScheme;
@@ -129,7 +128,6 @@ class MessageContent extends ConsumerWidget {
             bodyStyle,
             link: own ? ink : scheme.primary,
             html: e.html,
-            session: session,
             me: session.userId(),
             mentioned: names,
           ),
@@ -152,15 +150,9 @@ class MessageContent extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (media != null && isSticker(e) && isTile(e))
-          MediaView(
-            session: session,
-            media: media,
-            sticker: true,
-            label: e.body,
-          )
+          MediaView(media: media, sticker: true, label: e.body)
         else if (media != null && isTile(e)) ...[
           MediaView(
-            session: session,
             media: media,
             radius: 20,
             onOpen: viewable(media)
@@ -171,7 +163,6 @@ class MessageContent extends ConsumerWidget {
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
             TileSizeBuilder(
-              session: session,
               media: media,
               builder: (c, tile, child) => Container(
                 constraints: BoxConstraints(
@@ -191,7 +182,6 @@ class MessageContent extends ConsumerWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: MediaView(
-              session: session,
               media: media,
               audio: e.kind == "audio",
               sticker: isSticker(e),

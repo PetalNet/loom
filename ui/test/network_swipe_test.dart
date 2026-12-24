@@ -43,7 +43,6 @@ void main() {
             child: child!,
           ),
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
           ),

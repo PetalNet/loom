@@ -7,7 +7,6 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/photo.dart";
-import "../../session/domain/session.dart";
 import "message_parts.dart";
 
 /// The widest a name gets inside a message before it is cut short, at text
@@ -27,7 +26,6 @@ TextStyle _nameStyle(Color? ink) => type(14, FontWeight.w500, ink);
 class MentionPill extends StatelessWidget {
   const new({
     required this.label,
-    this.session,
     this.avatar,
     this.room = false,
     this.me = false,
@@ -36,8 +34,6 @@ class MentionPill extends StatelessWidget {
     super.key,
   });
 
-  /// Whose media the face comes from; without it the initial shows.
-  final LoomSession? session;
   final String label;
   final String? avatar;
   final bool room;
@@ -112,14 +108,11 @@ class MentionPill extends StatelessWidget {
             child: room
                 ? Icon(Symbols.campaign_rounded, size: face * .8, color: ink)
                 : ClipOval(
-                    child: switch (session) {
-                      null => Face(label, size: face),
-                      _ => MatrixPhoto(
-                        source: avatar,
-                        size: face,
-                        fallback: Face(label, size: face),
-                      ),
-                    },
+                    child: MatrixPhoto(
+                      source: avatar,
+                      size: face,
+                      fallback: Face(label, size: face),
+                    ),
                   ),
           ),
           if (size == null)
@@ -146,7 +139,6 @@ class MentionPill extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession?>("session", session))
       ..add(StringProperty("label", label))
       ..add(StringProperty("avatar", avatar))
       ..add(FlagProperty("room", value: room, ifTrue: "room"))
@@ -163,14 +155,12 @@ class MentionSpan extends WidgetSpan {
     required this.label,
     required this.line,
     this.userId,
-    LoomSession? session,
     String? avatar,
     this.me = false,
     this.reserve,
   }) : super(
          alignment: PlaceholderAlignment.middle,
          child: MentionPill(
-           session: session,
            label: label,
            avatar: avatar,
            me: me,

@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/html_body.d
 import "package:loom_ui_shell/src/features/conversation/presentation/inline_image.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -95,7 +96,12 @@ void main() {
         link: _link,
         mentioned: (_) => noor,
       )!;
-      await t.pumpWidget(MaterialApp(home: Scaffold(body: BodyBlocks(blocks))));
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: MaterialApp(home: Scaffold(body: BodyBlocks(blocks))),
+        ),
+      );
       return t.getSize(find.byType(MentionPill));
     }
 
@@ -114,11 +120,14 @@ void main() {
 
   testWidgets("with reduced motion a loaded name is just there", (t) async {
     Future<void> show(String label) => t.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(disableAnimations: true),
-          child: Scaffold(
-            body: MentionPill(label: label, line: 21, reserve: "Noor Vale"),
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: MentionPill(label: label, line: 21, reserve: "Noor Vale"),
+            ),
           ),
         ),
       ),
@@ -178,15 +187,18 @@ void main() {
       )!;
       late TextStyle around;
       await t.pumpWidget(
-        MaterialApp(
-          home: MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-            child: Scaffold(
-              body: Builder(
-                builder: (c) {
-                  around = DefaultTextStyle.of(c).style;
-                  return BodyBlocks(blocks);
-                },
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: Builder(
+                  builder: (c) {
+                    around = DefaultTextStyle.of(c).style;
+                    return BodyBlocks(blocks);
+                  },
+                ),
               ),
             ),
           ),
@@ -212,7 +224,12 @@ void main() {
       link: _link,
       mentioned: (id) => Typer(userId: id, name: "Noor Vale of the long " * 4),
     )!;
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: BodyBlocks(blocks))));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(home: Scaffold(body: BodyBlocks(blocks))),
+      ),
+    );
     check(t.getSize(find.byType(MentionPill)).width).isLessThan(240);
     check(t.takeException()).isNull();
   });
@@ -255,11 +272,21 @@ void main() {
         (t.widget<Container>(find.byType(Container)).decoration!
                 as BoxDecoration)
             .color;
-    await t.pumpWidget(MaterialApp(home: bubble(mention: true)));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(home: bubble(mention: true)),
+      ),
+    );
     check(fill()).equals(mentionFill(colors));
     check(fill()).not((it) => it.equals(colors.surfaceContainerHigh));
     final Size tinted = t.getSize(find.byType(Container));
-    await t.pumpWidget(MaterialApp(home: bubble(mention: false)));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(home: bubble(mention: false)),
+      ),
+    );
     check(fill()).equals(colors.surfaceContainerHigh);
     // The tint changes nothing about the bubble's size.
     check(t.getSize(find.byType(Container))).equals(tinted);
@@ -305,7 +332,6 @@ void main() {
                   "ask you or Oddny",
                   own: false,
                   html: html,
-                  session: session,
                   room: "!room:x",
                   mention: true,
                   shadow: true,

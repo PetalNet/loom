@@ -393,12 +393,7 @@ class _EmptyInbox extends ConsumerWidget {
 /// the complete person and the same initial send route as the unfiltered row.
 void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
   ref.read(preferencesProvider.notifier).tick();
-  openChat(
-    c,
-    ref.read(currentSessionProvider),
-    entry.person,
-    room: entry.full.latest.roomId,
-  );
+  openChat(c, entry.person, room: entry.full.latest.roomId);
 }
 
 /// Chat-row long-press (stock1, 4); right-click on desktop and web. [at] is

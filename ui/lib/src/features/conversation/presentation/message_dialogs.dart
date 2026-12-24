@@ -19,6 +19,7 @@ import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/room_admin.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -58,9 +59,10 @@ class MessageDialogs extends _$MessageDialogs {
       _tapTarget = null;
     });
     // Kept loaded for the message menu, which opens without waiting.
-    final (LoomSession session, IList<String> rooms) = ref.watch(
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final IList<String> rooms = ref.watch(
       currentChatProvider.select(
-        (c) => (c.session, IList(c.person.routes.map((r) => r.roomId))),
+        (c) => IList(c.person.routes.map((r) => r.roomId)),
       ),
     );
     for (final room in rooms) {
@@ -68,7 +70,7 @@ class MessageDialogs extends _$MessageDialogs {
     }
   }
 
-  LoomSession get _session => ref.read(currentChatProvider).session;
+  LoomSession get _session => ref.read(currentSessionProvider);
   Contact get _person => ref.read(currentChatProvider).person;
   Composer get _composer => ref.read(composerProvider.notifier);
   MessageActions get _actions => ref.read(messageActionsProvider.notifier);
@@ -176,7 +178,6 @@ class MessageDialogs extends _$MessageDialogs {
     final MessageChoice? picked = await showMessageMenu(
       context,
       event: e,
-      session: _session,
       own: own,
       from: from,
       at: at,
@@ -256,7 +257,6 @@ class MessageDialogs extends _$MessageDialogs {
               e.body,
               own: own,
               html: e.html,
-              session: _session,
               room: e.roomId,
               mention: e.mentionsMe,
             ),
@@ -308,7 +308,6 @@ class MessageDialogs extends _$MessageDialogs {
                     dimension: 32,
                     child: FittedBox(
                       child: SenderFace(
-                        session: session,
                         name: eventSenderLabel(e),
                         avatar: e.senderAvatar,
                       ),

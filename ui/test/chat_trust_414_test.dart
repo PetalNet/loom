@@ -9,6 +9,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/legacy.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/chat_trust.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -168,7 +169,10 @@ Future<ProviderContainer> _pump(
   RoomSummary? room,
 ) async {
   final scope = ProviderContainer(
-    overrides: [_shown.overrideWith((_) => room)],
+    overrides: [
+      _shown.overrideWith((_) => room),
+      accountProvider.overrideWithBuild((_, _) => session),
+    ],
   );
   addTearDown(scope.dispose);
   await t.pumpWidget(
@@ -177,9 +181,7 @@ Future<ProviderContainer> _pump(
       child: MaterialApp(
         home: Scaffold(
           appBar: AppBar(
-            actions: [
-              TrustLock(session: session, room: _shown, cached: _saved),
-            ],
+            actions: [TrustLock(room: _shown, cached: _saved)],
           ),
         ),
       ),
@@ -1280,6 +1282,7 @@ void main() {
       overrides: [
         _shown.overrideWith((_) => _room("signal", host: "local")),
         _saved.overrideWith((_) => true),
+        accountProvider.overrideWithBuild((_, _) => session),
       ],
     );
     addTearDown(scope.dispose);
@@ -1289,9 +1292,7 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             appBar: AppBar(
-              actions: [
-                TrustLock(session: session, room: _shown, cached: _saved),
-              ],
+              actions: [TrustLock(room: _shown, cached: _saved)],
             ),
           ),
         ),

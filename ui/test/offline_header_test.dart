@@ -60,9 +60,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: Conversation(session: session, person: person),
-        ),
+        child: MaterialApp(home: Conversation(person: person)),
       ),
     );
     await t.pump(const Duration(seconds: 1));

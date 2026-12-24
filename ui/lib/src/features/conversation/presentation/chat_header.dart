@@ -22,6 +22,7 @@ import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/presentation/call_menu.dart";
 import "../../people/presentation/contact_profile.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -52,9 +53,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter chat = ref
         .watch(networkRegistryProvider(session))
@@ -74,11 +74,10 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         // What protects the chat on show: the network in use, not the
         // person as a whole (#414).
         TrustLock(
-          session: session,
           room: roomMapProvider(session).select((rooms) => rooms[route.roomId]),
           cached: roomsFromCacheProvider(session),
         ),
-        if (direct) _CallButton(session: session, person: p, current: route),
+        if (direct) _CallButton(person: p, current: route),
         PopupMenuButton<_MenuAction>(
           tooltip: "More options",
           icon: const Icon(Symbols.more_vert_rounded),
@@ -241,9 +240,8 @@ class _HeaderStatus extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
     final Endpoint route = ref.watch(chatRouteProvider);
     final String? shownRoom = ref.watch(shownRoomProvider);
     final List<Endpoint> chips = ref
@@ -260,7 +258,6 @@ class _HeaderStatus extends ConsumerWidget {
         .members;
     final ({List<Endpoint> routes, List<Typer> typers}) typing = watchTyping(
       ref,
-      session,
       p.routes,
       chips,
       shownRoom,
@@ -374,12 +371,7 @@ class _HeaderStatus extends ConsumerWidget {
 enum _MenuAction { media, ghost, settings }
 
 class _CallButton extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.person,
-    required this.current,
-  });
-  final LoomSession session;
+  const new({required this.person, required this.current});
   final Contact person;
 
   /// The network in use, whose number leads the picker.
@@ -387,6 +379,7 @@ class _CallButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool dialer = ref.watch(dialerProvider);
     final IList<CallOption> options = ref.watch(
       addressBookProvider(session).select((book) {
@@ -420,7 +413,6 @@ class _CallButton extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(DiagnosticsProperty<Endpoint>("current", current));
   }

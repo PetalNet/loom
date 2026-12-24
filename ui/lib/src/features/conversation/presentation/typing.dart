@@ -1,11 +1,12 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, IterableProperty;
+    show DiagnosticPropertiesBuilder, IterableProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/timeline.dart";
 import "bubble_style.dart";
@@ -24,11 +25,11 @@ String typingLine(List<String> names) => switch (names) {
 /// chips, the typing bubble), so a typing notice rebuilds only those.
 ({List<Endpoint> routes, List<Typer> typers}) watchTyping(
   WidgetRef ref,
-  LoomSession session,
   List<Endpoint> personRoutes,
   List<Endpoint> chips,
   String? shown,
 ) {
+  final LoomSession session = ref.watch(currentSessionProvider);
   final Profiles profiles = ref.watch(profilesProvider(session));
   final Map<String, List<Typer>?> byRoom = {
     for (final r in personRoutes)
@@ -112,8 +113,7 @@ class TypingBubble extends HookWidget {
 /// each next one tucked 12 dp behind it, each ringed in the background so
 /// they read apart. An initial stands in for a missing photo.
 class TypingFaces extends StatelessWidget {
-  const new({super.key, required this.session, required this.typers});
-  final LoomSession session;
+  const new({super.key, required this.typers});
   final List<Typer> typers;
 
   @override
@@ -137,11 +137,7 @@ class TypingFaces extends StatelessWidget {
                 ),
                 child: Tooltip(
                   message: t.name,
-                  child: SenderFace(
-                    session: session,
-                    name: t.name,
-                    avatar: t.avatar,
-                  ),
+                  child: SenderFace(name: t.name, avatar: t.avatar),
                 ),
               ),
             ),
@@ -153,9 +149,7 @@ class TypingFaces extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(IterableProperty<Typer>("typers", typers));
+    properties.add(IterableProperty<Typer>("typers", typers));
   }
 }
 

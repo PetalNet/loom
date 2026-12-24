@@ -95,7 +95,7 @@ class ReplyLineLab extends ConsumerWidget {
                     "Loom now",
                     person == null
                         ? const SizedBox.expand()
-                        : Conversation(session: session, person: person),
+                        : Conversation(person: person),
                   ),
                   panel(
                     "OpenBubbles, ported",

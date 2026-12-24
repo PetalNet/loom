@@ -62,7 +62,7 @@ final class ChatHistoryProvider
   static final $allTransitiveDependencies5 = shownTimelineProvider;
   static final $allTransitiveDependencies6 = chatControlsProvider;
   static final $allTransitiveDependencies7 =
-      ChatControlsProvider.$allTransitiveDependencies1;
+      ChatControlsProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies8 = composerProvider;
   static final $allTransitiveDependencies9 = receiptsProvider;
   static final $allTransitiveDependencies10 =
@@ -86,7 +86,7 @@ final class ChatHistoryProvider
   }
 }
 
-String _$chatHistoryHash() => r'12b0cbad959fb000fb1166aa841e1f504e170000';
+String _$chatHistoryHash() => r'529892d2308b181671646cac070e598140c52610';
 
 /// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
 /// and holding still what is being read.

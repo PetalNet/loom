@@ -710,7 +710,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         sortedRoutes.firstOrNull;
 
     void openRoute(Endpoint route) {
-      openChat(context, session, p, room: route.roomId);
+      openChat(context, p, room: route.roomId);
     }
 
     Future<void> startTarget(NewChatTarget target) async {
@@ -724,7 +724,7 @@ class _ProfileState extends ConsumerState<_Profile> {
             .where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
         if (created == null) return;
-        openChat(context, session, created, room: room);
+        openChat(context, created, room: room);
       } finally {
         target.release();
       }
@@ -1242,12 +1242,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                       ),
                                     ],
                                   );
-                              openChat(
-                                context,
-                                session,
-                                groupContact,
-                                room: g.id,
-                              );
+                              openChat(context, groupContact, room: g.id);
                             },
                           ),
                       ],
@@ -2019,7 +2014,6 @@ class _ContactBentoGrid extends ConsumerWidget {
                           ],
                         ),
                         _MediaMosaic(
-                          session: session,
                           previewIds: previewPhotos
                               ?.take(4)
                               .map((e) => e.key)
@@ -2196,13 +2190,8 @@ class _ContactBentoGrid extends ConsumerWidget {
 }
 
 class _MediaMosaic extends StatelessWidget {
-  const new({
-    required this.session,
-    required this.previewIds,
-    required this.liveMedia,
-  });
+  const new({required this.previewIds, required this.liveMedia});
 
-  final LoomSession session;
   final List<String>? previewIds;
   final List<MediaInfo> liveMedia;
 
@@ -2221,12 +2210,7 @@ class _MediaMosaic extends StatelessWidget {
       }
     } else if (index < liveMedia.length) {
       child = IgnorePointer(
-        child: MediaView(
-          session: session,
-          media: liveMedia[index],
-          radius: 0,
-          grid: true,
-        ),
+        child: MediaView(media: liveMedia[index], radius: 0, grid: true),
       );
     } else {
       child = ColoredBox(color: cs.surfaceContainerHigh);
@@ -2262,7 +2246,6 @@ class _MediaMosaic extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<List<String>?>("previewIds", previewIds))
       ..add(DiagnosticsProperty<List<MediaInfo>>("liveMedia", liveMedia));
   }

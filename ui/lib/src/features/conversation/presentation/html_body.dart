@@ -31,8 +31,8 @@ const monoFamily = "IBM Plex Mono";
 /// Spoilers are blocked out until [revealSpoilers]; [onSpoiler] is the tap
 /// on a blocked spoiler that should reveal them.
 ///
-/// With a [session], `<img>` Matrix media (custom emoji) is drawn in the
-/// line; without one, and for any other address, its alt text stands in.
+/// `<img>` Matrix media (custom emoji) is drawn in the line; for any other
+/// address its alt text stands in.
 ///
 /// A matrix.to link to a person is a mention, drawn as a pill (#239): filled
 /// when it names [me], and with the name and face [mentioned] gives them.
@@ -47,7 +47,6 @@ List<BodyBlock>? htmlBlocks(
   TapGestureRecognizer Function(Uri)? recognizerFor,
   bool revealSpoilers = false,
   GestureRecognizer? onSpoiler,
-  LoomSession? session,
   String? me,
   Typer? Function(String userId)? mentioned,
 }) {
@@ -59,7 +58,6 @@ List<BodyBlock>? htmlBlocks(
     recognizerFor,
     revealSpoilers,
     onSpoiler,
-    session,
     me,
     mentioned,
   )..children(fragment, const TextStyle());
@@ -214,11 +212,9 @@ class _Writer {
     this.recognizerFor,
     this.revealSpoilers,
     this.onSpoiler,
-    this.session,
     this.me,
     this.mentioned,
   );
-  final LoomSession? session;
   final String? me;
   final Typer? Function(String userId)? mentioned;
   final TextStyle base;
@@ -394,7 +390,6 @@ class _Writer {
         _open();
         _out.add(
           MentionSpan(
-            session: session,
             userId: user,
             label: who == null ? user : mentionLabel(who.name, user),
             reserve: mentioned != null && who == null && written.isNotEmpty
@@ -498,9 +493,8 @@ class _Writer {
       case "img":
         final String alt = n.attributes["alt"] ?? n.attributes["title"] ?? "";
         final String? source = inlineImageSource(n.attributes["src"]);
-        final LoomSession? session = this.session;
         // Inside a blocked spoiler the picture stays words, blocked out.
-        if (session == null || source == null || _hidden) {
+        if (source == null || _hidden) {
           return _text(alt, st);
         }
         final TextStyle around = base.merge(st);
@@ -508,7 +502,6 @@ class _Writer {
         _open();
         _out.add(
           InlineImageSpan(
-            session: session,
             source: source,
             alt: alt,
             fontSize: fontSize,

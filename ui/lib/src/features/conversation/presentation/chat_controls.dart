@@ -2,8 +2,6 @@ import "dart:async";
 import "dart:math" as math;
 
 import "package:go_router/go_router.dart";
-import "package:hooks_riverpod/hooks_riverpod.dart"
-    show ProviderListenableSelect;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
@@ -111,15 +109,11 @@ class ChatControls {
   }
 }
 
-@Riverpod(dependencies: [currentChat, chatAdapter])
+@Riverpod(dependencies: [chatAdapter])
 ChatControls chatControls(Ref ref) {
-  final LoomSession session = ref.watch(
-    currentChatProvider.select((c) => c.session),
-  );
   final controls = ChatControls(
     ComposerText(
       pill: (m) => MentionPill(
-        session: session,
         label: m.label,
         avatar: m.avatar,
         room: m.userId == roomMention,

@@ -332,7 +332,7 @@ class _InboxPage extends HookConsumerWidget {
                           title: "New chat",
                           onOpen: (p, {room}) {
                             ref.read(preferencesProvider.notifier).tick();
-                            openChat(c, session, p, room: room);
+                            openChat(c, p, room: room);
                           },
                         ),
                       ),
@@ -924,7 +924,6 @@ class _RowText extends ConsumerWidget {
               ],
               if (!preview.isLoading && showThumb) ...[
                 QuoteThumb(
-                  session: session,
                   media: media!,
                   size: 18,
                   fallback: Icon(

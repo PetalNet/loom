@@ -13,6 +13,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/scroll_edge_fade.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
@@ -52,9 +53,8 @@ class ChatMessages extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, person: Contact p, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
     // Only whether the chat loaded: each new snapshot already rebuilds
     // through the timeline below when it changes what shows.
     final ({bool hasError, bool hasValue}) s = ref.watch(
@@ -212,7 +212,6 @@ class ChatMessages extends HookConsumerWidget {
                                       builder: (_, ref, _) {
                                         final List<Typer> typers = watchTyping(
                                           ref,
-                                          session,
                                           p.routes,
                                           chips,
                                           shown,
@@ -233,8 +232,6 @@ class ChatMessages extends HookConsumerWidget {
                                                       child: TypingBubble(
                                                         face: group
                                                             ? TypingFaces(
-                                                                session:
-                                                                    session,
                                                                 typers: typers,
                                                               )
                                                             : null,
@@ -338,11 +335,7 @@ class ChatMessages extends HookConsumerWidget {
               Positioned(
                 right: 16,
                 bottom: 36,
-                child: JumpControls(
-                  session: session,
-                  personId: p.id,
-                  onTap: history.jumpDown,
-                ),
+                child: JumpControls(personId: p.id, onTap: history.jumpDown),
               ),
             ],
           ),

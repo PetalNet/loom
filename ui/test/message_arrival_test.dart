@@ -50,11 +50,7 @@ void main() {
             data: MediaQuery.of(c).copyWith(disableAnimations: still),
             child: child!,
           ),
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: room,
-          ),
+          home: Conversation(person: person, initialRoom: room),
         ),
       ),
     );

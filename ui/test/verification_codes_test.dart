@@ -352,7 +352,6 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             body: SaveSenderSuggestion(
-              session: session,
               person: session.book.contacts.singleWhere(
                 (p) => p.name == "+1 555 0142",
               ),

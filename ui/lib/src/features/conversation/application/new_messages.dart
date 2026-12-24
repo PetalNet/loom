@@ -4,6 +4,7 @@ import "package:flutter/widgets.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../inbox/application/room_reads.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../presentation/message_arrival.dart" show Arrival;
 import "../presentation/timeline_divider.dart" show newLineAbove;
@@ -41,16 +42,14 @@ class NewMessages extends _$NewMessages {
   void _change(void Function(TimelineView view) change) =>
       scheduleMicrotask(() {
         if (!ref.mounted) return;
-        final (:LoomSession session, :Contact person, room: _) = ref.read(
-          currentChatProvider,
-        );
+        final LoomSession session = ref.read(currentSessionProvider);
+        final (:Contact person, room: _) = ref.read(currentChatProvider);
         change(ref.read(timelineViewProvider(session, person.id).notifier));
       });
 
   Future<void> _load() async {
-    final (:LoomSession session, :Contact person, room: _) = ref.read(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
     final markers = <String, ReadMarker>{};
     if (session case final ReadMarkers account) {
       // A read that waits here for a connection is ahead of the server.

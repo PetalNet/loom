@@ -65,11 +65,7 @@ void main() {
           ).overrideWithValue(AsyncData(events.toIList())),
         ],
         child: MaterialApp(
-          home: Conversation(
-            session: session,
-            person: person,
-            initialRoom: room,
-          ),
+          home: Conversation(person: person, initialRoom: room),
         ),
       ),
     );

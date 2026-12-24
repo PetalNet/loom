@@ -1,7 +1,6 @@
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
         FlagProperty,
         IntProperty,
         ObjectFlagProperty,
@@ -11,22 +10,18 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/timeline_view.dart";
 
 class JumpControls extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.personId,
-    required this.onTap,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.personId, required this.onTap, super.key});
   final String personId;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ({int count, bool up}) jump = ref.watch(
       timelineViewProvider(session, personId).select((v) => v.jump),
     );
@@ -50,7 +45,6 @@ class JumpControls extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("personId", personId))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }

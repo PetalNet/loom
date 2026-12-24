@@ -84,7 +84,7 @@ void main() {
         await t.tap(find.byTooltip(tab));
         await t.pumpAndSettle();
       }
-      openChat(t.element(inbox), session, named(session, id));
+      openChat(t.element(inbox), named(session, id));
       await t.pumpAndSettle();
     }
     check(page).findsOne();
@@ -377,7 +377,7 @@ void main() {
       await t.pumpAndSettle();
       check(page).findsNothing();
 
-      openChat(t.element(inbox), MockLoom(), named(MockLoom(), server));
+      openChat(t.element(inbox), named(MockLoom(), server));
       await t.pumpAndSettle();
       final TestGesture g = await pull(
         t,
@@ -694,7 +694,7 @@ void main() {
         ];
         final List<double> before = offsets();
         check(before).any((x) => x.isGreaterThan(0));
-        openChat(t.element(inbox), session, named(session, server));
+        openChat(t.element(inbox), named(session, server));
         await t.pumpAndSettle();
         await t.enterText(find.byType(TextField), "half a thought");
         await t.pumpAndSettle();
@@ -711,7 +711,7 @@ void main() {
           ))
             w.data ?? w.textSpan?.toPlainText(),
         ];
-        openChat(t.element(inbox), session, named(session, server));
+        openChat(t.element(inbox), named(session, server));
         await t.pumpAndSettle();
         final String draft = t
             .widget<TextField>(find.byType(TextField))
@@ -774,7 +774,7 @@ void main() {
 
     testWidgets("over another chat, it shows that chat", (t) async {
       final MockLoom session = await open(t, chat, tab: "Chats");
-      openChat(t.element(page), session, named(session, server));
+      openChat(t.element(page), named(session, server));
       await t.pumpAndSettle();
       check(t.widget<Conversation>(page).person.id).equals(server);
       await swipe(t);

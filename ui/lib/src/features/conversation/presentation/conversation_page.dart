@@ -29,6 +29,7 @@ import "../../inbox/application/inbox_rows.dart" show selectedChatProvider;
 import "../../inbox/application/room_reads.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart" show contactsProvider;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
@@ -55,13 +56,11 @@ import "typing.dart";
 /// read, paged, sent or fetched until it is accepted.
 class Conversation extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.person,
     super.key,
     this.initialRoom,
     this.matches = const [],
   });
-  final LoomSession session;
   final Contact person;
   final String? initialRoom;
 
@@ -70,6 +69,7 @@ class Conversation extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final String id = initialRoom ?? person.routes.first.roomId;
     final (:RoomSummary? invite, :bool gone) = ref.watch(
       roomMapProvider(session).select(
@@ -104,7 +104,6 @@ class Conversation extends HookConsumerWidget {
       child: invite != null || gone
           ? InviteView(
               key: const ValueKey("invite"),
-              session: session,
               tag: person.id,
               room: first,
               onGone: () => _close(context, ref),
@@ -119,7 +118,6 @@ class Conversation extends HookConsumerWidget {
   Widget _chat(Contact person) => ProviderScope(
     overrides: [
       currentChatProvider.overrideWithValue((
-        session: session,
         person: person,
         room: initialRoom,
       )),
@@ -140,7 +138,6 @@ class Conversation extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(StringProperty("initialRoom", initialRoom))
       ..add(IntProperty("matchCount", matches.length));
@@ -186,9 +183,8 @@ class ChatPage extends HookConsumerWidget {
         }
       };
     }, const []);
-    final (:LoomSession session, :Contact person, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (:Contact person, room: _) = ref.watch(currentChatProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
     final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
@@ -262,7 +258,7 @@ class ChatPage extends HookConsumerWidget {
               const _Chips()
             else
               const SizedBox(height: 4),
-            SaveSenderSuggestion(session: session, person: person),
+            SaveSenderSuggestion(person: person),
             const Expanded(child: ChatMessages()),
             ComposerBar(
               padding: MediaQuery.paddingOf(c).bottom,
@@ -284,9 +280,7 @@ class _RoomBanners extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, :Contact person, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final (:Contact person, room: _) = ref.watch(currentChatProvider);
     final String? shown = ref.watch(shownRoomProvider);
     final List<String> rooms = [
       for (final r in person.routes)
@@ -319,9 +313,8 @@ class _RoomBanners extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        MovedBanner(session: session, rooms: rooms),
+        MovedBanner(rooms: rooms),
         PinnedBanner(
-          session: session,
           rooms: rooms,
           onOpen: open,
           seeking: ref.watch(chatHistoryProvider.select((s) => s.seekingPin)),
@@ -401,9 +394,8 @@ class _Chips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:LoomSession session, :Contact person, room: _) = ref.watch(
-      currentChatProvider,
-    );
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (:Contact person, room: _) = ref.watch(currentChatProvider);
     final List<Endpoint> chips = ref
         .watch(chipOrderProvider(session, person.id))
         .unlockView;
@@ -420,7 +412,6 @@ class _Chips extends ConsumerWidget {
       routes: chips,
       typing: watchTyping(
         ref,
-        session,
         person.routes,
         chips,
         ref.watch(shownRoomProvider),

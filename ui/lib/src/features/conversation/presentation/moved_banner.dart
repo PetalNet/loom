@@ -11,6 +11,7 @@ import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/unfold.dart";
 import "../../people/application/people.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/room_move.dart";
 import "open_chat.dart";
@@ -27,8 +28,7 @@ import "open_chat.dart";
 /// in turn. The old chat keeps its place in the list with its
 /// history, so this strip stays as the way on from it.
 class MovedBanner extends HookConsumerWidget {
-  const new({required this.session, required this.rooms, super.key});
-  final LoomSession session;
+  const new({required this.rooms, super.key});
 
   /// The rooms on screen. The first that has moved is the one shown.
   final List<String> rooms;
@@ -40,6 +40,7 @@ class MovedBanner extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     ({String room, RoomMove to})? now;
     for (final String room in rooms) {
       final RoomMove? to = ref.watch(roomMoveProvider((session, room))).value;
@@ -125,7 +126,7 @@ class MovedBanner extends HookConsumerWidget {
         if (chat == null) {
           failed.value = true;
         } else {
-          openChat(c, session, chat, room: to, replace: true);
+          openChat(c, chat, room: to, replace: true);
         }
       } on Object {
         if (c.mounted) failed.value = true;
@@ -151,9 +152,7 @@ class MovedBanner extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(IterableProperty<String>("rooms", rooms));
+    properties.add(IterableProperty<String>("rooms", rooms));
   }
 }
 

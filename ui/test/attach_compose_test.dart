@@ -88,7 +88,6 @@ void main() {
         ],
         child: MaterialApp(
           home: Conversation(
-            session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
           ),
@@ -148,7 +147,6 @@ void main() {
           ],
           child: MaterialApp(
             home: Conversation(
-              session: session,
               person: person,
               initialRoom: person.routes.first.roomId,
             ),
@@ -227,7 +225,6 @@ void main() {
             ],
             child: MaterialApp(
               home: Conversation(
-                session: session,
                 person: person,
                 initialRoom: person.routes.first.roomId,
               ),

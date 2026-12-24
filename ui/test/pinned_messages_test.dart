@@ -76,7 +76,10 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      ),
     );
     MessageChoice? picked;
     Future<void> open({required bool? pinned}) async {
@@ -148,11 +151,7 @@ void main() {
           child: MaterialApp(
             home: MediaQuery(
               data: MediaQueryData(disableAnimations: still),
-              child: Conversation(
-                session: session,
-                person: group,
-                initialRoom: _group,
-              ),
+              child: Conversation(person: group, initialRoom: _group),
             ),
           ),
         ),
