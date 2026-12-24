@@ -76,6 +76,16 @@ class _Counting extends MockLoom {
   }
 }
 
+/// A session whose chats can't be read while it is [down].
+class _Unreachable extends _Counting {
+  bool down = true;
+  @override
+  Stream<List<TimelineEntry>> timeline({required String roomId}) {
+    final Stream<List<TimelineEntry>> entries = super.timeline(roomId: roomId);
+    return down ? Stream.error(StateError("offline")) : entries;
+  }
+}
+
 class _Replies extends MockLoom {
   final targets = <String>[];
   @override
@@ -1432,6 +1442,41 @@ void main() {
       check(s.timelines).deepEquals({for (final r in p.routes) r.roomId: 1});
     },
   );
+  test("a chat that failed to load is read again on reconnecting", () async {
+    final s = _Unreachable();
+    addTearDown(s.statuses.close);
+    final ProviderContainer c = containerFor(s);
+    final String room = s.book.contacts
+        .firstWhere((p) => p.id == "ines")
+        .routes
+        .first
+        .roomId;
+    final ProviderSubscription<AsyncValue<IList<Event>>> chat = c.listen(
+      timelineProvider(s, room),
+      (_, _) {},
+    );
+    Future<void> status(String value) async {
+      s.statuses.add(value);
+      await pumpEventQueue();
+    }
+
+    await status("error:offline");
+    check(chat.read().hasError).isTrue();
+    // Still offline: nothing is asked again.
+    await status("error:still offline");
+    check(s.timelines[room]).equals(1);
+
+    s.down = false;
+    await status("synced");
+    check(chat.read().hasError).isFalse();
+    check(chat.read().requireValue).isNotEmpty();
+    check(s.timelines[room]).equals(2);
+
+    // A chat that loaded is not read again.
+    await status("error:offline");
+    await status("synced");
+    check(s.timelines[room]).equals(2);
+  });
   test(
     "observing a failed command never replays it or fails another room",
     () async {

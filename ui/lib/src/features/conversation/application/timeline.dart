@@ -71,6 +71,15 @@ class Timeline extends _$Timeline {
         decode: (raw) => timelineFromCache(raw, roomChanges: roomChanges),
       );
     }
+    // A chat that failed to load is read again once its network is back.
+    var built = false;
+    ref.onDispose(
+      adapter.chat.listenConnection(ref, (connected) {
+        // The current status is reported before build returns.
+        if (built && connected && state.hasError) ref.invalidateSelf();
+      }),
+    );
+    built = true;
     return adapter.timeline(ref, roomId);
   }
 }
