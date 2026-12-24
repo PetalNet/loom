@@ -137,7 +137,7 @@ Widget customMark(String data, Network network, double size) {
   }
   if (art == null) return fallback;
   return ClipRRect(
-    borderRadius: BorderRadius.circular(size * .29),
+    borderRadius: BorderRadius.circular(markRadius(size)),
     child: SizedBox.square(dimension: size, child: art),
   );
 }

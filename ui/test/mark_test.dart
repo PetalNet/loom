@@ -1,4 +1,7 @@
+import "dart:ui" show PointerDeviceKind;
+
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_svg/flutter_svg.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
@@ -6,14 +9,23 @@ import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
-void main() {
-  Future<String?> badge(WidgetTester t, {required bool night}) async {
-    await t.pumpWidget(
-      MaterialApp(
-        theme: theme(night: night),
-        home: const Mark(Network.matrix),
+Widget _app(Widget child, {bool night = false, bool still = false}) =>
+    MaterialApp(
+      theme: theme(night: night),
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: still),
+        child: Center(child: child),
       ),
     );
+
+double _scale(WidgetTester t, Finder of) {
+  final box = t.renderObject<RenderBox>(of);
+  return box.getTransformTo(null).getMaxScaleOnAxis();
+}
+
+void main() {
+  Future<String?> badge(WidgetTester t, {required bool night}) async {
+    await t.pumpWidget(_app(const Mark(Network.matrix), night: night));
     // MaterialApp animates between themes.
     await t.pumpAndSettle();
     final loader = t.widget<SvgPicture>(find.byType(SvgPicture)).bytesLoader;
@@ -23,5 +35,193 @@ void main() {
   testWidgets("the Matrix badge follows the theme", (t) async {
     check(await badge(t, night: false)).equals("assets/badges/matrix.svg");
     check(await badge(t, night: true)).equals("assets/badges/matrix-dark.svg");
+  });
+
+  // #99: one rounded square for every network, whatever its art file is.
+  testWidgets("every network's mark is the same rounded square", (t) async {
+    await t.pumpWidget(
+      _app(
+        Wrap(children: [for (final n in Network.values) Mark(n, size: 40)]),
+      ),
+    );
+    final clips = t.widgetList<ClipRRect>(find.byType(ClipRRect)).toList();
+    check(clips).length.equals(Network.values.length);
+    for (final clip in clips) {
+      check(clip.borderRadius).equals(BorderRadius.circular(markRadius(40)));
+    }
+    for (final m in find.byType(Mark).evaluate()) {
+      check(m.size).equals(const Size.square(40));
+    }
+  });
+
+  testWidgets("every mark's art is bundled, dark variants too", (t) async {
+    for (final n in Network.values) {
+      for (final file in {n.badge, ?n.darkBadge}) {
+        final art = await rootBundle.load("assets/badges/$file");
+        check(because: "${n.label}: $file", art.lengthInBytes).isGreaterThan(0);
+      }
+    }
+  });
+
+  testWidgets("art that is only a glyph sits on the network's own square", (
+    t,
+  ) async {
+    await t.pumpWidget(_app(const Mark(Network.bluesky, size: 40)));
+    final tile = t.widget<ColoredBox>(
+      find.descendant(
+        of: find.byType(Mark),
+        matching: find.byType(ColoredBox),
+      ),
+    );
+    check(tile.color).equals(const Color(0xffffffff));
+    // The glyph keeps clear of the rounded corners.
+    check(t.getSize(find.byType(SvgPicture)).width).isLessThan(40);
+    check(
+      t.getSize(
+        find.descendant(
+          of: find.byType(Mark),
+          matching: find.byType(ColoredBox),
+        ),
+      ),
+    ).equals(const Size.square(40));
+
+    // Art that brings its own square fills the mark.
+    await t.pumpWidget(_app(const Mark(Network.signal, size: 40)));
+    await t.pumpAndSettle();
+    check(t.getSize(find.byType(SvgPicture))).equals(const Size.square(40));
+  });
+
+  testWidgets("a dark mark keeps an edge on a dark page", (t) async {
+    Future<Color> edge({required bool night}) async {
+      await t.pumpWidget(_app(const Mark(Network.twitter), night: night));
+      await t.pumpAndSettle();
+      final box = t.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byType(Mark),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      check(box.position).equals(DecorationPosition.foreground);
+      return (box.decoration as BoxDecoration).border!.top.color;
+    }
+
+    final night = await edge(night: true);
+    final day = await edge(night: false);
+    // Light on dark and dark on light, both faint.
+    check(night.computeLuminance()).isGreaterThan(.9);
+    check(day.computeLuminance()).isLessThan(.1);
+    check(night.a).isLessThan(.25);
+    check(day.a).isLessThan(.25);
+  });
+
+  testWidgets("a change of art cross-fades in place", (t) async {
+    await t.pumpWidget(_app(const Mark(Network.signal)));
+    await t.pumpWidget(_app(const Mark(Network.telegram)));
+    await t.pump(const Duration(milliseconds: 60));
+    // Both are there mid-way, in the same square.
+    final both = find.byType(SvgPicture);
+    check(both.evaluate()).length.equals(2);
+    check(t.getRect(both.first)).equals(t.getRect(both.last));
+    check(t.getSize(find.byType(Mark))).equals(const Size.square(20));
+    await t.pumpAndSettle();
+    check(find.byType(SvgPicture).evaluate()).length.equals(1);
+
+    // Reduced motion: swapped at once.
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(_app(const Mark(Network.telegram), still: true));
+    await t.pumpWidget(_app(const Mark(Network.signal), still: true));
+    await t.pump();
+    await t.pump();
+    check(t.hasRunningAnimations).isFalse();
+    check(find.byType(SvgPicture).evaluate()).length.equals(1);
+  });
+
+  testWidgets("a mark lifts under the pointer and settles back", (t) async {
+    await t.pumpWidget(_app(const Mark(Network.signal, size: 40)));
+    final art = find.byType(SvgPicture);
+    check(_scale(t, art)).equals(1);
+
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(t.getCenter(find.byType(Mark)));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    // On its way: neither still nor already there.
+    check(_scale(t, art))
+      ..isGreaterThan(1)
+      ..isLessThan(1.1);
+    await t.pumpAndSettle();
+    check(_scale(t, art)).isCloseTo(1.1, .001);
+    // Its box, and so everything around it, stays where it was.
+    check(t.getSize(find.byType(Mark))).equals(const Size.square(40));
+
+    await mouse.moveTo(Offset.zero);
+    await t.pumpAndSettle();
+    check(_scale(t, art)).equals(1);
+  });
+
+  testWidgets("a mark bumps once when its chat's unread count rises", (
+    t,
+  ) async {
+    Widget row(int unread, {bool still = false}) => _app(
+      MarkBump(count: unread, child: const Mark(Network.signal, size: 40)),
+      still: still,
+    );
+    final art = find.byType(SvgPicture);
+    await t.pumpWidget(row(0));
+    check(_scale(t, art)).equals(1);
+
+    await t.pumpWidget(row(1));
+    await t.pump(const Duration(milliseconds: 100));
+    check(_scale(t, art)).isGreaterThan(1.05);
+    await t.pumpAndSettle();
+    check(_scale(t, art)).equals(1);
+
+    // Reading the chat moves nothing.
+    await t.pumpWidget(row(0));
+    await t.pump(const Duration(milliseconds: 100));
+    check(_scale(t, art)).equals(1);
+    check(t.hasRunningAnimations).isFalse();
+
+    // Nor does a new message under reduced motion.
+    await t.pumpWidget(row(0, still: true));
+    await t.pumpWidget(row(3, still: true));
+    await t.pump(const Duration(milliseconds: 100));
+    check(_scale(t, art)).equals(1);
+    check(t.hasRunningAnimations).isFalse();
+  });
+
+  // #396: a soft cut-out, not a hard ring.
+  testWidgets("a mark on a photo sits in a soft cut-out of the page", (
+    t,
+  ) async {
+    await t.pumpWidget(
+      _app(
+        const MarkWrap(
+          size: 14,
+          ring: 1.5,
+          child: Mark(Network.matrix, size: 14),
+        ),
+        night: true,
+      ),
+    );
+    check(t.getSize(find.byType(MarkWrap))).equals(const Size.square(17));
+    final wrap = t.widget<DecoratedBox>(
+      find.descendant(
+        of: find.byType(MarkWrap),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox && w.position == DecorationPosition.background,
+        ),
+      ),
+    );
+    final decoration = wrap.decoration as BoxDecoration;
+    // No fill and no border: only the page's colour, fading out.
+    check(decoration.color).isNull();
+    check(decoration.border).isNull();
+    final fade = decoration.boxShadow!.single;
+    check(fade.color).equals(theme(night: true).scaffoldBackgroundColor);
+    check(fade.blurRadius).isGreaterThan(0);
   });
 }

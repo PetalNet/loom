@@ -5,27 +5,25 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 import "../features/session/domain/session.dart";
 
-/// A network badge: the real app icon in Beeper's rounded-square style
-/// (locked 12-02 18:52 to 18:57; icons from the design lab set).
-/// Only unrecognized protocols use the generic bridge mark.
-class Mark extends StatelessWidget {
+/// Every mark's corner radius: one rounded square, whatever shape the art
+/// file itself has (#99).
+double markRadius(double size) => size * .35;
+
+/// A network badge: the network's own mark in one rounded-square treatment
+/// (#99). Art that is only a glyph sits on the network's [Network.tile]; all
+/// of it is clipped to [markRadius] and takes a hairline edge, so a dark mark
+/// on a dark surface or a white one on a light surface keeps its outline
+/// (#396). A mark black on white has a dark variant. It lifts a little under
+/// a pointer, and a change of art (the theme, another network) cross-fades in
+/// place. Only unrecognized protocols use the generic bridge mark.
+class Mark extends StatefulWidget {
   const new(this.net, {this.size = 20, this.element = false, super.key});
   final Network net;
   final double size;
   final bool element;
+
   @override
-  Widget build(BuildContext c) {
-    final badge = c.dark ? net.darkBadge ?? net.badge : net.badge;
-    return Semantics(
-      label: element ? "Element" : net.label,
-      image: true,
-      child: element
-          ? SvgPicture.asset("assets/element.svg", width: size, height: size)
-          : badge.endsWith(".png")
-          ? Image.asset("assets/badges/$badge", width: size, height: size)
-          : SvgPicture.asset("assets/badges/$badge", width: size, height: size),
-    );
-  }
+  State<Mark> createState() => _MarkState();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -35,6 +33,172 @@ class Mark extends StatelessWidget {
       ..add(DoubleProperty("size", size))
       ..add(DiagnosticsProperty<bool>("element", element));
   }
+}
+
+class _MarkState extends State<Mark> {
+  var _hover = false;
+
+  @override
+  Widget build(BuildContext c) {
+    final Mark(:net, :size, :element) = widget;
+    final dark = c.dark;
+    final asset = element
+        ? "assets/element.svg"
+        : "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
+    final tile = element ? null : net.tile;
+    final inner = tile == null ? size : size * (1 - 2 * net.inset);
+    Widget art = asset.endsWith(".png")
+        ? Image.asset(asset, width: inner, height: inner)
+        : SvgPicture.asset(asset, width: inner, height: inner);
+    if (tile != null) {
+      art = ColoredBox(
+        color: Color(tile),
+        child: Center(child: art),
+      );
+    } else if (net.bleed != 1) {
+      art = Transform.scale(scale: net.bleed, child: art);
+    }
+    final radius = BorderRadius.circular(markRadius(size));
+    final still = MediaQuery.disableAnimationsOf(c);
+    return Semantics(
+      label: element ? "Element" : net.label,
+      image: true,
+      child: MouseRegion(
+        // The chip or row under the mark keeps its own hover.
+        opaque: false,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: _hover ? 1.1 : 1),
+          duration: still ? Duration.zero : const Duration(milliseconds: 150),
+          curve: swift,
+          builder: (_, scale, child) =>
+              Transform.scale(scale: scale, child: child),
+          child: SizedBox.square(
+            dimension: size,
+            child: AnimatedSwitcher(
+              duration: still
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              switchInCurve: swift,
+              switchOutCurve: swift,
+              child: DecoratedBox(
+                key: ValueKey(asset),
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: dark
+                        ? const Color(0x29ffffff)
+                        : const Color(0x14000000),
+                    width: size < 24 ? .5 : 1,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: SizedBox.square(dimension: size, child: art),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The soft cut-out a mark sits in on a photo (#396): the page's own colour
+/// right around the mark, fading out over [ring] instead of ending in a hard
+/// ring, so the photo seems to wrap it. Takes [ring] of room on every side.
+class MarkWrap extends StatelessWidget {
+  const new({
+    required this.size,
+    required this.ring,
+    required this.child,
+    super.key,
+  });
+  final double size;
+  final double ring;
+  final Widget child;
+  @override
+  Widget build(BuildContext c) => Padding(
+    padding: EdgeInsets.all(ring),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(markRadius(size)),
+        boxShadow: [
+          BoxShadow(
+            color: Theme.of(c).scaffoldBackgroundColor,
+            blurRadius: ring,
+            spreadRadius: ring * .75,
+          ),
+        ],
+      ),
+      child: child,
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty("size", size))
+      ..add(DoubleProperty("ring", ring));
+  }
+}
+
+/// Bumps [child], a chat's marks, once each time [count] goes up: a new
+/// unread message makes its network's mark swell and settle (#99). Nothing
+/// moves under reduced motion, or when the count falls.
+class MarkBump extends StatefulWidget {
+  const new({required this.count, required this.child, super.key});
+  final int count;
+  final Widget child;
+
+  @override
+  State<MarkBump> createState() => _MarkBumpState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(IntProperty("count", count));
+  }
+}
+
+class _MarkBumpState extends State<MarkBump>
+    with SingleTickerProviderStateMixin {
+  late final _run = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+  late final Animation<double> _scale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween<double>(begin: 1, end: 1.2).chain(CurveTween(curve: swift)),
+      weight: 35,
+    ),
+    TweenSequenceItem(
+      tween: Tween<double>(begin: 1.2, end: 1).chain(CurveTween(curve: swift)),
+      weight: 65,
+    ),
+  ]).animate(_run);
+
+  @override
+  void didUpdateWidget(MarkBump old) {
+    super.didUpdateWidget(old);
+    if (widget.count > old.count && !MediaQuery.disableAnimationsOf(context)) {
+      _run.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _run.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) =>
+      ScaleTransition(scale: _scale, child: widget.child);
 }
 
 /// A network's [mark] with Beeper's own on its lower left corner, for a

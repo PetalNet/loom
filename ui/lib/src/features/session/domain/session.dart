@@ -220,11 +220,11 @@ enum Network {
   whatsapp("WhatsApp", "whatsapp.svg"),
   linkedin("LinkedIn", "linkedin.svg"),
   twitter("X", "x.svg"),
-  bluesky("Bluesky", "bluesky.svg"),
+  bluesky("Bluesky", "bluesky.svg", tile: 0xffffffff),
   // Messages icon from https://support.apple.com/messages (Apple).
-  imessage("iMessage", "imessage.png"),
-  irc("IRC", "irc.png"),
-  teams("Microsoft Teams", "teams.svg"),
+  imessage("iMessage", "imessage.png", bleed: 1.1),
+  irc("IRC", "irc.png", tile: 0xff202124, inset: .2),
+  teams("Microsoft Teams", "teams.svg", tile: 0xffffffff, inset: .12),
   groupme("GroupMe", "groupme.svg"),
   tumblr("Tumblr", "tumblr-automattic.svg"),
   line("LINE", "line.svg"),
@@ -252,13 +252,30 @@ enum Network {
   bridge("Bridge", "generic-matrix-bridge.svg"),
   snapchat("Snapchat", "snapchat.svg");
 
-  new(this.label, this.badge, {this.darkBadge});
+  new(
+    this.label,
+    this.badge, {
+    this.darkBadge,
+    this.tile,
+    this.inset = .16,
+    this.bleed = 1,
+  });
 
   final String label;
   final String badge;
 
   /// The dark theme's variant, for marks that are black on white.
   final String? darkBadge;
+
+  /// The ARGB colour of the square behind art that is only a glyph, which
+  /// sits [inset] of the mark's width in from each edge. Null for art that
+  /// brings its own square.
+  final int? tile;
+  final double inset;
+
+  /// How far to enlarge art whose own square stops short of its edges, so
+  /// it fills the mark like the rest.
+  final double bleed;
 
   /// Loom has no logo for it, so a bridge's own icon is better.
   bool get generic => badge == "generic-matrix-bridge.svg";

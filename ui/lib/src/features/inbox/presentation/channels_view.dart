@@ -531,12 +531,9 @@ class _ServerMark extends StatelessWidget {
             Positioned(
               right: 0,
               bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.all(1.5),
-                decoration: BoxDecoration(
-                  color: Theme.of(c).scaffoldBackgroundColor,
-                  borderRadius: BorderRadius.circular(14 * .35 + 1.5),
-                ),
+              child: MarkWrap(
+                size: 14,
+                ring: 1.5,
                 child: Mark(net, size: 14),
               ),
             ),

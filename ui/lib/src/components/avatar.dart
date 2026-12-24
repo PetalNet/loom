@@ -34,6 +34,7 @@ class Avatar extends ConsumerWidget {
     this.active,
     this.onlyBadge,
     this.photoSource,
+    this.unread = 0,
     super.key,
   });
   final Contact p;
@@ -45,6 +46,10 @@ class Avatar extends ConsumerWidget {
   /// A media source to show when the room itself has no avatar, such as a
   /// DM partner's avatar taken from their messages.
   final String? photoSource;
+
+  /// The chat's unread count where the avatar stands for a chat row: its
+  /// marks bump when it rises.
+  final int unread;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final art = ref.watch(avatarArtProvider);
@@ -80,7 +85,7 @@ class Avatar extends ConsumerWidget {
     final extra = nets.length > 3 ? nets.length - 2 : 0;
     final shown = nets.take(extra > 0 ? 2 : 3).toList().reversed.toList();
     // Mock geometry: a 16 dp badge on 40 dp avatars, 20 dp on 64 dp pins,
-    // cut out of the avatar by a 2 dp surface ring. The ring sits inside
+    // cut out of the avatar by a soft 2 dp fade of the surface ([MarkWrap]). The ring sits inside
     // the avatar's square bounds so nothing pokes past its lower-right
     // edge (review 12-03); more networks fan out to the left.
     // Small avatars take a 14 dp mark and a 1.5 dp ring, inside the
@@ -198,7 +203,6 @@ class Avatar extends ConsumerWidget {
             )
           : _initial(p, size, icon),
     );
-    final bg = Theme.of(c).scaffoldBackgroundColor;
     return SizedBox(
       width: size,
       height: size,
@@ -220,68 +224,66 @@ class Avatar extends ConsumerWidget {
             Positioned(
               bottom: 0,
               right: 0,
-              child: SizedBox(
-                width: mark + 2 * ring + (shown.length - 1) * step + chip,
-                height: mark + 2 * ring,
-                child: Stack(
-                  children: [
-                    // The +N chip tucks behind the last mark, with its
-                    // count centred in the part left showing.
-                    if (extra > 0)
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        child: Container(
-                          padding: EdgeInsets.all(ring),
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(
-                              mark * .35 + ring,
-                            ),
-                          ),
-                          child: Container(
-                            width: mark,
-                            height: mark,
-                            alignment: Alignment.centerLeft,
-                            decoration: BoxDecoration(
-                              color: Theme.of(c)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(mark * .35),
-                            ),
-                            child: SizedBox(
-                              width: chip - ring,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  "+$extra",
-                                  style: type(
-                                    mark * .55,
-                                    FontWeight.w700,
-                                    Theme.of(c).colorScheme.onSurface,
-                                  ).copyWith(height: 1),
+              // The marks swell together when a message arrives unread.
+              child: MarkBump(
+                count: unread,
+                child: SizedBox(
+                  width: mark + 2 * ring + (shown.length - 1) * step + chip,
+                  height: mark + 2 * ring,
+                  child: Stack(
+                    // The soft cut-out fades out past the marks' own box.
+                    clipBehavior: Clip.none,
+                    children: [
+                      // The +N chip tucks behind the last mark, with its
+                      // count centred in the part left showing.
+                      if (extra > 0)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          child: MarkWrap(
+                            size: mark,
+                            ring: ring,
+                            child: Container(
+                              width: mark,
+                              height: mark,
+                              alignment: Alignment.centerLeft,
+                              decoration: BoxDecoration(
+                                color: Theme.of(c)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(
+                                  markRadius(mark),
+                                ),
+                              ),
+                              child: SizedBox(
+                                width: chip - ring,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    "+$extra",
+                                    style: type(
+                                      mark * .55,
+                                      FontWeight.w700,
+                                      Theme.of(c).colorScheme.onSurface,
+                                    ).copyWith(height: 1),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    for (final (i, n) in shown.indexed)
-                      Positioned(
-                        right: (shown.length - 1 - i) * step,
-                        top: 0,
-                        child: Container(
-                          padding: EdgeInsets.all(ring),
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(
-                              mark * .35 + ring,
-                            ),
+                      for (final (i, n) in shown.indexed)
+                        Positioned(
+                          right: (shown.length - 1 - i) * step,
+                          top: 0,
+                          child: MarkWrap(
+                            size: mark,
+                            ring: ring,
+                            child: badge(n),
                           ),
-                          child: badge(n),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -298,6 +300,7 @@ class Avatar extends ConsumerWidget {
       ..add(DoubleProperty("size", size))
       ..add(DiagnosticsProperty<bool>("badges", badges))
       ..add(StringProperty("photoSource", photoSource))
+      ..add(IntProperty("unread", unread))
       ..add(StringProperty("onlyBadge", onlyBadge))
       ..add(StringProperty("active", active));
   }

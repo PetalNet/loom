@@ -997,6 +997,7 @@ class Inbox extends HookConsumerWidget {
                                                                   ?.latest
                                                                   .roomId,
                                                               onlyBadge: badge,
+                                                              unread: unread,
                                                             ),
                                                           ),
                                                         ),
@@ -1617,7 +1618,12 @@ class _InboxRow extends HookWidget {
             )
           else if (compact)
             pickable(
-              Avatar(contact, size: 36, active: roomId),
+              Avatar(
+                contact,
+                size: 36,
+                active: roomId,
+                unread: unread,
+              ),
               36,
               live: hero,
             )
@@ -1627,7 +1633,12 @@ class _InboxRow extends HookWidget {
                 enabled: hero,
                 child: Hero(
                   tag: contact.id,
-                  child: Avatar(contact, size: 40, active: roomId),
+                  child: Avatar(
+                    contact,
+                    size: 40,
+                    active: roomId,
+                    unread: unread,
+                  ),
                 ),
               ),
               40,
