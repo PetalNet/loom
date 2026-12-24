@@ -343,6 +343,7 @@ class _ChannelsView extends HookConsumerWidget {
             const SliverToBoxAdapter(child: Section("Active now")),
             SliverList.builder(
               itemCount: active.length,
+              findChildIndexCallback: _rowIndex(active, prefix: "active "),
               itemBuilder: (_, i) => row(
                 active[i],
                 prefix: "active ",

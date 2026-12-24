@@ -182,9 +182,14 @@ class _MarkBumpState extends State<MarkBump>
     ),
   ]).animate(_run);
 
+  /// The marks have been on screen: one added from here on is new to the
+  /// chat, not part of a row that is only now being built.
+  var _shown = false;
+
   @override
   void didUpdateWidget(MarkBump old) {
     super.didUpdateWidget(old);
+    _shown = true;
     if (widget.count > old.count && !MediaQuery.disableAnimationsOf(context)) {
       _run.forward(from: 0);
     }
@@ -193,6 +198,52 @@ class _MarkBumpState extends State<MarkBump>
   @override
   void dispose() {
     _run.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) =>
+      ScaleTransition(scale: _scale, child: widget.child);
+}
+
+/// Grows [child], one of a chat's marks, out of nothing when it joins marks
+/// already on screen inside a [MarkBump]: a network the chat has just gained
+/// (#99). A mark that comes with its row, as a list scrolls or first loads,
+/// is simply there, and so is every mark under reduced motion.
+class MarkAppear extends StatefulWidget {
+  const new({required this.child, super.key});
+  final Widget child;
+
+  @override
+  State<MarkAppear> createState() => _MarkAppearState();
+}
+
+class _MarkAppearState extends State<MarkAppear>
+    with SingleTickerProviderStateMixin {
+  late final _grow = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    value: 1,
+  );
+  late final _scale = CurvedAnimation(parent: _grow, curve: swift);
+  var _placed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_placed) return;
+    _placed = true;
+    final joins =
+        context.findAncestorStateOfType<_MarkBumpState>()?._shown ?? false;
+    if (joins && !MediaQuery.disableAnimationsOf(context)) {
+      _grow.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scale.dispose();
+    _grow.dispose();
     super.dispose();
   }
 

@@ -4,7 +4,9 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_svg/flutter_svg.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
@@ -189,6 +191,66 @@ void main() {
     await t.pumpWidget(row(3, still: true));
     await t.pump(const Duration(milliseconds: 100));
     check(_scale(t, art)).equals(1);
+    check(t.hasRunningAnimations).isFalse();
+  });
+
+  testWidgets("a mark a chat gains grows in beside the ones it had", (
+    t,
+  ) async {
+    Contact chat(List<Network> nets) => (
+      id: "tide",
+      name: "Tide Pool",
+      kind: Kind.chats,
+      routes: [
+        for (final n in nets) (roomId: "!${n.name}:x", network: n, handle: ""),
+      ],
+    );
+    Widget row(List<Network> nets, {bool still = false}) => ProviderScope(
+      child: _app(Avatar(chat(nets), size: 40), still: still),
+    );
+    Finder mark(Network n) =>
+        find.byWidgetPredicate((w) => w is Mark && w.net == n);
+
+    // How wide the mark is drawn: 14 at rest.
+    double drawn(Network n) => t.getRect(mark(n)).width;
+
+    // A row that is built with its marks shows them at once.
+    await t.pumpWidget(row([Network.signal]));
+    check(t.hasRunningAnimations).isFalse();
+    check(drawn(Network.signal)).equals(14);
+    final rest = t.getTopLeft(mark(Network.signal));
+
+    // The chat gains a network: the new mark takes the corner and the one
+    // it had slides over, both under way in the same frame.
+    await t.pumpWidget(row([Network.whatsapp, Network.signal]));
+    await t.pump(const Duration(milliseconds: 50));
+    check(drawn(Network.whatsapp))
+      ..isGreaterThan(0)
+      ..isLessThan(14);
+    check(drawn(Network.signal)).equals(14);
+    final moving = t.getTopLeft(mark(Network.signal)).dx;
+    await t.pumpAndSettle();
+    check(drawn(Network.whatsapp)).equals(14);
+    check(t.getTopLeft(mark(Network.whatsapp))).equals(rest);
+    final moved = t.getTopLeft(mark(Network.signal)).dx;
+    check(moved).isLessThan(rest.dx);
+    check(moving)
+      ..isLessThan(rest.dx)
+      ..isGreaterThan(moved);
+
+    // A chat with no mark yet: its first grows in too.
+    await t.pumpWidget(row([]));
+    await t.pumpWidget(row([Network.signal]));
+    await t.pump(const Duration(milliseconds: 50));
+    check(drawn(Network.signal)).isLessThan(14);
+    await t.pumpAndSettle();
+
+    // Under reduced motion every mark is simply in its place.
+    await t.pumpWidget(row([Network.signal], still: true));
+    await t.pumpWidget(row([Network.whatsapp, Network.signal], still: true));
+    await t.pump();
+    check(drawn(Network.whatsapp)).equals(14);
+    check(t.getTopLeft(mark(Network.signal)).dx).equals(moved);
     check(t.hasRunningAnimations).isFalse();
   });
 

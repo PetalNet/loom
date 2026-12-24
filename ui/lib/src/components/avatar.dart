@@ -221,7 +221,9 @@ class Avatar extends ConsumerWidget {
             )
           else
             ClipOval(child: tile),
-          if (badges && nets.isNotEmpty)
+          // There with no marks too, so a chat's first one grows in like
+          // any later one.
+          if (badges)
             Positioned(
               bottom: 0,
               right: 0,
@@ -229,7 +231,9 @@ class Avatar extends ConsumerWidget {
               child: MarkBump(
                 count: unread,
                 child: SizedBox(
-                  width: mark + 2 * ring + (shown.length - 1) * step + chip,
+                  width: nets.isEmpty
+                      ? 0
+                      : mark + 2 * ring + (shown.length - 1) * step + chip,
                   height: mark + 2 * ring,
                   child: Stack(
                     // The soft cut-out fades out past the marks' own box.
@@ -239,48 +243,60 @@ class Avatar extends ConsumerWidget {
                       // count centred in the part left showing.
                       if (extra > 0)
                         Positioned(
+                          key: const ValueKey("more"),
                           left: 0,
                           top: 0,
-                          child: MarkWrap(
-                            size: mark,
-                            ring: ring,
-                            child: Container(
-                              width: mark,
-                              height: mark,
-                              alignment: Alignment.centerLeft,
-                              decoration: BoxDecoration(
-                                color: Theme.of(c)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(
-                                  markRadius(mark),
+                          child: MarkAppear(
+                            child: MarkWrap(
+                              size: mark,
+                              ring: ring,
+                              child: Container(
+                                width: mark,
+                                height: mark,
+                                alignment: Alignment.centerLeft,
+                                decoration: BoxDecoration(
+                                  color: Theme.of(c)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(
+                                    markRadius(mark),
+                                  ),
                                 ),
-                              ),
-                              child: SizedBox(
-                                width: chip - ring,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    "+$extra",
-                                    style: type(
-                                      mark * .55,
-                                      FontWeight.w700,
-                                      Theme.of(c).colorScheme.onSurface,
-                                    ).copyWith(height: 1),
+                                child: SizedBox(
+                                  width: chip - ring,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      "+$extra",
+                                      style: type(
+                                        mark * .55,
+                                        FontWeight.w700,
+                                        Theme.of(c).colorScheme.onSurface,
+                                      ).copyWith(height: 1),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
+                      // A mark the chat gains grows in while the ones
+                      // before it slide over to make room, in one move.
                       for (final (i, n) in shown.indexed)
-                        Positioned(
+                        AnimatedPositioned(
+                          key: ValueKey(n.roomId),
+                          duration: MediaQuery.disableAnimationsOf(c)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 200),
+                          curve: swift,
                           right: (shown.length - 1 - i) * step,
                           top: 0,
-                          child: MarkWrap(
-                            size: mark,
-                            ring: ring,
-                            child: badge(n),
+                          child: MarkAppear(
+                            child: MarkWrap(
+                              size: mark,
+                              ring: ring,
+                              child: badge(n),
+                            ),
                           ),
                         ),
                     ],

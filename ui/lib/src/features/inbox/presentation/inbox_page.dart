@@ -1275,6 +1275,9 @@ class Inbox extends HookConsumerWidget {
                                     else if (!channelsTab)
                                       SliverList.builder(
                                         itemCount: visible.length,
+                                        findChildIndexCallback: _rowIndex(
+                                          visible,
+                                        ),
                                         itemBuilder: (c, i) {
                                           final r = visible[i];
                                           // Search says which server a channel is in; elsewhere
@@ -1397,6 +1400,20 @@ double _pinHeight(BuildContext c) {
 
 /// Unread count: a 20 dp primary pill (desktop9 rows and grid), taller with
 /// large text.
+/// Where each of [rows] is in its list now, by its row's key ([prefix] and
+/// the contact's ID). A list built on demand only moves a row whose place
+/// changed when told where it went; otherwise it builds the row again from
+/// nothing, and what the row was doing (the swell of its marks when a
+/// message arrives unread and lifts it to the top, #99) is lost.
+int? Function(Key) _rowIndex(List<ThreadRow> rows, {String prefix = ""}) {
+  Map<String, int>? at;
+  return (key) => key is ValueKey<String>
+      ? (at ??= {
+          for (final (i, r) in rows.indexed) "$prefix${r.contact.id}": i,
+        })[key.value]
+      : null;
+}
+
 class _Count extends StatelessWidget {
   const new(this.n);
   final int n;

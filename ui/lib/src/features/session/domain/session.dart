@@ -243,7 +243,10 @@ enum Network {
   qq("QQ", "qq.svg"),
   rocketchat("Rocket.Chat", "rocketchat.svg"),
 
-  // Named, but no free mark exists: these show the bridge's own icon.
+  // Named, but with no art in assets/badges: these show the generic bridge
+  // mark. #99 stays open for them. Their marks were not found under a
+  // licence that is safe for F-Droid, and none is drawn from memory; each
+  // needs art from the owner or a licence to point at.
   twilio("Twilio", "generic-matrix-bridge.svg"),
   skype("Skype", "generic-matrix-bridge.svg"),
   tox("Tox", "generic-matrix-bridge.svg"),
