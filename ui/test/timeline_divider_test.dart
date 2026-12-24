@@ -29,6 +29,7 @@ Event _event(
   body: body ?? id,
   time: time,
   delivery: delivery,
+  written: null,
   uploadPercent: null,
   readAt: null,
   reactions: const {},

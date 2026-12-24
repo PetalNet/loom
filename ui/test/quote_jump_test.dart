@@ -32,6 +32,7 @@ void main() {
     body: id,
     time: DateTime(2026),
     delivery: own ? Delivery.sent : Delivery.received,
+    written: null,
     uploadPercent: null,
     readAt: null,
     media: media,

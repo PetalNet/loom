@@ -14,7 +14,9 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/ago.dart";
 import "../../../components/context_menu.dart";
+import "../../../components/loom_dialog.dart";
 import "../../../components/unfold.dart";
 import "../../session/domain/session.dart";
 import "body_blocks.dart";
@@ -48,6 +50,9 @@ enum MessageAction implements MessageChoice {
 
   /// Hold Copy on a long message: open the full-screen Select text view.
   selectLong,
+
+  /// When it was sent, and written if it waited (#461).
+  info,
 }
 
 /// The locked long-press mock (longpress3): six quick reactions in a pill,
@@ -184,7 +189,7 @@ Future<MessageChoice?> showMessageMenu(
     MenuEntry(Symbols.forward_rounded, "Forward", null),
     MenuEntry(Symbols.push_pin_rounded, "Pin", null),
     MenuEntry(Symbols.check_circle_rounded, "Select", null),
-    MenuEntry(Symbols.info_rounded, "Info", null),
+    MenuEntry(Symbols.info_rounded, "Info", MessageAction.info),
   ];
   if (at != null) {
     final picked = await showContextMenu(
@@ -226,6 +231,44 @@ Future<MessageChoice?> showMessageMenu(
     ),
     transitionBuilder: (c, a, _, child) =>
         FadeTransition(opacity: a, child: child),
+  );
+}
+
+/// When [e] was sent. The timeline is in that order, but a message that waited
+/// for a connection shows when it was written, so both are here.
+Future<void> showMessageInfo(BuildContext context, Event e) {
+  final now = DateTime.now();
+  String at(DateTime t) => "${dayLabel(t, now)} · ${clock(t)}";
+  final unsent =
+      e.eventId == null &&
+      (e.delivery == Delivery.queued || e.delivery == Delivery.failed);
+  final written = unsent ? e.time : e.written;
+  return showLoomDialog<void>(
+    context: context,
+    constraints: const BoxConstraints(maxWidth: 400),
+    builder: (c) => SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const LoomDialogHeader(title: "Info"),
+          for (final (icon, title, detail) in [
+            if (written != null) (Symbols.edit_rounded, "Written", at(written)),
+            (
+              Symbols.schedule_rounded,
+              "Sent",
+              unsent ? "Not sent yet" : at(e.time),
+            ),
+          ])
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: Icon(icon),
+              title: Text(title),
+              subtitle: Text(detail),
+            ),
+        ],
+      ),
+    ),
   );
 }
 

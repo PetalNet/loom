@@ -37,6 +37,7 @@ Event _event(
   body: id,
   time: time ?? DateTime(2026),
   delivery: Delivery.received,
+  written: null,
   uploadPercent: null,
   readAt: null,
   media: MediaInfo(

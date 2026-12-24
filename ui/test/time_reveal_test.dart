@@ -4,6 +4,7 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/ago.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
@@ -25,6 +26,7 @@ void main() {
     bool own = false,
     Delivery? delivery,
     DateTime? readAt,
+    DateTime? written,
   }) => (
     id: id,
     roomId: room,
@@ -32,6 +34,7 @@ void main() {
     body: id,
     time: DateTime(2026, 1, 5, 9, 41),
     delivery: delivery ?? (own ? Delivery.sent : Delivery.received),
+    written: written,
     uploadPercent: null,
     readAt: readAt,
     media: media,
@@ -104,6 +107,27 @@ void main() {
             .isGreaterOrEqual(screen(t));
       }
     }
+  });
+
+  testWidgets("a message that waited offline shows when it was written, and "
+      "its info when it was sent (#461)", (t) async {
+    await show(t, [
+      event("online", own: true),
+      event("today", own: true, written: DateTime(2026, 1, 5, 7, 5)),
+      event("before", written: DateTime(2026, 1, 4, 23, 50)),
+    ]);
+    final shown = {for (final e in times.evaluate()) (e.widget as Text).data!};
+    final day = dayLabel(DateTime(2026, 1, 4), DateTime.now());
+    check(shown).unorderedEquals({"9:41", "7:05", "$day 11:50"});
+
+    await t.longPress(find.text("today"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("More"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Info"));
+    await t.pumpAndSettle();
+    check(find.textContaining("7:05").hitTestable()).findsOne();
+    check(find.textContaining("9:41").hitTestable()).findsOne();
   });
 
   testWidgets("a sideways swipe slides every row together and shows each "

@@ -152,6 +152,7 @@ List<Event> localEvents(
               _ => "file",
             },
       media: media,
+      written: null,
       uploadPercent: null,
       readAt: null,
       readers: [if (read) ReadReceipt(userId: d.peer)],

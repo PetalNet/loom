@@ -183,7 +183,11 @@ pub struct TimelineEntry {
     /// The sender's avatar, a media source for `LoomSession.mediaBytes`.
     pub sender_avatar: Option<String>,
     pub body: String,
+    /// The server's time, or for one not sent yet, when it was written.
     pub ts: u64,
+    /// When it was written, if it waited for a connection before it was sent
+    /// (#461). Always before `ts`.
+    pub written: Option<u64>,
     pub is_own: bool,
     pub kind: String,
     pub send_state: Option<String>,
@@ -556,6 +560,7 @@ impl LoomSession {
                             sender_avatar: i.sender_avatar,
                             body: i.body,
                             ts: i.ts,
+                            written: i.written,
                             is_own: i.is_own,
                             kind: i.kind,
                             send_state: i.send_state,

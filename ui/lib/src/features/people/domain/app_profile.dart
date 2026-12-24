@@ -80,6 +80,7 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
       body: emoteLineAs(e.body, was, now),
       time: e.time,
       delivery: e.delivery,
+      written: e.written,
       uploadPercent: e.uploadPercent,
       readAt: e.readAt,
       reactions: e.reactions,

@@ -66,6 +66,7 @@ void main() {
       body: "here is an outsider audit",
       time: DateTime(2026),
       delivery: Delivery.received,
+      written: null,
       uploadPercent: null,
       readAt: null,
       // A bridged name can carry a path; only the last part is used.

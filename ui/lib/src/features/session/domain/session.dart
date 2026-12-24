@@ -298,8 +298,14 @@ typedef Event = ({
   String id,
   String roomId,
   String body,
+
+  /// The server's time, which orders the timeline.
   DateTime time,
   Delivery delivery,
+
+  /// When it was written, if it waited for a connection before it was sent
+  /// (#461).
+  DateTime? written,
 
   /// Transient SDK upload progress for an outgoing local echo. Even at 100
   /// the server may still be processing the message.

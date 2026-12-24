@@ -112,7 +112,7 @@ class Lightbox extends HookWidget {
     final h = media.height ?? 0;
     final odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
     final subtitle = [
-      "${dayLabel(e.time, now)} ${clock(e.time)}",
+      "${dayLabel(e.written ?? e.time, now)} ${clock(e.written ?? e.time)}",
       if (media.durationMs case final d?)
         _length(Duration(milliseconds: d.toInt())),
       if (odd) "$w × $h",
@@ -576,6 +576,11 @@ class Lightbox extends HookWidget {
                 "Sent ${dayLabel(e.time, DateTime.now())} · ${clock(e.time)}",
                 sender(e),
               ),
+              if (e.written case final t?)
+                row(
+                  Symbols.edit_rounded,
+                  "Written ${dayLabel(t, DateTime.now())} · ${clock(t)}",
+                ),
               row(
                 Symbols.image_rounded,
                 size.isEmpty ? m.filename : size,

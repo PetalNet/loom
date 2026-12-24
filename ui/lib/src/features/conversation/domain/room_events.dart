@@ -138,6 +138,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.id == b.id &&
     a.body == b.body &&
     a.ts == b.ts &&
+    a.written == b.written &&
     a.kind == b.kind &&
     a.isOwn == b.isOwn &&
     a.sender == b.sender &&
@@ -163,6 +164,11 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     _sameIn(a.tapbacks, b.tapbacks) &&
     _sameIn(a.readBy, b.readBy) &&
     _sameIn(a.readReceipts, b.readReceipts);
+
+DateTime? _writtenAt(TimelineEntry e) => switch (e.written) {
+  final ts? => DateTime.fromMillisecondsSinceEpoch(ts.toInt()),
+  null => null,
+};
 
 // The live SDK uses "sending:N" for upload progress. Old clients and the
 // disk cache only know "sending", which remains a valid indeterminate state.
@@ -250,6 +256,7 @@ class RoomEvents {
               "delivered" => Delivery.delivered,
               _ => Delivery.sent,
             },
+      written: _writtenAt(e),
       uploadPercent: _uploadPercent(e),
       readAt: null,
       reactions: same(was?.reactions, e.reactions),

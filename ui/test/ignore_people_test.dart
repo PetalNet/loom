@@ -23,6 +23,7 @@ Event _event({String? sender = _theo, bool own = false}) => (
   body: "Recorder's ready.",
   time: DateTime(2026),
   delivery: own ? Delivery.sent : Delivery.received,
+  written: null,
   uploadPercent: null,
   readAt: null,
   media: null,

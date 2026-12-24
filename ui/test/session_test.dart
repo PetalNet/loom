@@ -1100,6 +1100,7 @@ void main() {
       body: "Photo",
       time: DateTime(2026, 12, 6),
       delivery: Delivery.received,
+      written: null,
       uploadPercent: null,
       readAt: null,
       reactions: {},

@@ -81,6 +81,7 @@ List<Event> archiveEvents(OpenBubblesNetwork network, String me, String id) {
         reply: null,
         readAt: null,
         rejected: null,
+        written: null,
         uploadPercent: null,
         kind: "text",
         html: null,

@@ -32,6 +32,7 @@ Map<String, Object?> eventToJson(Event e) => {
   "room": e.roomId,
   "body": e.body,
   "ts": e.time.millisecondsSinceEpoch,
+  "w": e.written?.millisecondsSinceEpoch,
   "d": e.delivery.name,
   "rs": e.reactions,
   "s": e.sender,
@@ -48,6 +49,10 @@ Event eventFromJson(Map<String, Object?> m) => (
   time: DateTime.fromMillisecondsSinceEpoch(m["ts"]! as int),
   // A cache written by a newer build may carry a state this one lacks.
   delivery: Delivery.values.asNameMap()[m["d"]] ?? Delivery.received,
+  written: switch (m["w"]) {
+    final int ts => DateTime.fromMillisecondsSinceEpoch(ts),
+    _ => null,
+  },
   uploadPercent: null,
   readAt: null,
   // Older caches stored counts under "r"; they reload without reactions.

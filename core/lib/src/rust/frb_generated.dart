@@ -3664,8 +3664,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TimelineEntry dco_decode_timeline_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 28)
-      throw Exception('unexpected arr length: expect 28 but see ${arr.length}');
+    if (arr.length != 29)
+      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
     return TimelineEntry(
       id: dco_decode_String(arr[0]),
       sender: dco_decode_String(arr[1]),
@@ -3673,28 +3673,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       senderAvatar: dco_decode_opt_String(arr[3]),
       body: dco_decode_String(arr[4]),
       ts: dco_decode_u_64(arr[5]),
-      isOwn: dco_decode_bool(arr[6]),
-      kind: dco_decode_String(arr[7]),
-      sendState: dco_decode_opt_String(arr[8]),
-      eventId: dco_decode_opt_String(arr[9]),
-      replyTo: dco_decode_opt_String(arr[10]),
-      edited: dco_decode_bool(arr[11]),
-      reactions: dco_decode_Map_String_list_String_None(arr[12]),
-      myReactions: dco_decode_list_String(arr[13]),
-      reactionStates: dco_decode_Map_String_String_None(arr[14]),
-      reactionBridge: dco_decode_Map_String_bridge_status_None(arr[15]),
-      tapbacks: dco_decode_Map_String_tapback_None(arr[16]),
-      delivery: dco_decode_opt_String(arr[17]),
-      bridgeStatus: dco_decode_opt_box_autoadd_bridge_status(arr[18]),
-      editStatus: dco_decode_opt_box_autoadd_bridge_status(arr[19]),
-      redactionStatus: dco_decode_opt_box_autoadd_bridge_status(arr[20]),
-      readBy: dco_decode_list_String(arr[21]),
-      readReceipts: dco_decode_list_read_receipt(arr[22]),
-      media: dco_decode_opt_box_autoadd_media_info(arr[23]),
-      reply: dco_decode_opt_box_autoadd_reply_quote(arr[24]),
-      threadRoot: dco_decode_opt_String(arr[25]),
-      geoUri: dco_decode_opt_String(arr[26]),
-      html: dco_decode_opt_String(arr[27]),
+      written: dco_decode_opt_box_autoadd_u_64(arr[6]),
+      isOwn: dco_decode_bool(arr[7]),
+      kind: dco_decode_String(arr[8]),
+      sendState: dco_decode_opt_String(arr[9]),
+      eventId: dco_decode_opt_String(arr[10]),
+      replyTo: dco_decode_opt_String(arr[11]),
+      edited: dco_decode_bool(arr[12]),
+      reactions: dco_decode_Map_String_list_String_None(arr[13]),
+      myReactions: dco_decode_list_String(arr[14]),
+      reactionStates: dco_decode_Map_String_String_None(arr[15]),
+      reactionBridge: dco_decode_Map_String_bridge_status_None(arr[16]),
+      tapbacks: dco_decode_Map_String_tapback_None(arr[17]),
+      delivery: dco_decode_opt_String(arr[18]),
+      bridgeStatus: dco_decode_opt_box_autoadd_bridge_status(arr[19]),
+      editStatus: dco_decode_opt_box_autoadd_bridge_status(arr[20]),
+      redactionStatus: dco_decode_opt_box_autoadd_bridge_status(arr[21]),
+      readBy: dco_decode_list_String(arr[22]),
+      readReceipts: dco_decode_list_read_receipt(arr[23]),
+      media: dco_decode_opt_box_autoadd_media_info(arr[24]),
+      reply: dco_decode_opt_box_autoadd_reply_quote(arr[25]),
+      threadRoot: dco_decode_opt_String(arr[26]),
+      geoUri: dco_decode_opt_String(arr[27]),
+      html: dco_decode_opt_String(arr[28]),
     );
   }
 
@@ -4688,6 +4689,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_senderAvatar = sse_decode_opt_String(deserializer);
     var var_body = sse_decode_String(deserializer);
     var var_ts = sse_decode_u_64(deserializer);
+    var var_written = sse_decode_opt_box_autoadd_u_64(deserializer);
     var var_isOwn = sse_decode_bool(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_sendState = sse_decode_opt_String(deserializer);
@@ -4723,6 +4725,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       senderAvatar: var_senderAvatar,
       body: var_body,
       ts: var_ts,
+      written: var_written,
       isOwn: var_isOwn,
       kind: var_kind,
       sendState: var_sendState,
@@ -5737,6 +5740,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.senderAvatar, serializer);
     sse_encode_String(self.body, serializer);
     sse_encode_u_64(self.ts, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.written, serializer);
     sse_encode_bool(self.isOwn, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_opt_String(self.sendState, serializer);

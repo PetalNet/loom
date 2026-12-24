@@ -847,9 +847,11 @@ class _ConversationState extends ConsumerState<ChatPage> {
           SelectTextPage(
             body: e.body,
             sender: own ? "You" : widget.chat.person.name,
-            time: e.time,
+            time: e.written ?? e.time,
           ),
         );
+      case MessageAction.info:
+        await showMessageInfo(context, e);
       case MessageAction.moreReactions:
         openEmoji(e, at: from);
       case MessageAction.edit:
@@ -1506,7 +1508,7 @@ class _ConversationState extends ConsumerState<ChatPage> {
               if (face && firstInRun) SenderName(e),
               // Its time waits past the edge for a sideways swipe (#400).
               withFace(
-                time: clock(e.time),
+                time: writtenClock(e),
                 status: status,
                 own: own,
                 session: widget.chat.session,
@@ -1522,8 +1524,8 @@ class _ConversationState extends ConsumerState<ChatPage> {
                     builder: (bubble) => HoverActions(
                       own: own,
                       time: status == null
-                          ? clock(e.time)
-                          : "${clock(e.time)} · $status",
+                          ? writtenClock(e)
+                          : "${writtenClock(e)} · $status",
                       onReact: r.reactions == false
                           ? null
                           : (at) => openEmoji(aim?.photo ?? e, at: at),

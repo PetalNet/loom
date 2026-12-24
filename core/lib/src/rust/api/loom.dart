@@ -897,7 +897,13 @@ class TimelineEntry {
   /// The sender's avatar, a media source for `LoomSession.mediaBytes`.
   final String? senderAvatar;
   final String body;
+
+  /// The server's time, or for one not sent yet, when it was written.
   final BigInt ts;
+
+  /// When it was written, if it waited for a connection before it was sent
+  /// (#461). Always before `ts`.
+  final BigInt? written;
   final bool isOwn;
   final String kind;
   final String? sendState;
@@ -943,6 +949,7 @@ class TimelineEntry {
     this.senderAvatar,
     required this.body,
     required this.ts,
+    this.written,
     required this.isOwn,
     required this.kind,
     this.sendState,
@@ -975,6 +982,7 @@ class TimelineEntry {
       senderAvatar.hashCode ^
       body.hashCode ^
       ts.hashCode ^
+      written.hashCode ^
       isOwn.hashCode ^
       kind.hashCode ^
       sendState.hashCode ^
@@ -1009,6 +1017,7 @@ class TimelineEntry {
           senderAvatar == other.senderAvatar &&
           body == other.body &&
           ts == other.ts &&
+          written == other.written &&
           isOwn == other.isOwn &&
           kind == other.kind &&
           sendState == other.sendState &&

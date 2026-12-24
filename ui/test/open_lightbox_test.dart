@@ -35,6 +35,7 @@ final Event _photo = (
   body: "tide.png",
   time: DateTime(2026),
   delivery: Delivery.received,
+  written: null,
   uploadPercent: null,
   readAt: null,
   media: const MediaInfo(

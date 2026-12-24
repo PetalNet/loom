@@ -889,6 +889,7 @@ mod tests {
             sender_avatar: None,
             body: "lunch?".into(),
             ts: 1,
+            written: None,
             is_own: sender == "@me:loom.test",
             kind: "text".into(),
             send_state: None,

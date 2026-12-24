@@ -105,6 +105,7 @@ void main() {
       body: "A cat waving",
       time: DateTime(2026),
       delivery: Delivery.received,
+      written: null,
       uploadPercent: null,
       readAt: null,
       media: const MediaInfo(source: _source, filename: ""),

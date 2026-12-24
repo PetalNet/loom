@@ -8,6 +8,11 @@
 //! the real ID and goes out; if the original is cancelled it goes out as an
 //! ordinary message. The stand-in and the mark are stored with the request, so
 //! this survives a restart.
+//!
+//! A message held up by a lost connection gets the server's time of when it
+//! finally went out. When a room's queue stops, everything waiting in it gets
+//! the time it was written, in its content (#461). What sends straight away
+//! doesn't carry it.
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -19,6 +24,7 @@ use matrix_sdk::{
     ruma::{
         OwnedEventId, OwnedTransactionId, TransactionId,
         events::{
+            AnyMessageLikeEventContent,
             relation::{InReplyTo, Thread},
             room::message::{
                 Relation, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
@@ -28,7 +34,9 @@ use matrix_sdk::{
     },
     send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueUpdate},
 };
-use matrix_sdk_base::store::{QueueWedgeError, SerializableEventContent};
+use matrix_sdk_base::store::{
+    DependentQueuedRequestKind, QueueWedgeError, QueuedRequestKind, SerializableEventContent,
+};
 use matrix_sdk_common::sleep::sleep;
 use serde_json::Value;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -42,6 +50,40 @@ const UNSENT: &str = "$loom-unsent-";
 
 /// The wedge error of a parked reply.
 const PARKED: &str = "loom: waiting for the original to be sent";
+
+/// When a message that had to wait was written, in milliseconds since the
+/// epoch. No proposal defines this yet; the name is from
+/// <https://github.com/matrix-org/matrix-spec/issues/2043>.
+const WRITTEN: &str = "dev.petalnet.loom.origin_client_ts";
+
+/// When `event` was written, if it says so. The sender's client claims this,
+/// so nothing at or after the server's own time for it counts.
+pub(crate) fn written<T>(event: &Raw<T>, server_ts: u64) -> Option<u64> {
+    // Every event of a timeline comes through here for each snapshot.
+    if !event.json().get().contains(WRITTEN) {
+        return None;
+    }
+    let content: Value = event.get_field("content").ok()??;
+    content[WRITTEN].as_u64().filter(|ts| *ts < server_ts)
+}
+
+/// `content` with the time it was written, or None if it needs none: it has
+/// it, or it is not a message of its own.
+fn dated(
+    content: &SerializableEventContent,
+    created_at: u64,
+) -> Result<Option<Raw<AnyMessageLikeEventContent>>> {
+    let (raw, event_type) = content.raw();
+    if event_type != "m.room.message" {
+        return Ok(None);
+    }
+    let mut content: Value = serde_json::from_str(raw.json().get())?;
+    if content.get(WRITTEN).is_some() || content["m.relates_to"]["rel_type"] == "m.replace" {
+        return Ok(None);
+    }
+    content[WRITTEN] = created_at.into();
+    Ok(Some(Raw::new(&content)?.cast_unchecked()))
+}
 
 /// The transaction ID of the unsent original `event_id` stands in for.
 pub(crate) fn unsent_original(event_id: &str) -> Option<&str> {
@@ -120,6 +162,8 @@ impl Outbox {
             for room in client.joined_rooms() {
                 let queue = room.send_queue();
                 if !queue.is_enabled() {
+                    // The connection can be back before its loss was handled.
+                    self.date_waiting(&room).await;
                     queue.set_enabled(true);
                 }
             }
@@ -138,7 +182,12 @@ impl Outbox {
             let queue = room.send_queue();
             let running = queue.is_enabled();
             queue.set_enabled(false);
+            let waited = dated_requests(room).await?;
             let result = change.await;
+            // Editing a message replaces its content, and the time in it.
+            if !waited.is_empty() {
+                date_requests(room, Some(&waited)).await?;
+            }
             // On an error the queue stays paused rather than send a stand-in.
             let orphans = self.park(room).await?;
             if running {
@@ -148,6 +197,26 @@ impl Outbox {
         };
         self.settle_orphans(room, orphans).await;
         result
+    }
+
+    /// Notes when each message a stopped queue holds was written.
+    async fn hold(&self, room: &Room) {
+        let _gate = self.gate.lock().await;
+        // Paused only to park a reply, or running again.
+        if !room.send_queue().is_enabled() {
+            self.date_waiting(room).await;
+        }
+    }
+
+    /// The queue must be stopped, so nothing in it is being sent.
+    async fn date_waiting(&self, room: &Room) {
+        if let Err(e) = date_requests(room, None).await {
+            warn!("date messages in {}: {e}", room.room_id());
+        }
+        // Changing a request also takes the mark off a parked reply.
+        if let Err(e) = self.park(room).await {
+            warn!("park replies in {}: {e}", room.room_id());
+        }
     }
 
     /// Parks the room's replies that still carry a stand-in, and returns the
@@ -244,6 +313,9 @@ impl Outbox {
                 Err(RecvError::Lagged(_)) => return true,
                 Err(RecvError::Closed) => return false,
             };
+            let Some(room) = client.get_room(&room_id) else {
+                continue;
+            };
             let (original, id) = match update {
                 RoomSendQueueUpdate::SentEvent {
                     transaction_id,
@@ -258,11 +330,18 @@ impl Outbox {
                 RoomSendQueueUpdate::CancelledLocalEvent { transaction_id } => {
                     (transaction_id, None)
                 }
+                RoomSendQueueUpdate::SendError {
+                    is_recoverable: true,
+                    ..
+                }
+                | RoomSendQueueUpdate::NewLocalEvent(_)
+                | RoomSendQueueUpdate::ReplacedLocalEvent { .. } => {
+                    self.hold(&room).await;
+                    continue;
+                }
                 _ => continue,
             };
-            if let Some(room) = client.get_room(&room_id) {
-                self.settle(&room, &original, id.as_ref()).await;
-            }
+            self.settle(&room, &original, id.as_ref()).await;
         }
     }
 
@@ -285,6 +364,71 @@ impl Outbox {
             }
         }
     }
+}
+
+/// The queued messages that say when they were written.
+async fn dated_requests(room: &Room) -> Result<HashSet<OwnedTransactionId>> {
+    let client = room.client();
+    let requests = client
+        .state_store()
+        .load_send_queue_requests(room.room_id());
+    let requests = requests.await.sdk()?.into_iter();
+    let dated = requests.filter(|r| {
+        r.as_event()
+            .is_some_and(|content| content.raw().0.json().get().contains(WRITTEN))
+    });
+    Ok(dated.map(|r| r.transaction_id).collect())
+}
+
+/// Adds the time they were written to the room's queued messages, or to those
+/// in `only`.
+async fn date_requests(room: &Room, only: Option<&HashSet<OwnedTransactionId>>) -> Result<()> {
+    let client = room.client();
+    let store = client.state_store();
+    for request in store.load_send_queue_requests(room.room_id()).await.sdk()? {
+        if only.is_some_and(|only| !only.contains(&request.transaction_id)) {
+            continue;
+        }
+        // Changing a request the server refused would send it again.
+        if request.error.as_ref().is_some_and(|e| !parked(e)) {
+            continue;
+        }
+        let mut kind = request.kind;
+        if let QueuedRequestKind::Event { content, .. } = &mut kind
+            && let Some(dated) = dated(content, request.created_at.0.into())?
+        {
+            let event_type = content.raw().1.to_owned();
+            *content = SerializableEventContent::from_raw(dated, event_type);
+            store
+                .update_send_queue_request(room.room_id(), &request.transaction_id, kind)
+                .await
+                .sdk()?;
+        }
+    }
+    if only.is_some() {
+        return Ok(());
+    }
+    // A photo's message waits for its upload.
+    let dependents = store.load_dependent_queued_requests(room.room_id()).await;
+    for request in dependents.sdk()? {
+        let mut kind = request.kind;
+        if let DependentQueuedRequestKind::FinishUpload { extra_content, .. } = &mut kind {
+            let extra = extra_content.get_or_insert_default();
+            if !extra.contains_key(WRITTEN) {
+                let created_at = u64::from(request.created_at.0);
+                extra.insert(WRITTEN.to_owned(), created_at.into());
+                store
+                    .update_dependent_queued_request(
+                        room.room_id(),
+                        &request.own_transaction_id,
+                        kind,
+                    )
+                    .await
+                    .sdk()?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn release(room: &Room, original: &TransactionId, id: Option<&OwnedEventId>) -> Result<()> {
@@ -631,6 +775,98 @@ mod tests {
         assert_eq!(bodies(&sent), written);
         assert_eq!(listed(&loom).await, written);
         loom.stop().await;
+    }
+
+    /// Only what had to wait says when it was written (#461).
+    #[tokio::test]
+    async fn messages_held_offline_keep_when_they_were_written() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        home.online.store(true, Ordering::SeqCst);
+        loom.send_text(ROOM, "online").await.unwrap();
+        home.accepted(1).await;
+
+        // The first is already on its way out when the connection fails.
+        home.online.store(false, Ordering::SeqCst);
+        loom.send_text(ROOM, "dropped").await.unwrap();
+        loom.send_text(ROOM, "typo").await.unwrap();
+        let photo = vec![1; 100];
+        loom.send_media(
+            ROOM,
+            photo,
+            "photo",
+            "image/jpeg",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        act(&loom, "typo", ItemAction::Reply("reply".into())).await;
+        act(&loom, "online", ItemAction::Edit("online!".into())).await;
+        let loom = home.reopen(loom).await;
+        act(&loom, "typo", ItemAction::Edit("fixed".into())).await;
+        let waiting = ["dropped", "fixed", "photo", "reply"];
+        let mut written = Vec::new();
+        for body in waiting {
+            written.push(entry(&loom, body).await.ts);
+        }
+
+        home.reconnect(&loom).await;
+        home.accepted(6).await;
+        loom.send_text(ROOM, "after").await.unwrap();
+        let sent = home.accepted(7).await;
+        let dates: Vec<_> = sent
+            .iter()
+            .map(|c| {
+                (
+                    c["body"].as_str().unwrap(),
+                    c.get(WRITTEN).map(|t| t.as_u64().unwrap()),
+                )
+            })
+            .collect();
+        let mut expected = vec![("online", None)];
+        expected.extend(waiting.into_iter().zip(written.iter().copied().map(Some)));
+        expected.extend([("* online!", None), ("after", None)]);
+        assert_eq!(dates, expected);
+        assert_eq!(original(&sent[4]), Some("$sent3"));
+
+        // Everyone, this device included, reads it back from the event.
+        for (body, written) in waiting.into_iter().zip(written) {
+            let entry = entry(&loom, body).await;
+            assert_eq!(entry.written, Some(written));
+            assert!(entry.ts > written);
+        }
+        assert_eq!(entry(&loom, "after").await.written, None);
+        loom.stop().await;
+    }
+
+    #[test]
+    fn a_written_time_the_server_contradicts_is_ignored() {
+        let read = |ts: Value| {
+            let event = json!({"content": {"body": "hi", WRITTEN: ts}});
+            written(
+                &Raw::<Value>::from_json(serde_json::value::to_raw_value(&event).unwrap()),
+                1000,
+            )
+        };
+        assert_eq!(read(json!(999)), Some(999));
+        for bad in [
+            json!(1000),
+            json!(1001),
+            json!(-5),
+            json!(9.5),
+            json!("999"),
+            json!(null),
+        ] {
+            assert_eq!(read(bad.clone()), None, "{bad}");
+        }
+        // A body that only mentions the field.
+        let event = json!({"content": {"body": WRITTEN}});
+        let raw = Raw::<Value>::from_json(serde_json::value::to_raw_value(&event).unwrap());
+        assert_eq!(written(&raw, 1000), None);
     }
 
     #[tokio::test]

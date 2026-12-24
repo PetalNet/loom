@@ -188,6 +188,14 @@ class TimeShift extends StatelessWidget {
   }
 }
 
+/// The time on [e]'s bubble: when it was written, with the day if that isn't
+/// the day it was sent, which the divider above names (#461).
+String writtenClock(Event e) => switch (e.written) {
+  null => clock(e.time),
+  final t when DateUtils.isSameDay(t, e.time) => clock(t),
+  final t => "${dayLabel(t, DateTime.now())} ${clock(t)}",
+};
+
 /// A message's bubble with its time, and what became of one you sent,
 /// waiting past the end edge of the chat, level with the bubble, where [TimeShift] brings it into view. Works the
 /// same for text, photos and stacks: it only needs the row.

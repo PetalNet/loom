@@ -58,6 +58,7 @@ void main() {
     body: id,
     time: start.add(Duration(seconds: seconds)),
     delivery: delivery ?? (own ? Delivery.sent : Delivery.received),
+    written: null,
     uploadPercent: null,
     readAt: null,
     media: photo

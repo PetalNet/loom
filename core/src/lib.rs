@@ -321,7 +321,11 @@ pub struct TimelineEntry {
     /// The sender's avatar as `MediaSource` JSON for `media_bytes`.
     pub sender_avatar: Option<String>,
     pub body: String,
+    /// The server's time, or for one not sent yet, when it was written.
     pub ts: u64,
+    /// When it was written, if it waited for a connection before it was sent
+    /// (#461). Always before `ts`.
+    pub written: Option<u64>,
     pub is_own: bool,
     /// "text", "notice", "emote", "image", "video", "audio", "file",
     /// "sticker", "utd" (unable to decrypt), "redacted", "other", a room
@@ -2903,6 +2907,9 @@ fn entry(
             .unwrap_or_else(|| ev.timestamp())
             .0
             .into(),
+        written: ev
+            .original_json()
+            .and_then(|raw| outbox::written(raw, ev.timestamp().0.into())),
         is_own: ev.is_own(),
         kind,
         event_id: ev.event_id().map(ToString::to_string),
