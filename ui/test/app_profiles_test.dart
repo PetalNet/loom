@@ -138,7 +138,7 @@ class _Session extends MockLoom {
   final typers = StreamController<List<Typer>>.broadcast();
 
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
@@ -170,13 +170,8 @@ class _Session extends MockLoom {
   }
 }
 
-AddressBook _book(
-  List<RoomSummary> rooms, {
-  PrefsStorage? cache,
-  bool preview = true,
-}) {
-  final b = AddressBook(MockLoom(), cache, noLinks, preview: preview)
-    ..update(rooms);
+AddressBook _book(List<RoomSummary> rooms, {PrefsStorage? cache}) {
+  final b = AddressBook(MockLoom(), cache, noLinks)..update(rooms);
   addTearDown(b.dispose);
   return b;
 }
@@ -343,11 +338,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String user = MockLoom().userId();
-    final AddressBook a = _book(
-      [_dm],
-      cache: PrefsStorage(prefs),
-      preview: false,
-    );
+    final AddressBook a = _book([_dm], cache: PrefsStorage(prefs));
     final String id = a.cards.single.id;
     a.store.put("name/$id", "Sam from work");
     await a.setAvatarBytes(id, base64Decode(_png));

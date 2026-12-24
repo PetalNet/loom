@@ -81,7 +81,9 @@ class _Chat {
     overrides: previewOverrides(session),
   );
   late final Control prefs = container.read(controlProvider(session));
-  late final GhostController ghost = container.read(ghostProvider(session));
+  late final GhostController ghost = container
+      .listen(ghostProvider(session), (_, _) {})
+      .read();
   late final Contact person = session.book.contacts.firstWhere(
     (p) => p.id == "theo",
   );
@@ -235,6 +237,10 @@ void main() {
     );
     check(person.routes.length).isGreaterThan(1);
     await chat.ghost.setChat(person.id, ghostForever);
+    // The rooms and the people in them load first.
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 1));
+    }
     for (final Endpoint route in person.routes) {
       check(chat.ghost.isRoomProtected(route.roomId)).isTrue();
     }

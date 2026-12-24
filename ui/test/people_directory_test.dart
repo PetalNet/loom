@@ -1,9 +1,7 @@
 import "package:checks/checks.dart";
-import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/presentation/directory_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -15,23 +13,22 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    final IList<Contact> contacts = [
-      for (final name in ["Zoe", "alex"])
-        Contact(
-          id: name,
-          name: name,
-          routes: [
-            Endpoint(roomId: name, network: Network.matrix, handle: "@$name"),
-          ],
-          kind: Kind.chats,
-        ),
-    ].lock;
+    session.book.contacts
+      ..clear()
+      ..addAll([
+        for (final name in ["Zoe", "alex"])
+          Contact(
+            id: name,
+            name: name,
+            routes: [
+              Endpoint(roomId: name, network: Network.matrix, handle: "@$name"),
+            ],
+            kind: Kind.chats,
+          ),
+      ]);
     await t.pumpWidget(
       ProviderScope(
-        overrides: [
-          ...previewOverrides(session),
-          contactsProvider(session).overrideWithValue(contacts),
-        ],
+        overrides: [...previewOverrides(session)],
         child: MaterialApp(
           home: DirectoryPage(title: "People", onOpen: (_, {room}) {}),
         ),

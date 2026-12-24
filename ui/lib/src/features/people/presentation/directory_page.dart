@@ -186,8 +186,7 @@ class DirectoryPage extends HookConsumerWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
-          // Without contact pages, Contacts would be New chat again.
-          if (title == "New chat" && people.profiles)
+          if (title == "New chat")
             IconButton(
               tooltip: "Contacts",
               icon: const Icon(Symbols.contacts_rounded),
@@ -312,8 +311,7 @@ class DirectoryPage extends HookConsumerWidget {
                       // to choose from, their page asks which.
                       if (startedBy(p) case final id?) {
                         await start(id);
-                      } else if (!people.profiles ||
-                          title == "New chat" && p.routes.isNotEmpty) {
+                      } else if (title == "New chat" && p.routes.isNotEmpty) {
                         onOpen(p);
                       } else {
                         await openContactProfile(c, p);

@@ -1,7 +1,6 @@
 import "dart:collection";
 import "dart:convert";
 
-import "package:collection/collection.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
 
 import "../../../shared/shown_id.dart";
@@ -47,35 +46,6 @@ PeopleLinks parseLinks(String json) {
   );
 }
 
-String encodeLinks(PeopleLinks p) => jsonEncode({
-  "links": [for (final l in p.links) l.toList()..sort()],
-  "apart": p.apart.toList()..sort(),
-});
-
-/// Shows [rooms] as one person, along with any person they were already
-/// combined with by hand.
-PeopleLinks combineRooms(PeopleLinks p, Set<String> rooms) {
-  final joined = {...rooms};
-  final rest = <Set<String>>[];
-  for (final Set<String> l in p.links) {
-    l.any(rooms.contains) ? joined.addAll(l) : rest.add(l);
-  }
-  return PeopleLinks(
-    links: [...rest, joined],
-    apart: p.apart.difference(joined),
-  );
-}
-
-/// Shows each of [rooms] on its own again, including rooms that shared a
-/// phone number or email.
-PeopleLinks splitRooms(PeopleLinks p, Set<String> rooms) => PeopleLinks(
-  links: [
-    for (final l in p.links)
-      if (!l.any(rooms.contains)) l,
-  ],
-  apart: {...p.apart, ...rooms},
-);
-
 /// Who an unanswered invite is listed under (#242): whoever sent it, by full
 /// Matrix ID, spelled out. The name the chat gives itself is the inviter's to choose, so
 /// it could be the name of somebody already here; it is only ever shown as
@@ -100,126 +70,18 @@ bool sameName(String a, String b) {
 }
 
 class PeopleBook {
-  new(
-    this.contacts,
-    this.pins,
-    this.folders, {
-    this.fromRooms = false,
-    this.canonical = false,
-    this.links = noLinks,
-  });
+  const new(this.contacts, this.pins);
   final List<Contact> contacts;
   final Set<String> pins;
-  final Map<String, Folder> folders;
-  final bool fromRooms;
-  final bool canonical;
-  final PeopleLinks links;
+
+  /// Everyone with a chat in [all], with only those of their chats.
   List<Contact> directory(List<RoomSummary> all) {
-    if (canonical) {
-      final Set<String> allowed = all.map((r) => r.id).toSet();
-      return [
-        for (final p in contacts)
-          if (p.routes.any((r) => allowed.contains(r.roomId)))
-            p.copyWith(
-              routes: p.routes
-                  .where((r) => allowed.contains(r.roomId))
-                  .toList(),
-            ),
-      ];
-    }
-    if (!fromRooms) {
-      final Set<String> known = {
-        for (final p in contacts)
-          for (final r in p.routes) r.roomId,
-      };
-      final List<RoomSummary> extra = all
-          .where((r) => !known.contains(r.id))
-          .toList();
-      if (extra.isEmpty) return contacts;
-      return [
-        ...contacts,
-        ...PeopleBook(
-          [],
-          pins,
-          folders,
-          fromRooms: true,
-          links: links,
-        ).directory(extra),
-      ];
-    }
-    // Spaces are containers, not chats; an invite to one is still there to
-    // answer (#242).
-    final List<RoomSummary> rooms = [
-      ...all.where((r) => !r.isSpace || r.invite),
-    ];
-    // One person per set of DMs that share an exact phone number or email
-    // (decision 8). Usernames and names never merge; groups stay their own.
-    final List<int> parent = [for (var i = 0; i < rooms.length; i++) i];
-    int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
-    final owner = <String, int>{};
-    for (final (i, r) in rooms.indexed) {
-      // An invite's handles are the inviter's word: it stays its own row
-      // until it is accepted (#242).
-      if (!r.isDirect || r.invite || links.apart.contains(r.id)) continue;
-      for (final String key in r.dmIdentifiers.map(mergeKey).nonNulls) {
-        final int j = owner.putIfAbsent(key, () => i);
-        parent[root(i)] = root(j);
-      }
-    }
-    // Then the people combined by hand.
-    final Map<String, int> index = {
-      for (final (i, r) in rooms.indexed)
-        if (!r.invite) r.id: i,
-    };
-    for (final Set<String> l in links.links) {
-      final List<int> present = l.map((id) => index[id]).nonNulls.toList();
-      for (final int i in present.skip(1)) {
-        parent[root(i)] = root(present.first);
-      }
-    }
-    final groups = <int, List<RoomSummary>>{};
-    for (final (i, r) in rooms.indexed) {
-      (groups[root(i)] ??= []).add(r);
-    }
-    // Two bridges to one network: their management chats say who runs each.
-    final Set<Network> twice = sharedNetworks(rooms, bots: true);
+    final Set<String> allowed = all.map((r) => r.id).toSet();
     return [
-      for (final g in groups.values)
-        if (g case [final newest, ...])
-          Contact(
-            // Stable while rooms reorder: keyed by the smallest room ID.
-            id: g.length == 1
-                ? newest.id
-                : "person:${(g.map((r) => r.id).toList()..sort()).first}",
-            name: newest.invite
-                ? inviterName(newest)
-                : g.length == 1 && newest.isBridgeBot
-                ? bridgeChatName(
-                    newest,
-                    hosted: twice.contains(networkOf(newest.network)),
-                  )
-                : g
-                          .where(
-                            (r) =>
-                                !r.dmIdentifiers.any(
-                                  (s) => s.endsWith(":${r.name}"),
-                                ) &&
-                                r.name.isNotEmpty,
-                          )
-                          .firstOrNull
-                          ?.name ??
-                      (newest.name.isEmpty ? newest.id : newest.name),
-            // Discord guild channels belong in Channels; DMs and group
-            // DMs stay in Chats.
-            kind: g.any((r) => r.isChannel) ? Kind.channels : Kind.chats,
-            routes: [
-              for (final r in g)
-                Endpoint(
-                  roomId: r.id,
-                  network: networkOf(r.network),
-                  handle: r.dmIdentifiers.firstOrNull ?? r.id,
-                ),
-            ],
+      for (final p in contacts)
+        if (p.routes.any((r) => allowed.contains(r.roomId)))
+          p.copyWith(
+            routes: p.routes.where((r) => allowed.contains(r.roomId)).toList(),
           ),
     ];
   }
@@ -253,20 +115,16 @@ class PeopleBook {
       rows.add(
         ThreadRow(
           contact: p,
-          // Live rows take pins and Low from the rooms' Matrix tags.
-          pinned:
-              pins.contains(p.id) ||
-              (!canonical && group.any((r) => r.favourite)),
+          pinned: pins.contains(p.id),
           folder: group.every((r) => r.invite)
               ? Folder.invites
-              : folders[p.id] ??
-                    (group.every((r) => r.isBridgeBot)
-                        ? Folder.bridges
-                        : group.every((r) => r.archived)
-                        ? Folder.archive
-                        : group.every((r) => r.lowPriority)
-                        ? Folder.low
-                        : Folder.inbox),
+              : group.every((r) => r.isBridgeBot)
+              ? Folder.bridges
+              : group.every((r) => r.archived)
+              ? Folder.archive
+              : group.every((r) => r.lowPriority)
+              ? Folder.low
+              : Folder.inbox,
           muted: group.every((r) => r.muted),
           // A manual flag keeps a read conversation bold without inflating
           // actual message counts across merged routes.

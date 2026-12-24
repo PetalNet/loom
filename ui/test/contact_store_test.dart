@@ -155,7 +155,7 @@ void main() {
   test(
     "Beeper's pins import after the first sync while contacts are locked",
     () {
-      final book = AddressBook(MockLoom(), null, noLinks, preview: false);
+      final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       final RoomSummary local = _room(
         "local:imessage:x",
@@ -210,7 +210,7 @@ void main() {
   test(
     "shared numbers and matching display names do not merge phone contacts",
     () {
-      final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+      final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       book.store
         ..phone("a", "Maya", ["tel:+15550001"])
@@ -222,7 +222,7 @@ void main() {
   test(
     "a phone-only route stays private and explicit separation survives refresh",
     () async {
-      final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+      final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       book.store.phone("primary", "Maya", ["tel:+15550001"]);
       final RoomSummary chat = _room(
@@ -245,7 +245,7 @@ void main() {
   test(
     "newer chat does not replace a pinned contact or override the chosen name",
     () async {
-      final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+      final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       final RoomSummary first = _room(
         "!old",
@@ -301,14 +301,12 @@ void main() {
         MockLoom(),
         null,
         noLinks,
-        preview: false,
         remote: cloud.connect(),
       );
       final deviceB = AddressBook(
         MockLoom(),
         null,
         noLinks,
-        preview: false,
         remote: cloud.connect(),
       );
       addTearDown(() {
@@ -359,7 +357,7 @@ void main() {
   test(
     "a chat goes to Channels by hand, and back, whatever its rooms",
     () async {
-      final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+      final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       final RoomSummary maya = _room(
         "!maya",
@@ -395,7 +393,7 @@ void main() {
     },
   );
   test("a server's own channel is in Channels with nothing stored", () async {
-    final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+    final book = AddressBook(MockLoom(), null, noLinks);
     addTearDown(book.dispose);
     final RoomSummary channel = _room("!general", "general", "", channel: true);
     final RoomSummary chat = _room("!maya", "Maya", "mailto:maya@example.org");
@@ -411,7 +409,7 @@ void main() {
     check(kind(id)).equals(Kind.chats);
   });
   test("a pin stays on a chat moved to Channels and back", () async {
-    final book = AddressBook(MockLoom(), null, noLinks, preview: true);
+    final book = AddressBook(MockLoom(), null, noLinks);
     addTearDown(book.dispose);
     final RoomSummary maya = _room("!maya", "Maya", "mailto:maya@example.org");
     final RoomSummary ana = _room("!ana", "Ana", "mailto:ana@example.org");
@@ -441,7 +439,6 @@ void main() {
         MockLoom(),
         null,
         noLinks,
-        preview: false,
         remote: cloud.connect(),
       );
       addTearDown(book.dispose);
@@ -502,7 +499,6 @@ void main() {
         MockLoom(),
         null,
         noLinks,
-        preview: false,
         remote: cloud.connect(gateFirstRead: gate),
       );
       addTearDown(book.dispose);
@@ -531,7 +527,6 @@ void main() {
         MockLoom(),
         null,
         noLinks,
-        preview: false,
         remote: cloud.connect(),
       );
       addTearDown(book.dispose);

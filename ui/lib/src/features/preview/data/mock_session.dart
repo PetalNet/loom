@@ -4,9 +4,9 @@ import "dart:typed_data";
 
 import "package:flutter/services.dart" show rootBundle;
 import "package:http/http.dart" as http;
+import "package:loom_contacts/loom_contacts.dart";
 
 import "../../auth/application/sign_in.dart";
-import "../../people/domain/people_book.dart";
 import "../../session/domain/session.dart";
 
 /// The offline preview's sign-in: the emailed-code screen with the fixed
@@ -1031,7 +1031,32 @@ echo "$sheets sheets written to $out"''';
     "rowan": Folder.low,
   };
   final _muted = <String>{};
-  PeopleBook get book => PeopleBook(_people, _pins, _folders);
+
+  /// The people the preview is made of, before the address book has them.
+  ({List<Contact> contacts, Set<String> pins, Map<String, Folder> folders})
+  get book => (contacts: _people, pins: _pins, folders: _folders);
+
+  /// The address book this account starts with: who each chat belongs to. It
+  /// names and pins them from the rooms, as it does for a real account.
+  String? get addressBook {
+    final store = ContactStore(clock: () => 0);
+    final sources = <String, String>{};
+    for (final Contact p in _people) {
+      for (final (int i, Endpoint r) in p.routes.indexed) {
+        final String id = i == 0 ? p.id : "${p.id}.${r.network.name}";
+        sources[r.roomId] = id;
+        store.put("profile/$id", p.name);
+        if (p.kind == Kind.agents) store.put("agent/$id", true);
+        if (i > 0) store.link(p.id, id);
+      }
+    }
+    return jsonEncode({
+      "store": store.encode(),
+      "local": sources,
+      "pending": false,
+    });
+  }
+
   String _person(String roomId) =>
       _people.firstWhere((p) => p.routes.any((r) => r.roomId == roomId)).id;
   @override
@@ -1051,11 +1076,8 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
-  String _links = "{}";
   @override
-  Future<String> peopleLinks() async => _links;
-  @override
-  Future<void> setPeopleLinks(String json) async => _links = json;
+  Future<String> peopleLinks() async => "{}";
 
   /// What the account holds, as every device signed in to it would see.
   final accountDrafts = <String, String>{};
@@ -1262,15 +1284,15 @@ echo "$sheets sheets written to $out"''';
     ];
     for (final Contact p in _people) {
       for (final Endpoint r in p.routes) {
-        final Event? e = _events[p.id]!
-            .where((e) => e.roomId == r.roomId)
+        final Event? e = _events[p.id]
+            ?.where((e) => e.roomId == r.roomId)
             .lastOrNull;
         rows.add(
           RoomSummary(
             id: r.roomId,
             name: p.name,
             encrypted: true,
-            unread: BigInt.from(r == p.routes.first ? _unread[p.id]! : 0),
+            unread: BigInt.from(r == p.routes.first ? _unread[p.id] ?? 0 : 0),
             lastSender: e == null
                 ? null
                 : e.delivery == Delivery.received
@@ -1285,8 +1307,11 @@ echo "$sheets sheets written to $out"''';
                 : BigInt.from(e.time.millisecondsSinceEpoch),
             lastRead: e?.delivery == Delivery.read,
             previewSettled: true,
-            network: "matrix",
-            dmIdentifiers: const [],
+            network: switch (r.network) {
+              Network.chat => "googlechat",
+              final Network n => n.name,
+            },
+            dmIdentifiers: [r.handle],
             isDirect: p.kind == Kind.chats,
             markedUnread: false,
             invite: false,
@@ -1294,7 +1319,10 @@ echo "$sheets sheets written to $out"''';
             isChannel: p.kind == Kind.channels,
             server: servers[r.roomId] ?? spaces[r.roomId],
             isBridgeBot: false,
-            favourite: false,
+            favourite: _pins.contains(p.id),
+            pinOrder: _pins.contains(p.id)
+                ? _pins.toList().indexOf(p.id).toDouble()
+                : null,
             // The summary carries the folder, as live ones do, so the room
             // list changes and every inbox view recomputes.
             lowPriority: _folders[p.id] == Folder.low,

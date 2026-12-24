@@ -2,10 +2,11 @@ import "dart:convert";
 
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "people_book.dart";
 
 RoomSummary _room(
   String id,
@@ -205,8 +206,7 @@ void main() {
 
   test("a bridge bot's chat is named for the network it bridges", () {
     List<String> names(List<RoomSummary> rooms) => [
-      for (final c in PeopleBook([], {}, {}, fromRooms: true).directory(rooms))
-        c.name,
+      for (final c in peopleOf(rooms).contacts) c.name,
     ];
     check(
       names([

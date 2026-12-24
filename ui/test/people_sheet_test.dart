@@ -6,7 +6,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" show RoomSummary;
 import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
@@ -16,7 +15,7 @@ const _number = "@n5550100:example.org";
 /// One chat, with a number nobody has saved or named.
 class _Numbered extends MockLoom {
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value([

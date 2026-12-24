@@ -74,7 +74,7 @@ class _FixtureSession extends MockLoom {
   final List<RoomSummary> _rooms;
 
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
@@ -93,8 +93,8 @@ void main() {
     "banner and avatar overrides round-trip through ContactStore merge",
     () async {
       final session = MockLoom();
-      final a = AddressBook(session, null, noLinks, preview: true);
-      final b = AddressBook(session, null, noLinks, preview: true);
+      final a = AddressBook(session, null, noLinks);
+      final b = AddressBook(session, null, noLinks);
       addTearDown(a.dispose);
       addTearDown(b.dispose);
 
@@ -367,8 +367,8 @@ void main() {
   test("picking another photo sets an upload aside; only removing deletes "
       "it", () async {
     final session = MockLoom();
-    final a = AddressBook(session, null, noLinks, preview: true);
-    final b = AddressBook(session, null, noLinks, preview: true);
+    final a = AddressBook(session, null, noLinks);
+    final b = AddressBook(session, null, noLinks);
     addTearDown(a.dispose);
     addTearDown(b.dispose);
 

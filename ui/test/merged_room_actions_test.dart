@@ -6,6 +6,8 @@ import "package:loom_ui_shell/src/features/inbox/application/room_actions.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
+import "people_book.dart";
+
 RoomSummary room(String id, {int unread = 0, bool marked = false}) =>
     RoomSummary(
       faces: const [],
@@ -33,18 +35,16 @@ RoomSummary room(String id, {int unread = 0, bool marked = false}) =>
       archived: false,
     );
 
-ThreadRow merged(List<RoomSummary> rooms) =>
-    PeopleBook([], {}, {}, fromRooms: true).inbox("@me:x", rooms).single;
+ThreadRow merged(List<RoomSummary> rooms) => inboxOf("@me:x", rooms).single;
 
 void main() {
   test("optimistic reads hide only the requested routes and flags", () {
-    final book = PeopleBook([], {}, {}, fromRooms: true);
     final List<RoomSummary> rooms = [
       room("!a:x", marked: true),
       room("!b:x", unread: 2),
     ];
     int unread(Set<String> read) =>
-        book.inbox("@me:x", rooms, readRooms: read).single.unread;
+        inboxOf("@me:x", rooms, readRooms: read).single.unread;
     check(unread({"!a:x"})).equals(2);
     check(unread({"!b:x"})).equals(1);
     check(unread({"!a:x", "!b:x"})).equals(0);
@@ -61,11 +61,9 @@ void main() {
     "mark unread selects latest even when contact routes are reversed",
     () async {
       final List<RoomSummary> rooms = [room("!a:x"), room("!b:x")];
-      final book = PeopleBook(
-        [merged(rooms.reversed.toList()).contact],
-        {},
-        {},
-      );
+      final book = PeopleBook([
+        merged(rooms.reversed.toList()).contact,
+      ], const {});
       final ThreadRow row = book.inbox("@me:x", rooms).single;
       check(row.contact.routes.first.roomId).equals("!b:x");
       final called = <String>[];

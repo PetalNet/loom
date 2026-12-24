@@ -4,6 +4,7 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show Override;
 import "package:loom_ui_shell/src/components/unfold.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_search.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
@@ -11,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline_vie
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart"
     show roomMapProvider;
+import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_search_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -548,16 +550,32 @@ void main() {
       const MethodChannel("com.llfbandit.record/messages"),
       (_) async => null,
     );
+    final List<Override> overrides = [
+      ...previewOverrides(session),
+      mergedConversationProvider(session, who.id).overrideWith((ref) {
+        history.addListener(ref.invalidateSelf);
+        ref.onDispose(() => history.removeListener(ref.invalidateSelf));
+        return AsyncData(history.value);
+      }),
+    ];
+    // A chat opens on people already loaded, as from the inbox.
     await t.pumpWidget(
       ProviderScope(
-        overrides: [
-          ...previewOverrides(session),
-          mergedConversationProvider(session, who.id).overrideWith((ref) {
-            history.addListener(ref.invalidateSelf);
-            ref.onDispose(() => history.removeListener(ref.invalidateSelf));
-            return AsyncData(history.value);
-          }),
-        ],
+        overrides: overrides,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (_, ref, _) {
+              ref.watch(contactsProvider(session));
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: overrides,
         child: MaterialApp(
           home: Conversation(
             person: who,

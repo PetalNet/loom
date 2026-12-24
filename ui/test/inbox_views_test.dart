@@ -4,6 +4,7 @@ import "package:flutter/rendering.dart" show RenderParagraph;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_ui_shell/src/app/shell.dart" show Shell;
 import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart"
@@ -25,6 +26,8 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+import "people_book.dart";
 
 // #242: the inbox's heading is a view switcher, and an invite is answered on
 // the chat's own screen. The people, rooms and servers here are made up.
@@ -224,25 +227,17 @@ void main() {
     final ProviderContainer scope = ProviderScope.containerOf(
       t.element(find.byType(Shell)),
     );
-    final List<Contact> people = session.book.contacts;
-    final int at = people.indexWhere(
-      (p) => p.kind == Kind.chats && p.name == "Milo Reyes",
+    final Contact friend = session.book.contacts.firstWhere(
+      (p) => p.name == "Milo Reyes",
     );
-    final Contact friend = people[at];
     check(scope.read(selectedChatProvider))
         .isNotNull()
         .has((s) => s.personId, "personId")
         .not((id) => id.equals(friend.id));
-    people[at] = friend.copyWith(
-      routes: [
-        ...friend.routes,
-        Endpoint(
-          roomId: _invite.roomId,
-          network: friend.routes.first.network,
-          handle: _invite.inviter!,
-        ),
-      ],
-    );
+    scope
+        .read(addressBookProvider(session))
+        .store
+        .link(friend.id, ContactStore.key(session.userId(), _invite.roomId));
 
     await t.tap(find.text("Accept"));
     await t.pumpAndSettle();
@@ -344,18 +339,12 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text("@juno:else.example"));
     await t.pumpAndSettle();
-    final List<Contact> people = session.book.contacts;
-    final int at = people.indexWhere((p) => p.name == "Milo Reyes");
-    people[at] = people[at].copyWith(
-      routes: [
-        ...people[at].routes,
-        Endpoint(
-          roomId: _invite.roomId,
-          network: Network.matrix,
-          handle: _invite.inviter!,
-        ),
-      ],
-    );
+    ProviderScope.containerOf(
+          t.element(find.byType(Inbox, skipOffstage: false)),
+        )
+        .read(addressBookProvider(session))
+        .store
+        .link("milo", ContactStore.key(session.userId(), _invite.roomId));
     await t.tap(find.text("Accept"));
     await t.pumpAndSettle();
     check(find.byType(TextField)).findsOne();
@@ -464,10 +453,10 @@ void main() {
   );
 
   test("an invite is its own row, whatever handles it claims", () {
-    final List<ThreadRow> rows = PeopleBook([], {}, {}, fromRooms: true).inbox(
-      "@me:example",
-      [room("!known:example"), room("!claims:else.example", invite: true)],
-    );
+    final List<ThreadRow> rows = inboxOf("@me:example", [
+      room("!known:example"),
+      room("!claims:else.example", invite: true),
+    ]);
     check(rows.length).equals(2);
     check({for (final r in rows) r.latest.roomId: r.folder}).deepEquals({
       "!known:example": Folder.inbox,
@@ -476,7 +465,7 @@ void main() {
   });
 
   test("the contacts neither merge an invite nor write down what it says", () {
-    final book = AddressBook(MockLoom(), null, noLinks, preview: true)
+    final book = AddressBook(MockLoom(), null, noLinks)
       ..update([room("!known:example")]);
     addTearDown(book.dispose);
     final int before = book.store.revision;
@@ -494,7 +483,7 @@ void main() {
   });
 
   test("an invite back to a saved person's room is not their card", () {
-    final book = AddressBook(MockLoom(), null, noLinks, preview: true)
+    final book = AddressBook(MockLoom(), null, noLinks)
       ..update([room("!known:example")]);
     addTearDown(book.dispose);
     final String saved = book.cards.single.id;

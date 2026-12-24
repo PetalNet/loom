@@ -2,8 +2,9 @@ import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+
+import "people_book.dart";
 
 void main() {
   test(
@@ -67,13 +68,12 @@ void main() {
       );
       final String first = localRoomId(local, "account");
       final String other = localRoomId(second, "account");
-      final book = PeopleBook([], {}, {}, fromRooms: true);
-      final List<Contact> people = book.directory([
+      final List<Contact> people = peopleOf([
         room("a"),
         room(first),
         room(other),
         room("group", direct: false),
-      ]);
+      ]).contacts;
       check(people).length.equals(2);
       check(people.first.routes.map((e) => e.roomId))
           .deepEquals(["a", first, other]);

@@ -5,7 +5,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
-import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
@@ -54,7 +53,6 @@ void main() {
           overrides: [
             accountProvider.overrideWithBuild((_, _) => session),
             cacheStorageProvider.overrideWithValue(null),
-            peopleSourceProvider.overrideWith((_) => session.book),
             openBubblesProvider.overrideWithValue(network),
           ],
           child: const MaterialApp(home: Inbox(search: true)),

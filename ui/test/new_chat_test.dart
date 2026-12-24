@@ -2,14 +2,12 @@ import "dart:convert";
 import "dart:typed_data";
 
 import "package:checks/checks.dart";
-import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/new_chat.dart";
-import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/presentation/directory_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/matrix_person_tile.dart";
 import "package:loom_ui_shell/src/features/people/presentation/new_group_page.dart";
@@ -81,19 +79,18 @@ Future<void> _pump(
   Widget? home,
   List<Contact>? contacts,
 }) async {
+  session.book.contacts
+    ..clear()
+    ..addAll(
+      contacts ??
+          [
+            _card("Noor Haddad", _dm, "@noor:far.test"),
+            _card("Allotment crew", _group, "Allotment crew"),
+          ],
+    );
   await t.pumpWidget(
     ProviderScope(
-      overrides: [
-        ...previewOverrides(session),
-        contactsProvider(session).overrideWithValue(
-          (contacts ??
-                  [
-                    _card("Noor Haddad", _dm, "@noor:far.test"),
-                    _card("Allotment crew", _group, "Allotment crew"),
-                  ])
-              .lock,
-        ),
-      ],
+      overrides: [...previewOverrides(session)],
       child: MaterialApp(
         home: home ?? DirectoryPage(title: title, onOpen: onOpen),
       ),

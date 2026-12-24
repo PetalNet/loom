@@ -5,7 +5,6 @@ import "../../ghost/ghost_store.dart";
 import "../../ghost/ghost_ui.dart" show contactGhosted;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
-import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
@@ -106,9 +105,7 @@ class InboxActions extends _$InboxActions {
           on: person.kind != Kind.channels,
         );
       case ChatAction.split:
-        return await ref
-            .read(manualPeopleProvider(session).notifier)
-            .split(r.contact);
+        return await book.split(r.contact);
       case ChatAction.ghost:
         return await _toggleGhost(person);
       // Combining picks the other contact on a page of its own.

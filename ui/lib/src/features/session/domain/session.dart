@@ -327,7 +327,6 @@ abstract interface class LoomSession {
 
   /// The account's contacts combined or split by hand, as JSON (#111).
   Future<String> peopleLinks();
-  Future<void> setPeopleLinks(String json);
 
   /// The room's unsent draft as it travels with the account, sealed so only
   /// this account's verified devices can read it (#413); null when the

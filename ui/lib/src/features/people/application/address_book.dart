@@ -26,14 +26,13 @@ final ChangeNotifierProviderFamily<AddressBook, LoomSession>
 addressBookProvider = ChangeNotifierProvider.autoDispose
     .family<AddressBook, LoomSession>((ref, session) {
       ref.retainSession(session);
-      final bool preview = ref.watch(offlinePreviewProvider);
       final Control prefs = ref.read(controlProvider(session));
       final legacy = prefs.local("deviceLinks", null) as String?;
       final book = AddressBook(
         session,
         ref.watch(cacheStorageProvider) as PrefsStorage?,
         legacy == null ? noLinks : parseLinks(legacy),
-        preview: preview,
+        saved: ref.watch(savedAddressBookProvider(session)),
       );
       ref
         ..listen(unifiedRoomsProvider(session), (_, next) {
@@ -76,6 +75,16 @@ String profilesKey(String user) => "profiles.v1.$user";
 /// This device's copy of the address book.
 String addressKey(String user) => "address.v1.$user";
 
+/// The address book this device starts from: the copy [AddressBook] saved, as
+/// `{"store", "local", "pending"}`. The offline preview puts its people here.
+final ProviderFamily<String?, LoomSession> savedAddressBookProvider = Provider
+    .autoDispose
+    .family<String?, LoomSession>(
+      (ref, session) => (ref.watch(cacheStorageProvider) as PrefsStorage?)
+          ?.read(addressKey(session.userId()))
+          ?.data,
+    );
+
 /// An account linked to a contact by hand, known only from group chats.
 /// `source` is its entry in the store.
 typedef LinkedAccount = ({String source, String userId, String name});
@@ -115,14 +124,13 @@ class AddressBook extends ChangeNotifier {
     this.session,
     this.cache,
     this.deviceLinks, {
-    required this.preview,
+    String? saved,
     ContactSyncPort? remote,
   }) : _remote =
            remote ??
            (session is LiveSession ? _LiveContactSyncPort(session) : null) {
-    final String? raw = cache?.read(_cacheKey)?.data;
-    if (raw != null) {
-      final data = jsonDecode(raw) as Map<String, dynamic>;
+    if (saved != null) {
+      final data = jsonDecode(saved) as Map<String, dynamic>;
       store.merge(data["store"] as String);
       local.addAll((data["local"] as Map).cast<String, String>());
       pending = data["pending"] == true;
@@ -131,7 +139,6 @@ class AddressBook extends ChangeNotifier {
   final LoomSession session;
   final ContactSyncPort? _remote;
   final PrefsStorage? cache;
-  final bool preview;
   final PeopleLinks deviceLinks;
   PeopleLinks? legacy;
   final store = ContactStore();
@@ -318,7 +325,7 @@ class AddressBook extends ChangeNotifier {
         IMap({...byHandle, ...next});
     if (all == profiles) return;
     profiles = all;
-    if (!preview && !_closed) {
+    if (!_closed) {
       unawaited(
         cache?.write(
           profilesKey(me),
@@ -418,7 +425,7 @@ class AddressBook extends ChangeNotifier {
   String status = "Pending";
   bool locked = false;
   Future<void> loadLegacy() async {
-    if (_closed || preview) return;
+    if (_closed) return;
     try {
       legacy = store.has("migrated")
           ? noLinks
@@ -432,16 +439,15 @@ class AddressBook extends ChangeNotifier {
   }
 
   void start() {
-    if (preview) return;
-    if (_remote case final remote?) {
-      unawaited(_updates?.cancel());
-      _updates = remote.updates().listen(
-        (_) => unawaited(sync()),
-        onError: (Object _) {},
-      );
-    }
-    scheduleMicrotask(() => unawaited(sync()));
     unawaited(importPhone(automatic: true).catchError((Object _) {}));
+    final ContactSyncPort? remote = _remote;
+    if (remote == null) return;
+    unawaited(_updates?.cancel());
+    _updates = remote.updates().listen(
+      (_) => unawaited(sync()),
+      onError: (Object _) {},
+    );
+    scheduleMicrotask(() => unawaited(sync()));
     _timer = Timer.periodic(
       const Duration(minutes: 2),
       (_) => unawaited(sync()),
@@ -470,7 +476,7 @@ class AddressBook extends ChangeNotifier {
     pending = true;
     status = "Pending";
     unawaited(_persist());
-    if (!preview) {
+    if (_remote != null) {
       _flush?.cancel();
       _flush = Timer(
         const Duration(milliseconds: 500),
@@ -712,6 +718,8 @@ class AddressBook extends ChangeNotifier {
       for (final r in rooms)
         if (r.invite) r.id: inviterName(r),
     };
+    // Two bridges to one network: their management chats say who runs each.
+    final Set<Network> twice = sharedNetworks(rooms, bots: true);
     for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;
@@ -720,6 +728,11 @@ class AddressBook extends ChangeNotifier {
           [
             store.get("name/$id"),
             for (final i in ids) store.get("phone/$i"),
+            if (group case [final bot] when bot.isBridgeBot)
+              bridgeChatName(
+                bot,
+                hosted: twice.contains(networkOf(bot.network)),
+              ),
             for (final source in ids)
               if (store.get("profile/$source") case final String name)
                 if (!store.handles(source).any((h) => h.endsWith(":$name")))
@@ -736,10 +749,11 @@ class AddressBook extends ChangeNotifier {
           id: id,
           name: name,
           // A chat moved by hand stays where it was put (#426); every other
-          // one follows its rooms.
-          kind:
-              (store.get("channel/$id") as bool? ??
-                  group.any((r) => r.isChannel))
+          // one follows its rooms. Only the preview has agents.
+          kind: store.get("agent/$id") == true
+              ? Kind.agents
+              : (store.get("channel/$id") as bool? ??
+                    group.any((r) => r.isChannel))
               ? Kind.channels
               : Kind.chats,
           routes: [
@@ -762,7 +776,7 @@ class AddressBook extends ChangeNotifier {
     // Beeper's pins come over once the first sync has delivered the Matrix
     // rooms and their tags. Contact sync may still be locked: the import
     // lands in this device's copy and merges when it unlocks.
-    if ((preview || ready) && rooms.any((r) => r.id.startsWith("!"))) {
+    if (ready && rooms.any((r) => r.id.startsWith("!"))) {
       try {
         _import();
       } on Object {
@@ -772,11 +786,7 @@ class AddressBook extends ChangeNotifier {
     pinIds = store.pins;
     if (store.revision != before) {
       _changed();
-    } else if (!preview &&
-        ready &&
-        !store.has("imported") &&
-        next.isNotEmpty &&
-        !_busy) {
+    } else if (ready && !store.has("imported") && next.isNotEmpty && !_busy) {
       unawaited(sync());
     }
     if (notify) notifyListeners();
@@ -818,7 +828,7 @@ class AddressBook extends ChangeNotifier {
 
   static const _channel = MethodChannel("dev.petalnet.loom/contacts");
   Future<void> importPhone({bool automatic = false}) async {
-    if (preview || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
     if (automatic && local["import"] != "yes") return;

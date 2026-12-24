@@ -27,7 +27,6 @@ import "package:loom_ui_shell/src/features/conversation/presentation/select_text
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -40,6 +39,8 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "people_book.dart";
 
 ProviderContainer containerFor(MockLoom session) =>
     ProviderContainer.test(overrides: [...previewOverrides(session)]);
@@ -1215,12 +1216,8 @@ void main() {
   test(
     "without identity metadata, equal display names stay separate",
     () async {
-      final book = PeopleBook([], {}, {}, fromRooms: true);
       final s = _SameNames();
-      final List<ThreadRow> rows = book.inbox(
-        s.userId(),
-        await s.rooms().first,
-      );
+      final List<ThreadRow> rows = inboxOf(s.userId(), await s.rooms().first);
       check(rows.map((r) => r.contact.routes.single.roomId))
           .unorderedEquals(["!one:x", "!two:x"]);
       check(rows.map((r) => r.unread)).deepEquals([1, 1]);
@@ -1258,8 +1255,7 @@ void main() {
       muted: false,
       archived: archived,
     );
-    final book = PeopleBook([], {}, {}, fromRooms: true);
-    final List<ThreadRow> rows = book.inbox("@me:x", [
+    final List<ThreadRow> rows = inboxOf("@me:x", [
       dm("!voice:x", "Robin", 10, "gvoice", ["tel:+1 (314) 555-0100"]),
       dm("!chat:x", "Robin Vale", 20, "googlechat", [
         "mailto:Robin@Example.com",
@@ -1286,24 +1282,21 @@ void main() {
     check(merged.folder).equals(Folder.inbox);
 
     // A merged person leaves the inbox only once every room is archived.
-    Folder folderOf({required bool voice, required bool chat}) => book
-        .inbox("@me:x", [
+    Folder folderOf({required bool voice, required bool chat}) =>
+        inboxOf("@me:x", [
           dm("!voice:x", "Robin", 10, "gvoice", [
             "tel:+13145550100",
           ], archived: voice),
           dm("!chat:x", "Robin", 20, "googlechat", [
             "tel:+13145550100",
           ], archived: chat),
-        ])
-        .single
-        .folder;
+        ]).single.folder;
     check(folderOf(voice: true, chat: false)).equals(Folder.inbox);
     check(folderOf(voice: true, chat: true)).equals(Folder.archive);
   });
   test("two rooms share one inbox row and timeline; a send uses only the selected room", () async {
     final s = MockLoom();
-    final PeopleBook book = s.book;
-    final Contact p = book.contacts.firstWhere((p) => p.name == "Inés Park");
+    final Contact p = s.book.contacts.firstWhere((p) => p.name == "Inés Park");
     final Endpoint chat = p.routes.firstWhere((r) => r.network == Network.chat);
     final Endpoint discord = p.routes.firstWhere(
       (r) => r.network == Network.discord,

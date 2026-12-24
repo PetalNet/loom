@@ -156,7 +156,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'bc2e257280c82d123db671ead83dfdc5cf6bdb21';
+String _$inboxViewHash() => r'03c65be9c945473ffb04a6e7dc1f38685f26fdd5';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also

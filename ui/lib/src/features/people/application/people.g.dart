@@ -8,58 +8,6 @@ part of 'people.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// The people the inbox starts from before manual links. The live client
-/// has no address book, so people come from its rooms; the offline preview
-/// overrides this with its fixture book.
-
-@ProviderFor(peopleSource)
-final peopleSourceProvider = PeopleSourceProvider._();
-
-/// The people the inbox starts from before manual links. The live client
-/// has no address book, so people come from its rooms; the offline preview
-/// overrides this with its fixture book.
-
-final class PeopleSourceProvider
-    extends $FunctionalProvider<PeopleBook, PeopleBook, PeopleBook>
-    with $Provider<PeopleBook> {
-  /// The people the inbox starts from before manual links. The live client
-  /// has no address book, so people come from its rooms; the offline preview
-  /// overrides this with its fixture book.
-  PeopleSourceProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'peopleSourceProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$peopleSourceHash();
-
-  @$internal
-  @override
-  $ProviderElement<PeopleBook> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
-
-  @override
-  PeopleBook create(Ref ref) {
-    return peopleSource(ref);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(PeopleBook value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<PeopleBook>(value),
-    );
-  }
-}
-
-String _$peopleSourceHash() => r'cb899ff5e20e872f735e7ba31c649a6b6b6ebcd9';
-
 /// Photos shared with a person, by asset ID with their labels, or null when
 /// the client has no media history to show (the live client today). The
 /// offline preview overrides it.
@@ -162,111 +110,6 @@ final class SharedPhotosFamily extends $Family
   String toString() => r'sharedPhotosProvider';
 }
 
-/// Contacts combined or split by hand (#111), cached so the inbox paints
-/// them merged before the account data loads.
-
-@ProviderFor(ManualPeople)
-final manualPeopleProvider = ManualPeopleFamily._();
-
-/// Contacts combined or split by hand (#111), cached so the inbox paints
-/// them merged before the account data loads.
-final class ManualPeopleProvider
-    extends $AsyncNotifierProvider<ManualPeople, PeopleLinks> {
-  /// Contacts combined or split by hand (#111), cached so the inbox paints
-  /// them merged before the account data loads.
-  ManualPeopleProvider._({
-    required ManualPeopleFamily super.from,
-    required LoomSession super.argument,
-  }) : super(
-         retry: noRetry,
-         name: r'manualPeopleProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$manualPeopleHash();
-
-  @override
-  String toString() {
-    return r'manualPeopleProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  ManualPeople create() => ManualPeople();
-
-  @override
-  bool operator ==(Object other) {
-    return other is ManualPeopleProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$manualPeopleHash() => r'b667dacf7aeeda9b63e24b7caa3a30cf53df6d1b';
-
-/// Contacts combined or split by hand (#111), cached so the inbox paints
-/// them merged before the account data loads.
-
-final class ManualPeopleFamily extends $Family
-    with
-        $ClassFamilyOverride<
-          ManualPeople,
-          AsyncValue<PeopleLinks>,
-          PeopleLinks,
-          FutureOr<PeopleLinks>,
-          LoomSession
-        > {
-  ManualPeopleFamily._()
-    : super(
-        retry: noRetry,
-        name: r'manualPeopleProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  /// Contacts combined or split by hand (#111), cached so the inbox paints
-  /// them merged before the account data loads.
-
-  ManualPeopleProvider call(LoomSession session) =>
-      ManualPeopleProvider._(argument: session, from: this);
-
-  @override
-  String toString() => r'manualPeopleProvider';
-}
-
-/// Contacts combined or split by hand (#111), cached so the inbox paints
-/// them merged before the account data loads.
-
-abstract class _$ManualPeople extends $AsyncNotifier<PeopleLinks> {
-  late final _$args = ref.$arg as LoomSession;
-  LoomSession get session => _$args;
-
-  FutureOr<PeopleLinks> build(LoomSession session);
-  @$mustCallSuper
-  @override
-  WhenComplete runBuild() {
-    final ref = this.ref as $Ref<AsyncValue<PeopleLinks>, PeopleLinks>;
-    final element =
-        ref.element
-            as $ClassProviderElement<
-              AnyNotifier<AsyncValue<PeopleLinks>, PeopleLinks>,
-              AsyncValue<PeopleLinks>,
-              Object?,
-              Object?
-            >;
-    return element.handleCreate(ref, () => build(_$args));
-  }
-}
-
 /// A room's name everywhere Loom shows one (inbox row, chat header,
 /// notification title): the name of the person or chat the inbox lists it
 /// under, so a bridged DM reads "Parker", never the SDK's computed "parker
@@ -338,7 +181,7 @@ final class RoomNameProvider
   }
 }
 
-String _$roomNameHash() => r'618e76da8aefd67246a74e486f34277e4f713b7e';
+String _$roomNameHash() => r'ebe8c3c4baeaaab709595ee3103efef64cf05526';
 
 /// A room's name everywhere Loom shows one (inbox row, chat header,
 /// notification title): the name of the person or chat the inbox lists it

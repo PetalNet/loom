@@ -1,8 +1,9 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/inbox/domain/pin_order.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+
+import "people_book.dart";
 
 void main() {
   // m.bridge protocol IDs as the bridges write them: bridgev2's
@@ -198,15 +199,12 @@ void main() {
       archived: false,
       localBridge: local,
     );
-    final List<ThreadRow> rows = PeopleBook([], {}, {}, fromRooms: true).inbox(
-      "@me:x",
-      [
-        room("!a:ba_1.local-gvoice.localhost", local: "gvoice"),
-        room("!b:ba_1.local-gvoice.localhost", last: "hi", local: "gvoice"),
-        room("!c:beeper.local"),
-        room("!d:ba_1.local-gvoice.localhost", local: "gvoice", pinned: true),
-      ],
-    );
+    final List<ThreadRow> rows = inboxOf("@me:x", [
+      room("!a:ba_1.local-gvoice.localhost", local: "gvoice"),
+      room("!b:ba_1.local-gvoice.localhost", last: "hi", local: "gvoice"),
+      room("!c:beeper.local"),
+      room("!d:ba_1.local-gvoice.localhost", local: "gvoice", pinned: true),
+    ]);
     final Map<String, String> body = {
       for (final r in rows) r.latest.roomId: r.latest.body,
     };
@@ -259,12 +257,7 @@ void main() {
       room("!weather:x", 0.5),
       room("!theo:x", 0.75),
     ];
-    final List<ThreadRow> rows = PeopleBook(
-      [],
-      {},
-      {},
-      fromRooms: true,
-    ).inbox("@me:x", rooms);
+    final List<ThreadRow> rows = inboxOf("@me:x", rooms);
     final List<ThreadRow> sorted = byPinOrder(rows, {
       for (final r in rooms) r.id: r,
     });
@@ -312,12 +305,7 @@ void main() {
       room("!eli-gv:ba_1.local-gvoice.localhost", 2, tel: "tel:+15550100"),
       room("!b:beeper.local", 8),
     ];
-    final List<ThreadRow> rows = PeopleBook(
-      [],
-      {},
-      {},
-      fromRooms: true,
-    ).inbox("@me:x", rooms);
+    final List<ThreadRow> rows = inboxOf("@me:x", rooms);
     final List<ThreadRow> sorted = byPinOrder(rows, {
       for (final r in rooms) r.id: r,
     });

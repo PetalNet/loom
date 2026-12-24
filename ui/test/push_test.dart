@@ -5,7 +5,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
@@ -86,7 +85,7 @@ void main() {
 
 class _BridgedDm extends MockLoom {
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value([

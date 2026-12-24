@@ -8,8 +8,6 @@ import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/application/room_reads.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/people/application/people.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -25,7 +23,7 @@ class _DelayedReads extends MockLoom {
   final receipt = Completer<void>();
 
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   @override
   Stream<List<RoomSummary>> rooms() => updates.stream;
@@ -137,7 +135,7 @@ class _Offline extends MockLoom {
   String newest = r"$1";
 
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
   @override
   Stream<String> startSync() async* {
     yield "running";
@@ -172,9 +170,7 @@ void _offline() {
     container = ProviderContainer.test(
       overrides: [
         accountProvider.overrideWithBuild((_, _) => session),
-        offlinePreviewProvider.overrideWithValue(true),
         localIMessageProvider.overrideWithValue(false),
-        peopleSourceProvider.overrideWith((_) => session.book),
         deviceSettingsProvider.overrideWithValue(prefs),
       ],
     )..listen(inboxRowsProvider(session), (_, _) {});

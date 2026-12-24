@@ -146,7 +146,9 @@ void main() {
     final Element sidebar = t.element(inbox);
     for (final id in ["milo", "theo", "iris"]) {
       final Contact p = session.book.contacts.firstWhere((p) => p.id == id);
-      await t.tap(find.descendant(of: inbox, matching: find.text(p.name)));
+      // Pinned, so its tile goes by the first name.
+      final String tile = p.name.split(" ").first;
+      await t.tap(find.descendant(of: inbox, matching: find.text(tile)));
       await t.pumpAndSettle();
       // One inbox, one chat, and the address is the chat on screen.
       check(inbox).findsOne();

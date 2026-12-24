@@ -6,6 +6,7 @@ import "../../../components/avatar.dart";
 import "../../../shared/storage.dart";
 import "../../auth/application/sign_in.dart";
 import "../../openbubbles/application/network.dart" show localIMessageProvider;
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../data/mock_session.dart";
@@ -48,9 +49,8 @@ List<Override> previewOverrides(MockLoom session) => [
       "dispatch": Symbols.newspaper_rounded,
     },
   )),
-  offlinePreviewProvider.overrideWithValue(true),
   localIMessageProvider.overrideWithValue(false),
-  peopleSourceProvider.overrideWith((_) => session.book),
+  savedAddressBookProvider.overrideWith((_, _) => session.addressBook),
   sharedPhotosProvider.overrideWith(
     (_, personId) => {
       for (final id in session.sharedPhotos(personId)) id: MockLoom.photos[id]!,

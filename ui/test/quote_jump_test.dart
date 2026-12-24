@@ -206,6 +206,7 @@ void main() {
       mimetype: "application/pdf",
     );
     await show(t, [event("doc", media: file)]);
+    await t.pumpAndSettle();
     await t.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );

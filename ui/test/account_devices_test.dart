@@ -12,7 +12,6 @@ import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
-import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -180,7 +179,6 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
         accountProvider.overrideWithBuild((_, _) => session),
         cacheStorageProvider.overrideWithValue(null),
         deviceSettingsProvider.overrideWithValue(store),
-        peopleSourceProvider.overrideWith((_) => session.book),
         transcriptsProvider.overrideWithValue(null),
         openBubblesProvider.overrideWithValue(phone),
       ],

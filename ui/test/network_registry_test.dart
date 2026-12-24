@@ -11,6 +11,7 @@ import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -53,8 +54,6 @@ class _Session extends MockLoom {
       archived: false,
     ),
   ]);
-  @override
-  Future<void> setPeopleLinks(String json) async => writes.add(json);
   @override
   Future<void> markRead({
     required String roomId,
@@ -246,9 +245,7 @@ void main() {
           .singleWhere((r) => r.id == id);
       check(local.muted).isTrue();
       check(local.unread).equals(BigInt.zero);
-      await container
-          .read(manualPeopleProvider(s).notifier)
-          .split(merged.contact);
+      await container.read(addressBookProvider(s)).split(merged.contact);
       await container.pump();
       check(rows.read().requireValue).length.equals(3);
       check(s.writes).isEmpty();

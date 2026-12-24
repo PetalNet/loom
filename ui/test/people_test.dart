@@ -2,23 +2,32 @@ import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
-import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
-// #111: combining and splitting people by hand, stored in account data.
+// #111: combining and splitting people by hand, kept in the address book.
 void main() {
-  // Each container is one launch of the app; the session's account data
-  // outlives it, as the server's does.
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
+  // Each container is one launch of the app; the device's saved address book
+  // outlives it.
   Future<(ProviderContainer, List<Set<String>>)> launch(_Rooms s) async {
-    final c = ProviderContainer.test(overrides: [...previewOverrides(s)])
-      ..listen(roomListProvider(s), (_, _) {})
-      ..listen(manualPeopleProvider(s), (_, _) {});
-    await c.read(roomListProvider(s).future);
-    await c.read(manualPeopleProvider(s).future);
+    final c = ProviderContainer.test(
+      overrides: [
+        accountProvider.overrideWithBuild((_, _) => s),
+        cacheStorageProvider.overrideWithValue(PrefsStorage(prefs)),
+      ],
+    )..listen(contactsProvider(s), (_, _) {});
+    await pumpEventQueue();
     return (c, _people(c, s));
   }
 
@@ -33,10 +42,10 @@ void main() {
     ]);
     final IList<Contact> all = c.read(contactsProvider(s));
     await c
-        .read(manualPeopleProvider(s).notifier)
-        .combine(
-          all.firstWhere((p) => p.id == "!parker-discord"),
-          all.firstWhere((p) => p.id == "!parker-signal"),
+        .read(addressBookProvider(s))
+        .link(
+          all.firstWhere((p) => p.name == "!parker-discord"),
+          all.firstWhere((p) => p.name == "!parker-signal"),
         );
     final combined = [
       {"!eli-sms", "!eli-gv"},
@@ -53,12 +62,12 @@ void main() {
   test("combining onto a combined person keeps everyone in it", () async {
     final s = _Rooms();
     final (ProviderContainer c, _) = await launch(s);
-    final ManualPeople notifier = c.read(manualPeopleProvider(s).notifier);
+    final AddressBook book = c.read(addressBookProvider(s));
     Contact who(String room) => c
         .read(contactsProvider(s))
         .firstWhere((p) => p.routes.any((r) => r.roomId == room));
-    await notifier.combine(who("!parker-signal"), who("!parker-discord"));
-    await notifier.combine(who("!eli-sms"), who("!parker-discord"));
+    await book.link(who("!parker-signal"), who("!parker-discord"));
+    await book.link(who("!eli-sms"), who("!parker-discord"));
     check(_people(c, s)).deepEquals([
       {"!eli-sms", "!eli-gv", "!parker-signal", "!parker-discord"},
       {"!group"},
@@ -73,7 +82,7 @@ void main() {
     final Contact eli = c
         .read(contactsProvider(s))
         .firstWhere((p) => p.routes.length == 2);
-    await c.read(manualPeopleProvider(s).notifier).split(eli);
+    await c.read(addressBookProvider(s)).split(eli);
     final apart = [
       {"!eli-sms"},
       {"!parker-signal"},
@@ -91,9 +100,7 @@ void main() {
     Contact who(String room) => c2
         .read(contactsProvider(s))
         .firstWhere((p) => p.routes.any((r) => r.roomId == room));
-    await c2
-        .read(manualPeopleProvider(s).notifier)
-        .combine(who("!eli-gv"), who("!eli-sms"));
+    await c2.read(addressBookProvider(s)).link(who("!eli-gv"), who("!eli-sms"));
     check(_people(c2, s)).deepEquals([
       {"!eli-sms", "!eli-gv"},
       {"!parker-signal"},
@@ -110,7 +117,7 @@ List<Set<String>> _people(ProviderContainer c, _Rooms s) => [
 
 class _Rooms extends MockLoom {
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
 
   RoomSummary room(String id, {String? tel, bool direct = true}) => RoomSummary(
     faces: const [],

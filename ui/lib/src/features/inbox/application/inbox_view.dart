@@ -273,9 +273,6 @@ InboxView inboxView(Ref ref) {
       ...book.pins.where(
         (id) => byPerson.containsKey(id) || cards.containsKey(id),
       ),
-      // Also display sample pins in the offline preview.
-      for (final MapEntry(:key, :value) in byPerson.entries)
-        if (value.row.pinned) key,
     ],
   };
   return InboxView(

@@ -14,11 +14,12 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_men
 import "package:loom_ui_shell/src/features/conversation/presentation/message_text.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+import "people_book.dart";
 
 void main() {
   test("the latest message is yours, read by someone, or theirs", () {
@@ -48,14 +49,11 @@ void main() {
           muted: false,
           archived: false,
         );
-    final List<ThreadRow> rows = PeopleBook([], {}, {}, fromRooms: true).inbox(
-      "@me:x",
-      [
-        room("!sent:x", "@me:x"),
-        room("!read:x", "@me:x", read: true),
-        room("!theirs:x", "@them:x", read: true),
-      ],
-    );
+    final List<ThreadRow> rows = inboxOf("@me:x", [
+      room("!sent:x", "@me:x"),
+      room("!read:x", "@me:x", read: true),
+      room("!theirs:x", "@them:x", read: true),
+    ]);
     Delivery of(String id) =>
         rows.firstWhere((r) => r.latest.roomId == id).latest.delivery;
     check(of("!sent:x")).equals(Delivery.sent);
@@ -203,6 +201,9 @@ void main() {
     await t.tap(find.widgetWithText(MenuItemButton, "Pin"));
     await t.pumpAndSettle();
     check(find.byType(MenuItemButton)).findsNothing();
+    // The seventh pin, past the six that show.
+    await t.tap(find.text("Expand (+1)"));
+    await t.pumpAndSettle();
     check(
       find.descendant(
         of: find.byType(SliverGrid),

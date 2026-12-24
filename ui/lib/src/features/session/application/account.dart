@@ -74,12 +74,6 @@ class CurrentSession extends _$CurrentSession {
       (throw StateError("No account is signed in"));
 }
 
-/// Whether the app runs the offline preview: the fixture account with every
-/// network to explore. Only `previewOverrides` sets it; screens read it to
-/// label the preview, never to ask what kind of session they hold.
-@Riverpod(keepAlive: true)
-bool offlinePreview(Ref ref) => false;
-
 extension RetainSession on Ref {
   // Keep the cache and its native subscription warm across navigation.
   // Release them when this account is

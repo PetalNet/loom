@@ -1,5 +1,3 @@
-import "dart:io";
-
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -81,28 +79,5 @@ void main() {
     final plain = ProviderContainer();
     addTearDown(plain.dispose);
     check(plain.read(localIMessageProvider)).equals(localAndroid);
-  });
-
-  test("no screen asks whether it is the offline preview", () {
-    final hits = <String>[];
-    for (final FileSystemEntity file in Directory(
-      "lib",
-    ).listSync(recursive: true)) {
-      if (file is! File || !file.path.endsWith(".dart")) continue;
-      final String path = file.path.replaceAll(r"\", "/");
-      if (!path.contains("/presentation/") &&
-          !path.contains("/app/") &&
-          !path.contains("/components/")) {
-        continue;
-      }
-      final List<String> lines = file.readAsLinesSync();
-      for (var i = 0; i < lines.length; i++) {
-        if (lines[i].trimLeft().startsWith("//")) continue;
-        if (lines[i].contains("offlinePreviewProvider")) {
-          hits.add("$path:${i + 1}: ${lines[i]}");
-        }
-      }
-    }
-    check(because: hits.join("\n"), hits).isEmpty();
   });
 }

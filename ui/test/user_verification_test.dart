@@ -6,7 +6,6 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
-import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -115,7 +114,7 @@ class _Chats extends MockLoom implements RoomTrustSource {
   final List<RoomSummary> _rooms;
   final _Account account;
   @override
-  PeopleBook get book => PeopleBook([], {}, {}, fromRooms: true);
+  String? get addressBook => null;
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
   @override
