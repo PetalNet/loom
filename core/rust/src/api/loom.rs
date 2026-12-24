@@ -28,6 +28,9 @@ pub struct MessageSearchPage {
     pub hits: Vec<MessageHit>,
     /// Passed back for the next, older page; None on the last.
     pub next_batch: Option<String>,
+    /// The rooms the server was asked about. The rest are for the device to
+    /// search: encrypted, not known not to be, or not joined.
+    pub rooms: Vec<String>,
 }
 
 // `frb` here only so the field defaults below reach the Dart constructor.
@@ -60,6 +63,11 @@ pub struct RoomSummary {
     pub dm_identifiers: Vec<String>,
     /// The other person's user ID in a DM, when there is exactly one.
     pub dm_user: Option<String>,
+    /// The other person in a Matrix direct chat, when this account's own
+    /// `m.direct` lists the room under their ID and they are its only other
+    /// member, joined or invited, by the membership event's state key. What
+    /// says who someone is (the app badge, #434) reads this, not `dm_user`.
+    pub direct_member: Option<String>,
     /// How many people have joined, bridge bots and this account included.
     pub member_count: Option<u32>,
     pub is_direct: bool,
@@ -542,6 +550,7 @@ impl LoomSession {
                             bridge_host: r.bridge_host,
                             dm_identifiers: r.dm_identifiers,
                             dm_user: r.dm_user,
+                            direct_member: r.direct_member,
                             member_count: r.member_count,
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
@@ -678,9 +687,10 @@ impl LoomSession {
     }
 
     /// Asks the homeserver for messages containing `term` in `room_ids`,
-    /// newest first (#256). Only rooms that are not encrypted are asked
-    /// about: a server cannot read the others, which the UI searches from
-    /// what is loaded on the device. `next_batch` continues a search.
+    /// newest first (#256). Only joined rooms known not to be encrypted are
+    /// asked about, and the page names them: a server cannot read the
+    /// others, which the UI searches from what is loaded on the device.
+    /// `next_batch` continues a search.
     pub async fn search_messages(
         &self,
         room_ids: Vec<String>,
@@ -703,6 +713,7 @@ impl LoomSession {
                     })
                     .collect(),
                 next_batch: page.next_batch,
+                rooms: page.rooms,
             })
         })
         .await

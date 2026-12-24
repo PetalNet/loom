@@ -176,6 +176,14 @@ pub struct RoomSummary {
     /// The other person's user ID in a DM (a bridge's ghost, or the Matrix
     /// account), when there is exactly one.
     pub dm_user: Option<String>,
+    /// The other person in a Matrix direct chat, on evidence nobody else can
+    /// arrange: this account has joined the room, its own `m.direct` lists
+    /// the room under this ID, and this is the only other member, joined or
+    /// invited, as the membership event's state key names them. None for
+    /// anything less, and while the server has not said how many are in the
+    /// room. What says who someone is (the app badge, #434) reads this, not
+    /// `dm_user`, which is whoever `m.direct` or a bridge names.
+    pub direct_member: Option<String>,
     /// How many people have joined, from the server's summary: bridge bots
     /// and this account count too. None before the first summary.
     pub member_count: Option<u32>,
@@ -4021,6 +4029,11 @@ async fn summarize_in(
             None => None,
         })
         .flatten();
+    let direct_member = if network == "matrix" && local_bridge.is_none() {
+        direct_member(room, &roster).await
+    } else {
+        None
+    };
     let dm_identifiers = if is_direct {
         bridge.identifiers
     } else {
@@ -4056,6 +4069,7 @@ async fn summarize_in(
         .map(ToOwned::to_owned),
         dm_identifiers,
         dm_user,
+        direct_member,
         member_count: u32::try_from(room.joined_members_count())
             .ok()
             .filter(|n| *n > 0),
@@ -4165,6 +4179,38 @@ async fn has_other_people(
             && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
     });
     people.take(2).count() == 2
+}
+
+/// [`RoomSummary::direct_member`]: the one other member of a direct chat,
+/// when this account's own `m.direct` and the room's membership agree on who
+/// that is.
+///
+/// `m.direct` alone is only what this account once wrote down: the person it
+/// names may have left and someone else come in. Membership alone is anyone's
+/// to arrange with an invitation. A display name is whatever its owner
+/// typed. So all of it has to hold, and the ID is the membership event's
+/// state key, which only that person's homeserver can join under.
+async fn direct_member(room: &matrix_sdk::Room, roster: &Roster) -> Option<String> {
+    // An invitation's room is described by whoever sent it.
+    if room.state() != matrix_sdk::RoomState::Joined {
+        return None;
+    }
+    // Members load lazily, so the ones known here are only all of them when
+    // the server's own count says so. No count yet is not a count of two.
+    if room.joined_members_count() + room.invited_members_count() != 2 {
+        return None;
+    }
+    let me = room.own_user_id().as_str();
+    let mut others = roster.members(room).await.iter().filter_map(|m| {
+        let user = m["state_key"].as_str()?;
+        (user != me && matches!(m["content"]["membership"].as_str(), Some("join" | "invite")))
+            .then_some(user)
+    });
+    let other = others.next().filter(|_| others.next().is_none())?;
+    room.direct_targets()
+        .iter()
+        .any(|listed| listed.as_str() == other)
+        .then(|| other.to_owned())
 }
 
 /// The avatar of the only other joined person in a room without its own
@@ -6478,6 +6524,133 @@ mod tests {
             "only a bot and a relay besides the peer: still a DM"
         );
         assert!(direct["!ines:mx.test"], "a plain DM stays a DM");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// `direct_member` is what a badge for the other person's app rests on
+    /// (#434), so nobody else may be able to arrange it: this account's own
+    /// `m.direct` has to list the room under the ID of the one other member
+    /// there, joined or invited, as the membership event's state key gives
+    /// it. A name, an invitation's `is_direct`, room state and a stale
+    /// `m.direct` entry are not that.
+    async fn direct_member_is_the_one_other_member_this_account_listed() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let member = |id: &str, membership: &str, name: Option<&str>| {
+            json!({"type": "m.room.member", "state_key": id, "sender": id, "event_id": format!("${id}"),
+                "origin_server_ts": 1, "content": {"membership": membership, "displayname": name}})
+        };
+        let room = |events: Vec<serde_json::Value>| {
+            let count = |membership: &str| {
+                events
+                    .iter()
+                    .filter(|e| {
+                        e["type"] == "m.room.member" && e["content"]["membership"] == membership
+                    })
+                    .count()
+            };
+            json!({"summary": {"m.joined_member_count": count("join"),
+                    "m.invited_member_count": count("invite")},
+                "state": {"events": events}})
+        };
+        let wren = "@wren:beeper.com";
+        let moss = "@moss:elsewhere.test";
+        let mine = || member(&me, "join", None);
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1",
+                "account_data": {"events": [{"type": "m.direct", "content": {
+                    wren: ["!joined:mx.test", "!invited:mx.test", "!swapped:mx.test",
+                        "!crowd:mx.test", "!asked:mx.test", "!uncounted:mx.test"],
+                    moss: ["!named:mx.test"]}}]},
+                "rooms": {"join": {
+                    "!joined:mx.test": room(vec![mine(), member(wren, "join", None)]),
+                    "!invited:mx.test": room(vec![mine(), member(wren, "invite", None)]),
+                    // Wren brought Moss in and left: the list still names
+                    // Wren, who is not who the chat is with.
+                    "!swapped:mx.test": room(vec![
+                        mine(), member(wren, "leave", None), member(moss, "join", None)]),
+                    "!crowd:mx.test": room(vec![
+                        mine(), member(wren, "join", None), member(moss, "join", None)]),
+                    "!asked:mx.test": room(vec![
+                        mine(), member(wren, "join", None), member(moss, "invite", None)]),
+                    // The server has not said how many are in the room, so
+                    // the members known here may not be all of them.
+                    "!uncounted:mx.test": {"state": {"events": [mine(), member(wren, "join", None)]}},
+                    // Moss, under a name that reads like Wren's address: the
+                    // ID is still Moss's own.
+                    "!named:mx.test": room(vec![mine(), member(moss, "join", Some(wren))]),
+                    // Two people, but not a chat this account listed.
+                    "!unlisted:mx.test": room(vec![mine(), member(wren, "join", None)]),
+                    // Room state calls it a direct chat; that is anyone's
+                    // to write who may send state.
+                    "!stated:mx.test": room(vec![mine(), member(wren, "join", None),
+                        json!({"type": "m.bridge", "state_key": "x", "sender": wren, "event_id": "$b",
+                            "origin_server_ts": 1, "content": {"protocol": {"id": "matrix"},
+                                "com.beeper.room_type.v2": "dm"}})]),
+                }, "invite": {
+                    // The invitation says the chat is direct.
+                    "!invite:mx.test": {"invite_state": {"events": [
+                        {"type": "m.room.member", "state_key": me, "sender": wren,
+                            "content": {"membership": "invite", "is_direct": true}},
+                        {"type": "m.room.member", "state_key": wren, "sender": wren,
+                            "content": {"membership": "join"}},
+                    ]}},
+                }}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let mut member_of = std::collections::BTreeMap::new();
+        for id in [
+            "joined",
+            "invited",
+            "swapped",
+            "crowd",
+            "asked",
+            "uncounted",
+            "named",
+            "unlisted",
+            "stated",
+            "invite",
+        ] {
+            let row = super::summarize(
+                &loom.room(&format!("!{id}:mx.test")).unwrap(),
+                &serde_json::Value::Null,
+            )
+            .await;
+            member_of.insert(id, row.direct_member);
+            if id == "swapped" {
+                // Why the badge does not read `dm_user`: it still names
+                // whoever `m.direct` does.
+                assert_eq!(row.dm_user.as_deref(), Some("@wren:beeper.com"));
+            }
+        }
+        let wren = Some(wren.to_owned());
+        assert_eq!(
+            member_of,
+            [
+                ("joined", wren.clone()),
+                ("invited", wren),
+                ("swapped", None),
+                ("crowd", None),
+                ("asked", None),
+                ("uncounted", None),
+                ("named", Some(moss.to_owned())),
+                ("unlisted", None),
+                ("stated", None),
+                ("invite", None),
+            ]
+            .into_iter()
+            .collect()
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]

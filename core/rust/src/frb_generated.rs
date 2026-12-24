@@ -4417,9 +4417,11 @@ impl SseDecode for crate::api::loom::MessageSearchPage {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_hits = <Vec<crate::api::loom::MessageHit>>::sse_decode(deserializer);
         let mut var_nextBatch = <Option<String>>::sse_decode(deserializer);
+        let mut var_rooms = <Vec<String>>::sse_decode(deserializer);
         return crate::api::loom::MessageSearchPage {
             hits: var_hits,
             next_batch: var_nextBatch,
+            rooms: var_rooms,
         };
     }
 }
@@ -4699,6 +4701,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_bridgeHost = <Option<String>>::sse_decode(deserializer);
         let mut var_dmIdentifiers = <Vec<String>>::sse_decode(deserializer);
         let mut var_dmUser = <Option<String>>::sse_decode(deserializer);
+        let mut var_directMember = <Option<String>>::sse_decode(deserializer);
         let mut var_memberCount = <Option<u32>>::sse_decode(deserializer);
         let mut var_isDirect = <bool>::sse_decode(deserializer);
         let mut var_markedUnread = <bool>::sse_decode(deserializer);
@@ -4738,6 +4741,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
             bridge_host: var_bridgeHost,
             dm_identifiers: var_dmIdentifiers,
             dm_user: var_dmUser,
+            direct_member: var_directMember,
             member_count: var_memberCount,
             is_direct: var_isDirect,
             marked_unread: var_markedUnread,
@@ -5530,6 +5534,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::MessageSearchPage {
         [
             self.hits.into_into_dart().into_dart(),
             self.next_batch.into_into_dart().into_dart(),
+            self.rooms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5709,6 +5714,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.bridge_host.into_into_dart().into_dart(),
             self.dm_identifiers.into_into_dart().into_dart(),
             self.dm_user.into_into_dart().into_dart(),
+            self.direct_member.into_into_dart().into_dart(),
             self.member_count.into_into_dart().into_dart(),
             self.is_direct.into_into_dart().into_dart(),
             self.marked_unread.into_into_dart().into_dart(),
@@ -6374,6 +6380,7 @@ impl SseEncode for crate::api::loom::MessageSearchPage {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::loom::MessageHit>>::sse_encode(self.hits, serializer);
         <Option<String>>::sse_encode(self.next_batch, serializer);
+        <Vec<String>>::sse_encode(self.rooms, serializer);
     }
 }
 
@@ -6630,6 +6637,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <Option<String>>::sse_encode(self.bridge_host, serializer);
         <Vec<String>>::sse_encode(self.dm_identifiers, serializer);
         <Option<String>>::sse_encode(self.dm_user, serializer);
+        <Option<String>>::sse_encode(self.direct_member, serializer);
         <Option<u32>>::sse_encode(self.member_count, serializer);
         <bool>::sse_encode(self.is_direct, serializer);
         <bool>::sse_encode(self.marked_unread, serializer);

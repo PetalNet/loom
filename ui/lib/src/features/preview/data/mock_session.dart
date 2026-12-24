@@ -1119,7 +1119,7 @@ echo "$sheets sheets written to $out"''';
     required List<String> rooms,
     required String term,
     String? nextBatch,
-  }) async => const MessageSearchPage(hits: []);
+  }) async => const MessageSearchPage(hits: [], rooms: []);
   @override
   Future<void> recover({required String recoveryKey}) async =>
       throw UnsupportedError("Recovery is unavailable in preview.");

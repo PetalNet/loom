@@ -49,7 +49,8 @@ abstract interface class LoomSession {
   /// Asks the homeserver for messages containing [term] in [rooms], newest
   /// first (#256); [nextBatch] is the last page's, for older hits. A server
   /// can only read rooms that are not encrypted, so only those are asked
-  /// about: the rest are searched from what is loaded on this device.
+  /// about, and the page names them: the rest are searched from what is
+  /// loaded on this device.
   Future<MessageSearchPage> searchMessages({
     required List<String> rooms,
     required String term,
@@ -537,20 +538,29 @@ enum MatrixApp {
 /// The app the other person in a Matrix direct chat uses, when their address
 /// proves it: an account on beeper.com is a Beeper account.
 ///
-/// The address is the one this account's own list of direct chats names
-/// (`dmUser`), and only beeper.com can speak for an address on it, so nobody
-/// can put the badge on someone else. Names, profiles and room state are not
-/// evidence: whoever sets them could claim any app.
+/// The address is `directMember`: the Matrix ID of the room's one other
+/// member, joined or invited, as the membership event's state key gives it,
+/// and only in a room this account has joined that its own list of direct
+/// chats (`m.direct`) has under that same ID. Nobody joins under an address
+/// on beeper.com except through beeper.com, and someone only invited counts
+/// only where this account's own list already has the chat under their
+/// address, so nobody else can put the badge on a chat. The server has to be
+/// `beeper.com` to the letter.
+///
+/// `dmUser` is not that evidence: it is whoever the list names, who may have
+/// left the room to someone else. Names, profiles, an invitation calling the
+/// chat direct and room state are not evidence either: whoever sets them
+/// could claim any app. Anyone in the chat can take the badge off by
+/// bringing a third person in, since it is then no longer a chat with one
+/// person.
 MatrixApp? matrixAppOf(RoomSummary r) {
   if (!r.isDirect || r.isBridgeBot) return null;
   if (networkOf(r.network) != Network.matrix) return null;
-  final user = r.dmUser;
+  final user = r.directMember;
   if (user == null || !user.startsWith("@")) return null;
   final colon = user.indexOf(":");
   if (colon < 0) return null;
-  return user.substring(colon + 1).toLowerCase() == "beeper.com"
-      ? MatrixApp.beeper
-      : null;
+  return user.substring(colon + 1) == "beeper.com" ? MatrixApp.beeper : null;
 }
 
 /// The name of a bridge bot's management chat: the network it bridges,

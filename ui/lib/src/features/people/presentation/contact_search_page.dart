@@ -64,6 +64,15 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   int _search = 0;
   final _serverHits = <MessageHit>[];
   String? _next;
+
+  /// Every token the server gave for a next page of this search. One it
+  /// gives twice only leads round again, so it ends the search.
+  final _tokens = <String>{};
+
+  /// The rooms the server answered this search for, once it has. The core
+  /// keeps a room from the server unless it is known not to be encrypted,
+  /// whatever the room list here says, and those are searched on the device.
+  Set<String>? _answered;
   bool _asking = false;
   bool _serverFailed = false;
 
@@ -107,6 +116,8 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
       _term = term;
       _serverHits.clear();
       _next = null;
+      _tokens.clear();
+      _answered = null;
       _serverFailed = false;
       _asking = term.isNotEmpty && _scope.open.isNotEmpty;
     });
@@ -130,8 +141,15 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
       );
       if (!mounted || search != _search) return;
       setState(() {
-        _serverHits.addAll(page.hits);
-        _next = page.nextBatch;
+        // Only about the rooms that were asked about, whatever comes back.
+        final answered = {
+          for (final id in page.rooms)
+            if (rooms.contains(id)) id,
+        };
+        _answered = answered;
+        _serverHits.addAll(page.hits.where((h) => answered.contains(h.roomId)));
+        final next = page.nextBatch;
+        _next = next != null && _tokens.add(next) ? next : null;
         _asking = false;
       });
     } on Object {
@@ -200,9 +218,16 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
       ..watch(roomMapProvider(session))
       ..watch(networkRegistryProvider(session));
     final scope = _scope;
+    // Open as far as the room list knows, but kept from the server.
+    final answered = _answered;
+    final unsure = [
+      if (answered != null && !_serverFailed)
+        for (final room in scope.open)
+          if (!answered.contains(room)) room,
+    ];
     final paged = [
       ...scope.encrypted,
-      if (_serverFailed) ...scope.open,
+      if (_serverFailed) ...scope.open else ...unsure,
     ];
     final loaded = [
       for (final room in [...paged, ...scope.onDevice])
@@ -222,11 +247,16 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
         },
       ),
     );
-    String name(String userId) =>
-        profiles[userId]?.name ??
-        (p.routes.every((r) => rooms[r.roomId]?.isDirect ?? false)
-            ? p.name
-            : senderLabel(null, userId));
+    // The person's own name only for the one a direct chat is with: anyone
+    // else whose message turns up in it is not passed off as them.
+    String name(String roomId, String userId) {
+      final room = rooms[roomId];
+      return profiles[userId]?.name ??
+          (room != null && room.isDirect && room.dmUser == userId
+              ? p.name
+              : senderLabel(null, userId));
+    }
+
     final hits = mergeFound(
       serverFound(_serverHits, me: session.userId(), name: name),
       searchLoaded(loaded, _term),
@@ -236,7 +266,8 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
     final complete = paged.every(_atStart.contains);
     final limits = searchLimits(
       encrypted: scope.encrypted.length,
-      open: scope.open.length,
+      open: scope.open.length - unsure.length,
+      unsure: unsure.length,
       serverFailed: _serverFailed,
       readable: counts.readable,
       undecrypted: counts.undecrypted,

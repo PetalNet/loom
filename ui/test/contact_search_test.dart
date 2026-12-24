@@ -137,10 +137,29 @@ void main() {
         ),
       ],
       me: session.userId(),
-      name: (_) => "Ines",
+      name: (_, _) => "Ines",
     );
     final found = mergeFound(server, searchLoaded(loaded, "ferry"));
     check(found.map((m) => m.id)).deepEquals(["b", r"$a"]);
+  });
+
+  test("a date no calendar holds does not take the hits down", () {
+    final found = serverFound(
+      [
+        MessageHit(
+          roomId: room,
+          eventId: r"$far",
+          sender: "@ines:example.org",
+          body: "The ferry",
+          ts: BigInt.parse("18446744073709551615"),
+        ),
+      ],
+      me: session.userId(),
+      name: (_, _) => "Ines",
+    );
+    check(found.single.time).equals(
+      DateTime.fromMillisecondsSinceEpoch(8640000000000000, isUtc: true),
+    );
   });
 
   test("what could not be searched is said in plain words", () {
@@ -194,6 +213,38 @@ void main() {
         complete: false,
       ),
     ).isNotNull().startsWith("The server did not answer the search. ");
+    // A chat the room list calls open, but which was kept from the server.
+    check(
+      searchLimits(
+        encrypted: 0,
+        open: 0,
+        unsure: 1,
+        serverFailed: false,
+        readable: 3,
+        undecrypted: 0,
+        complete: true,
+      ),
+    ).equals(
+      "Loom could not confirm that this chat is unencrypted, so it kept the "
+      "search off the server. Loom searched the 3 messages on this device, "
+      "which is all of them.",
+    );
+    check(
+      searchLimits(
+        encrypted: 1,
+        open: 1,
+        unsure: 2,
+        serverFailed: false,
+        readable: 3,
+        undecrypted: 0,
+        complete: true,
+      ),
+    ).equals(
+      "The server cannot search end-to-end encrypted chats. Loom could not "
+      "confirm that 2 of these chats are unencrypted, so it kept the search "
+      "for them off the server. In those, Loom searched the 3 messages on "
+      "this device, which is all of them.",
+    );
   });
 
   Future<ProviderContainer> show(
@@ -290,6 +341,7 @@ void main() {
           ),
         ],
         nextBatch: "more",
+        rooms: [room],
       ),
       MessageSearchPage(
         hits: [
@@ -301,6 +353,7 @@ void main() {
             ts: BigInt.from(DateTime.utc(2023, 6).millisecondsSinceEpoch),
           ),
         ],
+        rooms: [room],
       ),
     ];
     final scope = await show(t, encrypted: false);
@@ -337,6 +390,74 @@ void main() {
     check(find.text("2 of 2")).findsOne();
   });
 
+  testWidgets(
+    "a chat kept from the server is searched on the device, and says so",
+    (t) async {
+      // The room list calls the chat open; the core could not confirm it,
+      // sent nothing and says the server answered for no room.
+      session.pages = [const MessageSearchPage(hits: [], rooms: [])];
+      await show(t, encrypted: false);
+      await t.enterText(find.byType(TextField), "ferry");
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      check(session.asked).length.equals(1);
+      check(find.byType(ListTile)).findsExactly(2);
+      check(
+        find.textContaining(
+          "Loom could not confirm that this chat is unencrypted, so it kept "
+          "the search off the server.",
+        ),
+      ).findsOne();
+      check(find.text("Load earlier messages")).findsOne();
+    },
+  );
+
+  testWidgets(
+    "only hits in the rooms asked about are listed, each under its sender",
+    (t) async {
+      MessageHit hit(String id, String sender, {String? inRoom}) => MessageHit(
+        roomId: inRoom ?? room,
+        eventId: id,
+        sender: sender,
+        body: "The ferry, said $id",
+        ts: BigInt.from(DateTime.utc(2024, 6).millisecondsSinceEpoch),
+      );
+      session.pages = [
+        MessageSearchPage(
+          hits: [
+            hit(r"$here", "@moss:example.org"),
+            hit(r"$elsewhere", "@ines:example.org", inRoom: "!other:x"),
+          ],
+          nextBatch: "more",
+          rooms: [room, "!other:x"],
+        ),
+        // The same token again: there is no further page to ask for.
+        MessageSearchPage(
+          hits: [hit(r"$unasked", "@ines:example.org", inRoom: "!other:x")],
+          nextBatch: "more",
+          rooms: [room],
+        ),
+      ];
+      await show(t, encrypted: false);
+      await t.enterText(find.byType(TextField), "ferry");
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      check(find.byType(ListTile)).findsOne();
+      check(find.textContaining(r"said $here")).findsOne();
+      // Someone else's message in this person's chat is not given the
+      // person's name.
+      check(find.text("moss")).findsOne();
+      check(find.text(person.name)).findsNothing();
+      check(find.textContaining("could not confirm")).findsNothing();
+
+      await t.tap(find.text("Show earlier matches"));
+      await t.pumpAndSettle();
+      check(session.asked).length.equals(2);
+      check(find.byType(ListTile)).findsOne();
+      check(find.text("Show earlier matches")).findsNothing();
+    },
+  );
+
   testWidgets("a server that does not answer leaves the device search", (
     t,
   ) async {
@@ -367,6 +488,7 @@ void main() {
             ),
           ],
           nextBatch: "more",
+          rooms: [room],
         ),
       ];
       await show(t, encrypted: false);

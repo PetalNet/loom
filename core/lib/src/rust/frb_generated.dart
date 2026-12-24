@@ -3469,11 +3469,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MessageSearchPage dco_decode_message_search_page(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return MessageSearchPage(
       hits: dco_decode_list_message_hit(arr[0]),
       nextBatch: dco_decode_opt_String(arr[1]),
+      rooms: dco_decode_list_String(arr[2]),
     );
   }
 
@@ -3671,8 +3672,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 38)
-      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
+    if (arr.length != 39)
+      throw Exception('unexpected arr length: expect 39 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -3690,28 +3691,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeHost: dco_decode_opt_String(arr[13]),
       dmIdentifiers: dco_decode_list_String(arr[14]),
       dmUser: dco_decode_opt_String(arr[15]),
-      memberCount: dco_decode_opt_box_autoadd_u_32(arr[16]),
-      isDirect: dco_decode_bool(arr[17]),
-      markedUnread: dco_decode_bool(arr[18]),
-      invite: dco_decode_bool(arr[19]),
-      isSpace: dco_decode_bool(arr[20]),
-      isChannel: dco_decode_bool(arr[21]),
-      server: dco_decode_opt_String(arr[22]),
-      isBridgeBot: dco_decode_bool(arr[23]),
-      favourite: dco_decode_bool(arr[24]),
-      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[25]),
-      lowPriority: dco_decode_bool(arr[26]),
-      muted: dco_decode_bool(arr[27]),
-      archived: dco_decode_bool(arr[28]),
-      localBridge: dco_decode_opt_String(arr[29]),
-      avatar: dco_decode_opt_String(arr[30]),
-      faces: dco_decode_list_typer(arr[31]),
-      reactions: dco_decode_bool(arr[32]),
-      formatting: dco_decode_bool(arr[33]),
-      replies: dco_decode_bool(arr[34]),
-      edits: dco_decode_bool(arr[35]),
-      deletes: dco_decode_bool(arr[36]),
-      locations: dco_decode_bool(arr[37]),
+      directMember: dco_decode_opt_String(arr[16]),
+      memberCount: dco_decode_opt_box_autoadd_u_32(arr[17]),
+      isDirect: dco_decode_bool(arr[18]),
+      markedUnread: dco_decode_bool(arr[19]),
+      invite: dco_decode_bool(arr[20]),
+      isSpace: dco_decode_bool(arr[21]),
+      isChannel: dco_decode_bool(arr[22]),
+      server: dco_decode_opt_String(arr[23]),
+      isBridgeBot: dco_decode_bool(arr[24]),
+      favourite: dco_decode_bool(arr[25]),
+      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[26]),
+      lowPriority: dco_decode_bool(arr[27]),
+      muted: dco_decode_bool(arr[28]),
+      archived: dco_decode_bool(arr[29]),
+      localBridge: dco_decode_opt_String(arr[30]),
+      avatar: dco_decode_opt_String(arr[31]),
+      faces: dco_decode_list_typer(arr[32]),
+      reactions: dco_decode_bool(arr[33]),
+      formatting: dco_decode_bool(arr[34]),
+      replies: dco_decode_bool(arr[35]),
+      edits: dco_decode_bool(arr[36]),
+      deletes: dco_decode_bool(arr[37]),
+      locations: dco_decode_bool(arr[38]),
     );
   }
 
@@ -4468,7 +4470,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_hits = sse_decode_list_message_hit(deserializer);
     var var_nextBatch = sse_decode_opt_String(deserializer);
-    return MessageSearchPage(hits: var_hits, nextBatch: var_nextBatch);
+    var var_rooms = sse_decode_list_String(deserializer);
+    return MessageSearchPage(
+      hits: var_hits,
+      nextBatch: var_nextBatch,
+      rooms: var_rooms,
+    );
   }
 
   @protected
@@ -4740,6 +4747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bridgeHost = sse_decode_opt_String(deserializer);
     var var_dmIdentifiers = sse_decode_list_String(deserializer);
     var var_dmUser = sse_decode_opt_String(deserializer);
+    var var_directMember = sse_decode_opt_String(deserializer);
     var var_memberCount = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_isDirect = sse_decode_bool(deserializer);
     var var_markedUnread = sse_decode_bool(deserializer);
@@ -4779,6 +4787,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeHost: var_bridgeHost,
       dmIdentifiers: var_dmIdentifiers,
       dmUser: var_dmUser,
+      directMember: var_directMember,
       memberCount: var_memberCount,
       isDirect: var_isDirect,
       markedUnread: var_markedUnread,
@@ -5640,6 +5649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_message_hit(self.hits, serializer);
     sse_encode_opt_String(self.nextBatch, serializer);
+    sse_encode_list_String(self.rooms, serializer);
   }
 
   @protected
@@ -5893,6 +5903,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.bridgeHost, serializer);
     sse_encode_list_String(self.dmIdentifiers, serializer);
     sse_encode_opt_String(self.dmUser, serializer);
+    sse_encode_opt_String(self.directMember, serializer);
     sse_encode_opt_box_autoadd_u_32(self.memberCount, serializer);
     sse_encode_bool(self.isDirect, serializer);
     sse_encode_bool(self.markedUnread, serializer);
@@ -6274,9 +6285,10 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
       );
 
   /// Asks the homeserver for messages containing `term` in `room_ids`,
-  /// newest first (#256). Only rooms that are not encrypted are asked
-  /// about: a server cannot read the others, which the UI searches from
-  /// what is loaded on the device. `next_batch` continues a search.
+  /// newest first (#256). Only joined rooms known not to be encrypted are
+  /// asked about, and the page names them: a server cannot read the
+  /// others, which the UI searches from what is loaded on the device.
+  /// `next_batch` continues a search.
   Future<MessageSearchPage> searchMessages({
     required List<String> roomIds,
     required String term,

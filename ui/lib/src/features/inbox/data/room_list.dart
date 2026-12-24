@@ -61,6 +61,7 @@ Map<String, Object?> _room(RoomSummary r) => {
   "host": r.bridgeHost,
   "ids": r.dmIdentifiers,
   "du": r.dmUser,
+  "member": r.directMember,
   "mc": r.memberCount,
   "dm": r.isDirect,
   "mu": r.markedUnread,
@@ -108,6 +109,8 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   bridgeHost: m["host"] as String?,
   dmIdentifiers: [...?(m["ids"] as List?)?.cast<String>()],
   dmUser: m["du"] as String?,
+  // Caches from before #434 lack it: no badge until the live list says.
+  directMember: m["member"] as String?,
   memberCount: m["mc"] as int?,
   isDirect: m["dm"] as bool? ?? false,
   markedUnread: m["mu"] as bool? ?? false,

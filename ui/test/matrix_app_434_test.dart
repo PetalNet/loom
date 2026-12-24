@@ -12,10 +12,16 @@ import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+const _asListed = "as listed";
+
 RoomSummary _room(
   String id, {
   String network = "matrix",
   String? partner,
+
+  // The room's one other member, where its membership and this account's
+  // list of direct chats agree: the partner unless a test says otherwise.
+  String? member = _asListed,
   String name = "Wren",
   bool direct = true,
   bool bot = false,
@@ -31,6 +37,7 @@ RoomSummary _room(
   network: network,
   dmIdentifiers: const [],
   dmUser: partner,
+  directMember: member == _asListed ? partner : member,
   isDirect: direct,
   markedUnread: false,
   invite: false,
@@ -52,8 +59,33 @@ void main() {
       check(
         matrixAppOf(_room("!a:x", partner: "@wren:beeper.com")),
       ).equals(MatrixApp.beeper);
+    });
+
+    test("only on the word of who is in the room, not who was listed", () {
+      // The list of direct chats still names Wren, who left the room to
+      // someone else, or whose room has more people in it: no one member
+      // is vouched for.
       check(
-        matrixAppOf(_room("!a:x", partner: "@wren:Beeper.com")),
+        matrixAppOf(_room("!a:x", partner: "@wren:beeper.com", member: null)),
+      ).isNull();
+      check(
+        matrixAppOf(
+          _room(
+            "!a:x",
+            partner: "@wren:beeper.com",
+            member: "@otto:example.org",
+          ),
+        ),
+      ).isNull();
+      // And the other way round: the member is what counts.
+      check(
+        matrixAppOf(
+          _room(
+            "!a:x",
+            partner: "@otto:example.org",
+            member: "@wren:beeper.com",
+          ),
+        ),
       ).equals(MatrixApp.beeper);
     });
 
@@ -64,6 +96,10 @@ void main() {
         "@wren:beeper.com.example.org",
         "@wren:notbeeper.com",
         "@wren:beeper.com:8448",
+        // A server name is taken to the letter.
+        "@wren:Beeper.com",
+        "@wren:beeper.com.",
+        "@wren:beeper.com ",
         "@signal_41:beeper.local",
         "wren:beeper.com",
         null,

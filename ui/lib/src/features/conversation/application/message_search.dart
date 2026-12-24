@@ -50,12 +50,17 @@ List<FoundMessage> searchLoaded(Iterable<Event> loaded, String term) {
   return found;
 }
 
-/// The server's hits as found messages. [name] gives a sender's name as the
-/// app shows it; [me] is this account.
+/// The latest time a [DateTime] holds, in milliseconds. A server can date a
+/// message past it, and a date that cannot be made must not take the list
+/// of hits down with it.
+final _latest = BigInt.from(8640000000000000);
+
+/// The server's hits as found messages. [name] gives the name the app shows
+/// for a sender in a room; [me] is this account.
 List<FoundMessage> serverFound(
   Iterable<MessageHit> hits, {
   required String me,
-  required String Function(String userId) name,
+  required String Function(String roomId, String userId) name,
 }) => [
   for (final h in hits)
     (
@@ -63,8 +68,11 @@ List<FoundMessage> serverFound(
       id: h.eventId,
       eventId: h.eventId,
       body: h.body,
-      time: DateTime.fromMillisecondsSinceEpoch(h.ts.toInt(), isUtc: true),
-      sender: h.sender == me ? null : name(h.sender),
+      time: DateTime.fromMillisecondsSinceEpoch(
+        (h.ts > _latest ? _latest : h.ts).toInt(),
+        isUtc: true,
+      ),
+      sender: h.sender == me ? null : name(h.roomId, h.sender),
     ),
 ];
 
@@ -101,8 +109,10 @@ List<FoundMessage> mergeFound(
 /// or null when it looked at everything (#256).
 ///
 /// [encrypted] and [open] count the chats of each kind that have a server;
-/// [serverFailed] is the server not answering for the open ones. [readable]
-/// and [undecrypted] count the messages loaded on this device in the chats
+/// [serverFailed] is the server not answering for the open ones. [unsure]
+/// counts the chats that look open but were kept from the server, because
+/// it could not be confirmed that they are not encrypted. [readable] and
+/// [undecrypted] count the messages loaded on this device in the chats
 /// searched here, [since] is the oldest of them, and [complete] is every
 /// such chat being loaded back to its start.
 String? searchLimits({
@@ -112,13 +122,15 @@ String? searchLimits({
   required int readable,
   required int undecrypted,
   required bool complete,
+  int unsure = 0,
   String? since,
 }) {
-  final onDevice = encrypted + (serverFailed ? open : 0);
+  final onDevice = encrypted + unsure + (serverFailed ? open : 0);
   if (onDevice == 0) return null;
-  final why = encrypted == 0
+  final others = open + unsure;
+  final unread = encrypted == 0
       ? "The server did not answer the search."
-      : open == 0
+      : others == 0
       ? encrypted == 1
             ? "This chat is end-to-end encrypted, so the server cannot "
                   "search it."
@@ -128,7 +140,19 @@ String? searchLimits({
       ? "The server did not answer the search, and it cannot search "
             "end-to-end encrypted chats at all."
       : "The server cannot search end-to-end encrypted chats.";
-  final where = encrypted > 0 && open > 0 && !serverFailed
+  final kept = encrypted + open + unsure == 1
+      ? "Loom could not confirm that this chat is unencrypted, so it kept "
+            "the search off the server."
+      : unsure == 1
+      ? "Loom could not confirm that one of these chats is unencrypted, so "
+            "it kept the search for it off the server."
+      : "Loom could not confirm that $unsure of these chats are "
+            "unencrypted, so it kept the search for them off the server.";
+  final why = [
+    if (encrypted > 0 || serverFailed) unread,
+    if (unsure > 0) kept,
+  ].join(" ");
+  final where = encrypted + unsure > 0 && open > 0 && !serverFailed
       ? "In those, Loom searched"
       : "Loom searched";
   final count = readable == 1 ? "the 1 message" : "the $readable messages";

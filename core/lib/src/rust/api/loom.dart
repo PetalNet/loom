@@ -163,9 +163,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
   /// Asks the homeserver for messages containing `term` in `room_ids`,
-  /// newest first (#256). Only rooms that are not encrypted are asked
-  /// about: a server cannot read the others, which the UI searches from
-  /// what is loaded on the device. `next_batch` continues a search.
+  /// newest first (#256). Only joined rooms known not to be encrypted are
+  /// asked about, and the page names them: a server cannot read the
+  /// others, which the UI searches from what is loaded on the device.
+  /// `next_batch` continues a search.
   Future<MessageSearchPage> searchMessages({
     required List<String> roomIds,
     required String term,
@@ -536,13 +537,18 @@ class MessageSearchPage {
   /// Passed back for the next, older page; None on the last.
   final String? nextBatch;
 
+  /// The rooms the server was asked about. The rest are for the device to
+  /// search: encrypted, not known not to be, or not joined.
+  final List<String> rooms;
+
   const MessageSearchPage({
     required this.hits,
     this.nextBatch,
+    required this.rooms,
   });
 
   @override
-  int get hashCode => hits.hashCode ^ nextBatch.hashCode;
+  int get hashCode => hits.hashCode ^ nextBatch.hashCode ^ rooms.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -550,7 +556,8 @@ class MessageSearchPage {
       other is MessageSearchPage &&
           runtimeType == other.runtimeType &&
           hits == other.hits &&
-          nextBatch == other.nextBatch;
+          nextBatch == other.nextBatch &&
+          rooms == other.rooms;
 }
 
 @freezed
@@ -718,6 +725,12 @@ class RoomSummary {
   /// The other person's user ID in a DM, when there is exactly one.
   final String? dmUser;
 
+  /// The other person in a Matrix direct chat, when this account's own
+  /// `m.direct` lists the room under their ID and they are its only other
+  /// member, joined or invited, by the membership event's state key. What
+  /// says who someone is (the app badge, #434) reads this, not `dm_user`.
+  final String? directMember;
+
   /// How many people have joined, bridge bots and this account included.
   final int? memberCount;
   final bool isDirect;
@@ -792,6 +805,7 @@ class RoomSummary {
     this.bridgeHost,
     required this.dmIdentifiers,
     this.dmUser,
+    this.directMember,
     this.memberCount,
     required this.isDirect,
     required this.markedUnread,
@@ -834,6 +848,7 @@ class RoomSummary {
       bridgeHost.hashCode ^
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
+      directMember.hashCode ^
       memberCount.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
@@ -878,6 +893,7 @@ class RoomSummary {
           bridgeHost == other.bridgeHost &&
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&
+          directMember == other.directMember &&
           memberCount == other.memberCount &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&
