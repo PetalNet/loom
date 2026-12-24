@@ -300,7 +300,7 @@ void main() {
         of: text,
         matching: find.byType(GhostRowEffect),
       );
-      final id = (t.widget(row).key! as ValueKey<String>).value;
+      final id = t.widget<GhostRowEffect>(row).contact.id;
       Finder effect() =>
           find.descendant(of: row, matching: find.byType(ColorFiltered));
       Finder mark() => find.descendant(

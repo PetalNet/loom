@@ -29,7 +29,7 @@ void main() {
     var inbox = 0;
     debugOnRebuildDirtyWidget = (e, _) {
       rebuilt++;
-      if (e.widget is Inbox) inbox++;
+      if ("${e.widget.runtimeType}" == "_InboxPage") inbox++;
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
     final press = await t.startGesture(
@@ -71,9 +71,11 @@ void main() {
       final control = container.read(controlProvider(session));
 
       var inbox = 0;
+      var pins = 0;
       var shell = 0;
       debugOnRebuildDirtyWidget = (e, _) {
-        if (e.widget is Inbox) inbox++;
+        if ("${e.widget.runtimeType}" == "_InboxPage") inbox++;
+        if ("${e.widget.runtimeType}" == "_PinGrid") pins++;
         if (e.widget is Shell) shell++;
       };
       addTearDown(() => debugOnRebuildDirtyWidget = null);
@@ -82,11 +84,12 @@ void main() {
       check(inbox).equals(0);
       check(shell).equals(0);
 
-      // A preference the inbox draws still redraws it.
+      // A preference the pins draw redraws them, and still not the inbox.
       await control.set("pins.expanded", true);
       await t.pumpAndSettle();
       debugOnRebuildDirtyWidget = null;
-      check(inbox).equals(1);
+      check(pins).equals(1);
+      check(inbox).equals(0);
     },
   );
 }

@@ -44,52 +44,28 @@ String _detail(_Group g, String label) {
 /// everything (pinned chips, unread channels, a folding card per server) or
 /// one server's channels with its muted ones last.
 ///
-/// The rows are the inbox's own, built by [row], so swipes, the hold menu
+/// The rows are the inbox's own ([_tile]), so swipes, the hold menu
 /// and the selected highlight are the same code as in Chats.
+@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
 class _ChannelsView extends HookConsumerWidget {
-  const new({
-    required this.session,
-    required this.rows,
-    required this.waiting,
-    required this.rooms,
-    required this.pins,
-    required this.selectedId,
-    required this.row,
-    required this.onOpen,
-    required this.onPinMenu,
-    required this.onMoveAll,
-  });
-  final LoomSession session;
-
-  /// Every channel in the inbox, pinned ones included.
-  final List<ThreadRow> rows;
-
-  /// Chats in a Matrix space or a bridged community that are still in
-  /// Chats, to list under that space.
-  final List<ThreadRow> waiting;
-  final Map<String, RoomSummary> rooms;
-  final List<({ThreadRow row, Contact contact})> pins;
-
-  /// The chat open in the wide layout's other pane.
-  final String? selectedId;
-  final Widget Function(
-    ThreadRow r, {
-    String prefix,
-    String? tag,
-    bool compact,
-    bool hash,
-  })
-  row;
-  final ValueChanged<ThreadRow> onOpen;
-
-  /// Opens the hold menu for a pinned chip at [BuildContext].
-  final void Function(BuildContext, ThreadRow, Offset? pointer) onPinMenu;
-
-  /// Sends every one of these chats to Channels.
-  final ValueChanged<List<ThreadRow>> onMoveAll;
+  const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final view = ref.watch(inboxViewProvider);
+    // Every channel in the inbox, pinned ones included.
+    final rows = [for (final id in view.visible) view.entries[id]!.row];
+    final waiting = [for (final id in view.waiting) view.entries[id]!.row];
+    final servers = ref.watch(
+      roomMapProvider(session).select(
+        (rooms) => IMap({
+          for (final r in [...rows, ...waiting])
+            r.latest.roomId: rooms[r.latest.roomId]?.server,
+        }),
+      ),
+    );
+    final selectedId = _openChatId(c, ref);
     // Null is All. A server that has gone falls back to it below.
     final picked = useState<String?>(null);
 
@@ -106,7 +82,7 @@ class _ChannelsView extends HookConsumerWidget {
         >{};
     for (final (list, moved) in [(rows, true), (waiting, false)]) {
       for (final r in list) {
-        final server = rooms[r.latest.roomId]?.server;
+        final server = servers[r.latest.roomId];
         // A chat without a server has nowhere to wait.
         if (server == null && !moved) continue;
         final g =
@@ -195,9 +171,22 @@ class _ChannelsView extends HookConsumerWidget {
         ),
       ),
     );
+    @Dependencies([
+      inboxSession,
+      inboxView,
+      InboxFilters,
+      InboxPicks,
+      InboxActions,
+    ])
     List<Widget> channels(_Group g, Iterable<ThreadRow> of) => [
       for (final r in of)
-        row(r, prefix: "card ", compact: true, hash: g.server),
+        _tile((
+          id: r.contact.id,
+          prefix: "card ",
+          tagged: false,
+          compact: true,
+          hash: g.server,
+        )),
     ];
 
     return SliverMainAxisGroup(
@@ -300,13 +289,24 @@ class _ChannelsView extends HookConsumerWidget {
               child: card([
                 const SizedBox(height: 6),
                 for (final r in groups[at].waiting)
-                  row(r, prefix: "waiting ", compact: true),
+                  _tile((
+                    id: r.contact.id,
+                    prefix: "waiting ",
+                    tagged: false,
+                    compact: true,
+                    hash: false,
+                  )),
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
                     child: TextButton.icon(
-                      onPressed: () => onMoveAll(groups[at].waiting),
+                      onPressed: () => unawaited(
+                        ref.read(inboxActionsProvider.notifier).moveToChannels([
+                          for (final r in groups[at].waiting)
+                            view.entries[r.contact.id]!,
+                        ]),
+                      ),
                       icon: const Icon(Symbols.tag_rounded, size: 18),
                       label: Text(
                         groups[at].waiting.length == 1
@@ -320,7 +320,7 @@ class _ChannelsView extends HookConsumerWidget {
             ),
           ],
         ] else ...[
-          if (pins.isNotEmpty)
+          if (view.pinIds.isNotEmpty)
             SliverToBoxAdapter(
               child: SingleChildScrollView(
                 key: const ValueKey("channel pins"),
@@ -329,16 +329,25 @@ class _ChannelsView extends HookConsumerWidget {
                 child: Row(
                   spacing: 8,
                   children: [
-                    for (final pin in pins)
-                      _PinChip(
-                        key: ValueKey("pin ${pin.contact.id}"),
-                        contact: pin.contact,
-                        unread: pin.row.unread > 0,
-                        selected: selectedId == pin.contact.id,
-                        onTap: () => onOpen(pin.row),
-                        onMenu: (chip, pointer) =>
-                            onPinMenu(chip, pin.row, pointer),
-                      ),
+                    for (final id in view.pinIds)
+                      if (view.pins[id]?.entry case final entry?)
+                        _PinChip(
+                          key: ValueKey("pin $id"),
+                          contact: entry.person,
+                          unread: entry.row.unread > 0,
+                          selected: selectedId == id,
+                          onTap: () => _open(c, ref, entry),
+                          onMenu: (chip, pointer) => unawaited(
+                            _openMenu(
+                              chip,
+                              ref,
+                              entry,
+                              _liftedPin(ref, session, entry),
+                              pointer: pointer,
+                              row: false,
+                            ),
+                          ),
+                        ),
                   ],
                 ),
               ),
@@ -351,12 +360,16 @@ class _ChannelsView extends HookConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: _gutter),
               sliver: SliverList.builder(
                 itemCount: active.length,
-                findChildIndexCallback: _rowIndex(active, prefix: "active "),
-                itemBuilder: (_, i) => row(
-                  active[i],
+                findChildIndexCallback: _rowIndex([
+                  for (final r in active) r.contact.id,
+                ], prefix: "active "),
+                itemBuilder: (_, i) => _tile((
+                  id: active[i].contact.id,
                   prefix: "active ",
-                  tag: rooms[active[i].latest.roomId]?.server,
-                ),
+                  tagged: true,
+                  compact: false,
+                  hash: false,
+                )),
               ),
             ),
           ],
@@ -440,42 +453,6 @@ class _ChannelsView extends HookConsumerWidget {
         ],
       ],
     );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(IterableProperty<ThreadRow>("rows", rows))
-      ..add(IterableProperty<ThreadRow>("waiting", waiting))
-      ..add(
-        ObjectFlagProperty<ValueChanged<List<ThreadRow>>>.has(
-          "onMoveAll",
-          onMoveAll,
-        ),
-      )
-      ..add(DiagnosticsProperty<Map<String, RoomSummary>>("rooms", rooms))
-      ..add(IterableProperty<({ThreadRow row, Contact contact})>("pins", pins))
-      ..add(StringProperty("selectedId", selectedId))
-      ..add(
-        ObjectFlagProperty<
-          Widget Function(
-            ThreadRow r, {
-            String prefix,
-            String? tag,
-            bool compact,
-            bool hash,
-          })
-        >.has("row", row),
-      )
-      ..add(ObjectFlagProperty<ValueChanged<ThreadRow>>.has("onOpen", onOpen))
-      ..add(
-        ObjectFlagProperty<void Function(BuildContext, ThreadRow, Offset?)>.has(
-          "onPinMenu",
-          onPinMenu,
-        ),
-      );
   }
 }
 

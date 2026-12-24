@@ -10,20 +10,7 @@ import "../../../components/context_menu.dart";
 import "../../conversation/presentation/message_menu.dart"
     show HeldActions, HeldRow, MenuRow;
 import "../../session/domain/session.dart";
-
-enum ChatAction {
-  pin,
-  mute,
-  read,
-  archive,
-  ghost,
-  low,
-  combine,
-  split,
-
-  /// Send a chat to Channels by hand, or bring it back (#426).
-  moveChannel,
-}
+import "../application/inbox_actions.dart";
 
 extension ChatMenu on BuildContext {
   /// A chat's menu: Pin, Mute, Mark as read or unread, Archive and Ghost Mode,

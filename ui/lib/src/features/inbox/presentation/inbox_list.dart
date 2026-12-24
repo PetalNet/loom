@@ -1,0 +1,888 @@
+part of "inbox_page.dart";
+
+/// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
+/// the account button.
+@Dependencies([inboxSession, InboxFilters])
+class _SearchBar extends ConsumerWidget {
+  const new({required this.onBack});
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Container(
+        height: 48,
+        decoration: BoxDecoration(
+          color: Theme.of(c).colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: "Back",
+              onPressed: onBack,
+              icon: const Icon(
+                Symbols.arrow_back_rounded,
+                size: 22,
+              ),
+            ),
+            Expanded(
+              child: TextField(
+                autofocus: true,
+                onChanged: (v) =>
+                    ref.read(inboxFiltersProvider.notifier).query(v.trim()),
+                style: type(
+                  16,
+                  FontWeight.w400,
+                  Theme.of(c).colorScheme.onSurface,
+                ),
+                decoration: const InputDecoration(
+                  hintText: "Search conversations",
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    vertical: 12,
+                  ),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                ),
+              ),
+            ),
+            // Not mocked yet: the toolbar has no avatar
+            // (o.png), so account and settings sit in
+            // the search pill. Ringed so it reads as
+            // a button (#408).
+            AccountButton(
+              session: session,
+              onPressed: () => c.openSettings(
+                settingsPage(session: session),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(ObjectFlagProperty<VoidCallback>.has("onBack", onBack));
+  }
+}
+
+/// Search's logins, each with its chip name, in room order.
+@Dependencies([inboxSession, InboxFilters])
+class _AccountChips extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final rooms = ref.watch(roomMapProvider(session));
+    final account = ref.watch(inboxFiltersProvider.select((f) => f.account));
+    final accounts = ref.watch(
+      controlProvider(session).select((p) {
+        final owners = <String, Network>{
+          for (final r in rooms.values)
+            if (p.account(r.id) case final String owner)
+              owner: networkOf(r.network),
+        };
+        return [
+          for (final MapEntry(:key, :value) in owners.entries)
+            (
+              scope: key,
+              network: value,
+              name: p.scopeName(key, value),
+            ),
+        ].lock;
+      }),
+    );
+    if (accounts.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(
+          horizontal: 16,
+        ),
+        children: [
+          for (final x in accounts)
+            Padding(
+              padding: const EdgeInsets.only(
+                right: 8,
+              ),
+              child: FilterChip(
+                label: Text(x.name),
+                avatar: AccountMark(
+                  session: session,
+                  network: x.network,
+                  scope: x.scope,
+                  size: 20,
+                ),
+                selected: account == x.scope,
+                onSelected: (on) => ref
+                    .read(inboxFiltersProvider.notifier)
+                    .account(on ? x.scope : null),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Search's folders.
+@Dependencies([InboxFilters])
+class _FolderChips extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final folder = ref.watch(inboxFiltersProvider.select((f) => f.folder));
+    return Wrap(
+      spacing: 8,
+      children: [
+        for (final f in [
+          "All",
+          "Archive",
+          "Low",
+          "Bridges",
+        ])
+          // Segmented like stock3's choices: tonal
+          // stadiums, no outlines.
+          ChoiceChip(
+            label: Text(f),
+            selected: folder == f,
+            showCheckmark: false,
+            side: BorderSide.none,
+            shape: const StadiumBorder(),
+            backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
+            selectedColor: Theme.of(c).colorScheme.secondaryContainer,
+            onSelected: (_) =>
+                ref.read(inboxFiltersProvider.notifier).folder(f),
+          ),
+      ],
+    );
+  }
+}
+
+/// The page of the inbox's current tab.
+@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+class _InboxList extends ConsumerWidget {
+  const new({required this.scroll});
+  final ScrollController scroll;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final (:searching, :channels) = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (searching: f.searching, channels: f.channels),
+      ),
+    );
+    final (:visible, :pins, :waiting) = ref.watch(
+      inboxViewProvider.select(
+        (v) => (
+          visible: v.visible,
+          pins: v.pinIds.isNotEmpty,
+          waiting: v.waiting.isNotEmpty,
+        ),
+      ),
+    );
+    return UnfadedScrollbar(
+      controller: scroll,
+      child: Stack(
+        children: [
+          CustomScrollView(
+            controller: scroll,
+            scrollBehavior: UnfadedScrollbar.none(c),
+            slivers: [
+              if (searching) ...[
+                const SliverToBoxAdapter(child: _AccountChips()),
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: _FolderChips(),
+                  ),
+                ),
+              ] else
+                const SliverToBoxAdapter(child: NewVersionBar()),
+              if (pins && !channels) ...[
+                const _PinGrid(),
+                if (visible.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        _gutter + 12,
+                        12,
+                        _gutter + 12,
+                        0,
+                      ),
+                      child: Text(
+                        "Recent",
+                        style: type(14, FontWeight.w500, c.muted),
+                      ),
+                    ),
+                  ),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              if (!searching)
+                SliverToBoxAdapter(child: HistoryProgress(session)),
+              if (visible.isEmpty && !(channels ? waiting : pins))
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyInbox(),
+                )
+              else if (channels)
+                const _ChannelsView()
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: _gutter),
+                  sliver: SliverList.builder(
+                    itemCount: visible.length,
+                    findChildIndexCallback: _rowIndex(visible),
+                    itemBuilder: (_, i) => _tile((
+                      id: visible[i],
+                      prefix: "",
+                      tagged: false,
+                      compact: false,
+                      hash: false,
+                    )),
+                  ),
+                ),
+              // Every tab's rows scroll on under the toolbar.
+              const SliverToBoxAdapter(child: SizedBox(height: 112)),
+            ],
+          ),
+          if (!searching) ...[
+            // Rows fade under both edges and scroll on under the floating
+            // toolbar and FAB, which keep their elevation (M3 FAB and
+            // floating toolbar guidelines; Eli 12-05, #155): no solid band
+            // hides them above it.
+            const ScrollEdgeFade(extent: 16),
+            const ScrollEdgeFade(extent: 48, bottom: true),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<ScrollController>("scroll", scroll));
+  }
+}
+
+/// What the page says when it lists nothing.
+@Dependencies([inboxView, InboxFilters])
+class _EmptyInbox extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:loaded, :failed) = ref.watch(
+      inboxViewProvider.select((v) => (loaded: v.loaded, failed: v.failed)),
+    );
+    final filter = ref.watch(inboxFiltersProvider);
+    return failed
+        ? const EmptyState(
+            Symbols.error_rounded,
+            "Can't load your chats",
+            "Check the connection; Loom retries on its own.",
+          )
+        : !loaded
+        ? const KnotLoader()
+        : filter.query.isNotEmpty
+        ? const EmptyState(
+            Symbols.search_off_rounded,
+            "No matches",
+            "Try a name, a number or words from a message.",
+          )
+        : filter.name == "Archive"
+        ? const EmptyState(
+            Symbols.archive_rounded,
+            "Nothing archived",
+            "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
+          )
+        : filter.channels
+        ? const EmptyState(
+            Symbols.tag_rounded,
+            "No channels yet",
+            "Server channels show up here. Long-press a chat and pick Move to Channels to add one by hand.",
+          )
+        : const EmptyState(
+            Symbols.chat_rounded,
+            "No chats yet",
+            "Start one with +, or connect a network in Settings.",
+          );
+  }
+}
+
+/// Opens [entry]'s chat. A filter is a property of the inbox only, so this is
+/// the complete person and the same initial send route as the unfiltered row.
+@Dependencies([inboxSession])
+void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
+  ref.read(preferencesProvider.notifier).tick();
+  openChat(
+    c,
+    ref.read(inboxSessionProvider),
+    entry.person,
+    room: entry.full.latest.roomId,
+  );
+}
+
+/// Chat-row long-press (stock1, 4); right-click on desktop and web. [at] is
+/// the row, or the pin's tile when not [row].
+@Dependencies([inboxSession, InboxActions])
+Future<void> _openMenu(
+  BuildContext at,
+  WidgetRef ref,
+  InboxEntry entry,
+  Widget lifted, {
+  Offset? pointer,
+  bool row = true,
+}) async {
+  final session = ref.read(inboxSessionProvider);
+  final actions = ref.read(inboxActionsProvider.notifier);
+  final ghost = ref.read(ghostProvider(session));
+  final rooms = ref.read(roomMapProvider(session));
+  final moves = ref.read(addressBookProvider(session)).channelMoves;
+  final InboxEntry(row: r, :person) = entry;
+  // The page, which outlives a row that moves or leaves while its menu is up.
+  final page = Scaffold.of(at).context;
+  final box = at.findRenderObject()! as RenderBox;
+  final origin = box.localToGlobal(Offset.zero);
+  final action = await page.showChatMenu(
+    row: r,
+    lifted: lifted,
+    pointer: pointer,
+    // A grid tile lifts as a full-width row at the tile's top.
+    from: row
+        ? origin & box.size
+        : Rect.fromLTWH(
+            _gutter,
+            origin.dy,
+            math.min(384, MediaQuery.sizeOf(page).width) - 2 * _gutter,
+            72,
+          ),
+    canArchive: true,
+    // Ghost Mode keeps a chat unread, so its read state can't change.
+    canRead: r.contact.routes.any((e) => !ghost.isRoomProtected(e.roomId)),
+    ghosted: contactGhosted(ghost, person),
+    // People can be combined by hand; group chats cannot.
+    canCombine: r.contact.routes.every(
+      (e) => rooms[e.roomId]?.isDirect ?? false,
+    ),
+    // Only by hand, and only undone by hand: a server's own channels
+    // stay in Channels (#426).
+    toChannels: switch (person.kind) {
+      Kind.chats => true,
+      Kind.channels when moves[person.id] ?? false => false,
+      _ => null,
+    },
+  );
+  if (action == null || !page.mounted) return;
+  if (action == ChatAction.combine) {
+    await page.openPage<void>(
+      ContactLinkPage(session: session, contact: person),
+    );
+    return;
+  }
+  await actions.apply(entry, action);
+}
+
+/// One chat row, under a scope of its own: a new order moves the rows and
+/// builds none of them again.
+@Dependencies([inboxSession, inboxView, InboxFilters, InboxPicks, InboxActions])
+Widget _tile(InboxRowSpec spec) => ProviderScope(
+  key: ValueKey("${spec.prefix}${spec.id}"),
+  overrides: [inboxRowProvider.overrideWithValue(spec)],
+  child: const _InboxTile(),
+);
+
+/// A chat row with its swipe, ghost wash, hover actions and hold menu.
+@Dependencies([
+  inboxSession,
+  inboxView,
+  inboxRow,
+  InboxFilters,
+  InboxPicks,
+  InboxActions,
+])
+class _InboxTile extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:id, prefix: _, :tagged, :compact, :hash) = ref.watch(
+      inboxRowProvider,
+    );
+    final session = ref.watch(inboxSessionProvider);
+    final entry = ref.watch(inboxViewProvider.select((v) => v.entries[id]));
+    if (entry == null) return const SizedBox.shrink();
+    final InboxEntry(row: r, :person) = entry;
+    final room = r.latest.roomId;
+    final (:left, :right, :server) = ref.watch(
+      controlProvider(session).select(
+        (p) => (
+          left: swipeChoice(p.value<String>("swipe.left", "")),
+          right: swipeChoice(p.value<String>("swipe.right", "")),
+          // Rooms whose rows prefix their preview with the server name.
+          server: p.value("servers", false, scope: roomScope(room)),
+        ),
+      ),
+    );
+    final (:query, :searching) = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (query: f.query, searching: f.searching),
+      ),
+    );
+    // Search says which server a channel is in; elsewhere that is the room's
+    // own preference.
+    final tag =
+        !compact &&
+        (tagged || server || searching && r.contact.kind == Kind.channels);
+    final (:preview, :name) = ref.watch(
+      roomMapProvider(session).select(
+        (rooms) => (
+          preview: _preview(r, rooms[room]),
+          name: tag ? rooms[room]?.server : null,
+        ),
+      ),
+    );
+    final ticked = ref.watch(inboxPicksProvider.select((p) => p.contains(id)));
+    final failed = ref.watch(inboxActionsProvider.select((bad) => bad == id));
+    final open = _openChatId(c, ref);
+    final selected = open != null && (id == open || person.id == open);
+    final actions = ref.watch(inboxActionsProvider.notifier);
+
+    void swipe(SwipeChoice action) {
+      if (action == SwipeChoice.setup) {
+        unawaited(
+          c.openPage<void>(
+            settingsPage(session: session, initialPage: "swipes"),
+          ),
+        );
+      } else if (action != SwipeChoice.none) {
+        unawaited(actions.apply(entry, ChatAction.values.byName(action.name)));
+      }
+    }
+
+    // The ghost wash and the row's own fill stay put under the swipe, so
+    // the revealed action and the filled row read as one shape (#425).
+    return GhostRowEffect(
+      session: session,
+      contact: person,
+      child: SwipeRow(
+        left: left,
+        right: right,
+        archived: r.folder == Folder.archive,
+        run: swipe,
+        backdrop: _RowFill(selected: selected, ticked: ticked),
+        child: _InboxRow(
+          session: session,
+          contact: r.contact,
+          roomId: room,
+          time: r.latest.time,
+          delivery: r.latest.delivery,
+          unread: r.unread,
+          preview: preview.whenData(
+            (body) => name == null
+                ? body
+                : body.isEmpty
+                ? name
+                : "$name · $body",
+          ),
+          media: r.latest.media,
+          query: query,
+          failed: failed,
+          selected: selected,
+          compact: compact,
+          hashTile: hash,
+          ticked: ticked,
+          onPick: () {
+            // Chats waiting under a space are there to browse, not to tick.
+            if (ref.read(inboxViewProvider).visible.contains(id)) {
+              ref.read(inboxPicksProvider.notifier).toggle(id);
+            }
+          },
+          onTap: () => _open(c, ref, entry),
+          onMenu: (row, lifted, pointer) =>
+              unawaited(_openMenu(row, ref, entry, lifted, pointer: pointer)),
+          actions: [
+            for (final a in {right, left})
+              if (a != SwipeChoice.none && a != SwipeChoice.setup) a,
+          ],
+          onAction: swipe,
+        ),
+      ),
+    );
+  }
+}
+
+/// The contact whose chat is open beside the inbox on wide windows.
+String? _openChatId(BuildContext c, WidgetRef ref) {
+  final sidebar = SelectedSidebarChat.maybeOf(c);
+  if (!c.isWide) return null;
+  return sidebar != null
+      ? sidebar.personId
+      : ref.watch(selectedChatProvider.select((s) => s?.personId));
+}
+
+/// A pin lifts as a full-width row, from a grid tile or a channel chip.
+@Dependencies([InboxActions])
+Widget _liftedPin(WidgetRef ref, LoomSession session, InboxEntry entry) {
+  final InboxEntry(full: r, :person) = entry;
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    child: Row(
+      spacing: 16,
+      children: [
+        Avatar(person, size: 40),
+        Expanded(
+          child: _RowText(
+            session: session,
+            roomId: r.latest.roomId,
+            contact: person,
+            time: r.latest.time,
+            preview: _preview(
+              r,
+              ref.read(roomMapProvider(session))[r.latest.roomId],
+            ),
+            unread: r.unread,
+            delivery: r.latest.delivery,
+            failed: ref.read(inboxActionsProvider) == person.id,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The pins, six of them until expanded, or all while one is dragged.
+@Dependencies([inboxSession, inboxView, InboxFilters, InboxActions])
+class _PinGrid extends HookConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final ids = ref.watch(inboxViewProvider.select((v) => v.pinIds));
+    final dragging = useState(false);
+    final expanded = ref.watch(
+      controlProvider(session).select((p) => p.value("pins.expanded", false)),
+    );
+    final shown = expanded || dragging.value
+        ? ids.length
+        : math.min(6, ids.length);
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(_gutter, 16, _gutter, 0),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisExtent: _pinHeight(c),
+            ),
+            itemCount: shown,
+            itemBuilder: (_, i) => _PinTile(
+              ids[i],
+              key: ValueKey(ids[i]),
+              onDrag: (active) => dragging.value = active,
+            ),
+          ),
+        ),
+        if (ids.length > 6)
+          SliverToBoxAdapter(
+            child: Center(
+              child: TextButton.icon(
+                onPressed: () => ref
+                    .read(controlProvider(session))
+                    .set("pins.expanded", !expanded),
+                icon: Icon(
+                  expanded
+                      ? Symbols.expand_less_rounded
+                      : Symbols.expand_more_rounded,
+                ),
+                label: Text(
+                  expanded ? "Collapse" : "Expand (+${ids.length - 6})",
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// One pin of the grid.
+@Dependencies([inboxSession, inboxView, InboxFilters, InboxActions])
+class _PinTile extends ConsumerWidget {
+  const new(this.id, {required this.onDrag, super.key});
+  final String id;
+  final ValueChanged<bool> onDrag;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final pin = ref.watch(inboxViewProvider.select((v) => v.pins[id]));
+    if (pin == null) return const SizedBox.shrink();
+    final (:person, :entry) = pin;
+    final r = entry?.full;
+    final unread = r?.unread ?? 0;
+    final filtered = ref.watch(
+      inboxFiltersProvider.select((f) => f.account != null),
+    );
+    final badge = filtered ? entry?.row.latest.roomId : null;
+    final failed = ref.watch(inboxActionsProvider.select((bad) => bad == id));
+    final direct = ref.watch(
+      roomMapProvider(session).select(
+        (rooms) =>
+            person.routes.every((e) => rooms[e.roomId]?.isDirect ?? false),
+      ),
+    );
+    @Dependencies([inboxSession, InboxActions])
+    void menu(BuildContext pin, Offset? pointer) {
+      if (entry != null) {
+        unawaited(
+          _openMenu(
+            pin,
+            ref,
+            entry,
+            _liftedPin(ref, session, entry),
+            pointer: pointer,
+            row: false,
+          ),
+        );
+        return;
+      }
+      final book = ref.read(addressBookProvider(session));
+      showDialog<void>(
+        context: c,
+        builder: (d) => AlertDialog(
+          title: Text(person.name),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d),
+              child: const Text("Cancel"),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(d);
+                unawaited(book.pin(id, false));
+              },
+              child: const Text("Unpin"),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return PinDrag(
+      id: id,
+      enabled: !filtered,
+      selected: _openChatId(c, ref) == id,
+      onMove: (id, target) => unawaited(
+        ref.read(inboxActionsProvider.notifier).move(id, target),
+      ),
+      onDrag: onDrag,
+      onMenu: menu,
+      onOpen: () => entry != null
+          ? _open(c, ref, entry)
+          : unawaited(openContactProfile(c, session, person)),
+      child: Padding(
+        padding: const EdgeInsets.all(
+          4,
+        ),
+        child: Column(
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                GhostRowEffect(
+                  session: session,
+                  contact: person,
+                  radius: 32,
+                  child: Hero(
+                    tag: id,
+                    child: Avatar(
+                      person,
+                      size: 64,
+                      active: r?.latest.roomId,
+                      onlyBadge: badge,
+                      unread: unread,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  child: GhostMark(
+                    session: session,
+                    contact: person,
+                    size: 18,
+                  ),
+                ),
+                if (unread > 0)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: _Count(
+                      unread,
+                    ),
+                  )
+                else
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: ReadWaitingMark(
+                      session: session,
+                      contact: person,
+                      onPhoto: true,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              pinLabel(
+                person.name,
+                direct: direct,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type(
+                13,
+                FontWeight.w500,
+                Theme.of(c).colorScheme.onSurface,
+              ),
+            ),
+            if (failed || unread > 0 && r?.latest.delivery == Delivery.received)
+              Flexible(
+                child: Builder(
+                  builder: (c) {
+                    if (failed) {
+                      return Text(
+                        "Couldn’t save",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: type(
+                          12,
+                          FontWeight.w400,
+                          c.muted,
+                        ),
+                      );
+                    }
+                    final parsed = previewPresentation(
+                      r!.latest.body,
+                    );
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 3,
+                      children: [
+                        if (parsed.icon case final icon?)
+                          Icon(
+                            icon,
+                            size: 13,
+                            color: c.muted,
+                          ),
+                        Flexible(
+                          child: Text(
+                            parsed.text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: type(
+                              12,
+                              FontWeight.w400,
+                              c.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("id", id))
+      ..add(ObjectFlagProperty<ValueChanged<bool>>.has("onDrag", onDrag));
+  }
+}
+
+/// The toolbar, or what the ticked chats can do while there are any: one
+/// state for all, so a mixed selection ends up alike.
+@Dependencies([inboxSession, inboxView, InboxPicks, InboxActions])
+class _SelectionBar extends ConsumerWidget {
+  const new({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final session = ref.watch(inboxSessionProvider);
+    final picks = ref.watch(inboxPicksProvider);
+    final chosen = ref.watch(
+      inboxViewProvider.select(
+        (v) => [
+          if (picks.isNotEmpty)
+            for (final id in v.visible)
+              if (picks.contains(id)) v.entries[id]!,
+        ].lock,
+      ),
+    );
+    // Ghost Mode keeps a chat unread, so read state is not the bar's to
+    // change there; the chat menu hides it the same way. Watched, so the bar
+    // follows a chat ghosted while it is ticked.
+    final readable = ref.watch(
+      ghostProvider(session).select(
+        (g) => [
+          for (final e in chosen)
+            if (e.row.contact.routes.any((r) => !g.isRoomProtected(r.roomId)))
+              e,
+        ].lock,
+      ),
+    );
+    final pinned = ref.watch(
+      addressBookProvider(session).select(
+        (book) => chosen.every((e) => book.pinIds.contains(e.person.id)),
+      ),
+    );
+    return _SelectionSwap(
+      count: chosen.length,
+      batch: (
+        // Null while no ticked chat can change: the bar then has no read
+        // action at all.
+        read: readable.isEmpty ? null : readable.any((e) => e.row.unread > 0),
+        mute: chosen.any((e) => !e.row.muted),
+        pin: !pinned,
+        archive: chosen.any((e) => e.row.folder != Folder.archive),
+      ),
+      onClear: ref.read(inboxPicksProvider.notifier).clear,
+      onAction: (action, {required on}) => unawaited(
+        ref
+            .read(inboxActionsProvider.notifier)
+            .applyToAll(
+              action == ChatAction.read ? readable : chosen,
+              action,
+              on: on,
+            ),
+      ),
+      child: child,
+    );
+  }
+}

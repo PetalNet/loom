@@ -27,8 +27,7 @@ void main() {
 
     // The list's rows, top to bottom, that are read and wear a mark.
     final list = find.byType(SliverList);
-    String idOf(Element row) =>
-        ((row.widget as GhostRowEffect).key! as ValueKey<String>).value;
+    String idOf(Element row) => (row.widget as GhostRowEffect).contact.id;
     List<Element> rows() =>
         find
             .descendant(of: list, matching: find.byType(GhostRowEffect))

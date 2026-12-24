@@ -56,23 +56,25 @@ void main() {
         return t.widget<ColoredBox>(fill).color;
       }
 
+      final pin = find.descendant(
+        of: find.byKey(ValueKey(pinned.id)),
+        matching: find.byType(PinDrag),
+      );
       // Nothing selected yet.
       check(rowColor(recent.id)).equals(Colors.transparent);
-      check(t.widget<PinDrag>(find.byKey(ValueKey(pinned.id))).selected)
-          .isFalse();
+      check(t.widget<PinDrag>(pin).selected).isFalse();
 
       // Tap a recent chat in the sidebar -> gets hover fill.
       await t.tap(find.byKey(ValueKey(recent.id)));
       await t.pumpAndSettle();
       check(rowColor(recent.id)).equals(hover);
-      check(t.widget<PinDrag>(find.byKey(ValueKey(pinned.id))).selected)
-          .isFalse();
+      check(t.widget<PinDrag>(pin).selected).isFalse();
 
       // Tap a pinned chat -> pin gets hover fill and recent row clears.
       await t.tap(find.byKey(ValueKey(pinned.id)));
       await t.pumpAndSettle();
       check(rowColor(recent.id)).equals(Colors.transparent);
-      final pinWidget = t.widget<PinDrag>(find.byKey(ValueKey(pinned.id)));
+      final pinWidget = t.widget<PinDrag>(pin);
       check(pinWidget.selected).isTrue();
       final pinMaterial = find.descendant(
         of: find.byKey(ValueKey(pinned.id)),
