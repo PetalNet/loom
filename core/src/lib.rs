@@ -18,6 +18,7 @@ pub mod edits;
 mod outbox;
 mod photo;
 pub mod pins;
+pub mod polls;
 pub mod presence;
 pub mod room_details;
 pub mod search;
@@ -28,6 +29,7 @@ pub use actions::{MediaThumbnail, ReadMark};
 pub use bridged::{BridgeStatus, Tapback};
 use bridged::{Bridged, delivery};
 use calls::Calls;
+use polls::Polls;
 
 use std::{
     collections::HashMap,
@@ -334,6 +336,32 @@ pub struct ReplyQuote {
     pub media: Option<MediaInfo>,
 }
 
+/// One answer of a poll and who chose it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PollAnswer {
+    /// What a vote names it by.
+    pub id: String,
+    pub text: String,
+    /// Who chose it, counted once each from their latest valid vote. Empty
+    /// while the poll keeps its results until it ends.
+    pub voters: Vec<String>,
+    /// This account chose it.
+    pub mine: bool,
+}
+
+/// An MSC3381 poll as the timeline has it now (#237).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Poll {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    /// How many answers one person may choose.
+    pub max_selections: u32,
+    /// Whether results are out: always once it ended, and before that
+    /// unless the poll keeps them until then (`undisclosed`).
+    pub revealed: bool,
+    pub ended: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineEntry {
     pub id: String,
@@ -349,7 +377,8 @@ pub struct TimelineEntry {
     pub written: Option<u64>,
     pub is_own: bool,
     /// "text", "notice", "emote", "image", "video", "audio", "file",
-    /// "sticker", "utd" (unable to decrypt), "redacted", "other", a room
+    /// "sticker", "poll" (its `body` is the question and `poll` the rest),
+    /// "utd" (unable to decrypt), "redacted", "other", a room
     /// change, whose `body` is its whole line: "state_join", "state_leave",
     /// "state_profile", "state_room" or "state_lock" ("state" with an empty
     /// body is one with nothing to say, which gets no line; #241),
@@ -403,6 +432,8 @@ pub struct TimelineEntry {
     /// Text, notice and emote messages sent with an HTML `formatted_body`:
     /// that HTML, already sanitized and without its reply fallback.
     pub html: Option<String>,
+    /// A poll's answers and votes.
+    pub poll: Option<Poll>,
 }
 
 #[derive(Clone, Debug)]
@@ -1679,10 +1710,11 @@ impl LoomClient {
             .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
         // Answers and hangups are not timeline items either.
         let calls = Calls::new(&events);
+        let polls = polls_of(&room, &events).await;
         let snapshot = shown(
             items
                 .iter()
-                .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls)),
+                .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls, &polls)),
             &hidden.borrow(),
             &ignored.borrow(),
             &me_str,
@@ -1751,10 +1783,11 @@ impl LoomClient {
                 let bridged = Bridged::new(&me_str, &bots, &events)
                     .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
                 let calls = Calls::new(&events);
+                let polls = polls_of(&room, &events).await;
                 let snapshot = shown(
                     items
                         .iter()
-                        .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls)),
+                        .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls, &polls)),
                     &hidden.borrow(),
                     &ignored.borrow(),
                     &me_str,
@@ -2443,7 +2476,7 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
             MsgLikeKind::UnableToDecrypt(_) => ("utd".into(), "Unable to decrypt".into()),
             MsgLikeKind::Redacted => ("redacted".into(), "(deleted)".into()),
             MsgLikeKind::Sticker(s) => ("sticker".into(), s.content().body.clone()),
-            MsgLikeKind::Poll(_) => ("other".into(), "(poll)".into()),
+            MsgLikeKind::Poll(p) => ("poll".into(), clipped(&p.results().question, POLL_QUESTION)),
             _ => ("other".into(), "(unsupported message)".into()),
         },
         // A few words for where there is no sender to name; `state_text`
@@ -2657,11 +2690,141 @@ fn preview_text(c: &TimelineItemContent) -> String {
         }
         "location" => "Location".into(),
         "sticker" => "Sticker".into(),
+        "poll" => poll_preview(&body),
         "redacted" => "Message deleted".into(),
         // Bridges sometimes send a message with no text (Google Voice MMS).
         _ if body.trim().is_empty() => "Message".into(),
         _ => body,
     }
+}
+
+/// A poll in a room list preview or a notification: its question.
+pub(crate) fn poll_preview(question: &str) -> String {
+    match question.trim() {
+        "" => "Poll".into(),
+        q => format!("Poll: {}", clipped(q, POLL_QUESTION)),
+    }
+}
+
+/// The room's polls as its event cache has their votes and ends, with who
+/// may end one they did not start when any was ended.
+pub(crate) async fn polls_of(
+    room: &matrix_sdk::Room,
+    events: &[matrix_sdk::deserialized_responses::TimelineEvent],
+) -> Polls {
+    use matrix_sdk::{
+        deserialized_responses::RawSyncOrStrippedState as Raw,
+        ruma::events::room::power_levels::RoomPowerLevelsEventContent,
+    };
+    let polls = Polls::new(events);
+    if !polls.has_ends() {
+        return polls;
+    }
+    // Read before when they were set: a change in between only makes the
+    // levels look newer than they are.
+    let now = room.power_levels_or_default().await;
+    let since = match room
+        .get_state_event_static::<RoomPowerLevelsEventContent>()
+        .await
+    {
+        Ok(Some(Raw::Sync(raw))) => raw.get_field("origin_server_ts").ok().flatten(),
+        // A room with none has had the defaults all along.
+        Ok(None) => Some(0),
+        _ => None,
+    };
+    polls.with_rights(polls::Rights {
+        now,
+        since: since.unwrap_or(u64::MAX),
+        rules: room
+            .clone_info()
+            .room_version_rules_or_default()
+            .authorization,
+        creators: room.creators().unwrap_or_default(),
+    })
+}
+
+/// The most answers of a poll that are drawn: the limit MSC3381 sets.
+const POLL_ANSWERS: usize = 20;
+/// The most characters of a poll's question and of one of its answers that
+/// are drawn. An event holds far more than a bubble should.
+const POLL_QUESTION: usize = 500;
+const POLL_ANSWER: usize = 200;
+
+/// `text` cut to `max` characters, with a mark where it was cut.
+fn clipped(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// What a poll asks and its count, both from the room's own events
+/// (`polls`): the SDK takes anybody's end and the time each vote claims, so
+/// its end, its count and the words it stops at are not used.
+pub(crate) fn poll_tally(
+    ev: &matrix_sdk_ui::timeline::EventTimelineItem,
+    me: Option<&matrix_sdk::ruma::UserId>,
+    polls: &Polls,
+) -> Option<(polls::Asked, polls::Tally)> {
+    let mut sdk = polls::Asked::from(ev.content().as_poll()?.results());
+    sdk.encrypted = ev.encryption_info().is_some();
+    let id = ev.event_id().map(|id| id.as_str());
+    Some(polls.tally(id, ev.sender(), me, &sdk))
+}
+
+/// A poll's answers in the order it gives them, with who chose each: one
+/// vote a person, from their latest valid one before the poll ended, and
+/// only its creator or someone who may redact ends it (`polls`). A poll
+/// that keeps its results until it ends tells only this account's own
+/// choice before then. Of two answers with one ID the first is drawn, and
+/// no more answers or text than a bubble should hold. With it, whether its
+/// creator has edited it.
+fn poll(
+    ev: &matrix_sdk_ui::timeline::EventTimelineItem,
+    me: Option<&matrix_sdk::ruma::UserId>,
+    polls: &Polls,
+) -> Option<(Poll, bool)> {
+    let (asked, mut tally) = poll_tally(ev, me, polls)?;
+    let (ended, revealed) = (tally.ended, tally.revealed);
+    let mut seen = std::collections::HashSet::new();
+    let poll = Poll {
+        question: clipped(&asked.question, POLL_QUESTION),
+        answers: asked
+            .answers
+            .into_iter()
+            .filter(|(id, _)| seen.insert(id.clone()))
+            .take(POLL_ANSWERS)
+            .map(|(id, text)| {
+                let voters = tally.votes.remove(&id).unwrap_or_default();
+                PollAnswer {
+                    mine: me.is_some_and(|me| voters.contains(me)),
+                    voters: if revealed {
+                        voters.iter().map(ToString::to_string).collect()
+                    } else {
+                        Vec::new()
+                    },
+                    id,
+                    text: clipped(&text, POLL_ANSWER),
+                }
+            })
+            .collect(),
+        max_selections: asked.max_selections.clamp(1, u32::MAX.into()) as u32,
+        revealed,
+        ended,
+    };
+    Some((poll, asked.edited))
+}
+
+/// A poll's preview with the question it asks now, by the room's events; the
+/// SDK's copy of it may be from before an edit.
+pub(crate) async fn poll_preview_now(
+    room: &matrix_sdk::Room,
+    id: &matrix_sdk::ruma::EventId,
+) -> Option<String> {
+    let client = room.client();
+    let (cache, _keep) = client.event_cache()?.room(room.room_id()).await.ok()?;
+    let polls = polls_of(room, &cache.events().await.ok()?).await;
+    polls.question(id.as_str()).map(poll_preview)
 }
 
 fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
@@ -2918,11 +3081,16 @@ fn entry(
     me: Option<&matrix_sdk::ruma::UserId>,
     bridged: &Bridged,
     calls: &Calls,
+    polls: &Polls,
 ) -> Option<TimelineEntry> {
     let ev = item.as_event()?;
-    let (kind, body) = call_text(ev, me, calls)
+    let (kind, mut body) = call_text(ev, me, calls)
         .or_else(|| state_text(ev, me))
         .unwrap_or_else(|| content_text(ev.content()));
+    let (poll, poll_edited) = poll(ev, me, polls).unzip();
+    if let Some(poll) = &poll {
+        body.clone_from(&poll.question);
+    }
     let send_state = ev.send_state().map(send_label);
     let event_id = ev.event_id().map(ToString::to_string).unwrap_or_default();
     let mut reaction_states = HashMap::new();
@@ -2997,7 +3165,15 @@ fn entry(
                 profile_name(&e.sender_profile),
                 // The SDK leaves `in_reply_to` empty on embedded events, so a
                 // quoted reply's own fallback survives `content_text`.
-                Some(strip_reply_fallback(&preview_text(&e.content)).to_owned()),
+                Some(
+                    e.content
+                        .as_poll()
+                        .and_then(|_| polls.question(r.event_id.as_str()))
+                        .map(poll_preview)
+                        .unwrap_or_else(|| {
+                            strip_reply_fallback(&preview_text(&e.content)).to_owned()
+                        }),
+                ),
                 media_info(&e.content),
             ),
             _ => (None, None, None, None),
@@ -3039,7 +3215,9 @@ fn entry(
         kind,
         event_id: ev.event_id().map(ToString::to_string),
         reply_to: reply.as_ref().map(|r| r.event_id.clone()),
-        edited: ev.content().as_message().is_some_and(|m| m.is_edited()),
+        // A poll's creator may have reworded it since it was voted in.
+        edited: ev.content().as_message().is_some_and(|m| m.is_edited())
+            || poll_edited.unwrap_or_default(),
         mentions_me: !ev.is_own()
             && calls_on_me(
                 ev.is_highlighted(),
@@ -3089,6 +3267,7 @@ fn entry(
             .content()
             .as_message()
             .and_then(|m| html_body(m.msgtype())),
+        poll,
     })
 }
 
@@ -3098,7 +3277,8 @@ fn entry(
 /// now. Other people's entries carry what an ignored person said and did,
 /// which goes too (#252): a reply to their message keeps its quote as one
 /// whose original the timeline does not have, so nothing moves, and they are
-/// not among who reacted to a message or who has read it. This account
+/// not among who reacted to a message, who has read it or who voted in its
+/// poll. This account
 /// (`me`) is never ignored, whatever the list says.
 fn shown(
     entries: impl Iterator<Item = TimelineEntry>,
@@ -3128,6 +3308,10 @@ fn shown(
             });
             e.read_by.retain(|who| !ignored(who));
             e.read_receipts.retain(|r| !ignored(&r.user_id));
+            // Nor among who voted in a poll (#237).
+            for answer in e.poll.iter_mut().flat_map(|p| &mut p.answers) {
+                answer.voters.retain(|who| !ignored(who));
+            }
             e
         })
         .collect();
@@ -3660,6 +3844,11 @@ fn fallback_heard(
     fallback(e).filter(|(sender, ..)| sender.as_ref().is_none_or(|s| !muted.contains(s)))
 }
 
+fn is_poll_start(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
+    let kind = e.raw().get_field::<&str>("type").ok().flatten();
+    kind == Some("org.matrix.msc3381.poll.start")
+}
+
 /// Preview of a cached event. Callers scan newest first.
 fn fallback(
     e: &matrix_sdk::deserialized_responses::TimelineEvent,
@@ -3698,6 +3887,17 @@ fn fallback(
             },
         },
         "m.sticker" => "Sticker".into(),
+        // A new poll names the row with its question; a vote, an edit or
+        // its end does not.
+        "org.matrix.msc3381.poll.start"
+            if c["m.relates_to"]["rel_type"].as_str() != Some("m.replace") =>
+        {
+            poll_preview(
+                c["org.matrix.msc3381.poll.start"]["question"]["org.matrix.msc1767.text"]
+                    .as_str()
+                    .unwrap_or_default(),
+            )
+        }
         "m.reaction" => format!(
             "Reacted {}",
             c["m.relates_to"]["key"].as_str().unwrap_or_default()
@@ -4053,6 +4253,7 @@ async fn summarize_in(
     // latest event while the preview loaded.
     let raw_latest = (**room).latest_event();
     let latest_id = raw_latest.event_id();
+    let mut names_poll = false;
     let (mut last_sender, mut last_message, mut last_ts) = match RoomExt::latest_event(room).await {
         // Membership and other state neither preview nor bump the room, as in
         // Beeper; `fill_preview` finds the newest real event instead.
@@ -4075,16 +4276,20 @@ async fn summarize_in(
             sender,
             content,
             ..
-        } => (
-            Some(sender.to_string()),
-            Some(preview_text(&content)),
-            Some(timestamp.0.into()),
-        ),
+        } => {
+            names_poll = content.is_poll();
+            (
+                Some(sender.to_string()),
+                Some(preview_text(&content)),
+                Some(timestamp.0.into()),
+            )
+        }
         LatestEventValue::RemoteInvite { timestamp, .. } => {
             (None, Some("Invite".into()), Some(timestamp.0.into()))
         }
         LatestEventValue::None => (None, None, None),
     };
+    let mut poll_id = latest_id.clone().filter(|_| names_poll);
     let mut order = match raw_latest {
         matrix_sdk::latest_events::LatestEventValue::Remote(e)
             if last_ts.is_some()
@@ -4104,11 +4309,21 @@ async fn summarize_in(
     if last_message.is_none()
         && let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
-        && let Ok(Some((sender, text, ts, seq))) = cache
-            .rfind_map_event_in_memory_by(|e| fallback_heard(e, muted))
+        && let Ok(Some(((sender, text, ts, seq), id))) = cache
+            .rfind_map_event_in_memory_by(|e| {
+                let id = e.event_id().filter(|_| is_poll_start(e));
+                let id = id.map(ToOwned::to_owned);
+                fallback_heard(e, muted).map(|found| (found, id))
+            })
             .await
     {
+        poll_id = id;
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
+    }
+    if let Some(id) = poll_id
+        && let Some(now) = poll_preview_now(room, &id).await
+    {
+        last_message = Some(now);
     }
     let roster = Roster::default();
     let Identity {
@@ -7862,6 +8077,677 @@ mod tests {
         stop.cancel();
         loom.stop().await;
         assert_eq!(got, want);
+    }
+
+    /// A poll event for the tests below (#237).
+    fn poll_event(
+        kind: &str,
+        id: &str,
+        sender: &str,
+        ts: u64,
+        content: serde_json::Value,
+    ) -> serde_json::Value {
+        serde_json::json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "sender": sender,
+            "event_id": id, "origin_server_ts": ts, "content": content})
+    }
+
+    fn poll_start(question: &str, kind: &str, max: u32) -> serde_json::Value {
+        serde_json::json!({
+            "org.matrix.msc1767.text": question,
+            "org.matrix.msc3381.poll.start": {
+                "kind": format!("org.matrix.msc3381.poll.{kind}"),
+                "max_selections": max,
+                "question": {"org.matrix.msc1767.text": question},
+                "answers": [
+                    {"id": "noodles", "org.matrix.msc1767.text": "Noodles"},
+                    {"id": "tacos", "org.matrix.msc1767.text": "Tacos"},
+                    {"id": "soup", "org.matrix.msc1767.text": "Soup"},
+                ],
+            },
+        })
+    }
+
+    fn poll_vote(poll: &str, answers: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "m.relates_to": {"rel_type": "m.reference", "event_id": poll},
+            "org.matrix.msc3381.poll.response": {"answers": answers},
+        })
+    }
+
+    fn poll_end(poll: &str) -> serde_json::Value {
+        serde_json::json!({
+            "m.relates_to": {"rel_type": "m.reference", "event_id": poll},
+            "org.matrix.msc1767.text": "The poll has ended",
+            "org.matrix.msc3381.poll.end": {},
+        })
+    }
+
+    #[test]
+    fn a_poll_names_its_row_with_its_question() {
+        let start = ev(poll_event(
+            "start",
+            "$p",
+            "@host:x",
+            1,
+            poll_start("Where for lunch?", "disclosed", 1),
+        ));
+        assert_eq!(super::fallback(&start).unwrap().1, "Poll: Where for lunch?");
+        // Neither a vote, the end nor an edit is a message of its own.
+        let vote = ev(poll_event(
+            "response",
+            "$v",
+            "@dana:x",
+            2,
+            poll_vote("$p", &["soup"]),
+        ));
+        assert!(super::fallback(&vote).is_none());
+        let end = ev(poll_event("end", "$e", "@host:x", 3, poll_end("$p")));
+        assert!(super::fallback(&end).is_none());
+        let mut edit = poll_start("Where for dinner?", "disclosed", 1);
+        edit["m.new_content"] = edit.clone();
+        edit["m.relates_to"] = serde_json::json!({"rel_type": "m.replace", "event_id": "$p"});
+        assert!(super::fallback(&ev(poll_event("start", "$x", "@host:x", 4, edit))).is_none());
+        assert_eq!(super::poll_preview("  "), "Poll");
+    }
+
+    #[tokio::test]
+    /// #237: a poll is drawn from its question, answers and votes. Each
+    /// person counts once, from their latest valid vote sent before it
+    /// ended; an edit by someone else changes nothing; an ignored person's
+    /// vote is left out; and a poll that keeps its results tells nobody's
+    /// choice but this account's own until it ends.
+    async fn a_poll_shows_its_answers_and_counts_one_vote_a_person() {
+        use matrix_sdk::{
+            ruma::{event_id, room_id},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!lunch:loom.test");
+        let (host, dana, eli, pest) = (
+            "@host:loom.test",
+            "@dana:loom.test",
+            "@eli:loom.test",
+            "@pest:loom.test",
+        );
+        let mut forged = poll_start("Send me coins?", "disclosed", 1);
+        forged["m.new_content"] = forged.clone();
+        forged["m.relates_to"] = json!({"rel_type": "m.replace", "event_id": "$open"});
+        let sync = |batch: &str, events: serde_json::Value| json!({"next_batch": batch, "rooms": {"join": {room.as_str(): {"timeline": {"events": events}}}}});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                sync(
+                    "one",
+                    json!([
+                        poll_event(
+                            "start",
+                            "$open",
+                            host,
+                            10,
+                            poll_start("Where for lunch?", "disclosed", 1)
+                        ),
+                        poll_event(
+                            "response",
+                            "$v1",
+                            dana,
+                            20,
+                            poll_vote("$open", &["noodles"])
+                        ),
+                        // A later vote replaces an earlier one.
+                        poll_event("response", "$v2", dana, 30, poll_vote("$open", &["tacos"])),
+                        // An answer the poll does not have spoils the vote.
+                        poll_event("response", "$v3", eli, 31, poll_vote("$open", &["pizza"])),
+                        poll_event("response", "$v4", pest, 32, poll_vote("$open", &["tacos"])),
+                        poll_event("start", "$forged", pest, 33, forged),
+                        poll_event(
+                            "start",
+                            "$secret",
+                            host,
+                            40,
+                            poll_start("Who brings cake?", "undisclosed", 2)
+                        ),
+                        poll_event(
+                            "response",
+                            "$v5",
+                            dana,
+                            41,
+                            poll_vote("$secret", &["soup", "tacos"])
+                        ),
+                    ]),
+                ),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        server.mock_room_state_encryption().plain().mount().await;
+        for id in [event_id!("$mine1"), event_id!("$mine2")] {
+            server.mock_room_send().ok(id).mock_once().mount().await;
+        }
+
+        type Seen = Vec<(String, super::Poll)>;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Seen, Vec<String>)>();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let ids = items.iter().map(|i| i.id.clone()).collect();
+            let polls = items
+                .into_iter()
+                .filter(|i| i.kind == "poll")
+                .map(|i| (i.body, i.poll.unwrap()))
+                .collect();
+            let _ = tx.send((polls, ids));
+        })
+        .await
+        .unwrap();
+        // The answers as "text: voters", with a star on this account's own.
+        let tally = |p: &super::Poll| {
+            p.answers
+                .iter()
+                .map(|a| {
+                    format!(
+                        "{}{}: {}",
+                        a.text,
+                        if a.mine { "*" } else { "" },
+                        a.voters.join(" ")
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut until = async |what: &str, want: [&[&str]; 2]| {
+            let mut last = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some((polls, ids)) = rx.recv().await {
+                    last = polls.iter().map(|(_, p)| tally(p)).collect();
+                    if last == want {
+                        return (polls, ids);
+                    }
+                }
+                panic!("timeline stopped");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{what}: never showed {want:?}, last {last:?}"))
+        };
+        let (polls, ids) = until(
+            "first sync",
+            [
+                &["Noodles: ", &format!("Tacos: {dana} {pest}"), "Soup: "],
+                &["Noodles: ", "Tacos: ", "Soup: "],
+            ],
+        )
+        .await;
+        // The forged edit did not change the question, and is no row.
+        assert_eq!(polls[0].0, "Where for lunch?");
+        assert_eq!(polls[0].1.question, "Where for lunch?");
+        assert_eq!(ids.len(), 2);
+        let open = &polls[0].1;
+        assert!(open.revealed && !open.ended && open.max_selections == 1);
+        let secret = &polls[1].1;
+        assert!(!secret.revealed && !secret.ended && secret.max_selections == 2);
+
+        // Someone ignored is not among the voters.
+        super::LoomClient::replace_ignored(&loom.ignored, &json!({"ignored_users": {pest: {}}}));
+        until(
+            "ignored",
+            [
+                &["Noodles: ", &format!("Tacos: {dana}"), "Soup: "],
+                &["Noodles: ", "Tacos: ", "Soup: "],
+            ],
+        )
+        .await;
+
+        // A vote must fit the poll.
+        use crate::actions::ItemAction::Vote;
+        let vote = async |item: &str, answers: &[&str]| {
+            let answers = answers.iter().map(|a| a.to_string()).collect();
+            loom.item_action(room.as_str(), item, Vote(answers)).await
+        };
+        assert!(vote(&ids[0], &["pizza"]).await.is_err());
+        assert!(vote(&ids[0], &["soup", "tacos"]).await.is_err());
+        // This account's vote shows at once, and in a poll that keeps its
+        // results it is the only one told.
+        assert!(vote(&ids[0], &["soup"]).await.unwrap());
+        assert!(vote(&ids[1], &["noodles", "soup"]).await.unwrap());
+        until(
+            "voted",
+            [
+                &[
+                    "Noodles: ",
+                    &format!("Tacos: {dana}"),
+                    &format!("Soup*: {me}"),
+                ],
+                &["Noodles*: ", "Tacos: ", "Soup*: "],
+            ],
+        )
+        .await;
+
+        // Both end; a vote sent after the end does not count.
+        let second = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                sync(
+                    "two",
+                    json!([
+                        poll_event("end", "$e1", host, 4_000_000_000_000, poll_end("$open")),
+                        poll_event("end", "$e2", host, 4_000_000_000_001, poll_end("$secret")),
+                        poll_event(
+                            "response",
+                            "$late",
+                            eli,
+                            4_000_000_000_002,
+                            poll_vote("$open", &["noodles"])
+                        ),
+                    ]),
+                ),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(second);
+        let (polls, _) = until(
+            "ended",
+            [
+                &[
+                    "Noodles: ",
+                    &format!("Tacos: {dana}"),
+                    &format!("Soup*: {me}"),
+                ],
+                &[
+                    &format!("Noodles*: {me}"),
+                    &format!("Tacos: {dana}"),
+                    &format!("Soup*: {dana} {me}"),
+                ],
+            ],
+        )
+        .await;
+        assert!(polls.iter().all(|(_, p)| p.ended && p.revealed));
+        // Nobody votes in a poll that has ended.
+        assert!(vote(&ids[0], &["tacos"]).await.is_err());
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    /// #237: only whoever started a poll, or someone who may redact other
+    /// people's events, ends it. Anyone else's end closes nothing: votes
+    /// sent after it count, a poll that keeps its results goes on keeping
+    /// them, and the poll ends with the first end that is valid.
+    async fn an_end_from_someone_with_no_right_to_it_closes_no_poll() {
+        use matrix_sdk::{
+            ruma::{event_id, room_id},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!supper:loom.test");
+        let (host, dana, eli, pest, warden) = (
+            "@host:loom.test",
+            "@dana:loom.test",
+            "@eli:loom.test",
+            "@pest:loom.test",
+            "@warden:loom.test",
+        );
+        let sync = |batch: &str, events: serde_json::Value| json!({"next_batch": batch, "rooms": {"join": {room.as_str(): {"timeline": {"events": events}}}}});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                sync(
+                    "one",
+                    json!([
+                        {"type": "m.room.create", "state_key": "", "sender": host,
+                            "event_id": "$create", "origin_server_ts": 0,
+                            "content": {"room_version": "11"}},
+                        {"type": "m.room.power_levels", "state_key": "", "sender": host,
+                            "event_id": "$levels", "origin_server_ts": 1,
+                            "content": {"users": {host: 100, warden: 50}, "redact": 50}},
+                        poll_event(
+                            "start",
+                            "$open",
+                            host,
+                            10,
+                            poll_start("Where for supper?", "disclosed", 1)
+                        ),
+                        poll_event(
+                            "start",
+                            "$secret",
+                            host,
+                            11,
+                            poll_start("Who washes up?", "undisclosed", 1)
+                        ),
+                        poll_event(
+                            "response",
+                            "$v1",
+                            dana,
+                            20,
+                            poll_vote("$open", &["noodles"])
+                        ),
+                        poll_event(
+                            "response",
+                            "$v2",
+                            dana,
+                            21,
+                            poll_vote("$secret", &["soup"])
+                        ),
+                        poll_event("end", "$f1", pest, 30, poll_end("$open")),
+                        // In the loosest shape the SDK takes for an end.
+                        poll_event(
+                            "end",
+                            "$f2",
+                            pest,
+                            31,
+                            json!({"m.relates_to": {"event_id": "$secret"},
+                                "org.matrix.msc1767.text": "over"})
+                        ),
+                        poll_event("response", "$v3", eli, 40, poll_vote("$open", &["tacos"])),
+                        poll_event("response", "$v4", dana, 41, poll_vote("$open", &["soup"])),
+                    ]),
+                ),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        server.mock_room_state_encryption().plain().mount().await;
+        server.mock_room_send().ok(event_id!("$mine")).mount().await;
+
+        type Seen = Vec<(String, super::Poll)>;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Seen>();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let polls = items
+                .into_iter()
+                .filter(|i| i.kind == "poll")
+                .map(|i| (i.id, i.poll.unwrap()))
+                .collect();
+            let _ = tx.send(polls);
+        })
+        .await
+        .unwrap();
+        let tally = |p: &super::Poll| {
+            p.answers
+                .iter()
+                .map(|a| format!("{}: {}", a.text, a.voters.join(" ")))
+                .collect::<Vec<_>>()
+        };
+        let mut until = async |what: &str, ended: [bool; 2], want: [&[&str]; 2]| {
+            let mut last = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(polls) = rx.recv().await {
+                    last = polls.iter().map(|(_, p)| (p.ended, tally(p))).collect();
+                    if last.iter().map(|(e, _)| *e).eq(ended)
+                        && last.iter().map(|(_, t)| t.as_slice()).eq(want)
+                    {
+                        return polls;
+                    }
+                }
+                panic!("timeline stopped");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{what}: never showed {ended:?} {want:?}, last {last:?}"))
+        };
+        // Neither poll ended: the votes after the ends count, and the one
+        // that keeps its results still tells nobody's.
+        let polls = until(
+            "forged ends",
+            [false, false],
+            [
+                &[
+                    "Noodles: ",
+                    &format!("Tacos: {eli}"),
+                    &format!("Soup: {dana}"),
+                ],
+                &["Noodles: ", "Tacos: ", "Soup: "],
+            ],
+        )
+        .await;
+        assert!(polls[0].1.revealed && !polls[1].1.revealed);
+        // And both still take a vote.
+        use crate::actions::ItemAction::Vote;
+        assert!(
+            loom.item_action(room.as_str(), &polls[1].0, Vote(vec!["tacos".into()]))
+                .await
+                .unwrap()
+        );
+
+        // Someone who may redact ends one and its creator the other. Each
+        // ends there, not at the earlier end, and counts no vote after it.
+        let second = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                sync(
+                    "two",
+                    json!([
+                        // Whoever sent the ends that were not theirs to send
+                        // is given the right to end polls afterwards.
+                        {"type": "m.room.power_levels", "state_key": "", "sender": host,
+                            "event_id": "$levels2", "origin_server_ts": 45,
+                            "content": {"users": {host: 100, warden: 50, pest: 50}, "redact": 50}},
+                        poll_event("response", "$v5", eli, 50, poll_vote("$secret", &["soup"])),
+                        poll_event("end", "$e1", warden, 60, poll_end("$open")),
+                        poll_event("end", "$e2", host, 61, poll_end("$secret")),
+                        poll_event("response", "$v6", eli, 70, poll_vote("$open", &["noodles"])),
+                    ]),
+                ),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(second);
+        let polls = until(
+            "valid ends",
+            [true, true],
+            [
+                &[
+                    "Noodles: ",
+                    &format!("Tacos: {eli}"),
+                    &format!("Soup: {dana}"),
+                ],
+                // This account voted after the end that was nobody's to
+                // send and before the real one.
+                &[
+                    "Noodles: ",
+                    &format!("Tacos: {me}"),
+                    &format!("Soup: {dana} {eli}"),
+                ],
+            ],
+        )
+        .await;
+        assert!(polls.iter().all(|(_, p)| p.revealed));
+        assert!(
+            loom.item_action(room.as_str(), &polls[0].0, Vote(vec!["tacos".into()]))
+                .await
+                .is_err()
+        );
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    /// #237: a member's forged end makes the SDK pass over the creator's
+    /// later edits. The words, the edited mark, the inbox and a vote follow
+    /// the poll's own events all the same.
+    async fn a_poll_reworded_after_a_forged_end_shows_the_new_words_and_votes() {
+        use matrix_sdk::{
+            ruma::{event_id, room_id},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!supper:loom.test");
+        let (host, pest, eli) = ("@host:loom.test", "@pest:loom.test", "@eli:loom.test");
+        let mut edit = poll_start("Where for supper?", "disclosed", 1);
+        edit["org.matrix.msc3381.poll.start"]["answers"] = json!([
+            {"id": "noodles", "org.matrix.msc1767.text": "Noodles"},
+            {"id": "curry", "org.matrix.msc1767.text": "Curry"},
+        ]);
+        edit["m.new_content"] = edit.clone();
+        edit["m.relates_to"] = json!({"rel_type": "m.replace", "event_id": "$open"});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "one", "rooms": {"join": {room.as_str(): {"timeline": {"events": [
+                    poll_event("start", "$open", host, 10,
+                        poll_start("Where for lunch?", "disclosed", 1)),
+                    poll_event("end", "$forged", pest, 20, poll_end("$open")),
+                    poll_event("start", "$edit", host, 30, edit),
+                    poll_event("response", "$v1", eli, 40, poll_vote("$open", &["curry"])),
+                ]}}}}}),
+            )
+            .mount_as_scoped()
+            .await;
+        // The room's events are kept from the first subscription on.
+        client.event_cache().unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        server.mock_room_state_encryption().plain().mount().await;
+        server.mock_room_send().ok(event_id!("$mine")).mount().await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let _ = tx.send(items);
+        })
+        .await
+        .unwrap();
+        let mut until = async |want: [String; 2]| {
+            let mut last = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let items = rx.recv().await.expect("timeline stopped");
+                    let Some(item) = items.into_iter().find(|i| i.kind == "poll") else {
+                        continue;
+                    };
+                    let poll = item.poll.as_ref().unwrap();
+                    last = poll
+                        .answers
+                        .iter()
+                        .map(|a| format!("{}: {}", a.text, a.voters.join(" ")))
+                        .collect::<Vec<_>>();
+                    if last == want {
+                        return item;
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("never showed {want:?}, last {last:?}"))
+        };
+        let item = until(["Noodles: ".into(), format!("Curry: {eli}")]).await;
+        assert_eq!(item.body, "Where for supper?");
+        let poll = item.poll.unwrap();
+        assert_eq!(poll.question, "Where for supper?");
+        assert!(item.edited && poll.revealed && !poll.ended);
+        let row = super::summarize(&client.get_room(room).unwrap(), &json!({})).await;
+        assert_eq!(row.last_message.as_deref(), Some("Poll: Where for supper?"));
+
+        // The new answer takes a vote, and the one that is gone does not.
+        use crate::actions::ItemAction::Vote;
+        let vote = async |answer: &str| {
+            loom.item_action(room.as_str(), &item.id, Vote(vec![answer.into()]))
+                .await
+        };
+        assert!(vote("soup").await.is_err());
+        assert!(vote("curry").await.unwrap());
+        until(["Noodles: ".into(), format!("Curry: {eli} {me}")]).await;
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    /// #237: a poll its creator reworded says so, and a vote cast for
+    /// other words is not shown against the new ones. What is drawn of a
+    /// poll is bounded: one answer an ID, and no endless text.
+    async fn an_edited_poll_is_marked_and_keeps_no_vote_for_other_words() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!supper:loom.test");
+        let (host, dana, eli) = ("@host:loom.test", "@dana:loom.test", "@eli:loom.test");
+        let mut edit = poll_start("Where for supper?", "disclosed", 1);
+        edit["org.matrix.msc3381.poll.start"]["answers"][0]["org.matrix.msc1767.text"] =
+            json!("Nothing at all");
+        edit["m.new_content"] = edit.clone();
+        edit["m.relates_to"] = json!({"rel_type": "m.replace", "event_id": "$open"});
+        let long = "long ".repeat(400);
+        let mut sprawling = poll_start(&long, "disclosed", 1);
+        sprawling["org.matrix.msc3381.poll.start"]["answers"] = json!([
+            {"id": "a", "org.matrix.msc1767.text": long},
+            {"id": "a", "org.matrix.msc1767.text": "Another with the same name"},
+            {"id": "b", "org.matrix.msc1767.text": "Short"},
+        ]);
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "one", "rooms": {"join": {room.as_str(): {"timeline": {"events": [
+                    poll_event("start", "$open", host, 10,
+                        poll_start("Where for supper?", "disclosed", 1)),
+                    poll_event("response", "$v1", dana, 20, poll_vote("$open", &["noodles"])),
+                    poll_event("response", "$v2", eli, 21, poll_vote("$open", &["soup"])),
+                    poll_event("start", "$edit", host, 30, edit),
+                    poll_event("start", "$wide", host, 40, sprawling),
+                    poll_event("response", "$v3", dana, 50, poll_vote("$wide", &["a"])),
+                ]}}}}}),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_timeline(room.as_str(), move |items| {
+            let _ = tx.send(items);
+        })
+        .await
+        .unwrap();
+        let polls = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let items = rx.recv().await.expect("timeline stopped");
+                let polls: Vec<_> = items.into_iter().filter(|i| i.kind == "poll").collect();
+                if polls.len() == 2 && polls[0].edited {
+                    return polls;
+                }
+            }
+        })
+        .await
+        .expect("never showed the edited poll");
+        let open = polls[0].poll.as_ref().unwrap();
+        let rows: Vec<_> = open
+            .answers
+            .iter()
+            .map(|a| format!("{}: {}", a.text, a.voters.join(" ")))
+            .collect();
+        // Dana chose "Noodles", which now reads otherwise; Eli's stands.
+        assert_eq!(
+            rows,
+            ["Nothing at all: ", "Tacos: ", &format!("Soup: {eli}")]
+        );
+
+        let wide = &polls[1];
+        assert!(!wide.edited);
+        // Cut after a word, so the mark takes the place of its space.
+        assert_eq!(wide.body.chars().count(), super::POLL_QUESTION);
+        let poll = wide.poll.as_ref().unwrap();
+        assert_eq!(poll.question, wide.body);
+        assert!(poll.question.ends_with("long…"));
+        let rows: Vec<_> = poll
+            .answers
+            .iter()
+            .map(|a| (a.id.as_str(), a.text.chars().count(), a.voters.len()))
+            .collect();
+        assert_eq!(rows, [("a", super::POLL_ANSWER, 1), ("b", 5, 0)]);
+        loom.stop().await;
     }
 
     #[test]

@@ -9,6 +9,8 @@ export "package:loom_spike/src/rust/api/loom.dart"
         MessageSearchPage,
         PersonPresence,
         PinnedMessage,
+        Poll,
+        PollAnswer,
         PushPreview,
         ReadReceipt,
         RecoverySetup,

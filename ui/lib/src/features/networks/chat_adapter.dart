@@ -76,6 +76,11 @@ abstract class ChatAdapter {
   List<String>? reactions(Network service);
   bool multipleReactions(Network service);
   Future<void> react(Event event, String emoji);
+
+  /// Votes in the event's poll for these answers, replacing an earlier
+  /// vote; none takes it back (#237). Only where the event has a poll.
+  Future<void> vote(Event event, List<String> answers) =>
+      throw UnsupportedError("This network has no polls");
   Future<void> retry(Event event, {String? reaction});
   Future<void> hide(Control prefs, Event event);
   Future<void> remove(Event event);

@@ -1,0 +1,1140 @@
+//! Who voted in a poll and whether it has ended, counted from the room's
+//! own events (#237).
+//!
+//! MSC3381 lets a poll be ended by whoever started it or by someone who may
+//! redact other people's events. The SDK's timeline ends a poll on any
+//! `poll.end` that names it, keeps no record of who sent it, and orders
+//! votes and the end by `origin_server_ts`, which the sender's server
+//! writes. So one member of a group could close anybody's poll and, in a
+//! poll that keeps its results until it ends, have them told early; and a
+//! vote sent after the end could date itself before it.
+//!
+//! The SDK also applies no edit once it has an end, so a forged one would
+//! leave a poll with its old words.
+//!
+//! Nothing here trusts the SDK's end, its count or, when the room holds the
+//! poll's own event, its words. The poll, its votes, ends and edits are read from the room's event cache, like a call's answer and
+//! hangup, in the order the server gave them: a poll has ended only when the
+//! cache holds an end from someone with the right to send it, and counts the
+//! votes that came before that end.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use matrix_sdk::{
+    deserialized_responses::{
+        TimelineEvent, TimelineEventKind, VerificationLevel, VerificationState,
+    },
+    ruma::{
+        OwnedUserId, UserId,
+        events::{
+            AnySyncMessageLikeEvent as M, AnySyncStateEvent as S, AnySyncTimelineEvent as T,
+            poll::{
+                start::PollKind,
+                unstable_start::{
+                    UnstablePollStartContentBlock, UnstablePollStartEventContent as Start,
+                },
+            },
+            room::power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent},
+        },
+        room_version_rules::AuthorizationRules,
+    },
+};
+use matrix_sdk_ui::timeline::PollResult;
+
+/// How sure it is that an event is from its sender, least first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Proof {
+    /// Encrypted with a key that is somebody else's.
+    Forged,
+    /// Not encrypted: the server's word for it.
+    Plain,
+    Encrypted,
+}
+
+/// What one event says a poll asks.
+struct Wording {
+    question: String,
+    /// Each answer's ID and text, in order.
+    answers: Vec<(String, String)>,
+    max_selections: u64,
+    /// It tells its results before it ends.
+    disclosed: bool,
+}
+
+impl From<&UnstablePollStartContentBlock> for Wording {
+    fn from(block: &UnstablePollStartContentBlock) -> Self {
+        Self {
+            question: block.question.text.clone(),
+            answers: block
+                .answers
+                .iter()
+                .map(|a| (a.id.clone(), a.text.clone()))
+                .collect(),
+            max_selections: block.max_selections.into(),
+            disclosed: block.kind == PollKind::Disclosed,
+        }
+    }
+}
+
+/// The text of the answer `id`. Of two answers with one ID it is the first,
+/// which is the one shown.
+fn text<'a>(answers: &'a [(String, String)], id: &str) -> Option<&'a str> {
+    answers
+        .iter()
+        .find(|(a, _)| a == id)
+        .map(|(_, text)| text.as_str())
+}
+
+/// The answers a vote counts for, or none at all when it is spoiled.
+fn fit<'a>(asked: &Asked, answers: &'a [String]) -> Option<BTreeSet<&'a str>> {
+    let limit = usize::try_from(asked.max_selections).unwrap_or(usize::MAX);
+    answers
+        .iter()
+        .all(|a| text(&asked.answers, a).is_some())
+        .then(|| answers.iter().take(limit).map(String::as_str).collect())
+}
+
+/// What one event did to a poll.
+enum Act {
+    /// The poll's own event.
+    Started(OwnedUserId, Wording),
+    /// An edit of it.
+    Edited(OwnedUserId, Wording),
+    /// A vote: who, the time its sender's server claims, and the answers.
+    Vote(OwnedUserId, u64, Vec<String>),
+    /// An end, from someone with the right to send it or not: who, the time
+    /// its sender's server claims, and how many changes of the room's power
+    /// levels came before it.
+    End(OwnedUserId, u64, usize),
+}
+
+/// What happened to each poll in one room, by the poll's event ID, in the
+/// order the server gave the events.
+#[derive(Default)]
+pub struct Polls {
+    logs: HashMap<String, Vec<(Proof, Act)>>,
+    /// Every change of the room's power levels here, oldest first.
+    levels: Vec<SyncRoomPowerLevelsEvent>,
+    rights: Option<Rights>,
+}
+
+/// What decides who may redact in a room.
+pub struct Rights {
+    /// The levels as they are now, and when they were set (milliseconds).
+    pub now: RoomPowerLevels,
+    pub since: u64,
+    pub rules: AuthorizationRules,
+    pub creators: Vec<OwnedUserId>,
+}
+
+/// What a poll asks, and what the SDK makes of its votes and end.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    pub question: String,
+    /// Each answer's ID and text, in the poll's order.
+    pub answers: Vec<(String, String)>,
+    pub max_selections: u64,
+    /// Results are told before the poll ends, as it now reads.
+    pub disclosed: bool,
+    /// The poll came encrypted, so what is done to it must too.
+    pub encrypted: bool,
+    /// Its creator has edited it.
+    pub edited: bool,
+    /// When the SDK thinks the poll ended, by whoever's end it saw first.
+    pub sdk_end: Option<u64>,
+    /// Who the SDK counts for each answer, a vote still being sent included.
+    pub sdk_votes: HashMap<String, Vec<OwnedUserId>>,
+}
+
+impl From<PollResult> for Asked {
+    fn from(r: PollResult) -> Self {
+        Self {
+            question: r.question,
+            answers: r.answers.into_iter().map(|a| (a.id, a.text)).collect(),
+            max_selections: r.max_selections,
+            disclosed: r.kind == PollKind::Disclosed,
+            encrypted: false,
+            edited: r.has_been_edited,
+            sdk_end: r.end_time.map(|t| t.0.into()),
+            sdk_votes: r.votes,
+        }
+    }
+}
+
+/// A poll's count: who chose each answer, and whether it has ended.
+#[derive(Debug, Default, PartialEq)]
+pub struct Tally {
+    /// Who chose each answer, by its ID: one vote a person.
+    pub votes: HashMap<String, BTreeSet<OwnedUserId>>,
+    /// Someone with the right to end the poll has ended it.
+    pub ended: bool,
+    /// Everyone's votes may be told, not only this account's.
+    pub revealed: bool,
+}
+
+impl Polls {
+    /// `events` as the room's event cache holds them, oldest first.
+    pub fn new(events: &[TimelineEvent]) -> Self {
+        let mut logs = HashMap::<String, Vec<(Proof, Act)>>::new();
+        let mut levels = Vec::new();
+        for ev in events {
+            let kind = ev.raw().get_field::<&str>("type").ok().flatten();
+            if kind == Some("m.room.power_levels") {
+                // Only as the state the server let through. What came out of
+                // an encrypted event is a member's word, and no state.
+                if matches!(ev.kind, TimelineEventKind::PlainText { .. })
+                    && let Ok(T::State(S::RoomPowerLevels(change))) = ev.raw().deserialize()
+                {
+                    levels.push(change);
+                }
+                continue;
+            }
+            if !kind.is_some_and(|k| k.starts_with("org.matrix.msc3381.poll.")) {
+                continue;
+            }
+            // The type the SDK's timeline reads them with, so what is an end
+            // to it is one here, and nothing else is. A redacted event, and
+            // one with no sender, is no longer or never was one.
+            let Ok(T::MessageLike(event)) = ev.raw().deserialize() else {
+                continue;
+            };
+            let (poll, act) = match event {
+                M::UnstablePollStart(e) => {
+                    let Some(e) = e.as_original() else { continue };
+                    match &e.content {
+                        Start::New(new) => (
+                            e.event_id.clone(),
+                            Act::Started(e.sender.clone(), (&new.poll_start).into()),
+                        ),
+                        Start::Replacement(edit) => (
+                            edit.relates_to.event_id.clone(),
+                            Act::Edited(
+                                e.sender.clone(),
+                                (&edit.relates_to.new_content.poll_start).into(),
+                            ),
+                        ),
+                        _ => continue,
+                    }
+                }
+                M::UnstablePollResponse(e) => {
+                    let Some(e) = e.as_original() else { continue };
+                    (
+                        e.content.relates_to.event_id.clone(),
+                        Act::Vote(
+                            e.sender.clone(),
+                            e.origin_server_ts.0.into(),
+                            e.content.poll_response.answers.clone(),
+                        ),
+                    )
+                }
+                M::UnstablePollEnd(e) => {
+                    let Some(e) = e.as_original() else { continue };
+                    (
+                        e.content.relates_to.event_id.clone(),
+                        Act::End(e.sender.clone(), e.origin_server_ts.0.into(), levels.len()),
+                    )
+                }
+                _ => continue,
+            };
+            let proof = match ev.encryption_info().map(|i| &i.verification_state) {
+                None => Proof::Plain,
+                Some(VerificationState::Unverified(VerificationLevel::MismatchedSender)) => {
+                    Proof::Forged
+                }
+                Some(_) => Proof::Encrypted,
+            };
+            logs.entry(poll.to_string()).or_default().push((proof, act));
+        }
+        Self {
+            logs,
+            levels,
+            rights: None,
+        }
+    }
+
+    /// Whether anyone sent an end here: only then are the room's power
+    /// levels worth reading.
+    pub fn has_ends(&self) -> bool {
+        self.logs
+            .values()
+            .flatten()
+            .any(|(_, act)| matches!(act, Act::End(..)))
+    }
+
+    /// Who may redact in the room, and so end a poll they did not start.
+    /// Without this only a poll's creator ends it.
+    pub fn with_rights(mut self, rights: Rights) -> Self {
+        self.rights = Some(rights);
+        self
+    }
+
+    /// Whether `who` could redact other people's events when they sent an
+    /// end dated `ts`, after the first `changes` changes of the levels here.
+    ///
+    /// The levels then are what counts: someone given the right later did
+    /// not have it, and someone who lost it later did. They are those of the
+    /// last change before the end. With no change here at all, those the
+    /// room has now, unless they were set after the end was sent: then the
+    /// change is still on its way here. Otherwise they are not known, and
+    /// only a creator whose power no levels limit (room version 12) had the
+    /// right for certain.
+    fn could_redact(&self, who: &UserId, ts: u64, changes: usize) -> bool {
+        let Some(rights) = &self.rights else {
+            return false;
+        };
+        if rights.rules.explicitly_privilege_room_creators
+            && rights.creators.iter().any(|c| c == who)
+        {
+            return true;
+        }
+        match changes
+            .checked_sub(1)
+            .and_then(|last| self.levels.get(last))
+        {
+            Some(then) => then
+                .power_levels(&rights.rules, rights.creators.clone())
+                .user_can_redact_event_of_other(who),
+            None => {
+                self.levels.is_empty()
+                    && rights.since <= ts
+                    && rights.now.user_can_redact_event_of_other(who)
+            }
+        }
+    }
+
+    /// What was done to the poll `id` that `creator` started, up to the
+    /// first valid end, and whether there was one.
+    ///
+    /// Valid is an end from the poll's creator or from someone who could
+    /// redact other people's events when they sent it. An event that came unencrypted to an
+    /// encrypted poll is the server's word against its sender's, and one
+    /// encrypted with somebody else's key is nobody's: neither is told here.
+    fn acts(&self, id: &str, creator: &UserId, encrypted: bool) -> (Vec<&Act>, bool) {
+        let log = self.logs.get(id).map_or(&[][..], |log| log);
+        let encrypted = encrypted
+            || log
+                .iter()
+                .any(|(proof, act)| *proof == Proof::Encrypted && matches!(act, Act::Started(..)));
+        let needed = if encrypted {
+            Proof::Encrypted
+        } else {
+            Proof::Plain
+        };
+        let mut acts = Vec::new();
+        for (_, act) in log.iter().filter(|(proof, _)| *proof >= needed) {
+            match act {
+                Act::End(who, ts, changes)
+                    if who == creator || self.could_redact(who, *ts, *changes) =>
+                {
+                    return (acts, true);
+                }
+                Act::End(..) => {}
+                // An edit its sender did not make changes nothing.
+                Act::Edited(who, _) if who != creator => {}
+                _ => acts.push(act),
+            }
+        }
+        (acts, false)
+    }
+
+    /// What the poll `id` asks now, by its own event and its creator's
+    /// edits, for where only its question is told.
+    pub fn question(&self, id: &str) -> Option<&str> {
+        let creator = self.logs.get(id)?.iter().find_map(|(_, act)| match act {
+            Act::Started(who, _) => Some(who),
+            _ => None,
+        })?;
+        let (acts, _) = self.acts(id, creator, false);
+        words(&acts).map(|(now, _)| now.question.as_str())
+    }
+
+    /// What the poll `id` that `creator` started asks, and its count.
+    ///
+    /// Its words are those of its own event and its creator's edits before
+    /// it ended. Only when the room does not hold that event are they the
+    /// SDK's (`sdk`).
+    ///
+    /// It has ended when the room holds a valid end (see `acts`), and not
+    /// otherwise, whatever the SDK says. Each person counts once, from the
+    /// last vote the server put before that end: a vote that names an answer
+    /// the poll lacks is spoiled, one past the limit loses its later
+    /// choices, and one sent before an edit that changed the question or the
+    /// text of an answer it chose is void, since it was for something else.
+    ///
+    /// Votes are told once it has ended, or before that when the poll has
+    /// said so all along: people who voted while it kept its results are
+    /// not told on by an edit.
+    ///
+    /// A vote this account (`me`) has just sent is in the SDK's count before
+    /// it is in the room's events, and counts from there until it arrives.
+    pub fn tally(
+        &self,
+        id: Option<&str>,
+        creator: &UserId,
+        me: Option<&UserId>,
+        sdk: &Asked,
+    ) -> (Asked, Tally) {
+        let (acts, ended) =
+            id.map_or_else(Default::default, |id| self.acts(id, creator, sdk.encrypted));
+        let words = words(&acts);
+        let mut asked = sdk.clone();
+        if let Some((now, edited)) = words {
+            asked.question.clone_from(&now.question);
+            asked.answers.clone_from(&now.answers);
+            asked.max_selections = now.max_selections;
+            asked.disclosed = now.disclosed;
+            asked.edited = edited;
+        }
+        // The wording in force as the acts are read. Before the poll's own
+        // event it is unknown, which matters only to a poll that was edited.
+        let mut worded: Option<&Wording> = None;
+        let mut kept_results = words.is_none() && asked.edited;
+        let mut latest = BTreeMap::<&UserId, Option<BTreeSet<&str>>>::new();
+        for act in &acts {
+            match act {
+                Act::Started(_, now) | Act::Edited(_, now) => {
+                    worded = Some(now);
+                    kept_results |= !now.disclosed;
+                }
+                Act::Vote(who, _, answers) => {
+                    let current = match worded {
+                        Some(then) => {
+                            then.question == asked.question
+                                && answers
+                                    .iter()
+                                    .all(|a| text(&then.answers, a) == text(&asked.answers, a))
+                        }
+                        None => !asked.edited,
+                    };
+                    latest.insert(who, fit(&asked, answers).filter(|_| current));
+                }
+                Act::End(..) => {}
+            }
+        }
+        // This account's vote on its way: the SDK counts it, and nothing
+        // the room holds accounts for what the SDK says this account chose.
+        if let Some(me) = me.filter(|_| !ended) {
+            let in_sdk: BTreeSet<&str> = sdk
+                .sdk_votes
+                .iter()
+                .filter(|(_, voters)| voters.iter().any(|v| v == me))
+                .map(|(answer, _)| answer.as_str())
+                .collect();
+            // What the SDK makes of this account's votes the room holds:
+            // the latest by its claimed time, up to the end the SDK took,
+            // for the words the SDK has.
+            let mut held = (0, None);
+            let log = id.and_then(|id| self.logs.get(id));
+            for (_, act) in log.into_iter().flatten() {
+                if let Act::Vote(who, ts, answers) = act
+                    && who == me
+                    && sdk.sdk_end.is_none_or(|end| *ts <= end)
+                    && held.0 < *ts
+                {
+                    held = (*ts, fit(sdk, answers));
+                }
+            }
+            if in_sdk != held.1.unwrap_or_default() {
+                let known = |a: &&str| text(&asked.answers, a).is_some();
+                latest.insert(me, Some(in_sdk.into_iter().filter(known).collect()));
+            }
+        }
+        let mut votes = HashMap::<String, BTreeSet<OwnedUserId>>::new();
+        for (who, answers) in latest {
+            for answer in answers.into_iter().flatten() {
+                votes
+                    .entry(answer.to_owned())
+                    .or_default()
+                    .insert(who.to_owned());
+            }
+        }
+        let revealed = ended || asked.disclosed && !kept_results;
+        let tally = Tally {
+            votes,
+            ended,
+            revealed,
+        };
+        (asked, tally)
+    }
+}
+
+/// The words a poll ends up with after `acts`, and whether an edit made
+/// them. None without the poll's own event: what an edit alone says is not
+/// known to be of a poll its sender started.
+fn words<'a>(acts: &[&'a Act]) -> Option<(&'a Wording, bool)> {
+    let mut started = false;
+    let mut now = None;
+    for act in acts {
+        match act {
+            Act::Started(_, first) => {
+                started = true;
+                now = now.or(Some((first, false)));
+            }
+            Act::Edited(_, next) => now = Some((next, true)),
+            _ => {}
+        }
+    }
+    now.filter(|_| started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::{serde::Raw, user_id};
+    use serde_json::{Value, json};
+
+    const START: &str = "org.matrix.msc3381.poll.start";
+    const RESPONSE: &str = "org.matrix.msc3381.poll.response";
+    const END: &str = "org.matrix.msc3381.poll.end";
+    const TEXT: &str = "org.matrix.msc1767.text";
+
+    const POLL: &str = "$poll";
+
+    fn ev(kind: &str, sender: &str, ts: u64, content: Value) -> TimelineEvent {
+        let v = json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "sender": sender,
+            "event_id": format!("${kind}{ts}"), "origin_server_ts": ts, "content": content});
+        TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
+    }
+
+    fn block(question: &str, answers: &[(&str, &str)]) -> Value {
+        json!({"question": {TEXT: question}, "answers": answers.iter()
+            .map(|(id, text)| json!({"id": id, TEXT: text})).collect::<Vec<_>>()})
+    }
+
+    const LUNCH: [(&str, &str); 3] = [("n", "Noodles"), ("t", "Tacos"), ("s", "Soup")];
+
+    /// The poll's own event, from Hana.
+    fn start() -> TimelineEvent {
+        start_with(&LUNCH, 1)
+    }
+
+    fn start_with(answers: &[(&str, &str)], max: u64) -> TimelineEvent {
+        let mut e = json!({"type": START, "sender": "@hana:loom.test", "event_id": POLL,
+            "origin_server_ts": 1, "content": {}});
+        e["content"][START] = block("Where for lunch?", answers);
+        e["content"][START]["max_selections"] = json!(max);
+        TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&e).unwrap()))
+    }
+
+    fn vote(sender: &str, ts: u64, answers: &[&str]) -> TimelineEvent {
+        ev(
+            "response",
+            sender,
+            ts,
+            json!({"m.relates_to": {"rel_type": "m.reference", "event_id": POLL},
+                RESPONSE: {"answers": answers}}),
+        )
+    }
+
+    fn end(sender: &str, ts: u64) -> TimelineEvent {
+        ev(
+            "end",
+            sender,
+            ts,
+            json!({"m.relates_to": {"rel_type": "m.reference", "event_id": POLL},
+                TEXT: "The poll has ended", END: {}}),
+        )
+    }
+
+    fn edit(sender: &str, ts: u64, question: &str, answers: &[(&str, &str)]) -> TimelineEvent {
+        let mut content = json!({"m.relates_to": {"rel_type": "m.replace", "event_id": POLL}});
+        content["m.new_content"][START] = block(question, answers);
+        content[START] = block(question, answers);
+        ev("start", sender, ts, content)
+    }
+
+    fn asked(question: &str, answers: &[(&str, &str)], max: u64) -> Asked {
+        Asked {
+            question: question.into(),
+            answers: answers
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            max_selections: max,
+            ..Default::default()
+        }
+    }
+
+    /// The count as "answer: voters", in the poll's order, and the end.
+    fn count(polls: &Polls, asked: &Asked) -> (Vec<String>, bool) {
+        let (asked, tally) = polls.tally(
+            Some(POLL),
+            user_id!("@hana:loom.test"),
+            Some(user_id!("@me:loom.test")),
+            asked,
+        );
+        let mut seen = BTreeSet::new();
+        let rows = asked
+            .answers
+            .iter()
+            .filter(|(id, _)| seen.insert(id))
+            .map(|(id, text)| {
+                let voters = tally.votes.get(id).into_iter().flatten();
+                let names = voters.map(|v| v.localpart()).collect::<Vec<_>>();
+                format!("{text}: {}", names.join(" "))
+            })
+            .collect();
+        (rows, tally.ended)
+    }
+
+    fn lunch(events: &[TimelineEvent]) -> (Vec<String>, bool) {
+        count(&Polls::new(events), &asked("Where for lunch?", &LUNCH, 1))
+    }
+
+    fn rows(rows: [&str; 3]) -> Vec<String> {
+        rows.map(String::from).to_vec()
+    }
+
+    fn rights() -> Rights {
+        use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsSource;
+        let mut levels = RoomPowerLevels::new(
+            RoomPowerLevelsSource::None,
+            &AuthorizationRules::V6,
+            [user_id!("@hana:loom.test").to_owned()],
+        );
+        levels
+            .users
+            .insert(user_id!("@warden:loom.test").to_owned(), 50.into());
+        Rights {
+            now: levels,
+            since: 1,
+            rules: AuthorizationRules::V6,
+            creators: vec![user_id!("@hana:loom.test").to_owned()],
+        }
+    }
+
+    /// A change of the room's levels that gives the warden `power`.
+    fn change(ts: u64, power: i64) -> TimelineEvent {
+        let v = json!({"type": "m.room.power_levels", "state_key": "",
+            "sender": "@hana:loom.test", "event_id": format!("$levels{ts}"),
+            "origin_server_ts": ts, "content": {"redact": 50,
+                "users": {"@hana:loom.test": 100, "@warden:loom.test": power}}});
+        TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
+    }
+
+    /// An end is judged by the levels in force where it sits, not by those
+    /// the room has now.
+    #[test]
+    fn an_end_is_judged_by_the_levels_of_its_time() {
+        let hana = user_id!("@hana:loom.test");
+        let now = asked("Where for lunch?", &LUNCH, 1);
+        let ended = |events: &[TimelineEvent], rights: Rights| {
+            let polls = Polls::new(events).with_rights(rights);
+            let tally = polls.tally(Some(POLL), hana, None, &now).1;
+            // This poll keeps its results: they are out only with its end.
+            assert_eq!(tally.revealed, tally.ended);
+            tally.ended
+        };
+        let demoted = || {
+            let mut rights = rights();
+            rights.now.users.clear();
+            rights
+        };
+        let warden = || end("@warden:loom.test", 20);
+        // Given the right after they sent it.
+        assert!(!ended(
+            &[change(5, 0), start(), warden(), change(30, 50)],
+            rights()
+        ));
+        // They had it then, and lost it since.
+        assert!(ended(
+            &[change(5, 50), start(), warden(), change(30, 0)],
+            demoted()
+        ));
+        // The last change before it holds, to now or to the next.
+        assert!(ended(
+            &[change(5, 0), change(6, 50), start(), warden()],
+            rights()
+        ));
+        assert!(!ended(
+            &[change(5, 50), change(6, 0), start(), warden()],
+            demoted()
+        ));
+        // What came before the first change here is not known.
+        for power in [0, 50] {
+            let unknown = [start(), warden(), change(30, power)];
+            assert!(!ended(&unknown, rights()));
+            let own = [
+                start(),
+                warden(),
+                end("@hana:loom.test", 25),
+                change(30, power),
+            ];
+            assert!(ended(&own, rights()));
+        }
+        // No change here: the levels of now held then too, unless they were
+        // set since and the change has not come in yet.
+        assert!(ended(&[start(), warden()], rights()));
+        let mut late = rights();
+        late.since = 30;
+        assert!(!ended(&[start(), warden()], late));
+
+        // From room version 12 a creator's power has no level, so it needs
+        // no history.
+        let founder = |rules: AuthorizationRules| {
+            let mut rights = rights();
+            rights.creators = vec![user_id!("@founder:loom.test").to_owned()];
+            rights.rules = rules;
+            let events = [start(), end("@founder:loom.test", 20), change(30, 0)];
+            ended(&events, rights)
+        };
+        // A member can put any event inside an encrypted one, this change
+        // too. Only what the server let through as state is one, so it
+        // neither gives power nor takes it.
+        let sealed = |power| encrypted(change(6, power), VerificationLevel::UnsignedDevice);
+        assert!(!ended(
+            &[change(5, 0), start(), sealed(50), warden()],
+            demoted()
+        ));
+        assert!(!ended(&[start(), sealed(50), warden()], demoted()));
+        assert!(ended(
+            &[change(5, 50), start(), sealed(0), warden()],
+            rights()
+        ));
+
+        assert!(founder(AuthorizationRules::V12));
+        assert!(!founder(AuthorizationRules::V6));
+    }
+
+    #[test]
+    fn only_the_author_or_someone_who_may_redact_ends_a_poll() {
+        let open = [
+            start(),
+            vote("@dana:loom.test", 10, &["n"]),
+            end("@pest:loom.test", 20),
+            vote("@eli:loom.test", 30, &["t"]),
+        ];
+        // Someone else's end closes nothing, and the vote after it counts.
+        let still = (rows(["Noodles: dana", "Tacos: eli", "Soup: "]), false);
+        assert_eq!(lunch(&open), still);
+        // Nor when the SDK took it for the end, as it does.
+        let mut fooled = asked("Where for lunch?", &LUNCH, 1);
+        fooled.sdk_end = Some(20);
+        fooled.sdk_votes = HashMap::from([("n".to_owned(), vec![])]);
+        assert_eq!(count(&Polls::new(&open), &fooled), still);
+        // With the room's levels a member is still only a member.
+        let polls = Polls::new(&open).with_rights(rights());
+        assert!(polls.has_ends());
+        assert_eq!(count(&polls, &fooled), still);
+
+        // Its author's end does, at the first such end: later votes are out.
+        let mut by_author = open.to_vec();
+        by_author.extend([
+            end("@hana:loom.test", 40),
+            vote("@dana:loom.test", 50, &["s"]),
+            end("@hana:loom.test", 60),
+        ]);
+        let closed = (rows(["Noodles: dana", "Tacos: eli", "Soup: "]), true);
+        assert_eq!(lunch(&by_author), closed);
+
+        // And a moderator's, once the room's levels say who that is.
+        let mut by_warden = open.to_vec();
+        by_warden.extend([
+            end("@warden:loom.test", 40),
+            vote("@dana:loom.test", 50, &["s"]),
+        ]);
+        assert!(!lunch(&by_warden).1);
+        let polls = Polls::new(&by_warden).with_rights(rights());
+        assert_eq!(count(&polls, &asked("Where for lunch?", &LUNCH, 1)), closed);
+    }
+
+    /// An end is whatever the SDK would take for one: these are judged by
+    /// who sent them like any other, not passed over and then believed.
+    #[test]
+    fn a_misshapen_end_is_judged_by_its_sender_too() {
+        let relates = json!({"rel_type": "m.reference", "event_id": POLL});
+        let shapes = [
+            // No `poll.end` block.
+            json!({"m.relates_to": relates, TEXT: "over"}),
+            // No `rel_type`.
+            json!({"m.relates_to": {"event_id": POLL}, TEXT: "over", END: {}}),
+            // Another `rel_type`.
+            json!({"m.relates_to": {"rel_type": "m.thread", "event_id": POLL}, TEXT: "over"}),
+        ];
+        for shape in shapes {
+            let forged = [
+                start(),
+                vote("@dana:loom.test", 10, &["n"]),
+                ev("end", "@pest:loom.test", 20, shape.clone()),
+                vote("@eli:loom.test", 30, &["t"]),
+            ];
+            let polls = Polls::new(&forged).with_rights(rights());
+            assert!(polls.has_ends(), "{shape}");
+            let mut fooled = asked("Where for lunch?", &LUNCH, 1);
+            fooled.sdk_end = Some(20);
+            assert_eq!(
+                count(&polls, &fooled),
+                (rows(["Noodles: dana", "Tacos: eli", "Soup: "]), false),
+                "{shape}"
+            );
+            // The same from its author ends the poll.
+            let real = [start(), ev("end", "@hana:loom.test", 20, shape.clone())];
+            assert!(lunch(&real).1, "{shape}");
+        }
+    }
+
+    /// What the SDK would not take for an end is none here either, even from
+    /// the poll's author: other clients go on showing the poll as open.
+    #[test]
+    fn what_the_sdk_takes_for_no_end_is_none() {
+        for content in [
+            json!({"m.relates_to": {"rel_type": "m.reference", "event_id": POLL}}),
+            json!({"m.relates_to": {"rel_type": "m.reference"}, TEXT: "over"}),
+            json!({"m.relates_to": POLL, TEXT: "over"}),
+            json!({TEXT: "over", END: {}}),
+        ] {
+            let events = [start(), ev("end", "@hana:loom.test", 20, content.clone())];
+            assert!(!Polls::new(&events).has_ends(), "{content}");
+            assert!(!lunch(&events).1, "{content}");
+        }
+    }
+
+    /// `event` as if it had come encrypted, with a key of its sender's or of
+    /// somebody else's.
+    fn encrypted(event: TimelineEvent, level: VerificationLevel) -> TimelineEvent {
+        use matrix_sdk::deserialized_responses::{
+            AlgorithmInfo, DecryptedRoomEvent, EncryptionInfo,
+        };
+        let raw = event.raw().clone();
+        TimelineEvent::from_decrypted(
+            DecryptedRoomEvent {
+                event: raw.cast_unchecked(),
+                encryption_info: std::sync::Arc::new(EncryptionInfo {
+                    sender: user_id!("@hana:loom.test").to_owned(),
+                    sender_device: None,
+                    forwarder: None,
+                    algorithm_info: AlgorithmInfo::MegolmV1AesSha2 {
+                        curve25519_key: String::new(),
+                        sender_claimed_keys: Default::default(),
+                        session_id: None,
+                    },
+                    verification_state: VerificationState::Unverified(level),
+                }),
+                unsigned_encryption_info: None,
+            },
+            None,
+        )
+    }
+
+    /// A server can write a plain event in anyone's name. It cannot write an
+    /// encrypted one, so an encrypted poll takes no plain end or vote.
+    #[test]
+    fn an_encrypted_poll_takes_nothing_the_server_could_have_written() {
+        use VerificationLevel::{MismatchedSender, UnsignedDevice};
+        let mut now = asked("Where for lunch?", &LUNCH, 1);
+        now.encrypted = true;
+        let hana = || end("@hana:loom.test", 30);
+        let sealed = |e| encrypted(e, UnsignedDevice);
+        let base = || {
+            vec![
+                sealed(start()),
+                sealed(vote("@dana:loom.test", 10, &["n"])),
+                vote("@dana:loom.test", 20, &["t"]),
+            ]
+        };
+        let open = (rows(["Noodles: dana", "Tacos: ", "Soup: "]), false);
+        for forged in [hana(), encrypted(hana(), MismatchedSender)] {
+            let mut events = base();
+            events.push(forged);
+            assert_eq!(count(&Polls::new(&events), &now), open);
+        }
+        let mut events = base();
+        events.push(sealed(hana()));
+        assert!(count(&Polls::new(&events), &now).1);
+        // Nor does a plain poll take an end made with another's key.
+        let events = [start(), encrypted(hana(), MismatchedSender)];
+        assert!(!lunch(&events).1);
+    }
+
+    /// A poll that keeps its results tells them when it ends. Neither an
+    /// end nobody had the right to send nor an edit that makes it an open
+    /// poll tells on the people who voted before.
+    #[test]
+    fn a_poll_that_kept_its_results_keeps_them_until_it_ends() {
+        let told = |events: &[TimelineEvent], asked: &Asked| {
+            let hana = user_id!("@hana:loom.test");
+            Polls::new(events)
+                .with_rights(rights())
+                .tally(Some(POLL), hana, None, asked)
+                .1
+                .revealed
+        };
+        let kind = |mut e: Value, path: &str, kind: &str| {
+            *e.pointer_mut(path).unwrap() = json!(kind);
+            TimelineEvent::from_plaintext(Raw::from_json(
+                serde_json::value::to_raw_value(&e).unwrap(),
+            ))
+        };
+        let open = "org.matrix.msc3381.poll.disclosed";
+        let json = |e: TimelineEvent| e.raw().deserialize_as::<Value>().unwrap();
+        // With no kind a poll keeps its results.
+        let kept = start();
+        let mut now = asked("Where for lunch?", &LUNCH, 1);
+        now.sdk_end = Some(20);
+        assert!(!told(&[], &now));
+        assert!(!told(&[kept.clone(), end("@pest:loom.test", 20)], &now));
+        assert!(told(&[kept.clone(), end("@hana:loom.test", 20)], &now));
+        assert!(told(&[kept.clone(), end("@warden:loom.test", 20)], &now));
+        // Edited into an open one, or edited from what is not known.
+        let mut opened = json(edit("@hana:loom.test", 15, "Where for lunch?", &LUNCH));
+        opened["content"]["m.new_content"][START]["kind"] = json!(open);
+        let path = "/content/m.new_content/org.matrix.msc3381.poll.start/kind";
+        let opened = kind(opened, path, open);
+        now.disclosed = true;
+        now.edited = true;
+        assert!(!told(&[kept.clone(), opened.clone()], &now));
+        assert!(!told(std::slice::from_ref(&opened), &now));
+        assert!(told(
+            &[kept, opened.clone(), end("@hana:loom.test", 20)],
+            &now
+        ));
+        // Open all along.
+        let mut always = json(start());
+        always["content"][START]["kind"] = json!(open);
+        let always = kind(always, "/content/org.matrix.msc3381.poll.start/kind", open);
+        assert!(told(&[always, opened], &now));
+        now.edited = false;
+        assert!(told(&[], &now));
+    }
+
+    /// The SDK says a poll ended and the room holds no end at all, or one
+    /// with nobody to answer for it: the poll has not ended.
+    #[test]
+    fn an_end_the_room_cannot_show_who_sent_ends_nothing() {
+        let mut fooled = asked("Where for lunch?", &LUNCH, 1);
+        fooled.sdk_end = Some(20);
+        let none = [start(), vote("@dana:loom.test", 10, &["n"])];
+        assert!(!count(&Polls::new(&none), &fooled).1);
+        assert!(!count(&Polls::default(), &fooled).1);
+        for sender in [json!(null), json!("hana"), json!(7)] {
+            let mut anonymous = json!({"type": END, "event_id": "$e", "origin_server_ts": 20,
+                "content": {"m.relates_to": {"rel_type": "m.reference", "event_id": POLL},
+                    TEXT: "over", END: {}}});
+            anonymous["sender"] = sender;
+            let raw = Raw::from_json(serde_json::value::to_raw_value(&anonymous).unwrap());
+            let events = [start(), TimelineEvent::from_plaintext(raw)];
+            assert!(!count(&Polls::new(&events), &fooled).1);
+        }
+        // An end of another poll is not this one's, whoever sent it.
+        let other = ev(
+            "end",
+            "@hana:loom.test",
+            20,
+            json!({"m.relates_to": {"rel_type": "m.reference", "event_id": "$other"},
+                TEXT: "over", END: {}}),
+        );
+        assert!(!lunch(&[start(), other]).1);
+        // A redacted end has lost what it named.
+        let redacted = ev("end", "@hana:loom.test", 20, json!({}));
+        assert!(!lunch(&[start(), redacted]).1);
+    }
+
+    /// The time on a vote is its sender's server's word. The order the
+    /// server gave the events is what counts.
+    #[test]
+    fn a_vote_counts_by_where_the_server_put_it_not_by_its_own_date() {
+        // After the end, dated before it.
+        let backdated = [
+            start(),
+            vote("@dana:loom.test", 10, &["n"]),
+            end("@hana:loom.test", 100),
+            vote("@pest:loom.test", 5, &["t"]),
+            vote("@dana:loom.test", 6, &["t"]),
+        ];
+        assert_eq!(
+            lunch(&backdated),
+            (rows(["Noodles: dana", "Tacos: ", "Soup: "]), true)
+        );
+        // Dated before the poll itself, or far ahead: a vote like any other,
+        // and the far date does not hold the person to it.
+        let dated = [
+            start(),
+            vote("@pest:loom.test", 0, &["t"]),
+            vote("@dana:loom.test", 9_000_000_000_000, &["n"]),
+            vote("@dana:loom.test", 20, &["s"]),
+        ];
+        assert_eq!(
+            lunch(&dated),
+            (rows(["Noodles: ", "Tacos: pest", "Soup: dana"]), false)
+        );
+    }
+
+    #[test]
+    fn a_vote_must_fit_the_poll() {
+        let events = [
+            start_with(&LUNCH, 2),
+            // An answer the poll lacks spoils the vote, and the one before.
+            vote("@dana:loom.test", 10, &["n"]),
+            vote("@dana:loom.test", 11, &["n", "pizza"]),
+            // Past the limit only the first choices count.
+            vote("@eli:loom.test", 12, &["t", "s", "n"]),
+            // The same answer twice is one vote for it.
+            vote("@farah:loom.test", 13, &["s", "s"]),
+            // No answers takes the vote back.
+            vote("@gus:loom.test", 14, &["n"]),
+            vote("@gus:loom.test", 15, &[]),
+            // Not a list of strings: no vote at all, the earlier one stands.
+            vote("@ines:loom.test", 16, &["t"]),
+            ev(
+                "response",
+                "@ines:loom.test",
+                17,
+                json!({"m.relates_to": {"event_id": POLL}, RESPONSE: {"answers": ["n", 4]}}),
+            ),
+            // A vote in another poll.
+            ev(
+                "response",
+                "@jo:loom.test",
+                18,
+                json!({"m.relates_to": {"event_id": "$other"}, RESPONSE: {"answers": ["n"]}}),
+            ),
+        ];
+        let two = asked("Where for lunch?", &LUNCH, 2);
+        assert_eq!(
+            count(&Polls::new(&events), &two),
+            (
+                rows(["Noodles: ", "Tacos: eli ines", "Soup: eli farah"]),
+                false
+            )
+        );
+        // Two answers with one ID are one answer, the first.
+        let twice = [("n", "Noodles"), ("n", "Nothing"), ("t", "Tacos")];
+        let events = [start_with(&twice, 1), vote("@dana:loom.test", 10, &["n"])];
+        assert_eq!(
+            count(&Polls::new(&events), &asked("Where for lunch?", &twice, 1)).0,
+            ["Noodles: dana", "Tacos: "]
+        );
+    }
+
+    /// A vote is for the words it was cast under. When an edit changes the
+    /// question, or the text of a chosen answer, the vote is void.
+    #[test]
+    fn an_edit_voids_the_votes_it_changes_the_meaning_of() {
+        let swapped = [("n", "Tacos"), ("t", "Noodles"), ("s", "Soup")];
+        let events = [
+            start(),
+            vote("@dana:loom.test", 10, &["n"]),
+            vote("@eli:loom.test", 11, &["s"]),
+            // Someone else's edit changes nothing, here or in the SDK.
+            edit("@pest:loom.test", 12, "Send me coins?", &swapped),
+            edit("@hana:loom.test", 20, "Where for lunch?", &swapped),
+            vote("@farah:loom.test", 30, &["t"]),
+        ];
+        let mut now = asked("Where for lunch?", &swapped, 1);
+        now.edited = true;
+        // Dana chose "Noodles"; it is not shown against "Tacos". Eli's
+        // "Soup" reads as it did, and Farah voted for what is there now.
+        assert_eq!(
+            count(&Polls::new(&events), &now),
+            (rows(["Tacos: ", "Noodles: farah", "Soup: eli"]), false)
+        );
+        // A changed question voids them all until they vote again.
+        let mut asks = events.to_vec();
+        asks.extend([
+            edit("@hana:loom.test", 40, "Who pays for lunch?", &swapped),
+            vote("@eli:loom.test", 50, &["s"]),
+        ]);
+        let mut now = asked("Who pays for lunch?", &swapped, 1);
+        now.edited = true;
+        assert_eq!(
+            count(&Polls::new(&asks), &now).0,
+            rows(["Tacos: ", "Noodles: ", "Soup: eli"])
+        );
+        // An edited poll whose own event the room no longer holds: what the
+        // votes were for is not known.
+        let mut lost = events[1..3].to_vec();
+        assert_eq!(
+            count(&Polls::new(&lost), &now).0,
+            rows(["Tacos: ", "Noodles: ", "Soup: "])
+        );
+        // An edit nobody can read, here or in the SDK, changes nothing.
+        lost.insert(0, start());
+        lost.push(ev(
+            "start",
+            "@hana:loom.test",
+            20,
+            json!({"m.relates_to": {"rel_type": "m.replace", "event_id": POLL}}),
+        ));
+        lost.push(vote("@gus:loom.test", 30, &["s"]));
+        assert_eq!(
+            count(&Polls::new(&lost), &now).0,
+            rows(["Noodles: dana", "Tacos: ", "Soup: eli gus"])
+        );
+    }
+
+    /// The SDK applies no edit after an end, whoever sent the end. The
+    /// poll's words come from its own events, so a member's forged end
+    /// neither keeps the old ones nor voids the votes for the new.
+    #[test]
+    fn a_forged_end_does_not_freeze_the_words_of_a_poll() {
+        let new = [("n", "Noodles"), ("c", "Curry")];
+        let mut events = vec![
+            start(),
+            vote("@dana:loom.test", 10, &["n"]),
+            end("@pest:loom.test", 20),
+            edit("@hana:loom.test", 30, "Where for supper?", &new),
+            vote("@eli:loom.test", 40, &["c"]),
+        ];
+        // The SDK is left with the old words, unedited.
+        let mut stuck = asked("Where for lunch?", &LUNCH, 2);
+        stuck.sdk_end = Some(20);
+        let me = Some(user_id!("@me:loom.test"));
+        let hana = user_id!("@hana:loom.test");
+        let read = |events: &[TimelineEvent]| {
+            let polls = Polls::new(events).with_rights(rights());
+            assert_eq!(polls.question(POLL), Some("Where for supper?"));
+            let (now, tally) = polls.tally(Some(POLL), hana, me, &stuck);
+            assert_eq!(now.question, "Where for supper?");
+            assert_eq!(now.answers, asked("", &new, 1).answers);
+            assert_eq!((now.max_selections, now.edited), (1, true));
+            assert!(!tally.votes.contains_key("n"));
+            let eli = BTreeSet::from([user_id!("@eli:loom.test").to_owned()]);
+            assert_eq!(tally.votes["c"], eli);
+            (tally.ended, tally.revealed)
+        };
+        assert_eq!(read(&events), (false, false));
+        // Once it really ends its words are settled.
+        events.push(end("@hana:loom.test", 50));
+        events.push(edit("@hana:loom.test", 60, "Who won?", &LUNCH));
+        assert_eq!(read(&events), (true, true));
+
+        // Without its own event the SDK's words are all there is, and what
+        // is not known to have been told all along is kept.
+        let polls = Polls::new(&events[1..5]).with_rights(rights());
+        assert_eq!(polls.question(POLL), None);
+        let (now, tally) = polls.tally(Some(POLL), hana, me, &stuck);
+        assert_eq!(now.question, "Where for lunch?");
+        stuck.disclosed = true;
+        let told = polls.tally(Some(POLL), hana, me, &stuck).1.revealed;
+        assert_eq!((tally.revealed, told), (false, false));
+    }
+
+    /// This account's vote shows while it is still being sent: the SDK has
+    /// it, the room does not yet.
+    #[test]
+    fn this_accounts_vote_counts_while_it_is_on_its_way() {
+        let me = user_id!("@me:loom.test").to_owned();
+        let events = [start(), vote("@me:loom.test", 10, &["n"])];
+        let mut sending = asked("Where for lunch?", &LUNCH, 1);
+        sending.sdk_votes = HashMap::from([("t".to_owned(), vec![me.clone()])]);
+        assert_eq!(
+            count(&Polls::new(&events), &sending).0,
+            rows(["Noodles: ", "Tacos: me", "Soup: "])
+        );
+        // Arrived, the room's own order decides.
+        sending.sdk_votes = HashMap::from([("n".to_owned(), vec![me.clone()])]);
+        assert_eq!(
+            count(&Polls::new(&events), &sending).0,
+            rows(["Noodles: me", "Tacos: ", "Soup: "])
+        );
+        // Nobody else's place in the SDK's count is taken from there.
+        sending.sdk_votes = HashMap::from([
+            ("n".to_owned(), vec![me]),
+            ("t".to_owned(), vec![user_id!("@pest:loom.test").to_owned()]),
+        ]);
+        assert_eq!(
+            count(&Polls::new(&events), &sending).0,
+            rows(["Noodles: me", "Tacos: ", "Soup: "])
+        );
+    }
+}

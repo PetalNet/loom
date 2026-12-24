@@ -24,6 +24,9 @@ pub enum ItemAction {
     Edit(String),
     Reply(String),
     React(String),
+    /// Votes in a poll for these answer IDs, replacing this account's
+    /// earlier vote; none takes the vote back.
+    Vote(Vec<String>),
     Read {
         private: bool,
     },
@@ -131,6 +134,50 @@ impl LoomClient {
                 Ok(true)
             }
             ItemAction::React(key) => Ok(tl.toggle_reaction(&id, &key).await.sdk()?),
+            ItemAction::Vote(answers) => {
+                use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent as Response;
+                // An end nobody had the right to send closes no poll.
+                let room = self.room(room_id)?;
+                let cache = self
+                    .client
+                    .event_cache()
+                    .context("event cache")?
+                    .room(room.room_id())
+                    .await
+                    .sdk()?;
+                let polls = crate::polls_of(&room, &cache.0.events().await.sdk()?).await;
+                let me = self.client.user_id();
+                let (poll, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
+                ensure!(!tally.ended, "this poll has ended");
+                // A vote naming an answer the poll lacks is spoiled, and
+                // one past the limit loses its later choices.
+                ensure!(
+                    answers
+                        .iter()
+                        .all(|a| poll.answers.iter().any(|(id, _)| id == a)),
+                    "not an answer of this poll"
+                );
+                ensure!(
+                    answers.len() as u64 <= poll.max_selections,
+                    "too many answers for this poll"
+                );
+                // A second tap before the first vote is back sends nothing
+                // twice: this is already this account's choice.
+                let mine = |id: &String| {
+                    tally
+                        .votes
+                        .get(id)
+                        .is_some_and(|v| me.is_some_and(|me| v.contains(me)))
+                };
+                let chosen = poll.answers.iter().filter(|(id, _)| mine(id)).count();
+                if chosen == answers.len() && answers.iter().all(mine) {
+                    return Ok(true);
+                }
+                tl.send(Response::new(answers, remote()?).into())
+                    .await
+                    .sdk()?;
+                Ok(true)
+            }
             ItemAction::Read { private } => Ok(tl
                 .send_single_receipt(
                     if private {
@@ -856,6 +903,15 @@ pub(crate) async fn push_result(
         },
         T::MessageLike(M::RoomEncrypted(_)) => None,
         T::MessageLike(M::Sticker(_)) => Some("Sticker".to_owned()),
+        // A new poll notifies with its question; votes and edits do not.
+        T::MessageLike(M::UnstablePollStart(p)) => match p.as_original().map(|p| &p.content) {
+            Some(
+                matrix_sdk::ruma::events::poll::unstable_start::UnstablePollStartEventContent::New(
+                    p,
+                ),
+            ) => Some(crate::poll_preview(&p.poll_start.question.text)),
+            _ => return PushResult::Filtered,
+        },
         T::MessageLike(M::Reaction(r)) => r
             .as_original()
             .map(|r| format!("Reacted {}", r.content.relates_to.key)),
@@ -1793,6 +1849,41 @@ mod read_tests {
             };
             assert_eq!(body.as_deref(), Some(expected));
         }
+        // #237: a new poll notifies with its question; a vote does not.
+        let poll = |kind: &str, content: serde_json::Value| {
+            let parsed: matrix_sdk::ruma::events::AnySyncTimelineEvent =
+                serde_json::from_value(json!({
+                    "type": format!("org.matrix.msc3381.poll.{kind}"),
+                    "sender": "@bob:loom.test",
+                    "event_id": "$p",
+                    "origin_server_ts": 100,
+                    "content": content,
+                }))
+                .unwrap();
+            parsed
+        };
+        let start = poll(
+            "start",
+            json!({"org.matrix.msc1767.text": "Where for lunch?",
+                "org.matrix.msc3381.poll.start": {
+                    "kind": "org.matrix.msc3381.poll.disclosed", "max_selections": 1,
+                    "question": {"org.matrix.msc1767.text": "Where for lunch?"},
+                    "answers": [{"id": "a", "org.matrix.msc1767.text": "Noodles"}]}}),
+        );
+        let super::PushResult::Message { body, .. } = super::push_result(&room, &start).await
+        else {
+            panic!("expected a poll to notify");
+        };
+        assert_eq!(body.as_deref(), Some("Poll: Where for lunch?"));
+        let vote = poll(
+            "response",
+            json!({"m.relates_to": {"rel_type": "m.reference", "event_id": "$p"},
+                "org.matrix.msc3381.poll.response": {"answers": ["a"]}}),
+        );
+        assert!(matches!(
+            super::push_result(&room, &vote).await,
+            super::PushResult::Filtered
+        ));
         // #241: a room change is never a notification, whoever makes it and
         // whether or not the timeline shows it.
         let changes = [

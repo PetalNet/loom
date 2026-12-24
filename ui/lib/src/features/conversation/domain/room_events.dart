@@ -123,6 +123,7 @@ const _messageKinds = {
   "file",
   "sticker",
   "location",
+  "poll",
 };
 
 const _deep = DeepCollectionEquality();
@@ -137,6 +138,26 @@ bool _sameIn(Object a, Object b) => switch ((a, b)) {
     true,
   _ => _deep.equals(a, b),
 };
+
+/// Two snapshots of a poll say the same thing. The wire types compare their
+/// lists by identity, and every snapshot brings new ones.
+bool _samePoll(Poll? a, Poll? b) =>
+    identical(a, b) ||
+    a != null &&
+        b != null &&
+        a.question == b.question &&
+        a.maxSelections == b.maxSelections &&
+        a.revealed == b.revealed &&
+        a.ended == b.ended &&
+        a.answers.length == b.answers.length &&
+        a.answers.indexed.every(((int, PollAnswer) at) {
+          final (i, x) = at;
+          final PollAnswer y = b.answers[i];
+          return x.id == y.id &&
+              x.text == y.text &&
+              x.mine == y.mine &&
+              _deep.equals(x.voters, y.voters);
+        });
 
 /// Two snapshots of one timeline entry say the same thing.
 bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
@@ -163,6 +184,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.redactionStatus == b.redactionStatus &&
     a.media == b.media &&
     a.reply == b.reply &&
+    _samePoll(a.poll, b.poll) &&
     _sameIn(a.reactions, b.reactions) &&
     _sameIn(a.myReactions, b.myReactions) &&
     _sameIn(a.reactionStates, b.reactionStates) &&
@@ -286,6 +308,7 @@ class RoomEvents {
       kind: e.kind,
       edited: e.edited,
       mentionsMe: e.mentionsMe,
+      poll: _samePoll(was?.poll, e.poll) ? was?.poll : e.poll,
     );
     return now == was ? was! : now;
   }

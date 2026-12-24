@@ -159,9 +159,12 @@ class MessageDialogs extends _$MessageDialogs {
       at: at,
       reactions: _actions.reacts(e),
       reply: _actions.replies(e),
-      // An edit would send its "* Name" line back as ordinary text.
+      // An edit would send its "* Name" line back as ordinary text, and
+      // a poll's question back as a message that replaces the poll.
       edit:
           e.kind != "emote" &&
+          // By its kind: a poll from an older offline cache has no answers.
+          e.kind != "poll" &&
           adapter.canChange(e, unsend: false) &&
           _actions.carries(e.roomId, (r) => r.edits),
       delete:

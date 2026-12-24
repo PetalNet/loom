@@ -912,6 +912,42 @@ echo "$sheets sheets written to $out"''';
           {"❤️": Tapback(step: "sent", reason: "Bridge busy", retry: true)},
         ),
       };
+
+  /// This account's votes, by the poll's room and item.
+  final _votes = <(String, String), List<String>>{};
+  @override
+  Future<void> vote({
+    required String roomId,
+    required String itemId,
+    required List<String> answers,
+  }) async {
+    _votes[(roomId, itemId)] = answers;
+    _updates.add(null);
+  }
+
+  /// [poll] with this account's vote, if it has cast one here.
+  Poll _voted(Poll poll, List<String>? mine) => mine == null
+      ? poll
+      : Poll(
+          question: poll.question,
+          answers: [
+            for (final a in poll.answers)
+              PollAnswer(
+                id: a.id,
+                text: a.text,
+                voters: [
+                  for (final v in a.voters)
+                    if (v != userId()) v,
+                  if (poll.revealed && mine.contains(a.id)) userId(),
+                ],
+                mine: mine.contains(a.id),
+              ),
+          ],
+          maxSelections: poll.maxSelections,
+          revealed: poll.revealed,
+          ended: poll.ended,
+        );
+
   @override
   Future<void> react({
     required String roomId,
@@ -1247,7 +1283,13 @@ echo "$sheets sheets written to $out"''';
               null => null,
             },
             isOwn: e.delivery != Delivery.received,
-            kind: e.geo != null
+            poll: switch (e.poll) {
+              final Poll poll? => _voted(poll, _votes[(roomId, e.id)]),
+              null => null,
+            },
+            kind: e.poll != null
+                ? "poll"
+                : e.geo != null
                 ? "location"
                 : e.media != null
                 ? ((e.media!.mimetype ?? "").startsWith("video/")

@@ -172,6 +172,16 @@ impl LoomClient {
                 if messages.len() > MAX_PINS {
                     messages.drain(..messages.len() - MAX_PINS);
                 }
+                // A poll is named by what it asks now, as in the chat.
+                for ev in items.iter().filter_map(|i| i.as_event()) {
+                    if ev.content().is_poll()
+                        && let Some(id) = ev.event_id()
+                        && let Some(m) = messages.iter_mut().find(|m| m.event_id == id.as_str())
+                        && let Some(now) = crate::poll_preview_now(&room, id).await
+                    {
+                        m.body = clean_line(&now, LINE_LIMIT);
+                    }
+                }
                 let pins = RoomPins {
                     messages,
                     can_pin: can_pin(&room).await,
@@ -471,6 +481,52 @@ mod tests {
             h.insert("$photo".into());
         });
         next(&mut rx, |p| p.messages.is_empty()).await;
+    }
+
+    /// #237: a member's end makes the SDK pass over the creator's later
+    /// edits. A pinned poll reads as the poll does in the chat all the same.
+    #[tokio::test]
+    async fn a_pinned_poll_is_named_by_what_it_asks_now() {
+        let (server, client, loom) = joined(vec![]).await;
+        let poll = |kind: &str, id: &str, sender: &str, ts: u64, content: Value| {
+            json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "event_id": id,
+                "sender": sender, "room_id": ROOM, "origin_server_ts": ts, "content": content})
+        };
+        let asks = |question: &str| {
+            json!({"org.matrix.msc1767.text": question, "org.matrix.msc3381.poll.start": {
+                "question": {"org.matrix.msc1767.text": question}, "max_selections": 1,
+                "answers": [{"id": "a", "org.matrix.msc1767.text": "Soup"}]}})
+        };
+        let start = poll("start", "$poll", "@noor:loom.test", 1000, asks("Lunch?"));
+        serve(server.server(), vec![start.clone()]).await;
+        let mut edit = asks("Supper?");
+        edit["m.new_content"] = asks("Supper?");
+        edit["m.relates_to"] = json!({"rel_type": "m.replace", "event_id": "$poll"});
+        let end = json!({"org.matrix.msc1767.text": "over", "org.matrix.msc3381.poll.end": {},
+            "m.relates_to": {"rel_type": "m.reference", "event_id": "$poll"}});
+        let mut list = pins(&["$poll"]);
+        list["event_id"] = json!("$pins");
+        list["origin_server_ts"] = json!(4000);
+        list["sender"] = json!("@noor:loom.test");
+        // The room's events are kept from the first look at them.
+        loom.newest_event(ROOM).await.unwrap();
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: {"timeline": {"events": [
+                start,
+                poll("end", "$end", "@theo:loom.test", 2000, end),
+                poll("start", "$edit", "@noor:loom.test", 3000, edit),
+                list,
+            ]}}}}),
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_pins_until(ROOM, Default::default(), move |pins| tx.send(pins).is_ok())
+            .await
+            .unwrap();
+        let got = next(&mut rx, |p| !p.messages.is_empty()).await;
+        assert_eq!(got.messages[0].body, "Poll: Supper?");
     }
 
     /// Serves the room's pinned list as `list` holds it, as the server's

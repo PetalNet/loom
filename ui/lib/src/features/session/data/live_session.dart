@@ -263,6 +263,19 @@ class LiveSession
   }
 
   @override
+  Future<void> vote({
+    required String roomId,
+    required String itemId,
+    required List<String> answers,
+  }) async {
+    await (await ready).timelineAction(
+      roomId: roomId,
+      itemId: itemId,
+      action: rust.TimelineAction.vote(answers: answers),
+    );
+  }
+
+  @override
   Future<void> edit({
     required String roomId,
     required String itemId,

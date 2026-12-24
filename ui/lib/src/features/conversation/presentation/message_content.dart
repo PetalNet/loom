@@ -28,6 +28,7 @@ import "location_card.dart";
 import "message_dialogs.dart";
 import "message_parts.dart";
 import "message_text.dart";
+import "poll_card.dart";
 
 /// A photo, video or sticker: a bare tile, no bubble (#119, #238). A
 /// reply's original sits above it as a pill, so a reply can be a tile too.
@@ -88,6 +89,7 @@ class MessageContent extends ConsumerWidget {
       currentChatProvider.select((c) => c.session),
     );
     final MessageDialogs dialogs = ref.watch(messageDialogsProvider.notifier);
+    final MessageActions actions = ref.watch(messageActionsProvider.notifier);
     final ColorScheme scheme = Theme.of(c).colorScheme;
     Widget selectable(Widget text) =>
         MessageText(onTap: () => dialogs.tap(e), onMenu: onMenu, child: text);
@@ -210,6 +212,17 @@ class MessageContent extends ConsumerWidget {
           ],
         ] else if (parseGeo(e.geo) case final point?)
           LocationCard(point, ink: ink)
+        else if (e.poll case final poll?)
+          PollCard(
+            poll,
+            ink: ink,
+            accent: own ? ink : scheme.primary,
+            // Voting names the poll's event, which a poll still being
+            // sent does not have yet.
+            onVote: actions.chat(e.roomId).readOnly || e.eventId == null
+                ? null
+                : (answers) => unawaited(actions.vote(e, answers)),
+          )
         else if (code != null)
           // A sign-in code leads with the code; its message is one tap
           // away under the chevron (#443).

@@ -127,6 +127,9 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<void> react(Event event, String emoji) =>
       session.react(roomId: event.roomId, itemId: event.id, key: emoji);
   @override
+  Future<void> vote(Event event, List<String> answers) =>
+      session.vote(roomId: event.roomId, itemId: event.id, answers: answers);
+  @override
   Future<void> retry(Event event, {String? reaction}) => reaction == null
       ? session.retry(roomId: event.roomId, itemId: event.id)
       : session.retryReaction(

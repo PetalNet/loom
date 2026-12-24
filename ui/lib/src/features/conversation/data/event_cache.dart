@@ -41,6 +41,25 @@ Map<String, Object?> eventToJson(Event e) => {
   "k": e.kind,
   "ed": e.edited,
   "me": e.mentionsMe,
+  // Or a poll is its question in a text bubble until the chat is live, and
+  // for good offline (#237).
+  if (e.poll case final p?)
+    "p": {
+      "q": p.question,
+      "a": [
+        for (final a in p.answers)
+          {
+            "id": a.id,
+            "t": a.text,
+            // Kept results are never written down, whatever came with them.
+            "v": p.revealed ? a.voters : const <String>[],
+            "m": a.mine,
+          },
+      ],
+      "max": p.maxSelections,
+      "r": p.revealed,
+      "e": p.ended,
+    },
 };
 
 Event eventFromJson(Map<String, Object?> m) => Event(
@@ -68,4 +87,23 @@ Event eventFromJson(Map<String, Object?> m) => Event(
   kind: m["k"] as String? ?? "text",
   edited: m["ed"] as bool? ?? false,
   mentionsMe: m["me"] as bool? ?? false,
+  poll: switch (m["p"]) {
+    final Map<String, Object?> p => Poll(
+      question: p["q"]! as String,
+      answers: [
+        for (final a in (p["a"]! as List<Object?>).cast<Map<String, Object?>>())
+          PollAnswer(
+            id: a["id"]! as String,
+            text: a["t"]! as String,
+            voters: (a["v"]! as List<Object?>).cast<String>(),
+            mine: a["m"]! as bool,
+          ),
+      ],
+      maxSelections: p["max"]! as int,
+      revealed: p["r"]! as bool,
+      ended: p["e"]! as bool,
+    ),
+    // A cache from before polls kept their answers has the question only.
+    _ => null,
+  },
 );

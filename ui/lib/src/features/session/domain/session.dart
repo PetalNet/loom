@@ -134,6 +134,14 @@ abstract interface class LoomSession {
     required String itemId,
     required String body,
   });
+
+  /// Votes in a poll for the answers with these IDs, replacing this
+  /// account's earlier vote; none takes the vote back (#237).
+  Future<void> vote({
+    required String roomId,
+    required String itemId,
+    required List<String> answers,
+  });
   Future<void> recover({required String recoveryKey});
 
   /// Turns encryption on for an account no client has set it up for and
@@ -479,6 +487,9 @@ abstract class Event with _$Event {
     /// account or the whole room, or the account's push rules highlight it
     /// (#239).
     @Default(false) bool mentionsMe,
+
+    /// A poll's answers and votes; [body] is its question (#237).
+    Poll? poll,
   }) = _Event;
 }
 

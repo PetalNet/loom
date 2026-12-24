@@ -996,6 +996,18 @@ mod tests {
             thread_root: None,
             geo_uri: None,
             html: None,
+            poll: Some(crate::Poll {
+                question: "Where for lunch?".into(),
+                answers: vec![crate::PollAnswer {
+                    id: "soup".into(),
+                    text: "Soup".into(),
+                    voters: vec!["@pest:loom.test".into(), "@me:loom.test".into()],
+                    mine: true,
+                }],
+                max_selections: 1,
+                revealed: true,
+                ended: false,
+            }),
         };
         // A list another client wrote may name this account.
         let muted = ["@pest:loom.test", "@me:loom.test"]
@@ -1023,6 +1035,7 @@ mod tests {
         for e in shown {
             assert_eq!(e.reactions["yes"], ["@me:loom.test"]);
             assert_eq!(e.read_by, ["@me:loom.test"]);
+            assert_eq!(e.poll.unwrap().answers[0].voters, ["@me:loom.test"]);
             assert_eq!(
                 e.read_receipts
                     .iter()

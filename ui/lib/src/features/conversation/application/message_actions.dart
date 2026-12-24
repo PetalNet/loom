@@ -24,6 +24,9 @@ part "message_actions.g.dart";
 /// Reactions put on or taken off, keyed by (session, room, item, emoji).
 final reactMessage = Mutation<void>();
 
+/// Votes in a poll, keyed by (session, room, item).
+final voteInPoll = Mutation<void>();
+
 /// Retries of a failed send, keyed by (session, room, item, null), or of a
 /// failed reaction, with its emoji last.
 final retryMessage = Mutation<void>();
@@ -109,6 +112,16 @@ class MessageActions extends _$MessageActions {
       () => chat(e.roomId).react(e, emoji),
     );
     if (!sent) _favorites.remove((e.roomId, e.id, emoji));
+  }
+
+  /// Votes for [answers] in the poll [e]; none takes the vote back (#237).
+  Future<void> vote(Event e, List<String> answers) async {
+    _tick();
+    await _run(
+      voteInPoll((_session, e.roomId, e.id)),
+      "Vote not sent.",
+      () => chat(e.roomId).vote(e, answers),
+    );
   }
 
   /// Sends [e] again, or the [reaction] of yours on it that failed.

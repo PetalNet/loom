@@ -264,6 +264,30 @@ pub struct ReplyQuote {
     pub media: Option<MediaInfo>,
 }
 
+/// One answer of a poll and who chose it.
+pub struct PollAnswer {
+    /// What a vote names it by.
+    pub id: String,
+    pub text: String,
+    /// Who chose it, once each. Empty while the poll keeps its results
+    /// until it ends.
+    pub voters: Vec<String>,
+    /// This account chose it.
+    pub mine: bool,
+}
+
+/// A poll in the timeline (#237).
+pub struct Poll {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    /// How many answers one person may choose.
+    pub max_selections: u32,
+    /// Whether results are out: once it ended, or before that unless the
+    /// poll keeps them until then.
+    pub revealed: bool,
+    pub ended: bool,
+}
+
 // `frb` here only so the field default below reaches the Dart constructor.
 #[frb]
 pub struct TimelineEntry {
@@ -312,6 +336,8 @@ pub struct TimelineEntry {
     pub geo_uri: Option<String>,
     /// The message's sanitized HTML `formatted_body`, if it has one.
     pub html: Option<String>,
+    /// `kind` "poll" only: its answers and votes; `body` is the question.
+    pub poll: Option<Poll>,
 }
 
 /// A change to the room list: at `start`, drop `remove` rooms and put
@@ -731,6 +757,22 @@ impl LoomSession {
                             thread_root: i.thread_root,
                             geo_uri: i.geo_uri,
                             html: i.html,
+                            poll: i.poll.map(|p| Poll {
+                                question: p.question,
+                                answers: p
+                                    .answers
+                                    .into_iter()
+                                    .map(|a| PollAnswer {
+                                        id: a.id,
+                                        text: a.text,
+                                        voters: a.voters,
+                                        mine: a.mine,
+                                    })
+                                    .collect(),
+                                max_selections: p.max_selections,
+                                revealed: p.revealed,
+                                ended: p.ended,
+                            }),
                         })
                         .collect(),
                 })
@@ -842,6 +884,7 @@ impl LoomSession {
             TimelineAction::Edit { body } => A::Edit(body),
             TimelineAction::Reply { body } => A::Reply(body),
             TimelineAction::Reaction { key } => A::React(key),
+            TimelineAction::Vote { answers } => A::Vote(answers),
             TimelineAction::Read { private } => A::Read { private },
             TimelineAction::Retry => A::Retry,
             TimelineAction::Cancel => A::Cancel,
@@ -1428,6 +1471,11 @@ pub enum TimelineAction {
     },
     Reaction {
         key: String,
+    },
+    /// Votes in a poll for these answer IDs, replacing this account's
+    /// earlier vote; none takes the vote back.
+    Vote {
+        answers: Vec<String>,
     },
     Read {
         private: bool,

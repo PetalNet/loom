@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **29 are full, 22 partial and 13 missing** (the first
+**Summary.** Of 64 items, **30 are full, 22 partial and 12 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -19,7 +19,7 @@ sign out, device management and profile editing. The gaps fall in three groups:
 - **Room management that has no code at all.** Joining (other than by
   accepting an invite or following an upgrade), creating rooms, room
   settings, changing power levels and SSO login.
-- **Event types that show only a placeholder.** Polls, calls, stickers and live
+- **Event types that show only a placeholder.** Calls, stickers and live
   location.
 
 ## How to read the table
@@ -69,7 +69,7 @@ the row's status is the same and only its references were refreshed.
 | Reactions (`m.annotation`) | Yes | Yes | full | Aggregation in core `entry` (`lib.rs:2289-2300`); `ui/lib/src/features/conversation/presentation/tapback.dart`; send `ItemAction::React` (`toggle_reaction`), UI `matrix_chat.dart:82` `react` | Hidden on networks without reactions (`com.beeper.room_features`, core `lib.rs:3144` `reactions`). | #33, #35, #121 (closed); #69 (open, design) | |
 | Replies (`m.in_reply_to`, fallback stripping) | Yes | Yes | full | core `lib.rs:1934` `strip_reply_fallback`; `mx-reply` dropped at `html_body.dart:321`; quote built in core `entry`, drawn by `message_parts.dart:403` `ReplyQuoteView`; send `ItemAction::Reply` (`send_reply`) | Missing originals are fetched (core `lib.rs:2092` `fetch_replies`). | #32, #151, #122 (closed); #350 (open, connector) | |
 | Threads (`m.thread`) | No | No | missing | `thread_root` set in core `entry` (`lib.rs:2323`) and exposed on the bridge API (`loom.rs:183`), but `Event` has no thread field and the UI only compares it (`room_events.dart:140`); the timeline is the default `room.timeline()` (`lib.rs:1381`) | Thread replies show flat in the main timeline with no indicator or thread view; nothing sends `rel_type: m.thread`. | #31 (open, mocks only); #236 | |
-| Polls (`m.poll.*`, `org.matrix.msc3381.*`) | Placeholder | No | missing | core `lib.rs:1905` `MsgLikeKind::Poll` gives `"(poll)"` | Question, answers and votes not shown. Unverified: whether stable `m.poll.start` reaches the timeline at all. | #237 | |
+| Polls (`m.poll.*`, `org.matrix.msc3381.*`) | Partial | Partial | partial | core `polls.rs` reads what a poll asks, its votes and its end from the room's own events (one vote a person, their latest valid one before an end by its creator or someone who could redact); core `lib.rs` `poll` builds `TimelineEntry.poll`; ignored voters dropped in `shown`; vote core `actions.rs` `ItemAction::Vote`, UI `matrix_chat.dart` `vote`; card `ui/lib/src/features/conversation/presentation/poll_card.dart`; question in previews and notifications (`poll_preview`) | MSC3381 (`org.matrix.msc3381.*`) polls are drawn and can be voted in; results of an undisclosed poll stay hidden until it ends. Creating and ending a poll are not built. Stable `m.poll.start` is still not shown: matrix-sdk-ui 0.20 drops it in `default_event_filter` and does not aggregate `m.poll.response`. | #237 | Was a "(poll)" placeholder. |
 | Stickers (`m.sticker`) | Partial | No | partial | core `lib.rs:1904` gives `"sticker"` with the alt `body`; `media_info` only reads `as_message()` (`lib.rs:1989`), so stickers get no media | Shows as a text bubble with the sticker's alt text, not the image. | #238 | |
 | Mentions (`m.mentions`) | Yes | Yes | full | Send core `text_message` (`Mentions::with_user_ids`, and `room` for a picked `@room`); autocomplete `ui/lib/src/features/composer/presentation/mentions.dart`, with `@room` where core `can_mention_room` allows it; render `mention_pill.dart` pills from `html_body.dart`, named by the saved contact, the room member or the Matrix ID (`mentionNamesProvider`, core `room_people`), never by the link's own words; highlight from core `TimelineEntry.mentions_me` (the account named in `m.mentions`, or a push-rule highlight; a room mention counts only through the push rules, so only from a sender allowed to notify the room) | `@room` is offered, and `m.mentions.room` sent, only in unbridged groups where the account's power level allows it. | #140 (closed, send); #239 | |
 | Encrypted events / UTDs | Yes | Yes | full | core `content_text` gives `"utd"`; "Unable to decrypt this message" with a lock (`room_events.dart:202`, `conversation_page.dart:3146`); key-backup rescue core `lib.rs:2801` `rescue_utds`; the SDK encrypts sends in encrypted rooms | | | |
@@ -148,7 +148,7 @@ Open, with only the plumbing done:
 
 - #233 emotes and notices. `Event.kind` reaches the UI; nothing draws it.
 
-Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
+Open and not started in code: #236, #238, #239, #240, #241, #242, #243,
 #244, #245, #248,
 #252, #253, #254, #255, #256, #257, #258, #262, #413, #414.
 
@@ -173,8 +173,6 @@ Open and not started in code: #236, #237, #238, #239, #240, #241, #242, #243,
 
 ## Unverified, and how to check
 
-- **Stable polls:** whether stable `m.poll.start` reaches the timeline or is
-  dropped. Send a stable poll into a room and open it in Loom.
 - **Thread replies:** whether `send_reply` inside a thread keeps the `m.thread`
   relation. Reply in Loom to a message inside a thread and inspect the event
   in Element.
