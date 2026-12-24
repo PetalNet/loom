@@ -1,0 +1,117 @@
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        IterableProperty,
+        ObjectFlagProperty,
+        StringProperty;
+import "package:flutter/services.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../networks/reaction_catalog.dart" show tapbacks;
+import "../../people/application/address_book.dart";
+import "../../session/domain/session.dart";
+import "../application/derived.dart";
+import "../application/members.dart";
+import "../domain/sender_label.dart";
+import "sender_face.dart";
+import "tapback.dart";
+
+/// Resolves reactor avatars lazily only for rows that actually have reactions.
+class ReactionPills extends ConsumerWidget {
+  const new({
+    super.key,
+    required this.session,
+    required this.roomId,
+    required this.personId,
+    required this.loadMembers,
+    required this.entries,
+    required this.own,
+    required this.onInspect,
+    required this.onToggle,
+  });
+
+  final LoomSession session;
+  final String roomId;
+  final String personId;
+  final bool loadMembers;
+  final List<TapbackEntry> entries;
+  final bool own;
+  final ValueChanged<String> onInspect;
+  final ValueChanged<String>? onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final members = loadMembers
+        ? ref.watch(shownMembersProvider((session, roomId)))
+        : null;
+    final byId = <String, ({String name, String? avatar})>{
+      if (members != null)
+        for (final m in members)
+          m.userId: (name: m.name.trim(), avatar: m.avatar),
+    };
+    final profiles = ref.watch(profilesProvider(session));
+    final events = ref.read(timelineListProvider(session, personId));
+    for (final row in events) {
+      final sender = row.sender;
+      if (row.roomId != roomId || sender == null) continue;
+      final existing = byId[sender];
+      if (existing == null ||
+          existing.name.isEmpty ||
+          (existing.avatar == null && row.senderAvatar != null)) {
+        byId[sender] = (
+          name: (existing != null && existing.name.isNotEmpty)
+              ? existing.name
+              : (row.senderName ?? formatSenderId(sender)),
+          avatar: existing?.avatar ?? row.senderAvatar,
+        );
+      }
+    }
+    return Tapbacks(
+      entries: entries,
+      own: own,
+      label: (k) => tapbacks[k] ?? k,
+      onInspect: onInspect,
+      onToggle: onToggle,
+      avatar: (id, size) {
+        final profile = profiles[id];
+        final info =
+            byId[id] ??
+            (profile == null
+                ? null
+                : (name: profile.name, avatar: profile.avatar));
+        final display = id == session.userId()
+            ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
+            : (info?.name.isNotEmpty ?? false
+                  ? info!.name
+                  : formatSenderId(id));
+        return SenderFace(
+          session: session,
+          name: display,
+          avatar: info?.avatar,
+          size: size,
+        );
+      },
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(StringProperty("roomId", roomId))
+      ..add(StringProperty("personId", personId))
+      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
+      ..add(IterableProperty<TapbackEntry>("entries", entries))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
+      )
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle),
+      );
+  }
+}

@@ -72,7 +72,6 @@ import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
-import "../../people/presentation/call_menu.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
 import "../../session/data/saved_identity.dart"
@@ -92,10 +91,13 @@ import "bar_glass.dart";
 import "body_blocks.dart";
 import "body_text.dart";
 import "bubble_style.dart";
+import "chat_header.dart";
 import "chat_visuals.dart";
 import "expandable_body.dart";
+import "hover_actions.dart";
 import "jump_controls.dart";
 import "location_card.dart";
+import "mention_menu.dart";
 import "message_arrival.dart";
 import "message_menu.dart";
 import "message_parts.dart";
@@ -104,16 +106,15 @@ import "network_chips.dart";
 import "network_swipe.dart";
 import "photo_stack.dart";
 import "reaction_people.dart";
+import "reaction_pills.dart";
 import "select_text.dart";
+import "send_label.dart";
+import "sender_face.dart";
 import "tapback.dart";
 import "time_reveal.dart";
 import "timeline_divider.dart";
+import "typing.dart";
 import "voice_bar.dart";
-
-// Bubbles use M3 roles, per the mocks: yours primaryContainer, theirs
-// surfaceContainerHigh.
-Color _sent(BuildContext c) => Theme.of(c).colorScheme.primaryContainer;
-Color _received(BuildContext c) => Theme.of(c).colorScheme.surfaceContainerHigh;
 
 class Conversation extends ConsumerStatefulWidget {
   const new({
@@ -275,7 +276,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       ? widget.session as EventAnnotations
       : null;
   late final draft = MentionController(
-    pill: (m) => _MentionPill(session: widget.session, mention: m),
+    pill: (m) => MentionPill(session: widget.session, mention: m),
   );
   final _typing = OutgoingTyping();
 
@@ -1919,7 +1920,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           }
         }
       case MessageAction.ignore:
-        if (!await context.confirmIgnore(_senderLabel(e))) return;
+        if (!await context.confirmIgnore(eventSenderLabel(e))) return;
         try {
           await adapter.ignore(e);
         } on Object {
@@ -1988,7 +1989,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       sender: (e) => e.delivery != Delivery.received
           ? "You"
           : group
-          ? _senderLabel(e)
+          ? eventSenderLabel(e)
           : p.name,
       // Your own photos show your account photo.
       avatar: (e) => e.delivery == Delivery.received
@@ -1996,9 +1997,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ? SizedBox.square(
                     dimension: 32,
                     child: FittedBox(
-                      child: _SenderFace(
+                      child: SenderFace(
                         session: widget.session,
-                        name: _senderLabel(e),
+                        name: eventSenderLabel(e),
                         avatar: e.senderAvatar,
                       ),
                     ),
@@ -2189,21 +2190,21 @@ class _ConversationState extends ConsumerState<Conversation> {
             rooms: shownRooms,
           ),
           if (direct)
-            _HeaderCallButton(
+            HeaderCallButton(
               session: widget.session,
               person: p,
               current: route,
             ),
-          PopupMenuButton<_HeaderMenuAction>(
+          PopupMenuButton<HeaderMenuAction>(
             tooltip: "More options",
             icon: const Icon(Symbols.more_vert_rounded),
             onSelected: (action) {
               switch (action) {
-                case _HeaderMenuAction.media:
+                case HeaderMenuAction.media:
                   unawaited(
                     c.openPage<void>(SharedMediaPage(p, widget.session)),
                   );
-                case _HeaderMenuAction.ghost:
+                case HeaderMenuAction.ghost:
                   widget.tick();
                   final ghost = ref.read(ghostProvider(widget.session));
                   final chatOn = contactGhosted(ghost, p);
@@ -2216,7 +2217,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         )
                         .catchError((Object _) {}),
                   );
-                case _HeaderMenuAction.settings:
+                case HeaderMenuAction.settings:
                   unawaited(
                     c.openPage<void>(
                       RouteSettingsPage(
@@ -2238,11 +2239,11 @@ class _ConversationState extends ConsumerState<Conversation> {
                 RoundedMenuItem.icon(
                   Symbols.photo_library_rounded,
                   "Shared media",
-                  value: _HeaderMenuAction.media,
+                  value: HeaderMenuAction.media,
                   first: true,
                 ),
                 RoundedMenuItem(
-                  value: _HeaderMenuAction.ghost,
+                  value: HeaderMenuAction.ghost,
                   child: Row(
                     spacing: 8,
                     children: [
@@ -2285,7 +2286,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 RoundedMenuItem.icon(
                   Symbols.tune_rounded,
                   "Chat settings",
-                  value: _HeaderMenuAction.settings,
+                  value: HeaderMenuAction.settings,
                   last: true,
                 ),
               ];
@@ -2336,7 +2337,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         overflow: TextOverflow.ellipsis,
                         style: type(20),
                       ),
-                      _HeaderStatus(
+                      HeaderStatus(
                         session: widget.session,
                         person: p,
                         chips: chips,
@@ -2396,7 +2397,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 builder: (c, ref, _) => NetworkChips(
                   names: names,
                   routes: chips,
-                  typing: _watchTyping(
+                  typing: watchTyping(
                     ref,
                     widget.session,
                     p.routes,
@@ -2548,7 +2549,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                               // rebuilds this sliver alone.
                                               Consumer(
                                                 builder: (_, ref, _) {
-                                                  final typers = _watchTyping(
+                                                  final typers = watchTyping(
                                                     ref,
                                                     widget.session,
                                                     p.routes,
@@ -2568,9 +2569,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                             // they sent the message above (Eli
                                                             // 12-09: "I don't know who's typing").
                                                             : TimeShift(
-                                                                child: _TypingBubble(
+                                                                child: TypingBubble(
                                                                   face: group
-                                                                      ? _TypingFaces(
+                                                                      ? TypingFaces(
                                                                           session:
                                                                               widget.session,
                                                                           typers:
@@ -2672,7 +2673,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                             left: 0,
                             right: 0,
                             child: Center(
-                              child: _JumpPill(
+                              child: JumpPill(
                                 "$unreadAtOpen unread since ${clock(list[i].time)}",
                                 down: unreadBelow,
                                 onTap: () =>
@@ -2812,7 +2813,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           ),
                           child: ValueListenableBuilder(
                             valueListenable: _mentionPick,
-                            builder: (c, pick, _) => _MentionMenu(
+                            builder: (c, pick, _) => MentionMenu(
                               session: widget.session,
                               people: matches,
                               highlight: pick.clamp(0, matches.length - 1),
@@ -2835,7 +2836,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                     // Each room's newest message, watched here: the label
                     // rebuilds when one changes, not with every snapshot.
                     child: Consumer(
-                      builder: (_, ref, _) => _SendLabel(
+                      builder: (_, ref, _) => SendLabel(
                         swipe: _swipe,
                         locked: !canSwitch,
                         wide: wideSwipe,
@@ -3497,9 +3498,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                   face: r.groupRoom ? _pillFaces[key] ??= GlobalKey() : null,
                 ),
               // A 1:1 header already says who it is.
-              if (face && firstInRun) _SenderName(e),
+              if (face && firstInRun) SenderName(e),
               // Its time waits past the edge for a sideways swipe (#400).
-              _withFace(
+              withFace(
                 time: clock(e.time),
                 status: status,
                 own: own,
@@ -3513,7 +3514,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                       ? () => startReply(aim?.photo ?? e)
                       : null,
                   child: Builder(
-                    builder: (bubble) => _HoverActions(
+                    builder: (bubble) => HoverActions(
                       own: own,
                       time: status == null
                           ? clock(e.time)
@@ -3607,7 +3608,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                       own ? 4 : 15,
                       0,
                     ),
-                    child: _ReactionPills(
+                    child: ReactionPills(
                       session: widget.session,
                       roomId: m.roomId,
                       personId: widget.person.id,
@@ -3763,7 +3764,7 @@ class _ConversationState extends ConsumerState<Conversation> {
             padding: const EdgeInsetsDirectional.only(start: 5, bottom: 13),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: _SenderFace(
+              child: SenderFace(
                 key: face,
                 session: widget.session,
                 name: name ?? "",
@@ -3858,7 +3859,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 ),
                 padding: bubblePadding,
                 decoration: BoxDecoration(
-                  color: own ? _sent(c) : _received(c),
+                  color: own ? sentFill(c) : receivedFill(c),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: child,
@@ -4274,666 +4275,6 @@ int? firstUnreadIndex(List<Event> list, int unread) {
   return null;
 }
 
-/// Combined timeline: where one network's stretch starts, its logo, name and
-/// a hairline (Parker 23:58, bookend A).
-class _JumpPill extends StatelessWidget {
-  const new(this.label, {required this.onTap, this.down = false});
-  final String label;
-  final VoidCallback onTap;
-
-  /// The unread is below the view, not up in history.
-  final bool down;
-
-  @override
-  Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    return Material(
-      color: s.surfaceContainerHigh,
-      shape: const StadiumBorder(),
-      elevation: 1,
-      shadowColor: Colors.black,
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Icon(
-                down
-                    ? Symbols.arrow_downward_rounded
-                    : Symbols.arrow_upward_rounded,
-                size: 18,
-                color: s.onSurface,
-              ),
-              Text(label, style: type(13, FontWeight.w500, s.onSurface)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(StringProperty("label", label))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
-      ..add(FlagProperty("down", value: down, ifTrue: "down"));
-  }
-}
-
-/// Inline network choice. Press, hold and slide up picks from a list that grows out of the
-/// label (hold3, locked 22:14, "YES THAT"), with the current network under
-/// the thumb; releasing off the list cancels. A tap opens the same list and
-/// leaves it open to click, which is the Send via sheet on desktop and web;
-/// a horizontal swipe steps through the chips, on the label always and on
-/// the strip beside it while [wide].
-class _SendLabel extends HookWidget {
-  const new({
-    required this.swipe,
-    required this.locked,
-    required this.wide,
-    required this.names,
-    required this.routes,
-    required this.current,
-    required this.last,
-    required this.onPick,
-  });
-  final NetworkSwipe swipe;
-
-  /// No switching right now (an edit, an upload): the swipe does nothing.
-  final bool locked;
-
-  /// The whole strip swipes, not only the label, while the box is empty.
-  final bool wide;
-  final Map<String, String> names;
-  final List<Endpoint> routes;
-  final Endpoint current;
-
-  /// Newest message time per room, for each row's second line.
-  final Map<String, DateTime> last;
-  final ValueChanged<Endpoint> onPick;
-
-  static const _row = 52.0;
-  static const _width = 230.0;
-
-  @override
-  Widget build(BuildContext c) {
-    final portal = useMemoized(OverlayPortalController.new);
-    final link = useMemoized(LayerLink.new);
-    final hover = useState<int?>(null);
-    // Opened by a tap: stays until a row is picked or a tap outside.
-    final sticky = useState(false);
-    // The picker must not move under a held finger on live delivery.
-    final frozen = useRef<List<Endpoint>?>(null);
-    void close() {
-      frozen.value = null;
-      portal.hide();
-      hover.value = null;
-      sticky.value = false;
-    }
-
-    final s = Theme.of(c).colorScheme;
-    // Most recent nearest the thumb: the list reads upward from the label.
-    final stack = frozen.value ?? routes;
-    void select(Endpoint target) {
-      final route = routes.where((r) => r.roomId == target.roomId).firstOrNull;
-      if (route != null && route.roomId != current.roomId) onPick(route);
-    }
-
-    Widget labelOf(Endpoint r) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        routeMark(c, r, 16),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            names[r.roomId] ?? routeName(c, r),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type(13, FontWeight.w600, ink(r.network)),
-          ),
-        ),
-        if (routes.length > 1)
-          Icon(Symbols.unfold_more_rounded, size: 16, color: c.muted),
-      ],
-    );
-    final label = labelOf(current);
-    final anchored = CompositedTransformTarget(
-      link: link,
-      child: OverlayPortal(
-        controller: portal,
-        overlayChildBuilder: (_) => Stack(
-          children: [
-            if (sticky.value)
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: close,
-                ),
-              ),
-            CompositedTransformFollower(
-              link: link,
-              targetAnchor: Alignment.bottomLeft,
-              followerAnchor: Alignment.bottomLeft,
-              offset: const Offset(-12, 4),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Material(
-                  color: s.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(20),
-                  elevation: 3,
-                  shadowColor: Colors.black,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: SizedBox(
-                      width: _width,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final (i, r) in stack.indexed.toList().reversed)
-                            _SendRow(
-                              name: names[r.roomId] ?? routeName(c, r),
-                              route: r,
-                              last: last[r.roomId],
-                              current: r.roomId == current.roomId,
-                              lit: hover.value == i,
-                              onTap: sticky.value
-                                  ? () {
-                                      close();
-                                      select(r);
-                                    }
-                                  : null,
-                              onHover: sticky.value
-                                  ? (on) => hover.value = on ? i : null
-                                  : null,
-                            ),
-                          // The label stays visible under the list.
-                          SizedBox(
-                            height: 28,
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: label,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        child: Tooltip(
-          message: "Send via ${names[current.roomId] ?? routeName(c, current)}",
-          child: MouseRegion(
-            cursor: routes.length < 2
-                ? MouseCursor.defer
-                : SystemMouseCursors.click,
-            // A finger slides or holds to switch; a mouse clicks for the
-            // list, so a stray drag never changes where a message goes.
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              supportedDevices: const {
-                PointerDeviceKind.touch,
-                PointerDeviceKind.stylus,
-                PointerDeviceKind.invertedStylus,
-              },
-              // The label swipes whatever is in the box (#389).
-              onHorizontalDragStart: (_) => swipe.start(),
-              onHorizontalDragUpdate: (d) => swipe.update(d.delta.dx),
-              onHorizontalDragEnd: (d) => swipe.end(d.primaryVelocity ?? 0),
-              onHorizontalDragCancel: swipe.cancel,
-              onLongPressStart: (_) {
-                if (routes.length < 2) return;
-                frozen.value = stack;
-                sticky.value = false;
-                hover.value = null;
-                portal.show();
-                unawaited(HapticFeedback.selectionClick());
-              },
-              onLongPressMoveUpdate: (d) {
-                if (!portal.isShowing) return;
-                // The label row sits under the list, so rows start above it.
-                final up = -d.localOffsetFromOrigin.dy - 14;
-                final i = (up / _row).floor();
-                final next =
-                    d.localOffsetFromOrigin.dx.abs() > _width ||
-                        i < 0 ||
-                        i >= stack.length
-                    ? null
-                    : i;
-                if (next != hover.value) {
-                  hover.value = next;
-                  if (next != null) {
-                    unawaited(HapticFeedback.selectionClick());
-                  }
-                }
-              },
-              onLongPressCancel: close,
-              onLongPressEnd: (_) {
-                if (!portal.isShowing) return;
-                final chosen = hover.value;
-                close();
-                if (chosen != null) select(stack[chosen]);
-              },
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: routes.length < 2
-                    ? null
-                    : () {
-                        frozen.value = stack;
-                        sticky.value = true;
-                        hover.value = null;
-                        portal.show();
-                      },
-                child: NetworkSwipeLabel(
-                  swipe: swipe,
-                  routes: routes,
-                  current: current,
-                  onPick: onPick,
-                  locked: locked,
-                  builder: labelOf,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    // The strip is as wide as the bar, so a swipe can start beside the label
-    // as well as on it.
-    return NetworkSwipeArea(
-      swipe: swipe,
-      enabled: wide,
-      child: SizedBox(
-        width: double.infinity,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          heightFactor: 1,
-          child: anchored,
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<NetworkSwipe>("swipe", swipe))
-      ..add(DiagnosticsProperty<bool>("locked", locked))
-      ..add(DiagnosticsProperty<bool>("wide", wide))
-      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
-      ..add(IterableProperty<Endpoint>("routes", routes))
-      ..add(DiagnosticsProperty<Endpoint>("current", current))
-      ..add(DiagnosticsProperty<Map<String, DateTime>>("last", last))
-      ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick));
-  }
-}
-
-/// One network in the Send via list (hold3): the mark, the network name and
-/// when its last message was, lit under the thumb or pointer.
-class _SendRow extends StatelessWidget {
-  const new({
-    required this.name,
-    required this.route,
-    required this.last,
-    required this.current,
-    required this.lit,
-    required this.onTap,
-    required this.onHover,
-  });
-  final String name;
-  final Endpoint route;
-  final DateTime? last;
-  final bool current;
-  final bool lit;
-  final VoidCallback? onTap;
-  final ValueChanged<bool>? onHover;
-
-  @override
-  Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    return Material(
-      color: lit ? s.secondaryContainer : Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onHover: onHover,
-        child: SizedBox(
-          height: _SendLabel._row,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              spacing: 12,
-              children: [
-                routeMark(c, route, 26),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(
-                          15,
-                          lit ? FontWeight.w600 : FontWeight.w500,
-                          lit ? s.onSecondaryContainer : s.onSurface,
-                        ),
-                      ),
-                      if (last case final t?)
-                        DefaultTextStyle.merge(
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          child: Ago(
-                            t,
-                            prefix: "Last message ",
-                            style: type(12, FontWeight.w400, c.muted),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (current)
-                  Icon(Symbols.check_rounded, size: 18, color: s.primary),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(StringProperty("name", name))
-      ..add(DiagnosticsProperty<Endpoint>("route", route))
-      ..add(DiagnosticsProperty<DateTime?>("last", last))
-      ..add(DiagnosticsProperty<bool>("current", current))
-      ..add(DiagnosticsProperty<bool>("lit", lit))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
-      ..add(ObjectFlagProperty<ValueChanged<bool>?>.has("onHover", onHover));
-  }
-}
-
-/// "Ava is typing…", "Ava and Eli are typing…", "3 people are typing…".
-String _typingLine(List<String> names) => switch (names) {
-  [final a] => "$a is typing…",
-  [final a, final b] => "$a and $b are typing…",
-  _ => "${names.length} people are typing…",
-};
-
-/// Who is typing in the person's rooms: the chips (in [chips] order) with
-/// someone typing, and the typers in the shown room, or in all of them when
-/// [shown] is null. Each caller watches typing itself (the header line, the
-/// chips, the typing bubble), so a typing notice rebuilds only those.
-({List<Endpoint> routes, List<Typer> typers}) _watchTyping(
-  WidgetRef ref,
-  LoomSession session,
-  List<Endpoint> personRoutes,
-  List<Endpoint> chips,
-  String? shown,
-) {
-  final profiles = ref.watch(profilesProvider(session));
-  final byRoom = {
-    for (final r in personRoutes)
-      r.roomId: ref.watch(typingProvider(session, r.roomId)).value,
-  };
-  final routes = chips
-      .where((r) => byRoom[r.roomId]?.isNotEmpty ?? false)
-      .toList();
-  return (
-    routes: routes,
-    typers: {
-      for (final r in routes)
-        if (shown == null || shown == r.roomId)
-          ...?byRoom[r.roomId]?.map(profiles.typer),
-    }.toList(),
-  );
-}
-
-/// The header's second line: connection trouble, who is typing, a group's
-/// members, or where and when the person was last active. Typing and the
-/// members are watched here, so they rebuild this line, not the chat.
-class _HeaderStatus extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.person,
-    required this.chips,
-    required this.shownRoom,
-    required this.names,
-    required this.offline,
-    required this.direct,
-    required this.inGroup,
-    required this.membersRoom,
-    required this.heard,
-    required this.heardLabel,
-    required this.routeLabel,
-  });
-  final LoomSession session;
-  final Contact person;
-  final List<Endpoint> chips;
-  final String? shownRoom;
-  final Map<String, String> names;
-  final bool offline;
-  final bool direct;
-  final bool inGroup;
-
-  /// The room whose members the line may list, when its network has them.
-  final String? membersRoom;
-
-  /// Their latest message here, and the label of the network it came on.
-  final Event? heard;
-  final String? heardLabel;
-  final String routeLabel;
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final p = person;
-    final typing = _watchTyping(ref, session, p.routes, chips, shownRoom);
-    final typers = typing.typers;
-    // The mocks' second line (stock2, msgstates2): who is in a group, else
-    // where a DM lives, with when they were last active when known.
-    final members = [
-      if (membersRoom case final room?)
-        for (final m
-            in ref.watch(shownMembersProvider((session, room))) ??
-                const IListConst<Typer>([]))
-          if (m.userId != session.userId()) m.name,
-    ];
-    final style = type(12, FontWeight.w400, c.muted);
-    // Connection trouble lives in the header, in the error colour (stock1,
-    // 2), once it has lasted ([offline]).
-    if (offline) {
-      return Row(
-        spacing: 4,
-        children: [
-          Icon(
-            Symbols.cloud_off_rounded,
-            size: 14,
-            color: Theme.of(c).colorScheme.error,
-          ),
-          Text(
-            "Offline · reconnecting",
-            style: type(12, FontWeight.w400, Theme.of(c).colorScheme.error),
-          ),
-        ],
-      );
-    }
-    if (typers.isNotEmpty) {
-      return Text(
-        direct && p.routes.length > 1 && shownRoom == null
-            ? "Typing on ${names[typing.routes.first.roomId]}…"
-            : _typingLine([for (final t in typers) t.name]),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style,
-      );
-    }
-    // A two-person room flagged as a group would just repeat the name, so
-    // it reads like a DM instead.
-    if (inGroup && (members.length > 1 || members.any((m) => m != p.name))) {
-      return Text(
-        members.join(", "),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style,
-      );
-    }
-    if (heard case final heard? when heardLabel != null) {
-      return Ago(heard.time, prefix: "Active on $heardLabel · ", style: style);
-    }
-    return Text(routeLabel, style: style);
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person))
-      ..add(IterableProperty<Endpoint>("chips", chips))
-      ..add(StringProperty("shownRoom", shownRoom))
-      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
-      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
-      ..add(FlagProperty("direct", value: direct, ifTrue: "direct"))
-      ..add(FlagProperty("inGroup", value: inGroup, ifTrue: "group"))
-      ..add(StringProperty("membersRoom", membersRoom))
-      ..add(DiagnosticsProperty<Event?>("heard", heard))
-      ..add(StringProperty("heardLabel", heardLabel))
-      ..add(StringProperty("routeLabel", routeLabel));
-  }
-}
-
-/// stock2, 7: three dots in a received bubble, where their message lands.
-/// The dots pulse in turn; with reduced motion they stay still.
-class _TypingBubble extends HookWidget {
-  const new({this.face});
-
-  /// The typer's face in groups (stock2, 7); DMs have none.
-  final Widget? face;
-
-  @override
-  Widget build(BuildContext c) {
-    final still = MediaQuery.disableAnimationsOf(c);
-    final t = useAnimationController(
-      duration: const Duration(milliseconds: 1200),
-    );
-    useEffect(() {
-      if (!still) t.repeat();
-      return null;
-    }, [still]);
-    final v = useAnimation(t);
-    final dot = Theme.of(c).colorScheme.onSurfaceVariant;
-    return Semantics(
-      label: "Typing",
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: _faceRow(
-            face,
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              decoration: BoxDecoration(
-                color: _received(c),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 5,
-                children: [
-                  for (var i = 0; i < 3; i++)
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: dot.withValues(
-                          alpha: still
-                              ? .7
-                              : .35 + .65 * _pulse((v - i / 6) % 1),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Who is typing in a group: up to three faces, the first in front and
-/// each next one tucked 12 dp behind it, each ringed in the background so
-/// they read apart. An initial stands in for a missing photo.
-class _TypingFaces extends StatelessWidget {
-  const new({required this.session, required this.typers});
-  final LoomSession session;
-  final List<Typer> typers;
-
-  @override
-  Widget build(BuildContext c) {
-    final shown = typers.take(3).toList();
-    final ring = Theme.of(c).scaffoldBackgroundColor;
-    return SizedBox(
-      width: 28 + 16.0 * (shown.length - 1),
-      height: 28,
-      child: Stack(
-        children: [
-          for (final (i, t) in shown.indexed.toList().reversed)
-            Positioned(
-              left: 16.0 * i,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: shown.length > 1
-                      ? Border.all(color: ring, width: 1.5)
-                      : null,
-                ),
-                child: Tooltip(
-                  message: t.name,
-                  child: _SenderFace(
-                    session: session,
-                    name: t.name,
-                    avatar: t.avatar,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(IterableProperty<Typer>("typers", typers));
-  }
-}
-
-/// 0 to 1 and back over the first half of the cycle, then rest.
-double _pulse(double x) => x < .5 ? 1 - (x * 4 - 1).abs() : 0;
-
 bool _sameRun(Event? a, Event? b) =>
     a != null &&
     b != null &&
@@ -4947,467 +4288,10 @@ bool _sameRun(Event? a, Event? b) =>
     a.roomId == b.roomId &&
     sameRunTime(a.time, b.time);
 
-/// A received group bubble with its 28 dp face slot; only the last bubble
-/// of a run shows the face, the rest keep the slot so the run lines up.
-/// Every bubble, with a face or not, gets its [TimeSlot] here.
-Widget _withFace({
-  required LoomSession session,
-  required bool face,
-  required bool shown,
-  required Event e,
-  required String time,
-  required bool own,
-  required Widget child,
-  String? status,
-}) => TimeSlot(
-  time: time,
-  status: status,
-  own: own,
-  child: face
-      ? _faceRow(
-          shown
-              ? _SenderFace(
-                  session: session,
-                  name: _senderLabel(e),
-                  avatar: e.senderAvatar,
-                )
-              : const SizedBox(width: 28),
-          child,
-        )
-      : child,
-);
-
-/// Resolves reactor avatars lazily only for rows that actually have reactions.
-class _ReactionPills extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.roomId,
-    required this.personId,
-    required this.loadMembers,
-    required this.entries,
-    required this.own,
-    required this.onInspect,
-    required this.onToggle,
-  });
-
-  final LoomSession session;
-  final String roomId;
-  final String personId;
-  final bool loadMembers;
-  final List<TapbackEntry> entries;
-  final bool own;
-  final ValueChanged<String> onInspect;
-  final ValueChanged<String>? onToggle;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final members = loadMembers
-        ? ref.watch(shownMembersProvider((session, roomId)))
-        : null;
-    final byId = <String, ({String name, String? avatar})>{
-      if (members != null)
-        for (final m in members)
-          m.userId: (name: m.name.trim(), avatar: m.avatar),
-    };
-    final profiles = ref.watch(profilesProvider(session));
-    final events = ref.read(timelineListProvider(session, personId));
-    for (final row in events) {
-      final sender = row.sender;
-      if (row.roomId != roomId || sender == null) continue;
-      final existing = byId[sender];
-      if (existing == null ||
-          existing.name.isEmpty ||
-          (existing.avatar == null && row.senderAvatar != null)) {
-        byId[sender] = (
-          name: (existing != null && existing.name.isNotEmpty)
-              ? existing.name
-              : (row.senderName ?? formatSenderId(sender)),
-          avatar: existing?.avatar ?? row.senderAvatar,
-        );
-      }
-    }
-    return Tapbacks(
-      entries: entries,
-      own: own,
-      label: (k) => tapbacks[k] ?? k,
-      onInspect: onInspect,
-      onToggle: onToggle,
-      avatar: (id, size) {
-        final profile = profiles[id];
-        final info =
-            byId[id] ??
-            (profile == null
-                ? null
-                : (name: profile.name, avatar: profile.avatar));
-        final display = id == session.userId()
-            ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
-            : (info?.name.isNotEmpty ?? false
-                  ? info!.name
-                  : formatSenderId(id));
-        return _SenderFace(
-          session: session,
-          name: display,
-          avatar: info?.avatar,
-          size: size,
-        );
-      },
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("roomId", roomId))
-      ..add(StringProperty("personId", personId))
-      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
-      ..add(IterableProperty<TapbackEntry>("entries", entries))
-      ..add(FlagProperty("own", value: own, ifTrue: "own"))
-      ..add(
-        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
-      )
-      ..add(
-        ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle),
-      );
-  }
-}
-
-Widget _faceRow(Widget? face, Widget child) => face == null
-    ? child
-    : Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        spacing: 8,
-        children: [
-          face,
-          Flexible(child: child),
-        ],
-      );
-
-String _senderLabel(Event e) => eventSenderLabel(e);
-
-/// Sender names take one of a few stable hues, as in the mocks (Eli blue,
-/// Ava orange), picked from the user ID so a person keeps theirs.
-class _SenderName extends StatelessWidget {
-  const new(this.e);
-  final Event e;
-
-  /// The name alone, for a row that places it.
-  static Widget text(Event e) => Text(
-    _senderLabel(e),
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-    style: type(12.5, FontWeight.w500, nameHue(e.sender ?? _senderLabel(e))),
-  );
-
-  @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.fromLTRB(36 + 13, 6, 0, 3),
-    child: text(e),
-  );
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(StringProperty("sender", e.sender));
-  }
-}
-
-/// A 28 dp face: their Matrix avatar when they have one, else an initial.
-class _SenderFace extends StatelessWidget {
-  const new({
-    required this.session,
-    required this.name,
-    this.avatar,
-    this.size = 28,
-    super.key,
-  });
-  final LoomSession session;
-  final String name;
-  final String? avatar;
-  final double size;
-
-  @override
-  Widget build(BuildContext c) => SizedBox.square(
-    dimension: size,
-    child: ClipOval(
-      child: MatrixPhoto(
-        session: session,
-        source: avatar,
-        size: size,
-        fallback: Face(name, size: size),
-      ),
-    ),
-  );
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("name", name))
-      ..add(StringProperty("avatar", avatar))
-      ..add(DoubleProperty("size", size));
-  }
-}
-
 /// Photos and videos open in the lightbox; other files do not.
 bool _viewable(MediaInfo? m) =>
     (m?.mimetype ?? "").startsWith("image/") ||
     (m?.mimetype ?? "").startsWith("video/");
-
-/// Desktop: hovering a bubble shows React, Reply and More beside it, since
-/// a mouse has no long-press. Touch never hovers, so phones are unchanged.
-class _HoverActions extends HookWidget {
-  const new({
-    required this.own,
-    required this.time,
-    required this.onReact,
-    required this.onReply,
-    required this.onMore,
-    required this.child,
-    this.onLeave,
-  });
-  final bool own;
-
-  /// The mouse left the row.
-  final VoidCallback? onLeave;
-
-  /// The message's clock time, shown past the actions: a mouse has no
-  /// sideways swipe to bring the times in (#400).
-  final String time;
-
-  /// Gets the React button's global rect, for the picker to open beside.
-  /// Null where the network takes no reactions (#35).
-  final ValueChanged<Rect>? onReact;
-
-  /// Null where the network carries no replies (#402).
-  final VoidCallback? onReply;
-
-  /// Gets the More button's global rect, for the menu to open beside.
-  final ValueChanged<Rect> onMore;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext c) {
-    final hover = useState(false);
-    final cs = Theme.of(c).colorScheme;
-    // On a phone the bar never shows, and the room it keeps would narrow
-    // every bubble (Parker 12-08).
-    if (!c.canHover) return child;
-    Widget action(IconData icon, String tip, ValueChanged<Rect> onTap) =>
-        Builder(
-          builder: (b) => IconButton(
-            tooltip: tip,
-            onPressed: () {
-              final box = b.findRenderObject()! as RenderBox;
-              onTap(box.localToGlobal(Offset.zero) & box.size);
-            },
-            iconSize: 18,
-            visualDensity: VisualDensity.compact,
-            style: IconButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-            icon: Icon(icon),
-          ),
-        );
-    final stamp = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Text(
-        time,
-        maxLines: 1,
-        softWrap: false,
-        style: type(12, FontWeight.w500, c.muted).merge(figures),
-      ),
-    );
-    final bar = AnimatedOpacity(
-      opacity: hover.value ? 1 : 0,
-      duration: c.motion,
-      child: IgnorePointer(
-        ignoring: !hover.value,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (own) stamp,
-            if (onReact case final react?)
-              action(Symbols.add_reaction_rounded, "React", react),
-            if (onReply case final reply?)
-              action(Symbols.reply_rounded, "Reply", (_) => reply()),
-            action(Symbols.more_vert_rounded, "More", onMore),
-            if (!own) stamp,
-          ],
-        ),
-      ),
-    );
-    return MouseRegion(
-      onEnter: (_) => hover.value = true,
-      onExit: (_) {
-        hover.value = false;
-        onLeave?.call();
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (own) bar,
-          Flexible(
-            child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
-          ),
-          if (!own) bar,
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<bool>("own", own))
-      ..add(StringProperty("time", time))
-      ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
-      ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
-  }
-}
-
-/// A picked mention in the composer: an M3 input chip, face and short name,
-/// that the caret steps over and backspace deletes whole.
-class _MentionPill extends StatelessWidget {
-  const new({required this.session, required this.mention});
-  final LoomSession session;
-  final Mention mention;
-
-  @override
-  Widget build(BuildContext c) {
-    final s = Theme.of(c).colorScheme;
-    return Container(
-      height: 24,
-      margin: const EdgeInsets.symmetric(horizontal: 1),
-      padding: const EdgeInsetsDirectional.fromSTEB(2, 2, 8, 2),
-      decoration: BoxDecoration(
-        color: s.secondaryContainer,
-        borderRadius: const BorderRadius.all(Radius.circular(12)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 4,
-        children: [
-          _SenderFace(
-            session: session,
-            name: mention.label,
-            avatar: mention.avatar,
-            size: 20,
-          ),
-          Text(
-            mention.label,
-            style: type(14, FontWeight.w500, s.onSecondaryContainer),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Mention>("mention", mention));
-  }
-}
-
-/// The @ picker: an M3 menu surface with a row per person (face, short
-/// name, handle) and the highlighted row tinted.
-/// The picker for a mention being typed. Contacts show as themselves, but
-/// [onPick] gets the room's own profile: its name is what the room is sent.
-class _MentionMenu extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.people,
-    required this.highlight,
-    required this.onPick,
-  });
-  final LoomSession session;
-  final List<Typer> people;
-  final int highlight;
-  final ValueChanged<Typer> onPick;
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final s = Theme.of(c).colorScheme;
-    final profiles = ref.watch(profilesProvider(session));
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 240, maxWidth: 360),
-      child: Material(
-        color: s.surfaceContainer,
-        elevation: 3,
-        shadowColor: Colors.black,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (i, (p, raw)) in [
-                for (final t in people) (profiles.typer(t), t),
-              ].indexed)
-                InkWell(
-                  onTap: () => onPick(raw),
-                  child: Container(
-                    height: 48,
-                    color: i == highlight
-                        ? s.onSurface.withValues(alpha: .1)
-                        : null,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      spacing: 12,
-                      children: [
-                        _SenderFace(
-                          session: session,
-                          name: p.name,
-                          avatar: p.avatar,
-                          size: 28,
-                        ),
-                        Flexible(
-                          child: Text(
-                            mentionLabel(p.name, p.userId),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: type(14, FontWeight.w500, s.onSurface),
-                          ),
-                        ),
-                        Flexible(
-                          child: Text(
-                            p.userId,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: type(12, FontWeight.w400, c.muted),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(IterableProperty<Typer>("people", people))
-      ..add(IntProperty("highlight", highlight))
-      ..add(ObjectFlagProperty<ValueChanged<Typer>>.has("onPick", onPick));
-  }
-}
 
 /// The chat a timeline row belongs to, and the pane width its bubbles size
 /// to: a row rebuilds with its data or a new width, not with the screen.
@@ -5482,60 +4366,5 @@ class _TimelineRow extends ConsumerWidget {
     if (row == null) return const SizedBox.shrink();
     // Slides with every other row when times are swiped into view (#400).
     return TimeShift(child: screen._row(c, row, start: start));
-  }
-}
-
-enum _HeaderMenuAction { media, ghost, settings }
-
-class _HeaderCallButton extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.person,
-    required this.current,
-  });
-  final LoomSession session;
-  final Contact person;
-
-  /// The network in use, whose number leads the picker.
-  final Endpoint current;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final dialer = ref.watch(dialerProvider);
-    final options = ref.watch(
-      addressBookProvider(session).select((book) {
-        final id = book.store.root(person.id);
-        return callOptions(
-          dialer: dialer,
-          handles: book.handles(id),
-          routes: person.routes,
-          labels: book.handleLabels(id),
-          current: [
-            current.handle,
-            ...?book.rooms
-                .where((r) => r.id == current.roomId)
-                .firstOrNull
-                ?.dmIdentifiers,
-          ],
-        );
-      }),
-    );
-    return CallMenu(
-      options: options,
-      builder: (_, call) => IconButton(
-        tooltip: "Call",
-        icon: const Icon(Symbols.call_rounded),
-        onPressed: call,
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person))
-      ..add(DiagnosticsProperty<Endpoint>("current", current));
   }
 }

@@ -1,0 +1,162 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, IterableProperty;
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../people/application/address_book.dart";
+import "../../session/domain/session.dart";
+import "../application/timeline.dart";
+import "bubble_style.dart";
+import "sender_face.dart";
+
+/// "Ava is typing…", "Ava and Eli are typing…", "3 people are typing…".
+String typingLine(List<String> names) => switch (names) {
+  [final a] => "$a is typing…",
+  [final a, final b] => "$a and $b are typing…",
+  _ => "${names.length} people are typing…",
+};
+
+/// Who is typing in the person's rooms: the chips (in [chips] order) with
+/// someone typing, and the typers in the shown room, or in all of them when
+/// [shown] is null. Each caller watches typing itself (the header line, the
+/// chips, the typing bubble), so a typing notice rebuilds only those.
+({List<Endpoint> routes, List<Typer> typers}) watchTyping(
+  WidgetRef ref,
+  LoomSession session,
+  List<Endpoint> personRoutes,
+  List<Endpoint> chips,
+  String? shown,
+) {
+  final profiles = ref.watch(profilesProvider(session));
+  final byRoom = {
+    for (final r in personRoutes)
+      r.roomId: ref.watch(typingProvider(session, r.roomId)).value,
+  };
+  final routes = chips
+      .where((r) => byRoom[r.roomId]?.isNotEmpty ?? false)
+      .toList();
+  return (
+    routes: routes,
+    typers: {
+      for (final r in routes)
+        if (shown == null || shown == r.roomId)
+          ...?byRoom[r.roomId]?.map(profiles.typer),
+    }.toList(),
+  );
+}
+
+/// stock2, 7: three dots in a received bubble, where their message lands.
+/// The dots pulse in turn; with reduced motion they stay still.
+class TypingBubble extends HookWidget {
+  const new({super.key, this.face});
+
+  /// The typer's face in groups (stock2, 7); DMs have none.
+  final Widget? face;
+
+  @override
+  Widget build(BuildContext c) {
+    final still = MediaQuery.disableAnimationsOf(c);
+    final t = useAnimationController(
+      duration: const Duration(milliseconds: 1200),
+    );
+    useEffect(() {
+      if (!still) t.repeat();
+      return null;
+    }, [still]);
+    final v = useAnimation(t);
+    final dot = Theme.of(c).colorScheme.onSurfaceVariant;
+    return Semantics(
+      label: "Typing",
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: faceRow(
+            face,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              decoration: BoxDecoration(
+                color: receivedFill(c),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 5,
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dot.withValues(
+                          alpha: still
+                              ? .7
+                              : .35 + .65 * _pulse((v - i / 6) % 1),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Who is typing in a group: up to three faces, the first in front and
+/// each next one tucked 12 dp behind it, each ringed in the background so
+/// they read apart. An initial stands in for a missing photo.
+class TypingFaces extends StatelessWidget {
+  const new({super.key, required this.session, required this.typers});
+  final LoomSession session;
+  final List<Typer> typers;
+
+  @override
+  Widget build(BuildContext c) {
+    final shown = typers.take(3).toList();
+    final ring = Theme.of(c).scaffoldBackgroundColor;
+    return SizedBox(
+      width: 28 + 16.0 * (shown.length - 1),
+      height: 28,
+      child: Stack(
+        children: [
+          for (final (i, t) in shown.indexed.toList().reversed)
+            Positioned(
+              left: 16.0 * i,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: shown.length > 1
+                      ? Border.all(color: ring, width: 1.5)
+                      : null,
+                ),
+                child: Tooltip(
+                  message: t.name,
+                  child: SenderFace(
+                    session: session,
+                    name: t.name,
+                    avatar: t.avatar,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<LoomSession>("session", session))
+      ..add(IterableProperty<Typer>("typers", typers));
+  }
+}
+
+/// 0 to 1 and back over the first half of the cycle, then rest.
+double _pulse(double x) => x < .5 ? 1 - (x * 4 - 1).abs() : 0;

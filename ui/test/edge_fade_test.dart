@@ -153,7 +153,7 @@ void main() {
         // on its way to the bar.
         final label = t.getRect(
           find.byWidgetPredicate(
-            (w) => w.runtimeType.toString() == "_SendLabel",
+            (w) => w.runtimeType.toString() == "SendLabel",
           ),
         );
         check(label.bottom).isLessOrEqual(bar.top);
@@ -163,7 +163,7 @@ void main() {
           find
               .descendant(
                 of: find.byWidgetPredicate(
-                  (w) => w.runtimeType.toString() == "_SendLabel",
+                  (w) => w.runtimeType.toString() == "SendLabel",
                 ),
                 matching: find.byType(RichText),
               )

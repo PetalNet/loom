@@ -2,6 +2,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        FlagProperty,
         IntProperty,
         ObjectFlagProperty,
         StringProperty;
@@ -124,5 +125,56 @@ class JumpDown extends StatelessWidget {
     properties
       ..add(IntProperty("count", count))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}
+
+/// The pill that jumps to the first unread message (jumpdown2, P2).
+class JumpPill extends StatelessWidget {
+  const new(this.label, {super.key, required this.onTap, this.down = false});
+  final String label;
+  final VoidCallback onTap;
+
+  /// The unread is below the view, not up in history.
+  final bool down;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Theme.of(c).colorScheme;
+    return Material(
+      color: s.surfaceContainerHigh,
+      shape: const StadiumBorder(),
+      elevation: 1,
+      shadowColor: Colors.black,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              Icon(
+                down
+                    ? Symbols.arrow_downward_rounded
+                    : Symbols.arrow_upward_rounded,
+                size: 18,
+                color: s.onSurface,
+              ),
+              Text(label, style: type(13, FontWeight.w500, s.onSurface)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("label", label))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
+      ..add(FlagProperty("down", value: down, ifTrue: "down"));
   }
 }

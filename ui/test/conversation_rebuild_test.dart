@@ -57,7 +57,7 @@ void main() {
         w.key!: w,
     };
     Finder bubble() => find.byWidgetPredicate(
-      (w) => w.runtimeType.toString() == "_TypingBubble",
+      (w) => w.runtimeType.toString() == "TypingBubble",
     );
     TextField composer() => t.widget<TextField>(find.byType(TextField));
     final before = rows();
