@@ -2,14 +2,17 @@ import "dart:async";
 import "dart:math" as math;
 import "dart:ui" show ImageFilter;
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         FlagProperty,
         IterableProperty,
-        ObjectFlagProperty;
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter/services.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -19,8 +22,10 @@ import "../../../components/context_menu.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/unfold.dart";
 import "../../session/domain/session.dart";
+import "../application/members.dart";
 import "body_blocks.dart";
 import "bubble_style.dart";
+import "chat_visuals.dart";
 import "html_body.dart";
 import "select_text.dart";
 
@@ -63,14 +68,17 @@ enum MessageAction implements MessageChoice {
 /// the lifted bubble, and a 220 dp menu, over the chat blurred under a scrim.
 const quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
 
-/// A text bubble as the mocks draw it, for the long-press lift and the
-/// confirm dialog. Yours is primaryContainer, theirs surfaceContainerHigh.
+/// A text bubble as the timeline draws it, for the long-press lift and the
+/// confirm dialog. Yours is primaryContainer, theirs surfaceContainerHigh,
+/// and one that calls on you carries the timeline's wash (#239).
 class PlainBubble extends StatelessWidget {
   const new(
     this.text, {
     required this.own,
     this.html,
     this.session,
+    this.room,
+    this.mention = false,
     this.shadow = false,
     super.key,
   });
@@ -83,27 +91,43 @@ class PlainBubble extends StatelessWidget {
 
   /// The message's HTML, drawn as in the timeline (#29).
   final String? html;
+
+  /// The message's room, whose people give its mention pills their names
+  /// and faces, as in the timeline.
+  final String? room;
+
+  /// The message calls on this account: the timeline's mention fill.
+  final bool mention;
   final bool shadow;
 
   @override
   Widget build(BuildContext c) {
-    final ColorScheme s = Theme.of(c).colorScheme;
-    final TextStyle style = bubbleText(
-      own ? s.onPrimaryContainer : s.onSurface,
-    );
-    final List<BodyBlock>? rich = html == null
-        ? null
-        : htmlBlocks(
-            html!,
-            style,
-            link: own ? s.onPrimaryContainer : s.primary,
-            session: session,
-          );
+    final s = Theme.of(c).colorScheme;
+    final style = bubbleText(own ? s.onPrimaryContainer : s.onSurface);
+    Widget body(IList<Typer>? people) {
+      final rich = html == null
+          ? null
+          : htmlBlocks(
+              html!,
+              style,
+              link: own ? s.onPrimaryContainer : s.primary,
+              session: session,
+              me: session?.userId(),
+              mentioned: (id) =>
+                  people?.where((p) => p.userId == id).firstOrNull,
+            );
+      return rich == null ? Text(text, style: style) : BodyBlocks(rich);
+    }
+
     return Container(
       constraints: const BoxConstraints(maxWidth: 480),
       padding: bubblePadding,
       decoration: BoxDecoration(
-        color: own ? s.primaryContainer : s.surfaceContainerHigh,
+        color: own
+            ? s.primaryContainer
+            : mention
+            ? mentionFill(s)
+            : s.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(20),
         boxShadow: shadow
             ? const [
@@ -115,7 +139,16 @@ class PlainBubble extends StatelessWidget {
               ]
             : null,
       ),
-      child: rich == null ? Text(text, style: style) : BodyBlocks(rich),
+      // Only a message that mentions someone needs the room's people.
+      child: switch ((session, room)) {
+        (final session?, final room?)
+            when (html ?? "").contains("matrix.to/#/") =>
+          Consumer(
+            builder: (_, ref, _) =>
+                body(ref.watch(shownMembersProvider((session, room)))),
+          ),
+        _ => body(null),
+      },
     );
   }
 
@@ -127,6 +160,8 @@ class PlainBubble extends StatelessWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<String?>("html", html))
       ..add(DiagnosticsProperty<bool>("shadow", shadow))
+      ..add(DiagnosticsProperty<bool>("mention", mention))
+      ..add(StringProperty("room", room))
       ..add(DiagnosticsProperty<LoomSession?>("session", session));
   }
 }
@@ -454,6 +489,8 @@ class _MessageMenuState extends State<_MessageMenu> {
           own: own,
           html: widget.event.html,
           session: widget.session,
+          room: widget.event.roomId,
+          mention: widget.event.mentionsMe,
           shadow: true,
         ),
       ),

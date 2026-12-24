@@ -218,6 +218,8 @@ class MessageDialogs extends _$MessageDialogs {
               own: own,
               html: e.html,
               session: _session,
+              room: e.roomId,
+              mention: e.mentionsMe,
             ),
           ),
           network: net,

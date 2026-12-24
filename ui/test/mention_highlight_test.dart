@@ -1,6 +1,9 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/mentions.dart";
+import "package:loom_ui_shell/src/features/conversation/application/members.dart";
 import "package:loom_ui_shell/src/features/conversation/data/event_cache.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/body_blocks.dart";
@@ -8,6 +11,8 @@ import "package:loom_ui_shell/src/features/conversation/presentation/chat_visual
 import "package:loom_ui_shell/src/features/conversation/presentation/html_body.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/inline_image.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -182,5 +187,79 @@ void main() {
     check(fill()).equals(colors.surfaceContainerHigh);
     // The tint changes nothing about the bubble's size.
     check(t.getSize(find.byType(Container))).equals(tinted);
+  });
+
+  testWidgets("held, a message that calls on you lifts as the bubble it was", (
+    t,
+  ) async {
+    final session = MockLoom();
+    final me = session.userId();
+    late ColorScheme colors;
+    // The timeline's own words for the message, for the lift to match.
+    late List<MentionSpan> inTimeline;
+    Typer? known(String id) => id == "@odd:x"
+        ? const Typer(userId: "@odd:x", name: "Oddny | away")
+        : null;
+    final html =
+        'ask <a href="https://matrix.to/#/$me">you</a> or '
+        '<a href="https://matrix.to/#/@odd:x">@odd:x</a>';
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          shownMembersProvider((session, "!room:x")).overrideWithValue(
+            const IListConst([Typer(userId: "@odd:x", name: "Oddny | away")]),
+          ),
+        ],
+        child: MaterialApp(
+          home: Builder(
+            builder: (c) {
+              colors = Theme.of(c).colorScheme;
+              inTimeline = _pills(
+                htmlBlocks(
+                  html,
+                  _style,
+                  link: _link,
+                  me: me,
+                  mentioned: known,
+                )!,
+              );
+              return Center(
+                child: PlainBubble(
+                  "ask you or Oddny",
+                  own: false,
+                  html: html,
+                  session: session,
+                  room: "!room:x",
+                  mention: true,
+                  shadow: true,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    final fill =
+        (t
+                    .widget<Container>(
+                      find
+                          .descendant(
+                            of: find.byType(PlainBubble),
+                            matching: find.byType(Container),
+                          )
+                          .first,
+                    )
+                    .decoration!
+                as BoxDecoration)
+            .color;
+    check(fill).equals(mentionFill(colors));
+    final pills = t.widgetList<MentionPill>(find.byType(MentionPill)).toList();
+    // The same names and the same marked pill as in the timeline, so the
+    // line wraps where it did.
+    check(pills.map((p) => p.label)).deepEquals(inTimeline.map((p) => p.label));
+    check(pills.map((p) => p.label)).deepEquals(["you", "Oddny"]);
+    check(pills.map((p) => p.me)).deepEquals([true, false]);
+    check(t.takeException()).isNull();
   });
 }
