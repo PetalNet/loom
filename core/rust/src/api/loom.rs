@@ -153,10 +153,13 @@ pub struct RoomPins {
 }
 
 /// Where a chat went when its room was upgraded (#246): the room that
-/// replaced it, and whether this account is in that room yet.
+/// replaced it, whether this account is in that room yet, and whether that
+/// room names this one back (`linked`). Without `linked` the new room is
+/// only the old room's claim.
 pub struct RoomMove {
     pub successor: String,
     pub joined: bool,
+    pub linked: bool,
 }
 
 /// What another person's server says of them (#251): online now, or when
@@ -1165,6 +1168,7 @@ impl LoomSession {
                 sink.add(to.map(|m| RoomMove {
                     successor: m.successor,
                     joined: m.joined,
+                    linked: m.linked,
                 }))
                 .is_ok()
             })

@@ -7,10 +7,15 @@
 //!
 //! - A tombstone counts only when whoever sent it has the power to send one
 //!   in that room.
-//! - The old room leaves the room list only once this account is in the new
-//!   room and the new room's `m.room.create` names the old one back. A
-//!   tombstone that points at some other room this account is in hides
-//!   nothing, and neither does a room that claims to replace one.
+//! - The two rooms count as one chat's old and new room ([`RoomMove::linked`])
+//!   only once this account is in the new room and the new room's
+//!   `m.room.create` names the old one back. A tombstone that points at some
+//!   other room this account is in links nothing, and neither does a room
+//!   that claims to replace one.
+//! - Nothing here takes a room out of the room list. The old room keeps its
+//!   row, so its history can still be opened and anything still sent there
+//!   is seen; it says where it went in a banner. Its mute, Ghost Mode and
+//!   placement stay its own: the new room is another chat with its own.
 //! - Nothing here joins a room by itself. [`LoomClient::join_successor`]
 //!   runs when the user asks, and joins the one room the tombstone names.
 use crate::{LoomClient, SdkResult, Stale, SubscriptionStop, raw_state};
@@ -35,6 +40,10 @@ pub struct RoomMove {
     pub successor: String,
     /// This account is in that room.
     pub joined: bool,
+    /// That room names this one back as the room it replaced, and this
+    /// account is in it: the upgrade is confirmed from both sides. False
+    /// for a tombstone that points at a room which does not say so.
+    pub linked: bool,
 }
 
 /// A tombstone that counts: see [`tombstone`].
@@ -66,15 +75,12 @@ async fn tombstone(room: &matrix_sdk::Room) -> Option<Tombstone> {
         .then_some(Tombstone { successor, sender })
 }
 
-/// Whether the room list leaves this room out: it was upgraded, this account
-/// is in the room that replaced it, and that room names this one as the
-/// room it replaced.
-pub(crate) async fn replaced(room: &matrix_sdk::Room) -> bool {
-    let Some(Tombstone { successor, .. }) = tombstone(room).await else {
-        return false;
-    };
+/// Whether `successor` is confirmed as the room that replaced `room`: this
+/// account is in it, and it names `room` as the room it replaced. Rooms
+/// that name each other in a ring confirm nothing.
+fn linked(room: &matrix_sdk::Room, successor: &RoomId) -> bool {
     let client = room.client();
-    let Some(next) = client.get_room(&successor) else {
+    let Some(next) = client.get_room(successor) else {
         return false;
     };
     if next.state() != RoomState::Joined
@@ -84,8 +90,7 @@ pub(crate) async fn replaced(room: &matrix_sdk::Room) -> bool {
     {
         return false;
     }
-    // Rooms that name each other in a ring would each hide the one before,
-    // and all of them would be gone.
+    // Rooms that name each other in a ring are not an upgrade.
     let mut at = next;
     for _ in 0..CHAIN_LIMIT {
         let Some(on) = at.successor_room() else {
@@ -109,6 +114,7 @@ async fn move_of(room: &matrix_sdk::Room) -> Option<RoomMove> {
         .get_room(&successor)
         .is_some_and(|next| next.state() == RoomState::Joined);
     Some(RoomMove {
+        linked: linked(room, &successor),
         successor: successor.into(),
         joined,
     })
@@ -280,7 +286,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upgraded_room_leaves_the_list_once_this_account_is_in_the_room_that_names_it() {
+    async fn an_upgrade_is_confirmed_once_this_account_is_in_the_room_that_names_it_and_hides_nothing()
+     {
         let (server, client, loom, me) = client().await;
         let joins = count_joins(&server).await;
         sync(
@@ -296,7 +303,8 @@ mod tests {
             loom.room_move(ROOM).await.unwrap(),
             Some(RoomMove {
                 successor: NEW.into(),
-                joined: false
+                joined: false,
+                linked: false,
             })
         );
         sync(
@@ -305,12 +313,15 @@ mod tests {
             json!({"join": {NEW: state(&me, Some(ROOM), vec![])}}),
         )
         .await;
-        assert_eq!(listed(&loom).await, [NEW]);
+        // The old room keeps its row: its history stays within reach, and
+        // whatever is still sent there is seen.
+        assert_eq!(listed(&loom).await, [NEW, ROOM]);
         assert_eq!(
             loom.room_move(ROOM).await.unwrap(),
             Some(RoomMove {
                 successor: NEW.into(),
-                joined: true
+                joined: true,
+                linked: true,
             })
         );
         assert_eq!(loom.room_move(NEW).await.unwrap(), None);
@@ -340,10 +351,10 @@ mod tests {
     }
 
     /// Whoever may send a tombstone can point it at any room. A room this
-    /// account is in for other reasons does not make the old one go away,
-    /// and a room that claims to replace another hides nothing either.
+    /// account is in for other reasons is not confirmed as its new room, and
+    /// neither is a room for claiming to replace another.
     #[tokio::test]
-    async fn a_tombstone_and_a_predecessor_each_hide_nothing_alone() {
+    async fn a_tombstone_and_a_predecessor_each_confirm_nothing_alone() {
         let (server, client, loom, me) = client().await;
         sync(
             &server,
@@ -361,7 +372,8 @@ mod tests {
             loom.room_move(ROOM).await.unwrap(),
             Some(RoomMove {
                 successor: FAMILY.into(),
-                joined: true
+                joined: true,
+                linked: false,
             })
         );
         assert_eq!(loom.room_move(FAMILY).await.unwrap(), None);
@@ -380,6 +392,13 @@ mod tests {
         )
         .await;
         assert_eq!(listed(&loom).await, [NEW, ROOM]);
+        // The SDK drops a tombstone that closes a ring, so which of the two
+        // still says it moved depends on the order they came in. Neither is
+        // ever confirmed.
+        for old in [ROOM, NEW] {
+            let to = loom.room_move(old).await.unwrap();
+            assert!(to.is_none_or(|to| to.joined && !to.linked), "{old}");
+        }
         // A room cannot replace itself.
         let (server, client, loom, me) = self::client().await;
         sync(
@@ -429,7 +448,8 @@ mod tests {
             next().await,
             Some(RoomMove {
                 successor: NEW.into(),
-                joined: false
+                joined: false,
+                linked: false,
             })
         );
         assert!(joins.lock().unwrap().is_empty());
@@ -444,8 +464,51 @@ mod tests {
             next().await,
             Some(RoomMove {
                 successor: NEW.into(),
-                joined: true
+                joined: true,
+                linked: false,
             })
         );
+    }
+    /// A chat upgraded more than once: each step is confirmed on its own,
+    /// and a run of upgrades longer than is ever followed still ends.
+    #[tokio::test]
+    async fn a_chain_of_upgrades_is_followed_one_step_at_a_time_and_ends() {
+        let (server, client, loom, me) = client().await;
+        let id = |i: usize| format!("!walks{i}:loom.test");
+        let mut rooms = serde_json::Map::new();
+        let last = super::CHAIN_LIMIT + 4;
+        for i in 0..=last {
+            let before = (i > 0).then(|| id(i - 1));
+            let more = if i < last {
+                vec![tombstone("@noor:loom.test", &id(i + 1))]
+            } else {
+                vec![]
+            };
+            rooms.insert(id(i), state(&me, before.as_deref(), more));
+        }
+        sync(&server, &client, json!({"join": rooms})).await;
+        let moved = |i: usize| {
+            let loom = &loom;
+            async move { loom.room_move(&id(i)).await.unwrap() }
+        };
+        // The newest step but one: confirmed.
+        assert_eq!(
+            moved(last - 1).await,
+            Some(RoomMove {
+                successor: id(last),
+                joined: true,
+                linked: true,
+            })
+        );
+        // The oldest has more upgrades after it than are walked: it still
+        // says where its own tombstone points, and the walk stops.
+        let first = tokio::time::timeout(std::time::Duration::from_secs(10), moved(0))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.successor, id(1));
+        assert!(first.joined && !first.linked);
+        assert_eq!(moved(last).await, None);
+        assert_eq!(listed(&loom).await.len(), last + 1);
     }
 }

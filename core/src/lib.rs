@@ -17,6 +17,7 @@ mod drafts;
 pub mod edits;
 mod outbox;
 pub mod search;
+mod photo;
 pub mod pins;
 pub mod presence;
 pub mod room_details;
@@ -1285,14 +1286,6 @@ impl LoomClient {
                     .ok()
                     .flatten()
                     .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok());
-                // A room that was upgraded gives way to the room that
-                // replaced it (#246). Few rooms carry a tombstone, and only
-                // those are looked at.
-                for room in client.joined_rooms() {
-                    if room.is_tombstoned() && upgrade::replaced(&room).await {
-                        out.retain(|row| row.id != room.room_id().as_str());
-                    }
-                }
                 apply_favourites_order(&mut out, favourites.as_ref());
                 // Newest message first, by the time each row shows. Ranking
                 // by homeserver sequence put rows out of time order wherever

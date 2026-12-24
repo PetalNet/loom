@@ -68,16 +68,34 @@ pub fn clean_topic(raw: &str) -> Option<String> {
 }
 
 /// Bidirectional overrides, embeddings and isolates, and invisible marks: a
-/// topic using them can read as something other than what was typed.
+/// topic using them can read as something other than what was typed. The
+/// two joiners (U+200C, U+200D) stay: Persian words and family emoji are
+/// written with them.
 pub(crate) fn reorders(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'..='\u{200f}'
+        '\u{200b}'
+            | '\u{200e}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{2069}'
             | '\u{feff}'
             | '\u{061c}'
     )
+}
+
+/// The Matrix ID typed into the invite box, or an error for anything that
+/// is not exactly one: `@name:server` in visible ASCII, with nothing
+/// around it and no character that could make it read as another ID.
+pub fn invitee(typed: &str) -> Result<matrix_sdk::ruma::OwnedUserId> {
+    let bad = || anyhow::anyhow!("Not a Matrix user ID");
+    ensure!(
+        typed.len() <= 255 && typed.chars().all(|c| c.is_ascii_graphic()),
+        bad()
+    );
+    let user = UserId::parse(typed).map_err(|_| bad())?;
+    user.validate_historical().map_err(|_| bad())?;
+    ensure!(!user.localpart().is_empty(), bad());
+    Ok(user)
 }
 
 fn permissions(levels: &RoomPowerLevels, me: &UserId) -> (bool, bool, bool) {
@@ -110,7 +128,10 @@ impl LoomClient {
 
     /// Renames the room for everyone in it (`m.room.name`).
     pub async fn set_room_name(&self, room_id: &str, name: &str) -> Result<()> {
-        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control() && !reorders(*c))
+            .collect();
         let name = name.trim();
         ensure!(!name.is_empty(), "Empty chat name");
         ensure!(name.chars().count() <= NAME_LIMIT, "That name is too long");
@@ -119,19 +140,11 @@ impl LoomClient {
     }
 
     /// Uploads a PNG or JPEG and makes it the room's photo for everyone
-    /// (`m.room.avatar`).
+    /// (`m.room.avatar`). The file's metadata is taken out first: a room's
+    /// photo is kept by every member's server.
     pub async fn set_room_avatar(&self, room_id: &str, bytes: Vec<u8>) -> Result<()> {
-        ensure!(
-            bytes.len() <= 5 * 1024 * 1024,
-            "Maximum avatar size is 5 MiB"
-        );
-        let image_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            mime::IMAGE_PNG
-        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            mime::IMAGE_JPEG
-        } else {
-            anyhow::bail!("Expected a PNG or JPEG")
-        };
+        // Without where it was taken, on what, and any notes in the file.
+        let (image_type, bytes) = crate::photo::without_metadata(&bytes)?;
         self.room(room_id)?
             .upload_avatar(&image_type, bytes, None)
             .await
@@ -139,12 +152,23 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Invites a Matrix account to the room.
+    /// Invites a Matrix account to the room. The ID is taken only as a
+    /// whole, plain Matrix ID, and this account's power to invite is read
+    /// again here, whatever the page showed.
     pub async fn invite_to_room(&self, room_id: &str, user_id: &str) -> Result<()> {
-        let user =
-            UserId::parse(user_id.trim()).map_err(|_| anyhow::anyhow!("Not a Matrix user ID"))?;
+        let user = invitee(user_id)?;
         let room = self.room(room_id)?;
+        ensure!(
+            room.state() == matrix_sdk::RoomState::Joined,
+            "You are not in this chat"
+        );
         ensure!(room.own_user_id() != user, "You are already in this chat");
+        ensure!(
+            room.power_levels()
+                .await
+                .is_ok_and(|levels| levels.user_can_invite(room.own_user_id())),
+            "You can't invite people to this chat"
+        );
         room.invite_user_by_id(&user).await.sdk()
     }
 
@@ -208,6 +232,13 @@ mod topic_tests {
             clean_topic("a\u{0}b\u{7}c\u{200b}d\u{2066}e\u{feff}").as_deref(),
             Some("abcde")
         );
+        // Joiners are part of how these are written.
+        for kept in [
+            "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+            "\u{1f468}\u{200d}\u{1f467}",
+        ] {
+            assert_eq!(clean_topic(kept).as_deref(), Some(kept));
+        }
     }
 
     #[test]
@@ -286,6 +317,10 @@ pub(crate) mod tests {
         client.sync_once(Default::default()).await.unwrap();
     }
 
+    fn holds(bytes: &[u8], text: &str) -> bool {
+        bytes.windows(text.len()).any(|w| w == text.as_bytes())
+    }
+
     fn levels(me: &str, mine: i64, state_default: i64, invite: i64) -> Value {
         json!({"type": "m.room.power_levels", "state_key": "",
             "content": {"users": {"@noor:loom.test": 100, me: mine},
@@ -341,7 +376,7 @@ pub(crate) mod tests {
             .await;
         assert!(loom.set_room_name(ROOM, "  \n ").await.is_err());
         assert!(loom.set_room_name(ROOM, &"n".repeat(300)).await.is_err());
-        loom.set_room_name(ROOM, "  Weekend\u{0} walks\n")
+        loom.set_room_name(ROOM, "  Weekend\u{0}\u{202e} walks\n")
             .await
             .unwrap();
     }
@@ -356,13 +391,17 @@ pub(crate) mod tests {
             )
             .mount(server.server())
             .await;
+        // What reaches the server, which every member's server then keeps.
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let seen = sent.clone();
         Mock::given(method("POST"))
             .and(path_regex(r".*/media/v3/upload$"))
-            .respond_with(
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body.clone());
                 ResponseTemplate::new(200)
-                    .set_body_json(json!({"content_uri": "mxc://loom.test/photo"})),
-            )
-            .expect(1)
+                    .set_body_json(json!({"content_uri": "mxc://loom.test/photo"}))
+            })
+            .expect(2)
             .mount(server.server())
             .await;
         Mock::given(method("PUT"))
@@ -370,10 +409,15 @@ pub(crate) mod tests {
             .respond_with(|req: &Request| {
                 let body: Value = req.body_json().unwrap();
                 assert_eq!(body["url"], "mxc://loom.test/photo");
-                assert_eq!(body["info"]["mimetype"], "image/png");
+                assert!(
+                    body["info"]["mimetype"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("image/")
+                );
                 ResponseTemplate::new(200).set_body_json(json!({"event_id": "$photo"}))
             })
-            .expect(1)
+            .expect(2)
             .mount(server.server())
             .await;
         assert!(
@@ -381,14 +425,35 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
-        loom.set_room_avatar(ROOM, b"\x89PNG\r\n\x1a\nrest".to_vec())
-            .await
-            .unwrap();
+        // A file that only starts like a PNG can't be cleaned, so it is
+        // not sent.
+        assert!(
+            loom.set_room_avatar(ROOM, b"\x89PNG\r\n\x1a\nrest".to_vec())
+                .await
+                .is_err()
+        );
+        // The picker's file carries where it was taken, on what, and notes.
+        let png = crate::photo::tests::png_with_metadata();
+        let jpeg = crate::photo::tests::jpeg_with_metadata(6);
+        assert!(holds(&png, "tEXt") && holds(&jpeg, "GPS"));
+        loom.set_room_avatar(ROOM, png).await.unwrap();
+        loom.set_room_avatar(ROOM, jpeg).await.unwrap();
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].starts_with(b"\x89PNG") && sent[1].starts_with(&[0xff, 0xd8]));
+        for upload in &sent {
+            for gone in [
+                "GPS", "Cam", "made-up", "tEXt", "iTXt", "zTXt", "eXIf", "xmpmeta",
+            ] {
+                assert!(!holds(upload, gone), "{gone}");
+            }
+        }
     }
 
     #[tokio::test]
     async fn invite_names_one_matrix_account() {
-        let (server, client, loom) = joined(vec![]).await;
+        // Anyone may invite here.
+        let (server, client, loom) = joined(vec![levels("@theo:loom.test", 0, 50, 0)]).await;
         Mock::given(method("POST"))
             .and(path_regex(r".*/rooms/.*/invite$"))
             .and(body_json(json!({"user_id": "@theo:loom.test"})))
@@ -396,12 +461,53 @@ pub(crate) mod tests {
             .expect(1)
             .mount(server.server())
             .await;
-        assert!(loom.invite_to_room(ROOM, "theo").await.is_err());
         let me = client.user_id().unwrap().to_string();
         assert!(loom.invite_to_room(ROOM, &me).await.is_err());
-        loom.invite_to_room(ROOM, " @theo:loom.test ")
+        // Only a whole, plain Matrix ID names someone: nothing around it,
+        // nothing invisible in it, no second ID after it.
+        for wrong in [
+            "theo",
+            "@theo",
+            "theo:loom.test",
+            "@:loom.test",
+            " @theo:loom.test",
+            "@theo:loom.test\n",
+            "@theo:loom.test @mallory:evil.test",
+            "@theo\u{202e}:loom.test",
+            "@the\u{200b}o:loom.test",
+            "@th\u{435}o:loom.test",
+            "@theo:loom.test\u{0}",
+            "@theo:loom.test/../x",
+            "#walks:loom.test",
+            "!walks:loom.test",
+        ] {
+            assert!(loom.invite_to_room(ROOM, wrong).await.is_err(), "{wrong:?}");
+        }
+        assert!(super::invitee(&format!("@{}:loom.test", "a".repeat(250))).is_err());
+        loom.invite_to_room(ROOM, "@theo:loom.test").await.unwrap();
+    }
+
+    /// The page offers Invite only with the power to; the core reads the
+    /// power levels again when asked, so a stale page invites nobody.
+    #[tokio::test]
+    async fn invite_is_refused_without_the_power_to_invite() {
+        let server = MatrixMockServer::new().await;
+        let me = server
+            .client_builder()
+            .build()
             .await
-            .unwrap();
+            .user_id()
+            .unwrap()
+            .to_string();
+        drop(server);
+        let (server, _client, loom) = joined(vec![levels(&me, 0, 50, 50)]).await;
+        Mock::given(method("POST"))
+            .and(path_regex(r".*/rooms/.*/invite$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(0)
+            .mount(server.server())
+            .await;
+        assert!(loom.invite_to_room(ROOM, "@theo:loom.test").await.is_err());
     }
 
     /// The room's creator writes `m.room.create`, so a predecessor named

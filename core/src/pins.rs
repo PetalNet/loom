@@ -4,12 +4,18 @@
 //!
 //! The list is room state, which anyone with the power to send it writes.
 //! Nothing in it is followed out of the room: each ID is asked for in this
-//! room only, the SDK loads no more than its newest 128, and what the banner
-//! is given is one cleaned line per message.
+//! room only, no more than the newest [`MAX_PINS`] are given, and what the
+//! banner is given is one cleaned line per message. Pinning and unpinning
+//! read this account's power and the server's current list again when
+//! asked, so neither rests on what a page showed.
 use crate::{LoomClient, SdkResult, SubscriptionStop, is_state, preview_text, profile_name};
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
-use matrix_sdk::ruma::{EventId, events::StateEventType};
+use matrix_sdk::ruma::{
+    EventId, OwnedEventId,
+    api::client::state::get_state_event_for_key,
+    events::{StateEventType, room::pinned_events::RoomPinnedEventsEventContent},
+};
 use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm};
 use matrix_sdk_ui::timeline::{
     MsgLikeKind, RoomExt, TimelineFocus, TimelineItem, TimelineItemContent,
@@ -21,6 +27,10 @@ const LINE_LIMIT: usize = 160;
 
 /// The longest sender name the banner is given, in characters.
 const NAME_LIMIT: usize = 60;
+
+/// The most pinned messages the banner is given, and the most Loom will
+/// leave a room with: a list is room state anyone allowed may grow.
+const MAX_PINS: usize = 100;
 
 /// One pinned message, as the banner shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +97,15 @@ fn pinned(
             .filter(|n| !n.is_empty()),
         sender,
         is_own: ev.is_own(),
-        body: clean_line(&preview_text(content), LINE_LIMIT),
+        body: match content {
+            // Never the ciphertext or why it could not be read.
+            TimelineItemContent::MsgLike(m)
+                if matches!(m.kind, MsgLikeKind::UnableToDecrypt(_)) =>
+            {
+                "Encrypted message".into()
+            }
+            _ => clean_line(&preview_text(content), LINE_LIMIT),
+        },
         ts: ev.timestamp().0.into(),
     })
 }
@@ -134,11 +152,15 @@ impl LoomClient {
             futures_util::pin_mut!(stream);
             let mut sent = None;
             loop {
+                let mut messages: Vec<_> = items
+                    .iter()
+                    .filter_map(|i| pinned(i, &hidden.borrow(), &ignored.borrow()))
+                    .collect();
+                if messages.len() > MAX_PINS {
+                    messages.drain(..messages.len() - MAX_PINS);
+                }
                 let pins = RoomPins {
-                    messages: items
-                        .iter()
-                        .filter_map(|i| pinned(i, &hidden.borrow(), &ignored.borrow()))
-                        .collect(),
+                    messages,
                     can_pin: can_pin(&room).await,
                 };
                 if sent.as_ref() != Some(&pins) {
@@ -165,6 +187,12 @@ impl LoomClient {
 
     /// Pins a message of this room for everyone in it, or unpins it, by
     /// sending the room's list with it added or taken out.
+    ///
+    /// Asked again here, whatever the menu showed: that this account may
+    /// send the list, that a message to pin is one of this room's, and what
+    /// the list is on the server now, so a pin someone else just added is
+    /// kept. Matrix has no "only if unchanged" for state, so a change that
+    /// lands between that read and this write can still be overwritten.
     pub async fn set_pinned(&self, room_id: &str, event_id: &str, on: bool) -> Result<()> {
         let room = self.room(room_id)?;
         let event = EventId::parse(event_id).ok().context("Not a message")?;
@@ -172,12 +200,68 @@ impl LoomClient {
             room.state() == matrix_sdk::RoomState::Joined,
             "You are not in this chat"
         );
-        if on {
-            room.pin_event(&event).await.sdk()?;
-        } else {
-            room.unpin_event(&event).await.sdk()?;
+        ensure!(
+            can_pin(&room).await,
+            "You can't change this chat's pinned messages"
+        );
+        let mut list = self.server_pins(&room).await?;
+        let at = list.iter().position(|id| *id == event);
+        match (on, at) {
+            // Already as asked: nothing to send.
+            (true, Some(_)) | (false, None) => return Ok(()),
+            (false, Some(at)) => {
+                list.remove(at);
+            }
+            (true, None) => {
+                ensure!(
+                    list.len() < MAX_PINS,
+                    "This chat has too many pinned messages"
+                );
+                // Asked for in this room: an ID from anywhere else is not
+                // found, and is not pinned.
+                room.event(&event, None)
+                    .await
+                    .ok()
+                    .context("That message is not in this chat")?;
+                list.push(event);
+            }
         }
+        room.send_state_event(RoomPinnedEventsEventContent::new(list))
+            .await
+            .sdk()?;
         Ok(())
+    }
+
+    /// The room's pinned list as its server has it now; empty when it has
+    /// none. Entries that are not event IDs are dropped.
+    async fn server_pins(&self, room: &matrix_sdk::Room) -> Result<Vec<OwnedEventId>> {
+        let request = get_state_event_for_key::v3::Request::new(
+            room.room_id().to_owned(),
+            StateEventType::RoomPinnedEvents,
+            String::new(),
+        );
+        let content = match self.client.send(request).await {
+            Ok(response) => response
+                .into_content()
+                .deserialize_as_unchecked::<serde_json::Value>()
+                .unwrap_or_default(),
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|e| e.status_code.as_u16() == 404) =>
+            {
+                serde_json::Value::Null
+            }
+            Err(e) => return Err::<Vec<OwnedEventId>, _>(e).sdk(),
+        };
+        let mut list = Vec::new();
+        for id in content["pinned"].as_array().into_iter().flatten() {
+            if let Some(id) = id.as_str().and_then(|id| EventId::parse(id).ok())
+                && !list.contains(&id)
+            {
+                list.push(id);
+            }
+        }
+        Ok(list)
     }
 }
 
@@ -213,7 +297,7 @@ mod tests {
     use serde_json::{Value, json};
     use wiremock::{
         Mock, Request, ResponseTemplate,
-        matchers::{body_json, method, path_regex},
+        matchers::{method, path_regex},
     };
 
     fn levels(me: &str, mine: i64) -> Value {
@@ -374,22 +458,68 @@ mod tests {
         next(&mut rx, |p| p.messages.is_empty()).await;
     }
 
+    /// Serves the room's pinned list as `list` holds it, as the server's
+    /// own copy, which may be ahead of what this device has synced.
+    async fn serve_list(
+        server: &wiremock::MockServer,
+        list: std::sync::Arc<std::sync::Mutex<Value>>,
+    ) {
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/rooms/.*/state/m\.room\.pinned_events/?$"))
+            .respond_with(move |_: &Request| match &*list.lock().unwrap() {
+                Value::Null => ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "Not set"})),
+                content => ResponseTemplate::new(200).set_body_json(content),
+            })
+            .mount(server)
+            .await;
+    }
+
+    /// Every list this client sends for the room.
+    async fn sent_lists(
+        server: &wiremock::MockServer,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<Value>>> {
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let seen = sent.clone();
+        Mock::given(method("PUT"))
+            .and(path_regex(r".*/rooms/.*/state/m\.room\.pinned_events/.*"))
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({"event_id": "$sent"}))
+            })
+            .mount(server)
+            .await;
+        sent
+    }
+
+    async fn my_id() -> String {
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        let me = server
+            .client_builder()
+            .build()
+            .await
+            .user_id()
+            .unwrap()
+            .to_string();
+        me
+    }
+
     #[tokio::test]
     async fn pinning_sends_the_list_with_the_message_added_and_unpinning_without_it() {
-        let (server, _client, loom) = joined(vec![pins(&["$map"])]).await;
-        let put = |body: Value, id: &str| {
-            Mock::given(method("PUT"))
-                .and(path_regex(r".*/rooms/.*/state/m\.room\.pinned_events/.*"))
-                .and(body_json(body))
-                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"event_id": id})))
-                .expect(1)
+        let me = my_id().await;
+        let (server, _client, loom) = joined(vec![levels(&me, 50), pins(&["$map"])]).await;
+        let text = |id: &str| {
+            message(
+                id,
+                "@noor:loom.test",
+                1,
+                json!({"msgtype": "m.text", "body": "hi"}),
+            )
         };
-        put(json!({"pinned": ["$map", "$photo"]}), "$p1")
-            .mount(server.server())
-            .await;
-        put(json!({"pinned": []}), "$p2")
-            .mount(server.server())
-            .await;
+        serve(server.server(), vec![text("$photo"), text("$map")]).await;
+        let list = std::sync::Arc::new(std::sync::Mutex::new(json!({"pinned": ["$map"]})));
+        serve_list(server.server(), list.clone()).await;
+        let sent = sent_lists(server.server()).await;
         assert!(loom.set_pinned(ROOM, "not an event", true).await.is_err());
         assert!(
             loom.set_pinned("!nowhere:loom.test", "$map", true)
@@ -397,9 +527,163 @@ mod tests {
                 .is_err()
         );
         loom.set_pinned(ROOM, "$photo", true).await.unwrap();
+        *list.lock().unwrap() = json!({"pinned": ["$map", "$photo"]});
         loom.set_pinned(ROOM, "$map", false).await.unwrap();
+        *list.lock().unwrap() = json!({"pinned": ["$photo"]});
         // Already pinned, or not pinned: nothing to send.
-        loom.set_pinned(ROOM, "$map", true).await.unwrap();
-        loom.set_pinned(ROOM, "$photo", false).await.unwrap();
+        loom.set_pinned(ROOM, "$photo", true).await.unwrap();
+        loom.set_pinned(ROOM, "$map", false).await.unwrap();
+        // A message that is not this room's is not pinned.
+        assert!(loom.set_pinned(ROOM, "$elsewhere", true).await.is_err());
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                json!({"pinned": ["$map", "$photo"]}),
+                json!({"pinned": ["$photo"]})
+            ]
+        );
+    }
+
+    /// This device still has the list as it last synced it. Someone pinned
+    /// another message since; pinning here must not take theirs down.
+    #[tokio::test]
+    async fn a_pin_someone_else_just_added_is_kept() {
+        let me = my_id().await;
+        let (server, _client, loom) = joined(vec![levels(&me, 50), pins(&["$map"])]).await;
+        serve(
+            server.server(),
+            vec![message(
+                "$photo",
+                "@noor:loom.test",
+                1,
+                json!({"msgtype": "m.text", "body": "hi"}),
+            )],
+        )
+        .await;
+        // Entries that are not event IDs are not sent on.
+        let list = std::sync::Arc::new(std::sync::Mutex::new(
+            json!({"pinned": ["$map", "$rules", 7, "not an id", "$rules"]}),
+        ));
+        serve_list(server.server(), list.clone()).await;
+        let sent = sent_lists(server.server()).await;
+        loom.set_pinned(ROOM, "$photo", true).await.unwrap();
+        *list.lock().unwrap() = json!({"pinned": ["$rules", "$photo"]});
+        // Unpinned by someone else meanwhile: unpinning it again sends
+        // nothing, and takes nothing else down.
+        loom.set_pinned(ROOM, "$map", false).await.unwrap();
+        // The server has no list at all.
+        *list.lock().unwrap() = Value::Null;
+        loom.set_pinned(ROOM, "$photo", true).await.unwrap();
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                json!({"pinned": ["$map", "$rules", "$photo"]}),
+                json!({"pinned": ["$photo"]})
+            ]
+        );
+    }
+
+    /// The menu lists Pin only with the power to; the core reads the power
+    /// levels again, and a full list takes no more.
+    #[tokio::test]
+    async fn pinning_is_refused_without_the_power_and_past_the_most_a_room_holds() {
+        let me = my_id().await;
+        let (server, _client, loom) = joined(vec![levels(&me, 0), pins(&["$map"])]).await;
+        serve_list(
+            server.server(),
+            std::sync::Arc::new(std::sync::Mutex::new(json!({"pinned": ["$map"]}))),
+        )
+        .await;
+        let sent = sent_lists(server.server()).await;
+        assert!(loom.set_pinned(ROOM, "$photo", true).await.is_err());
+        assert!(loom.set_pinned(ROOM, "$map", false).await.is_err());
+
+        let (server2, _client, loom) = joined(vec![levels(&me, 50)]).await;
+        let full: Vec<String> = (0..super::MAX_PINS).map(|i| format!("$pin{i}")).collect();
+        serve_list(
+            server2.server(),
+            std::sync::Arc::new(std::sync::Mutex::new(json!({"pinned": full}))),
+        )
+        .await;
+        let sent2 = sent_lists(server2.server()).await;
+        assert!(loom.set_pinned(ROOM, "$photo", true).await.is_err());
+        // Taking one down still works.
+        loom.set_pinned(ROOM, "$pin0", false).await.unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(sent2.lock().unwrap().len(), 1);
+    }
+
+    /// What the banner must not show: a deleted message, one from someone
+    /// this account ignores, and the inside of one it cannot decrypt.
+    #[tokio::test]
+    async fn deleted_ignored_and_undecryptable_pins_say_nothing_they_should_not() {
+        let (server, client, loom) = joined(vec![]).await;
+        serve(
+            server.server(),
+            vec![
+                json!({"type": "m.room.message", "event_id": "$deleted",
+                    "sender": "@noor:loom.test", "room_id": ROOM, "origin_server_ts": 1000,
+                    "content": {},
+                    "unsigned": {"redacted_because": {"type": "m.room.redaction",
+                        "event_id": "$why", "sender": "@noor:loom.test",
+                        "origin_server_ts": 1001, "redacts": "$deleted", "content": {}}}}),
+                message(
+                    "$rude",
+                    "@mallory:loom.test",
+                    2000,
+                    json!({"msgtype": "m.text", "body": "made-up insult"}),
+                ),
+                json!({"type": "m.room.encrypted", "event_id": "$sealed",
+                    "sender": "@theo:loom.test", "room_id": ROOM, "origin_server_ts": 3000,
+                    "content": {"algorithm": "m.megolm.v1.aes-sha2",
+                        "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                        "device_id": "MADEUPDEV", "sender_key": "made-up-sender-key",
+                        "session_id": "made-up-session"}}),
+                message(
+                    "$fine",
+                    "@theo:loom.test",
+                    4000,
+                    json!({"msgtype": "m.text", "body": "Gate code is on the board"}),
+                ),
+            ],
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_pins_until(ROOM, Default::default(), move |pins| tx.send(pins).is_ok())
+            .await
+            .unwrap();
+        crate::LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users": {"@mallory:loom.test": {}}}),
+        );
+        let mut list = pins(&["$deleted", "$rude", "$sealed", "$fine"]);
+        list["event_id"] = json!("$pins");
+        list["origin_server_ts"] = json!(5000);
+        list["sender"] = json!("@noor:loom.test");
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: {"timeline": {"events": [list]}}}}),
+        )
+        .await;
+        let got = next(&mut rx, |p| {
+            p.messages.iter().any(|m| m.event_id == "$fine")
+        })
+        .await;
+        // Let any straggler arrive before judging what is absent.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let got = rx.try_recv().unwrap_or(got);
+        let shown: Vec<_> = got
+            .messages
+            .iter()
+            .map(|m| (m.event_id.as_str(), m.body.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("$sealed", "Encrypted message"),
+                ("$fine", "Gate code is on the board"),
+            ]
+        );
     }
 }

@@ -21,6 +21,21 @@ fn challenge(info: &uiaa::UiaaInfo) -> Result<String> {
     Ok(json!({"stage":stage.unwrap_or("unsupported"),"session":info.session}).to_string())
 }
 
+/// The type of a room or profile photo; PNG and JPEG are the two taken.
+pub(crate) fn image_type(bytes: &[u8]) -> Result<mime::Mime> {
+    ensure!(
+        bytes.len() <= 5 * 1024 * 1024,
+        "Maximum avatar size is 5 MiB"
+    );
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok(mime::IMAGE_PNG)
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Ok(mime::IMAGE_JPEG)
+    } else {
+        anyhow::bail!("Expected a PNG or JPEG")
+    }
+}
+
 impl LoomClient {
     pub async fn set_ghost_presence(&self, offline: bool) -> Result<()> {
         self.client
@@ -55,17 +70,8 @@ impl LoomClient {
     }
 
     pub async fn update_avatar(&self, bytes: Vec<u8>) -> Result<()> {
-        ensure!(
-            bytes.len() <= 5 * 1024 * 1024,
-            "Maximum avatar size is 5 MiB"
-        );
-        let image_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            mime::IMAGE_PNG
-        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            mime::IMAGE_JPEG
-        } else {
-            anyhow::bail!("Expected a PNG or JPEG")
-        };
+        // Without where it was taken, on what, and any notes in the file.
+        let (image_type, bytes) = crate::photo::without_metadata(&bytes)?;
         self.client
             .account()
             .upload_avatar(&image_type, bytes)
@@ -326,6 +332,68 @@ mod tests {
             let value: serde_json::Value =
                 serde_json::from_str(&challenge(&info).unwrap()).unwrap();
             assert_eq!(value, json!({"stage":expected,"session":"example"}));
+        }
+    }
+
+    /// A profile photo is media every server the account talks to keeps:
+    /// where the picture was taken and on what does not go with it.
+    #[tokio::test]
+    async fn a_profile_photo_is_uploaded_without_what_the_camera_wrote_beside_it() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/media/config$"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"m.upload.size": 10_000_000})),
+            )
+            .mount(server.server())
+            .await;
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let seen = sent.clone();
+        Mock::given(method("POST"))
+            .and(path_regex(r".*/media/v3/upload$"))
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body.clone());
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"content_uri": "mxc://loom.test/me"}))
+            })
+            .expect(2)
+            .mount(server.server())
+            .await;
+        Mock::given(method("PUT"))
+            .and(path_regex(r".*/profile/.*/avatar_url$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(2)
+            .mount(server.server())
+            .await;
+        let holds =
+            |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+        let jpeg = crate::photo::tests::jpeg_with_metadata(6);
+        let png = crate::photo::tests::png_with_metadata();
+        assert!(holds(&jpeg, "GPS") && holds(&png, "tEXt"));
+        loom.update_avatar(jpeg).await.unwrap();
+        loom.update_avatar(png).await.unwrap();
+        // What can't be cleaned is not sent as it came.
+        assert!(
+            loom.update_avatar(b"\x89PNG\r\n\x1a\nrest".to_vec())
+                .await
+                .is_err()
+        );
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].starts_with(&[0xff, 0xd8]) && sent[1].starts_with(b"\x89PNG"));
+        for upload in &sent {
+            for gone in [
+                "GPS", "Cam", "made-up", "tEXt", "iTXt", "zTXt", "eXIf", "xmpmeta",
+            ] {
+                assert!(!holds(upload, gone), "{gone}");
+            }
         }
     }
 
