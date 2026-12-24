@@ -95,17 +95,46 @@ pub(crate) fn http() -> Result<reqwest::Client> {
         static CLIENT: std::sync::OnceLock<Result<reqwest::Client, reqwest::Error>> =
             std::sync::OnceLock::new();
         CLIENT
-            .get_or_init(|| {
-                reqwest::Client::builder()
-                    .tls_certs_only(root_certs())
-                    .build()
-            })
+            .get_or_init(|| http_builder().build())
             .as_ref()
             .cloned()
             .map_err(|e| anyhow!("HTTP client: {e}"))
     }
     #[cfg(target_family = "wasm")]
     Ok(reqwest::Client::builder().build()?)
+}
+
+/// What every HTTP client here has in common: [`root_certs`] alone, and no
+/// redirect that takes a private request into the clear. A redirected
+/// request carries its body along, which may hold a sign-in's code, its PKCE
+/// verifier or a refresh token.
+#[cfg(not(target_family = "wasm"))]
+fn http_builder() -> reqwest::ClientBuilder {
+    use reqwest::redirect::Policy;
+    reqwest::Client::builder()
+        .tls_certs_only(root_certs())
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+        .redirect(Policy::custom(|hop| {
+            let was_private = hop.previous().last().is_none_or(signin::is_private);
+            if was_private && !signin::is_private(hop.url()) {
+                hop.error("a redirect to a plain http address")
+            } else if hop.previous().len() > 10 {
+                hop.error("too many redirects")
+            } else {
+                hop.follow()
+            }
+        }))
+}
+
+/// The client the SDK makes its requests with: its own settings, on top of
+/// [`http_builder`]'s. The browser's fetch has its own rules on the web.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn sdk_http() -> Result<reqwest::Client> {
+    http_builder()
+        .user_agent("matrix-rust-sdk")
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| anyhow!("HTTP client: {e}"))
 }
 
 /// Mozilla's roots, bundled. reqwest 0.13's default rustls verifier is
@@ -863,8 +892,7 @@ async fn build_client(
         )?;
         let crypto_store = crypto.into_crypto_store();
         let builder = builder
-            .disable_built_in_root_certificates()
-            .add_root_certificates(root_certs())
+            .http_client(sdk_http()?)
             .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
             .store_config(
                 StoreConfig::new(CrossProcessLockConfig::SingleProcess)
@@ -913,6 +941,7 @@ async fn build_client(
 }
 
 /// Where an account signs in, found before asking for a password.
+#[derive(Debug)]
 pub struct LoginServer {
     /// The homeserver's client URL.
     pub homeserver: String,
@@ -922,6 +951,9 @@ pub struct LoginServer {
     /// safely: OAuth (MSC3861) anywhere, or `m.login.sso` with
     /// `m.login.token` in the web app only. See [`signin`].
     pub browser: bool,
+    /// The server whose page the browser would open, which the server's own
+    /// discovery may put elsewhere: shown before anyone signs in there.
+    pub page: Option<String>,
     /// The `m.login.sso` identity providers to choose from, as (ID, name).
     /// Empty when the server offers OAuth, which has its own chooser.
     pub providers: Vec<(String, String)>,
@@ -933,12 +965,25 @@ pub struct LoginServer {
 pub async fn discover_login(user: &str, homeserver: &str) -> Result<LoginServer> {
     // Only the web app comes back from the browser to an https page; see
     // `signin::SSO_NEEDS_A_PAGE`.
-    discover_login_for(user, homeserver, cfg!(target_family = "wasm")).await
+    let patience = std::time::Duration::from_secs(20);
+    discover_login_for(user, homeserver, cfg!(target_family = "wasm"), patience).await
 }
 
 /// [`discover_login`], for an app that can (`sso`) or cannot finish an
-/// `m.login.sso` sign-in.
-async fn discover_login_for(user: &str, homeserver: &str, sso: bool) -> Result<LoginServer> {
+/// `m.login.sso` sign-in. Gives up after `patience`: the server is whatever
+/// was typed so far, and the SDK retries a server's errors for ever.
+async fn discover_login_for(
+    user: &str,
+    homeserver: &str,
+    sso: bool,
+    patience: std::time::Duration,
+) -> Result<LoginServer> {
+    matrix_sdk_common::timeout::timeout(find_login(user, homeserver, sso), patience)
+        .await
+        .map_err(|_| anyhow!("discovery: timed out"))?
+}
+
+async fn find_login(user: &str, homeserver: &str, sso: bool) -> Result<LoginServer> {
     let user = user.trim();
     let server = match user.strip_prefix('@').and_then(|u| u.split_once(':')) {
         Some((_, server)) if !server.is_empty() => server.to_owned(),
@@ -949,10 +994,17 @@ async fn discover_login_for(user: &str, homeserver: &str, sso: bool) -> Result<L
     }
     let builder = Client::builder().server_name_or_homeserver_url(&server);
     #[cfg(not(target_family = "wasm"))]
-    let builder = builder
-        .disable_built_in_root_certificates()
-        .add_root_certificates(root_certs());
+    let builder = builder.http_client(sdk_http()?);
     let client = builder.build().await.sdk().context("discovery")?;
+    // Someone may type a plain http address, such as a server on their own
+    // network; a server's discovery may not choose one for them.
+    let typed_clear = reqwest::Url::parse(&server)
+        .is_ok_and(|typed| typed.scheme() == "http" && !signin::is_private(&typed));
+    let private = signin::is_private(&client.homeserver());
+    anyhow::ensure!(
+        private || typed_clear,
+        "browser sign-in: the homeserver is not https"
+    );
     let flows = client
         .matrix_auth()
         .get_login_types()
@@ -965,7 +1017,7 @@ async fn discover_login_for(user: &str, homeserver: &str, sso: bool) -> Result<L
     // whose OAuth metadata could not be read is offered neither here, and
     // `signin::begin` refuses it: its password, if it takes one, still
     // works as it did.
-    let oauth = signin::offers_oauth(&client).await;
+    let oauth = signin::oauth_page(&client).await;
     if oauth.is_err() {
         warn!("the server's sign-in metadata could not be read; not offering its web sign-in");
     }
@@ -976,16 +1028,19 @@ async fn discover_login_for(user: &str, homeserver: &str, sso: bool) -> Result<L
             LoginType::Sso(found) => Some(found),
             _ => None,
         })
-        .filter(|_| sso && matches!(oauth, Ok(false)));
-    let oauth = oauth.unwrap_or(false);
+        // `signin::begin` takes nothing that crosses the network in the clear.
+        .filter(|_| sso && private && matches!(oauth, Ok(None)));
+    let oauth = oauth.ok().flatten().filter(|_| private);
+    let page = oauth.clone().or(sso.map(|_| client.homeserver()));
     Ok(LoginServer {
         password: flows
             .flows
             .iter()
             .any(|f| matches!(f, LoginType::Password(_))),
-        browser: oauth || sso.is_some(),
+        browser: page.is_some(),
+        page: page.as_ref().and_then(signin::host_of),
         providers: match sso {
-            Some(sso) if !oauth => sso
+            Some(sso) => sso
                 .identity_providers
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone()))

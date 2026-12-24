@@ -26,6 +26,8 @@
 //!   `auth_metadata`, or its own `/login/sso/redirect`. The homeserver and
 //!   every endpoint are `https`, or plain `http` on this machine itself (a
 //!   development server).
+//! - No request follows a redirect to a plain `http` address elsewhere, and
+//!   no discovery moves a sign-in to one.
 //! - An answer that names its issuer (RFC 9207) must name this sign-in's.
 //! - Codes and tokens are kept out of errors and logs.
 
@@ -55,6 +57,13 @@ use crate::{LoomClient, SdkResult, StoredSession, build_client, disk};
 /// the server for about this long too.
 const PATIENCE: Duration = Duration::from_secs(30 * 60);
 
+/// How long the server may take to say where to sign in.
+const BEGIN_PATIENCE: Duration = Duration::from_secs(45);
+
+/// How long a tab waits for the tokens another tab renewed before it tries
+/// its own: see [`TokenKeeper::newer_than`].
+const OTHER_TAB_PATIENCE: Duration = Duration::from_secs(120);
+
 /// What [`finish`] says about a callback that belongs to no sign-in waiting
 /// here: one this app never started, a second copy, or one that ran out of
 /// time. The sign-in that is waiting, if any, keeps waiting.
@@ -79,29 +88,32 @@ enum Flow {
 struct Pending {
     state: String,
     /// The OAuth server's name for itself; None for `m.login.sso`.
-    issuer: Option<String>,
+    issuer: Option<Url>,
     flow: Flow,
     data_dir: PathBuf,
     started: Instant,
 }
 
-struct Slot(Mutex<Option<Pending>>);
+/// The sign-in waiting for the browser, and how many were begun or given
+/// up so far.
+struct Slot(Mutex<(u64, Option<Pending>)>);
 
 // The web core is one thread (see the bridge's `Shared`).
 #[cfg(target_family = "wasm")]
 unsafe impl Sync for Slot {}
 
-static PENDING: Slot = Slot(Mutex::new(None));
+static PENDING: Slot = Slot(Mutex::new((0, None)));
 
-/// Whether the homeserver's own discovery advertises OAuth.
+/// The page the homeserver's own discovery sends an OAuth sign-in to; None
+/// when it has no OAuth.
 ///
 /// Only the server saying it has no such endpoint is "no". Any other
 /// failure is an error for the caller to stop on: read as "no", it would
 /// let whoever can make the request fail choose `m.login.sso` instead.
-pub(crate) async fn offers_oauth(client: &Client) -> Result<bool> {
+pub(crate) async fn oauth_page(client: &Client) -> Result<Option<Url>> {
     match client.oauth().server_metadata().await {
-        Ok(_) => Ok(true),
-        Err(e) if e.is_not_supported() => Ok(false),
+        Ok(found) => Ok(Some(found.authorization_endpoint)),
+        Err(e) if e.is_not_supported() => Ok(None),
         Err(e) => {
             Err(anyhow!("{e:#}")).context("oauth: the server's sign-in metadata could not be read")
         }
@@ -122,8 +134,19 @@ fn is_loopback(url: &Url) -> bool {
 
 /// Whether what is sent to `url` is safe from the network: `https`, or
 /// plain `http` that never leaves this machine.
-fn is_private(url: &Url) -> bool {
+pub(crate) fn is_private(url: &Url) -> bool {
     url.scheme() == "https" || (url.scheme() == "http" && is_loopback(url))
+}
+
+/// The server a page is on, as it is shown to the person signing in: the
+/// host, in the ASCII form that look-alike letters cannot hide in, and any
+/// unusual port.
+pub(crate) fn host_of(page: &Url) -> Option<String> {
+    let host = page.host_str()?;
+    Some(match page.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    })
 }
 
 /// Whether two strings are the same, in time that does not depend on where
@@ -140,9 +163,7 @@ fn same(a: &str, b: &str) -> bool {
 async fn probe(homeserver: &str) -> Result<Client> {
     let builder = Client::builder().homeserver_url(homeserver);
     #[cfg(not(target_family = "wasm"))]
-    let builder = builder
-        .disable_built_in_root_certificates()
-        .add_root_certificates(crate::root_certs());
+    let builder = builder.http_client(crate::sdk_http()?);
     builder.build().await.sdk().context("discovery")
 }
 
@@ -189,7 +210,25 @@ pub async fn begin(
     web: bool,
     provider: Option<&str>,
 ) -> Result<String> {
-    cancel();
+    let turn = cancel_all();
+    let begun = begin_as(
+        turn, data_dir, homeserver, redirect, client_uri, web, provider,
+    );
+    // The SDK retries a server's errors for ever.
+    matrix_sdk_common::timeout::timeout(begun, BEGIN_PATIENCE)
+        .await
+        .map_err(|_| anyhow!("browser sign-in: the server timed out"))?
+}
+
+async fn begin_as(
+    turn: u64,
+    data_dir: &Path,
+    homeserver: &str,
+    redirect: &str,
+    client_uri: &str,
+    web: bool,
+    provider: Option<&str>,
+) -> Result<String> {
     let redirect = Url::parse(redirect).context("browser sign-in: redirect")?;
     ensure!(
         redirect.query().is_none()
@@ -208,8 +247,17 @@ pub async fn begin(
 
     // OAuth or nothing, once the server advertises it: see the module's
     // rules. `provider` only chooses among `m.login.sso` providers.
-    if offers_oauth(&probe).await? {
-        return begin_oauth(data_dir, homeserver, &server, &redirect, &client_uri, web).await;
+    if oauth_page(&probe).await?.is_some() {
+        return begin_oauth(
+            turn,
+            data_dir,
+            homeserver,
+            &server,
+            &redirect,
+            &client_uri,
+            web,
+        )
+        .await;
     }
 
     ensure!(is_private(&redirect), SSO_NEEDS_A_PAGE);
@@ -228,19 +276,23 @@ pub async fn begin(
         page.origin() == server.origin(),
         "browser sign-in: the sign-in page is not on the homeserver"
     );
-    wait(Pending {
-        state,
-        issuer: None,
-        flow: Flow::Sso {
-            homeserver: homeserver.to_owned(),
+    wait(
+        turn,
+        Pending {
+            state,
+            issuer: None,
+            flow: Flow::Sso {
+                homeserver: homeserver.to_owned(),
+            },
+            data_dir: data_dir.to_path_buf(),
+            started: Instant::now(),
         },
-        data_dir: data_dir.to_path_buf(),
-        started: Instant::now(),
-    });
+    )?;
     Ok(url)
 }
 
 async fn begin_oauth(
+    turn: u64,
     data_dir: &Path,
     homeserver: &str,
     server: &Url,
@@ -248,6 +300,8 @@ async fn begin_oauth(
     client_uri: &Url,
     web: bool,
 ) -> Result<String> {
+    // Given up on already: the store may be a newer sign-in's by now.
+    ensure!(is_latest(turn), REPLACED);
     let store = disk::fresh_store(data_dir);
     let (client, crypto_store) = build_client(data_dir, &store, homeserver, true).await?;
     // For an `https` homeserver the SDK has already refused metadata with
@@ -273,7 +327,7 @@ async fn begin_oauth(
             "browser sign-in: the server's sign-in page is not https"
         );
     }
-    let issuer = found.issuer.to_string();
+    let issuer = found.issuer;
     // The SDK reads the endpoints from this homeserver's `auth_metadata`,
     // adds the PKCE challenge and a random `state`, and keeps the verifier
     // in `client`, which is why the same client must finish.
@@ -290,33 +344,56 @@ async fn begin_oauth(
         .sdk()
         .context("oauth")?;
     check_page(&data.url, server)?;
-    wait(Pending {
-        state: data.state.into_secret(),
-        issuer: Some(issuer),
-        flow: Flow::OAuth {
-            client,
-            crypto_store,
-            store,
+    wait(
+        turn,
+        Pending {
+            state: data.state.into_secret(),
+            issuer: Some(issuer),
+            flow: Flow::OAuth {
+                client,
+                crypto_store,
+                store,
+            },
+            data_dir: data_dir.to_path_buf(),
+            started: Instant::now(),
         },
-        data_dir: data_dir.to_path_buf(),
-        started: Instant::now(),
-    });
+    )?;
     Ok(data.url.into())
 }
 
-fn wait(pending: Pending) {
-    *PENDING.0.lock().unwrap() = Some(pending);
+/// What [`begin`] says when another sign-in was begun, or this one given
+/// up, while the server was being asked.
+const REPLACED: &str = "browser sign-in: given up";
+
+fn is_latest(turn: u64) -> bool {
+    PENDING.0.lock().unwrap().0 == turn
 }
 
-/// Forgets the sign-in that is waiting, if any: its callback is no longer
-/// taken.
+/// Waits for the browser, unless a newer sign-in or [`cancel`] came first.
+fn wait(turn: u64, pending: Pending) -> Result<()> {
+    let mut slot = PENDING.0.lock().unwrap();
+    ensure!(slot.0 == turn, REPLACED);
+    slot.1 = Some(pending);
+    Ok(())
+}
+
+/// Forgets the sign-in that is waiting, if any, and any still being begun:
+/// their callbacks are no longer taken.
 pub fn cancel() {
-    PENDING.0.lock().unwrap().take();
+    cancel_all();
+}
+
+/// [`cancel`], returning the turn of a sign-in begun now.
+fn cancel_all() -> u64 {
+    let mut slot = PENDING.0.lock().unwrap();
+    slot.0 += 1;
+    slot.1 = None;
+    slot.0
 }
 
 /// The waiting sign-in, if `state` is its own and it is still in time.
 fn claim(state: &str) -> Option<Pending> {
-    let mut slot = PENDING.0.lock().unwrap();
+    let slot = &mut PENDING.0.lock().unwrap().1;
     if slot
         .as_ref()
         .is_some_and(|p| p.started.elapsed() > PATIENCE)
@@ -330,10 +407,36 @@ fn claim(state: &str) -> Option<Pending> {
     }
 }
 
+/// What in a callback's `query` must not reach an error or a log, both as
+/// it was sent and decoded.
+fn secrets_of(query: &str) -> Vec<String> {
+    let secret = |pair: &str| {
+        ["code=", "loginToken=", "state="]
+            .iter()
+            .any(|key| pair.starts_with(key))
+    };
+    let raw = query
+        .split('&')
+        .filter(|pair| secret(pair))
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(_, value)| value.to_owned());
+    let decoded = pairs_of(query)
+        .into_iter()
+        .filter(|(key, _)| secret(&format!("{key}=")))
+        .map(|(_, value)| value);
+    raw.chain(decoded).filter(|s| !s.is_empty()).collect()
+}
+
+fn pairs_of(query: &str) -> Vec<(String, String)> {
+    Url::parse(&format!("http://callback.invalid/?{query}"))
+        .map(|u| u.query_pairs().into_owned().collect())
+        .unwrap_or_default()
+}
+
 /// An error's text with the callback's secrets cut out of it.
-fn scrubbed(e: anyhow::Error, secrets: &[&str]) -> anyhow::Error {
+fn scrubbed(e: anyhow::Error, secrets: &[String]) -> anyhow::Error {
     let mut text = format!("{e:#}");
-    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+    for secret in secrets {
         text = text.replace(secret, "[removed]");
     }
     anyhow!(text)
@@ -349,9 +452,7 @@ fn scrubbed(e: anyhow::Error, secrets: &[&str]) -> anyhow::Error {
 pub async fn finish(callback: &str, device_name: &str) -> Result<(LoomClient, String)> {
     let query = callback.split_once('?').map_or(callback, |(_, q)| q);
     let query = query.split_once('#').map_or(query, |(q, _)| q);
-    let pairs: Vec<(String, String)> = Url::parse(&format!("http://callback.invalid/?{query}"))
-        .map(|u| u.query_pairs().into_owned().collect())
-        .unwrap_or_default();
+    let pairs = pairs_of(query);
     let get = |key: &str| {
         pairs
             .iter()
@@ -362,7 +463,7 @@ pub async fn finish(callback: &str, device_name: &str) -> Result<(LoomClient, St
     let Some(pending) = Some(get("state")).filter(|s| !s.is_empty()).and_then(claim) else {
         bail!(NOT_OURS);
     };
-    let secrets = [get("code"), get("loginToken")];
+    let secrets = secrets_of(query);
     let Pending {
         flow,
         data_dir,
@@ -371,7 +472,7 @@ pub async fn finish(callback: &str, device_name: &str) -> Result<(LoomClient, St
     } = pending;
     let done = match flow {
         // The sign-in is used up: its store and client are dropped here.
-        Flow::OAuth { .. } if !get("iss").is_empty() && issuer.as_deref() != Some(get("iss")) => {
+        Flow::OAuth { .. } if !get("iss").is_empty() && Url::parse(get("iss")).ok() != issuer => {
             Err(anyhow!(
                 "browser sign-in: the answer came from another server"
             ))
@@ -471,6 +572,8 @@ pub struct TokenKeeper {
     /// Newer tokens another tab of the web app saved, until this one needs
     /// them.
     adopted: Arc<Mutex<Option<SessionTokens>>>,
+    /// Since when another tab's tokens have been waited for.
+    missing_since: Arc<Mutex<Option<Instant>>>,
     /// Set by a sign-out: a renewal that lands during or after it must not
     /// put back the record the app has removed.
     retired: Arc<std::sync::atomic::AtomicBool>,
@@ -483,6 +586,7 @@ impl Default for TokenKeeper {
         Self {
             record: Arc::new(tokio::sync::watch::channel(None).0),
             adopted: Default::default(),
+            missing_since: Default::default(),
             retired: Default::default(),
             of: Default::default(),
         }
@@ -496,20 +600,16 @@ impl TokenKeeper {
             of: Arc::new((store.to_owned(), data_dir.to_path_buf())),
             ..Self::default()
         };
-        let adopted = keeper.adopted.clone();
-        let saving = keeper.clone();
+        let (reading, saving) = (keeper.clone(), keeper.clone());
         client
             .set_session_callbacks(
                 // Asked when another tab renewed first. Without that tab's
-                // tokens there is nothing to answer: the SDK asks again on
-                // its next request, and must not treat ours as current.
+                // tokens there is nothing to answer yet: the SDK asks again
+                // on its next request, and must not treat ours as current.
                 Box::new(move |c| {
-                    let newer = adopted.lock().unwrap().take();
-                    let ours = c.session_tokens().map(|t| t.access_token);
-                    match newer {
-                        Some(t) if Some(&t.access_token) != ours.as_ref() => Ok(t),
-                        _ => Err("the newer session has not arrived yet".into()),
-                    }
+                    reading
+                        .newer_than(c.session_tokens())
+                        .ok_or_else(|| "the newer session has not arrived yet".into())
                 }),
                 Box::new(move |c| {
                     saving.save(&c);
@@ -529,6 +629,30 @@ impl TokenKeeper {
             .await
             .sdk()?;
         Ok(keeper)
+    }
+
+    /// The tokens to go on with once another tab has renewed `ours`: that
+    /// tab's, when they have arrived. If they have not come within
+    /// [`OTHER_TAB_PATIENCE`], that tab closed before it saved them, and
+    /// `ours` are tried after all. The server then takes them or refuses
+    /// them for good, which ends in [`crate::SIGNED_OUT`]; without this
+    /// every request would fail for ever and nobody would be told.
+    fn newer_than(&self, ours: Option<SessionTokens>) -> Option<SessionTokens> {
+        let newer = self.adopted.lock().unwrap().take();
+        let mut missing = self.missing_since.lock().unwrap();
+        let current = ours.as_ref().map(|t| &t.access_token);
+        if let Some(t) = newer
+            && Some(&t.access_token) != current
+        {
+            *missing = None;
+            return Some(t);
+        }
+        let since = *missing.get_or_insert_with(Instant::now);
+        if since.elapsed() < OTHER_TAB_PATIENCE {
+            return None;
+        }
+        *missing = None;
+        ours
     }
 
     /// Keeps `client`'s tokens as they are now, unless signed out.
@@ -622,6 +746,7 @@ mod tests {
     use super::*;
 
     const REDIRECT: &str = "io.github.petalnet.loom:/signin";
+    const SOON: Duration = Duration::from_secs(20);
     const HOME: &str = "https://petalnet.github.io/loom/";
 
     /// One sign-in waits per process, so these tests take turns.
@@ -679,7 +804,7 @@ mod tests {
             ]),
         )
         .await;
-        let found = crate::discover_login_for("", &server.uri(), true)
+        let found = crate::discover_login_for("", &server.uri(), true, SOON)
             .await
             .unwrap();
         assert!(found.password && found.browser);
@@ -691,7 +816,7 @@ mod tests {
         // `m.login.sso`, whose login token any app claiming the scheme
         // could use. This build is one.
         for found in [
-            crate::discover_login_for("", &server.uri(), false).await,
+            crate::discover_login_for("", &server.uri(), false, SOON).await,
             crate::discover_login("", &server.uri()).await,
         ] {
             let found = found.unwrap();
@@ -1052,7 +1177,7 @@ mod tests {
     const WEB_REDIRECT: &str = "https://loom.example/app/signin.html";
 
     fn nothing_waits() -> bool {
-        PENDING.0.lock().unwrap().is_none()
+        PENDING.0.lock().unwrap().1.is_none()
     }
 
     /// The downgrade the security review found: a server that advertises
@@ -1120,7 +1245,7 @@ mod tests {
                 assert!(e.is_err(), "{e:?}");
                 assert!(nothing_waits());
             }
-            let found = crate::discover_login_for("", &server.uri(), true)
+            let found = crate::discover_login_for("", &server.uri(), true, SOON)
                 .await
                 .unwrap();
             assert!(found.password && !found.browser && found.providers.is_empty());
@@ -1192,7 +1317,7 @@ mod tests {
         let state = param(&param(&url, "redirectUrl").unwrap(), "state").unwrap();
         {
             let mut slot = PENDING.0.lock().unwrap();
-            let pending = slot.as_mut().unwrap();
+            let pending = slot.1.as_mut().unwrap();
             pending.started = pending
                 .started
                 .checked_sub(PATIENCE + Duration::from_secs(1))
@@ -1231,5 +1356,197 @@ mod tests {
         assert!(e.contains("another server"), "{e}");
         assert!(nothing_waits());
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// The same issuer, spelled as servers do in an answer (no final slash),
+    /// is this sign-in's own.
+    #[tokio::test]
+    async fn an_answer_from_the_right_issuer_is_taken_however_it_is_spelled() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.mock_who_am_i().ok().mount().await;
+        let oauth = server.oauth();
+        oauth.mock_server_metadata().ok().mount().await;
+        oauth.mock_registration().ok().mount().await;
+        oauth.mock_token().ok().mount().await;
+        let data = dir("spelling");
+        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
+            .await
+            .unwrap();
+        let state = param(&url, "state").unwrap();
+        let iss = server.uri().replace(':', "%3A").replace('/', "%2F");
+        let done = finish(&format!("code=c&state={state}&iss={iss}"), "Loom").await;
+        let (loom, _) = done.map_err(|e| format!("{e:#}")).unwrap();
+        loom.stop().await;
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// An `https` server cannot send a request on to where the network can
+    /// read it, and neither can a development server on this machine.
+    #[tokio::test]
+    async fn no_request_follows_a_redirect_into_the_clear() {
+        let server = MatrixMockServer::new().await;
+        Mock::given(path("/away"))
+            .respond_with(
+                ResponseTemplate::new(307)
+                    .insert_header("location", "http://collector.example.org/token"),
+            )
+            .mount(server.server())
+            .await;
+        Mock::given(path("/here"))
+            .respond_with(ResponseTemplate::new(307).insert_header("location", "/there"))
+            .mount(server.server())
+            .await;
+        Mock::given(path("/there"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(server.server())
+            .await;
+        for http in [crate::http().unwrap(), crate::sdk_http().unwrap()] {
+            let to = |path: &str| http.post(format!("{}{path}", server.uri())).body("code=c");
+            let e = to("/away").send().await.unwrap_err();
+            assert!(e.is_redirect(), "{e:?}");
+            assert!(to("/here").send().await.unwrap().status().is_success());
+        }
+    }
+
+    /// A server's own discovery cannot move the sign-in, password included,
+    /// to a homeserver reached in the clear.
+    #[tokio::test]
+    async fn discovery_does_not_move_a_sign_in_into_the_clear() {
+        let server = MatrixMockServer::new().await;
+        Mock::given(path("/.well-known/matrix/client"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "m.homeserver": { "base_url": "http://matrix.example.org" },
+            })))
+            .mount(server.server())
+            .await;
+        let e = crate::discover_login("", &server.uri()).await.unwrap_err();
+        assert!(e.to_string().contains("not https"), "{e:#}");
+    }
+
+    /// A lookup made while someone types may not wait for ever on whatever
+    /// server that spells.
+    #[tokio::test]
+    async fn a_lookup_gives_up_on_a_server_that_does_not_answer() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        Mock::given(path("/_matrix/client/v3/login"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+            .mount(server.server())
+            .await;
+        let started = Instant::now();
+        let e = crate::discover_login_for("", &server.uri(), true, Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("timed out"), "{e:#}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// The page names the server that will take the sign-in, which need not
+    /// be the one that was typed.
+    #[tokio::test]
+    async fn a_lookup_names_the_host_the_browser_will_open() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        flows(&server, json!([])).await;
+        let metadata = |host: &str| {
+            json!({
+                "issuer": host,
+                "authorization_endpoint": format!("{host}authorize"),
+                "token_endpoint": format!("{host}token"),
+                "revocation_endpoint": format!("{host}revoke"),
+                "registration_endpoint": format!("{host}register"),
+                "response_types_supported": ["code"],
+                "response_modes_supported": ["query", "fragment"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+            })
+        };
+        server
+            .oauth()
+            .mock_server_metadata()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    // What comes before an `@` is not the host.
+                    .set_body_json(metadata("https://matrix.example.org@account.example.net/")),
+            )
+            .mount()
+            .await;
+        let found = crate::discover_login("", &server.uri()).await.unwrap();
+        assert_eq!(found.page.as_deref(), Some("account.example.net"));
+    }
+
+    /// Of two sign-ins begun at once, only the newer one waits, whichever
+    /// server answers last.
+    #[tokio::test]
+    async fn an_older_sign_in_that_answers_late_does_not_replace_the_newer() {
+        let _turn = TURN.lock().await;
+        let slow = MatrixMockServer::new().await;
+        slow.mock_versions().ok().mount().await;
+        slow.oauth()
+            .mock_server_metadata()
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_UNRECOGNIZED", "error": "No"}))
+                    .set_delay(Duration::from_millis(500)),
+            )
+            .mount()
+            .await;
+        let quick = MatrixMockServer::new().await;
+        quick.mock_versions().ok().mount().await;
+        no_oauth(&quick).await;
+        let data = dir("late-begin");
+        let (slow, quick) = (slow.uri(), quick.uri());
+        let (older, newer) =
+            tokio::join!(begin(&data, &slow, WEB_REDIRECT, HOME, true, None), async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                begin(&data, &quick, WEB_REDIRECT, HOME, true, None).await
+            });
+        assert!(older.is_err(), "{older:?}");
+        let state = param(&param(&newer.unwrap(), "redirectUrl").unwrap(), "state").unwrap();
+        assert!(claim(&state).is_some());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_secret_is_cut_from_an_error_in_either_spelling() {
+        let secrets = secrets_of("code=a%2Fb%2Bsecret&state=st%2Fate&error=access_denied");
+        let e = scrubbed(
+            anyhow!("a/b+secret, then a%2Fb%2Bsecret, st/ate and access_denied"),
+            &secrets,
+        );
+        assert_eq!(
+            e.to_string(),
+            "[removed], then [removed], [removed] and access_denied"
+        );
+    }
+
+    /// Another tab renewed and its tokens never came (it was closed first).
+    /// For a while that is waited for; then this tab's own are tried, which
+    /// the server takes or refuses for good. Waiting for ever would leave
+    /// the account neither syncing nor signed out.
+    #[test]
+    fn tokens_that_never_come_from_another_tab_are_not_waited_for_for_ever() {
+        let tokens = |name: &str| SessionTokens {
+            access_token: name.to_owned(),
+            refresh_token: Some(format!("{name}-refresh")),
+        };
+        let keeper = TokenKeeper::default();
+        let ours = tokens("ours");
+        assert!(keeper.newer_than(Some(ours.clone())).is_none());
+        assert!(keeper.newer_than(Some(ours.clone())).is_none());
+        *keeper.adopted.lock().unwrap() = Some(tokens("theirs"));
+        let got = keeper.newer_than(Some(ours.clone())).unwrap();
+        assert_eq!(got.access_token, "theirs");
+        // Never came.
+        assert!(keeper.newer_than(Some(ours.clone())).is_none());
+        let long_ago = Instant::now()
+            .checked_sub(OTHER_TAB_PATIENCE + Duration::from_secs(1))
+            .unwrap();
+        *keeper.missing_since.lock().unwrap() = Some(long_ago);
+        let got = keeper.newer_than(Some(ours.clone())).unwrap();
+        assert_eq!(got.access_token, "ours");
+        assert!(keeper.newer_than(Some(ours)).is_none());
     }
 }
