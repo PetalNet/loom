@@ -83,7 +83,7 @@ class DirectoryPage extends HookConsumerWidget {
         ? null
         : ref.watch(matrixPeopleProvider((session, term)));
     // The last answer stays while the next one loads, so rows never blink
-    // out between keystrokes.
+    // out between keystrokes. A failed search has no answer to show.
     final ObjectRef<IList<Typer>> found = useRef<IList<Typer>>(
       const IListConst([]),
     );
@@ -91,6 +91,8 @@ class DirectoryPage extends HookConsumerWidget {
       found.value = const IListConst([]);
     } else if (search != null && search.hasValue) {
       found.value = search.requireValue;
+    } else if (search != null && search.hasError) {
+      found.value = const IListConst([]);
     }
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),

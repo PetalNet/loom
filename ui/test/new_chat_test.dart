@@ -263,6 +263,22 @@ void main() {
     check(find.textContaining("couldn’t search Matrix")).findsOne();
   });
 
+  testWidgets("a Matrix search that failed drops the search before's people", (
+    t,
+  ) async {
+    for (final Widget? home in [null, const NewGroupPage()]) {
+      final session = _Starts();
+      await _pump(t, session, onOpen: (_, {room}) {}, home: home);
+      final Finder field = find.byType(TextField).last;
+      await _search(t, field, "ines");
+      check(find.text("Ines Varga")).findsOne();
+      session.unreachable = true;
+      await _search(t, field, "zelda");
+      check(find.text("Ines Varga")).findsNothing();
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets("a chat that can't be started says so on the page", (t) async {
     final session = _Starts()..refuse = true;
     final opened = <String>[];

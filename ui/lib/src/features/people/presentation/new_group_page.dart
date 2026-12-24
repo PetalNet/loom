@@ -61,7 +61,7 @@ class NewGroupPage extends HookConsumerWidget {
       matrixPeopleProvider((session, term)),
     );
     // The last answer stays while the next one loads, so rows never blink
-    // out between keystrokes.
+    // out between keystrokes. A failed search has no answer to show.
     final ObjectRef<IList<Typer>> found = useRef<IList<Typer>>(
       const IListConst([]),
     );
@@ -69,6 +69,8 @@ class NewGroupPage extends HookConsumerWidget {
       found.value = const IListConst([]);
     } else if (search.hasValue) {
       found.value = search.requireValue;
+    } else if (search.hasError) {
+      found.value = const IListConst([]);
     }
     final Set<String> picked = {for (final p in chosen.value) p.userId};
     final List<Typer> contacts = [
