@@ -142,13 +142,13 @@ ChatRooms chatRooms(Ref ref) {
   return ref.watch(
     roomMapProvider(session).select(
       (all) => (
-        local: all[room]?.localBridge,
-        group: routes.any((r) => all[r.roomId]?.isDirect == false),
-        direct: routes.every((r) => all[r.roomId]?.isDirect == true),
-        inGroup: all[room]?.isDirect == false,
+        local: all.value?[room]?.localBridge,
+        group: routes.any((r) => all.value?[r.roomId]?.isDirect == false),
+        direct: routes.every((r) => all.value?[r.roomId]?.isDirect == true),
+        inGroup: all.value?[room]?.isDirect == false,
         unread: ISet({
           for (final id in mine)
-            if (all[id] case final room?
+            if (all.value?[id] case final room?
                 when room.markedUnread || room.unread > BigInt.zero)
               id,
         }),

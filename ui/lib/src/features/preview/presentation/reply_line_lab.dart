@@ -29,7 +29,8 @@ class ReplyLineLab extends ConsumerWidget {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Contact? person = ref
         .watch(contactsProvider(session))
-        .where((p) => p.id == MockLoom.replyLinesChat)
+        .value
+        ?.where((p) => p.id == MockLoom.replyLinesChat)
         .firstOrNull;
     final List<Event> events = person == null
         ? const <Event>[]

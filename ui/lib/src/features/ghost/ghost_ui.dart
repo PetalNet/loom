@@ -30,7 +30,9 @@ const _effect = Duration(milliseconds: 220);
 /// never a room ID.
 String ghostChatName(WidgetRef ref, String target) {
   final LoomSession session = ref.watch(currentSessionProvider);
-  final IList<Contact> contacts = ref.watch(contactsProvider(session));
+  final IList<Contact> contacts =
+      ref.watch(contactsProvider(session)).value ??
+      const IListConst<Contact>([]);
   final Contact? contact =
       contacts.firstWhereOrNull((c) => c.id == target) ??
       contacts.firstWhereOrNull((c) => c.routes.any((r) => r.roomId == target));

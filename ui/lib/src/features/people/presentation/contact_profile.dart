@@ -634,7 +634,8 @@ class _ProfileState extends ConsumerState<_Profile> {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final AddressBook book = ref.watch(addressBookProvider(session));
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.watch(roomMapProvider(session)).value ?? const {};
     final String id = book.store.root(widget.initial.id);
     final Contact p =
         book.cards.where((card) => card.id == id).firstOrNull ?? widget.initial;
@@ -721,7 +722,8 @@ class _ProfileState extends ConsumerState<_Profile> {
         if (!context.mounted) return;
         final Contact? created = ref
             .read(contactsProvider(session))
-            .where((card) => card.routes.any((r) => r.roomId == room))
+            .value
+            ?.where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
         if (created == null) return;
         openChat(context, created, room: room);

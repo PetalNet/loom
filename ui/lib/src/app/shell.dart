@@ -86,7 +86,9 @@ class Shell extends HookConsumerWidget {
     final Selection? selected = room == null
         ? ref.watch(selectedChatProvider)
         : null;
-    final IList<Contact> people = ref.watch(contactsProvider(session));
+    final IList<Contact> people =
+        ref.watch(contactsProvider(session)).value ??
+        const IListConst<Contact>([]);
     Contact? holding(String? id) => id == null
         ? null
         : people.where((p) => p.routes.any((r) => r.roomId == id)).firstOrNull;

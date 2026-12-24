@@ -16,7 +16,7 @@ import "../../conversation/application/codes.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../conversation/domain/room_events.dart" show roomChangesKey;
 import "../../ghost/ghost_ui.dart";
-import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../networks/registry.dart" show DeriveAsync, unifiedRoomsProvider;
 import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
@@ -84,7 +84,10 @@ class SettingsPage extends HookConsumerWidget {
       ),
     );
     final bool typing = ref.watch(typingPreferenceProvider);
-    final int? ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
+    final AsyncValue<int> ignored = ref.watch(
+      ignoredUsersProvider(session)
+          .select((list) => list.derive((l) => l.length)),
+    );
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
       for (final r
@@ -499,9 +502,11 @@ class SettingsPage extends HookConsumerWidget {
           SettingsRow(
             "Ignored people",
             detail: switch (ignored) {
-              null || 0 => "No one on Matrix is ignored",
-              1 => "1 person on Matrix",
-              final n => "$n people on Matrix",
+              AsyncValue(value: 0) => "No one on Matrix is ignored",
+              AsyncValue(value: 1) => "1 person on Matrix",
+              AsyncValue(value: final n?) => "$n people on Matrix",
+              AsyncError() => "Could not load the list",
+              _ => "Loading…",
             },
             onTap: () => open("ignored"),
           ),

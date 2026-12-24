@@ -8,12 +8,13 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
+import "../../../components/chats_pending.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/settings_rows.dart";
 import "../../composer/application/send.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/open_chat.dart";
-import "../../networks/registry.dart" show roomMapProvider;
+import "../../networks/registry.dart" show DeriveAsync, roomMapProvider;
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -26,19 +27,24 @@ typedef _Bot = ({RoomSummary room, Contact chat});
 /// ([ownBridgeBot]). A member that only calls itself a bridge bot gets no
 /// buttons here: they would send it "login" and open its chat to ask for a
 /// code.
-List<_Bot> _bots(WidgetRef ref) {
+AsyncValue<List<_Bot>> _bots(WidgetRef ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
-  final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
-  final IList<Contact> chats = ref.watch(contactsProvider(session));
-  return [
-    for (final room in rooms.values)
-      if (ownBridgeBot(room))
-        for (final chat
-            in chats
-                .where((p) => p.routes.any((r) => r.roomId == room.id))
-                .take(1))
-          (room: room, chat: chat),
-  ]..sort((a, b) => a.chat.name.compareTo(b.chat.name));
+  final IList<Contact> chats =
+      ref.watch(contactsProvider(session)).value ??
+      const IListConst<Contact>([]);
+  return ref
+      .watch(roomMapProvider(session))
+      .derive(
+        (rooms) => [
+          for (final room in rooms.values)
+            if (ownBridgeBot(room))
+              for (final chat
+                  in chats
+                      .where((p) => p.routes.any((r) => r.roomId == room.id))
+                      .take(1))
+                (room: room, chat: chat),
+        ]..sort((a, b) => a.chat.name.compareTo(b.chat.name)),
+      );
 }
 
 /// Settings > Bridges, the mautrix bot manager (#437): every bridge bot this
@@ -48,39 +54,43 @@ class BridgeManager extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final List<_Bot> bots = _bots(ref);
+    final AsyncValue<List<_Bot>> found = _bots(ref);
+    final List<_Bot> bots = found.value ?? const [];
     return Scaffold(
       appBar: AppBar(title: const Text("Bridges")),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 32),
-          children: [
-            if (bots.isNotEmpty)
-              SettingsGroup("mautrix bot manager", [
-                for (final bot in bots)
-                  SettingsRow(
-                    bot.chat.name,
-                    detail: [
-                      ?hostLabel(bot.room.bridgeHost),
-                      if (bot.room.name != bot.chat.name) bot.room.name,
-                    ].join(" · ").orNull,
-                    leading: Avatar(bot.chat, size: 40),
-                    onTap: () => c.openPage<void>(_BridgePage(bot.room.id)),
+        child: !found.hasValue
+            ? ChatsPending(found)
+            : ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  if (bots.isNotEmpty)
+                    SettingsGroup("mautrix bot manager", [
+                      for (final bot in bots)
+                        SettingsRow(
+                          bot.chat.name,
+                          detail: [
+                            ?hostLabel(bot.room.bridgeHost),
+                            if (bot.room.name != bot.chat.name) bot.room.name,
+                          ].join(" · ").orNull,
+                          leading: Avatar(bot.chat, size: 40),
+                          onTap: () =>
+                              c.openPage<void>(_BridgePage(bot.room.id)),
+                        ),
+                    ]),
+                  SettingsNote(
+                    Symbols.info_rounded,
+                    bots.isEmpty
+                        ? "No bridge bots yet. The Matrix bot of one of this "
+                              "account's own bridges shows here once you have a "
+                              "chat with it. Loom can tell a bridge is yours on "
+                              "Beeper; any other bot is managed from its own chat."
+                        : "A bridge connects another network to Matrix, and is "
+                              "set up by messaging its Matrix bot. The buttons "
+                              "here send those messages for you.",
                   ),
-              ]),
-            SettingsNote(
-              Symbols.info_rounded,
-              bots.isEmpty
-                  ? "No bridge bots yet. The Matrix bot of one of this "
-                        "account's own bridges shows here once you have a "
-                        "chat with it. Loom can tell a bridge is yours on "
-                        "Beeper; any other bot is managed from its own chat."
-                  : "A bridge connects another network to Matrix, and is "
-                        "set up by messaging its Matrix bot. The buttons "
-                        "here send those messages for you.",
-            ),
-          ],
-        ),
+                ],
+              ),
       ),
     );
   }
@@ -99,7 +109,9 @@ class _BridgePage extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final _Bot? bot = _bots(ref).where((b) => b.room.id == roomId).firstOrNull;
+    final _Bot? bot = _bots(ref).value
+        ?.where((b) => b.room.id == roomId)
+        .firstOrNull;
     // The chat was left while this page was open.
     if (bot == null) {
       return Scaffold(appBar: AppBar(title: const Text("Bridges")));

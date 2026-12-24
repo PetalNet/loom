@@ -152,7 +152,9 @@ class LoomApp extends HookConsumerWidget {
         if (m == null) return log("not a message");
         if (!notify) return log("off in Settings");
         if (!tabInBackground) return log("Loom is in front");
-        final rust.RoomSummary? room = ref.read(roomMapProvider(s))[n.roomId];
+        final rust.RoomSummary? room = ref
+            .read(roomMapProvider(s))
+            .value?[n.roomId];
         if (room != null && room.muted) return log("muted");
         final NoticePolicy policy = await NoticePolicy.load(
           s,
@@ -202,12 +204,14 @@ class LoomApp extends HookConsumerWidget {
               isChannel: (room) => switch (ref.read(accountProvider).value) {
                 final LoomSession s? =>
                   ref
-                      .read(contactsProvider(s))
-                      .any(
-                        (p) =>
-                            p.kind == Kind.channels &&
-                            p.routes.any((r) => r.roomId == room),
-                      ),
+                          .read(contactsProvider(s))
+                          .value
+                          ?.any(
+                            (p) =>
+                                p.kind == Kind.channels &&
+                                p.routes.any((r) => r.roomId == room),
+                          ) ??
+                      false,
                 null => false,
               },
               when: () {

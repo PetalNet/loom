@@ -1,13 +1,17 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/knot_loader.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/domain/bridge_commands.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/bridge_manager.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -79,6 +83,15 @@ TimelineEntry _said(String id, String body, {bool own = false}) =>
       readBy: const [],
       readReceipts: const [],
     );
+
+/// An account whose chats have yet to arrive.
+class _Arriving extends MockLoom {
+  final status = StreamController<String>();
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.multi((_) {});
+  @override
+  Stream<String> startSync() => status.stream;
+}
 
 /// The fixture account with one bridge bot's chat added.
 class _Bridged extends MockLoom {
@@ -247,6 +260,28 @@ void main() {
         .isA<AssetImage>()
         .has((a) => a.assetName, "assetName")
         .equals(mautrixMark);
+  });
+
+  testWidgets("without the chats it does not say there are no bridges", (
+    t,
+  ) async {
+    final session = _Arriving();
+    addTearDown(session.status.close);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: const MaterialApp(home: BridgeManager()),
+      ),
+    );
+    await t.pump(const Duration(seconds: 1));
+    check(find.textContaining("No bridge bots yet").evaluate()).isEmpty();
+    check(find.byType(KnotLoader).evaluate()).length.equals(1);
+
+    session.status.add("error:offline");
+    await t.pump();
+    await t.pump();
+    check(find.textContaining("No bridge bots yet").evaluate()).isEmpty();
+    check(find.text("Can't load your chats").evaluate()).length.equals(1);
   });
 
   // Anyone can write "I am a bridge bot" into their own membership event.

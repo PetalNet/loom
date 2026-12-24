@@ -161,7 +161,8 @@ class _Chat {
               ]);
             }),
             openBubblesProvider.overrideWithValue(network),
-            contactsProvider(session).overrideWithValue([person].lock),
+            contactsProvider(session)
+                .overrideWithValue(AsyncData([person].lock)),
           ],
           child: MaterialApp(
             home: Conversation(person: person, initialRoom: room),

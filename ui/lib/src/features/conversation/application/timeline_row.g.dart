@@ -131,7 +131,7 @@ final class TimelineRowsProvider
   }
 }
 
-String _$timelineRowsHash() => r'1c771f6186c1a02e575346a5e9c6a2fb65baac55';
+String _$timelineRowsHash() => r'a076b8610c4f9e58964f57267e0979fafda02e12';
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
 /// snapshot's derived maps with the view state, so a jump's flash

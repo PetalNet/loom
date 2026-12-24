@@ -25,7 +25,7 @@ roomDetailsProvider = FutureProvider.autoDispose
         return null;
       }
       final RoomSummary? row = ref.watch(
-        roomMapProvider(session).select((rooms) => rooms[roomId]),
+        roomMapProvider(session).select((rooms) => rooms.value?[roomId]),
       );
       if (row == null || row.invite) return null;
       try {

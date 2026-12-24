@@ -29,10 +29,10 @@ import "../../../app/shell.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
+import "../../../components/chats_pending.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/history_progress.dart";
 import "../../../components/identity.dart";
-import "../../../components/knot_loader.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
@@ -121,7 +121,7 @@ class _InboxPage extends HookConsumerWidget {
     // Rows the first sync left without a preview stay loading until this
     // fill reaches their room (#330); more rooms make it go round again.
     final ISet<String> roomIds = ref.watch(
-      roomMapProvider(session).select((rooms) => rooms.keys.toISet()),
+      roomMapProvider(session).select((rooms) => ISet(rooms.value?.keys)),
     );
     useEffect(() {
       if (roomIds.isNotEmpty) unawaited(registry.fillPreviews(roomIds));
@@ -826,7 +826,8 @@ class _RowText extends ConsumerWidget {
     // A sign-in code leads its preview as digits to tap (#443); a search
     // shows the words it matched instead.
     final bool direct = ref.watch(
-      roomMapProvider(session).select((m) => m[roomId]?.isDirect ?? false),
+      roomMapProvider(session)
+          .select((m) => m.value?[roomId]?.isDirect ?? false),
     );
     final VerificationCode? code =
         invite || own || media != null || query.isNotEmpty || failed

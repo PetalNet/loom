@@ -367,7 +367,9 @@ void main() {
       await t.pumpAndSettle();
       await ghost.setGlobal(null);
 
-      final IList<Contact> people = container.read(contactsProvider(session));
+      final IList<Contact> people = container
+          .read(contactsProvider(session))
+          .requireValue;
       final Contact a = people.first;
       final Contact b = people[1];
       await ghost.setChat(a.id, ghostForever);

@@ -7,7 +7,6 @@ import "../../networks/registry.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/people_book.dart";
 import "../../session/application/account.dart";
-import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "room_reads.dart";
@@ -41,17 +40,6 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   final AsyncValue<IList<RoomSummary>> rooms = ref.watch(
     unifiedRoomsProvider(session),
   );
-  if (!rooms.hasValue) {
-    final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
-    if (status.hasError ||
-        status.value == "terminated" ||
-        (status.value?.startsWith("error:") ?? false)) {
-      return AsyncError(
-        status.error ?? StateError(status.requireValue),
-        status.stackTrace ?? StackTrace.current,
-      );
-    }
-  }
   final Control control = ref
       .watch(controlProvider(session).select((p) => (p, p.inboxRevision)))
       .$1;
@@ -77,14 +65,11 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           readRooms: reads.keys.toSet(),
           // Only a narrowed list needs a directory of its own.
           people: list.length == rs.length
-              ? ref.watch(contactsProvider(session))
+              ? ref.watch(contactsProvider(session)).value
               : null,
         )
         .lock;
   }
 
-  // Riverpod restores a persisted stream as AsyncLoading with a cached value.
-  // whenData alone drops that value until the first live snapshot arrives.
-  if (rooms.value case final cached?) return AsyncData(rows(cached));
-  return rooms.whenData(rows);
+  return rooms.derive(rows);
 }

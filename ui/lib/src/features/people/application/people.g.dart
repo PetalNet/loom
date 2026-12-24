@@ -211,12 +211,22 @@ final class RoomNameFamily extends $Family
   String toString() => r'roomNameProvider';
 }
 
+/// Everyone with a chat, once the room list is there to say who has one.
+
 @ProviderFor(contacts)
 final contactsProvider = ContactsFamily._();
 
+/// Everyone with a chat, once the room list is there to say who has one.
+
 final class ContactsProvider
-    extends $FunctionalProvider<IList<Contact>, IList<Contact>, IList<Contact>>
-    with $Provider<IList<Contact>> {
+    extends
+        $FunctionalProvider<
+          AsyncValue<IList<Contact>>,
+          AsyncValue<IList<Contact>>,
+          AsyncValue<IList<Contact>>
+        >
+    with $Provider<AsyncValue<IList<Contact>>> {
+  /// Everyone with a chat, once the room list is there to say who has one.
   ContactsProvider._({
     required ContactsFamily super.from,
     required LoomSession super.argument,
@@ -240,20 +250,21 @@ final class ContactsProvider
 
   @$internal
   @override
-  $ProviderElement<IList<Contact>> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
+  $ProviderElement<AsyncValue<IList<Contact>>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
 
   @override
-  IList<Contact> create(Ref ref) {
+  AsyncValue<IList<Contact>> create(Ref ref) {
     final argument = this.argument as LoomSession;
     return contacts(ref, argument);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(IList<Contact> value) {
+  Override overrideWithValue(AsyncValue<IList<Contact>> value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<IList<Contact>>(value),
+      providerOverride: $SyncValueProvider<AsyncValue<IList<Contact>>>(value),
     );
   }
 
@@ -268,10 +279,12 @@ final class ContactsProvider
   }
 }
 
-String _$contactsHash() => r'45d941403937ee55682e1fa12e07ddf0e0ee14fd';
+String _$contactsHash() => r'a205511e820a2cd82f4092b4f3cd0a9ccf115138';
+
+/// Everyone with a chat, once the room list is there to say who has one.
 
 final class ContactsFamily extends $Family
-    with $FunctionalFamilyOverride<IList<Contact>, LoomSession> {
+    with $FunctionalFamilyOverride<AsyncValue<IList<Contact>>, LoomSession> {
   ContactsFamily._()
     : super(
         retry: null,
@@ -280,6 +293,8 @@ final class ContactsFamily extends $Family
         $allTransitiveDependencies: null,
         isAutoDispose: true,
       );
+
+  /// Everyone with a chat, once the room list is there to say who has one.
 
   ContactsProvider call(LoomSession session) =>
       ContactsProvider._(argument: session, from: this);

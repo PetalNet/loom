@@ -46,7 +46,8 @@ class Timeline extends _$Timeline {
     // room is fetched or cached until it is accepted (#242). The screen
     // shows the invite meanwhile, so this stays loading.
     if (ref.watch(
-      roomMapProvider(session).select((all) => all[roomId]?.invite ?? false),
+      roomMapProvider(session)
+          .select((all) => all.value?[roomId]?.invite ?? false),
     )) {
       return const Stream.empty();
     }
@@ -80,8 +81,12 @@ AsyncValue<IList<Event>> mergedConversation(
   LoomSession session,
   String personId,
 ) {
-  final Contact? person = ref
-      .watch(contactsProvider(session))
+  final AsyncValue<IList<Contact>> people = ref.watch(
+    contactsProvider(session),
+  );
+  // Whose messages these are is not known until the chats have loaded.
+  if (!people.hasValue) return people.derive((_) => const IListConst([]));
+  final Contact? person = people.requireValue
       .where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const AsyncData(IListConst([]));

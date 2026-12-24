@@ -158,7 +158,8 @@ final ProviderFamily<void, LoomSession> codeArrivalsProvider = Provider
           }
           final String? name = ref
               .read(contactsProvider(session))
-              .where((p) => p.routes.any((e) => e.roomId == r.id))
+              .value
+              ?.where((p) => p.routes.any((e) => e.roomId == r.id))
               .firstOrNull
               ?.name;
           final VerificationCode? code = verificationCode(

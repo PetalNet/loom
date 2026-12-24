@@ -57,7 +57,8 @@ bool _blank(Event e) =>
 IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) {
   final Contact? person = ref
       .watch(contactsProvider(session))
-      .where((p) => p.id == personId)
+      .value
+      ?.where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IListConst([]);
   // The contact projection also drives pin badges. A partially loaded
@@ -81,7 +82,8 @@ TimelineReaders timelineReaders(
 }) {
   final Contact? person = ref
       .watch(contactsProvider(session))
-      .where((p) => p.id == personId)
+      .value
+      ?.where((p) => p.id == personId)
       .firstOrNull;
   final List<Event> list = ref
       .watch(timelineListProvider(session, personId, room: room))
@@ -91,7 +93,7 @@ TimelineReaders timelineReaders(
     roomMapProvider(session).select(
       (rooms) => ISet({
         for (final r in person?.routes ?? const <Endpoint>[])
-          if (rooms[r.roomId]?.isDirect == false) r.roomId,
+          if (rooms.value?[r.roomId]?.isDirect == false) r.roomId,
       }),
     ),
   );
@@ -176,7 +178,7 @@ IMap<RowKey, RowReply> replyLines(
     roomMapProvider(session).select(
       (rooms) => ISet({
         for (final id in ids)
-          if (rooms[id]?.isDirect == false) id,
+          if (rooms.value?[id]?.isDirect == false) id,
       }),
     ),
   );

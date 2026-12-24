@@ -14,6 +14,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
+import "../../../components/chats_pending.dart";
 import "../../../components/section.dart";
 import "../../../shared/shown_id.dart";
 import "../../networks/registry.dart";
@@ -53,6 +54,9 @@ class DirectoryPage extends HookConsumerWidget {
     final ValueNotifier<String?> notice = useState<String?>(null);
     final AddressBook book = ref.watch(addressBookProvider(session));
     final DirectoryPeople people = ref.watch(directoryProvider(session));
+    final AsyncValue<Map<String, RoomSummary>> rooms = ref.watch(
+      roomMapProvider(session),
+    );
     bool matches(Contact p) =>
         needle.isEmpty ||
         [
@@ -108,12 +112,12 @@ class DirectoryPage extends HookConsumerWidget {
       // them on Matrix: it has their direct chat, or its tap starts one.
       // A saved Matrix ID that the row doesn't lead to stays offered, or
       // nothing here could start that chat.
-      final Map<String, RoomSummary> rooms = ref.watch(
-        roomMapProvider(session),
-      );
       final Set<String> listed = {
         for (final row in rows)
-          if (row is Contact) ...{?matrixUserOf(row, rooms), ?startedBy(row)},
+          if (row is Contact) ...{
+            ?matrixUserOf(row, rooms.value ?? const {}),
+            ?startedBy(row),
+          },
       };
       final List<Typer> others = [
         for (final p in found.value)
@@ -230,12 +234,18 @@ class DirectoryPage extends HookConsumerWidget {
                       ),
                     ),
             ),
-            if (rows.isEmpty && !(search?.isLoading ?? false))
+            if (rows.isEmpty && !rooms.hasValue)
+              ChatsPending(rooms)
+            else if (rows.isEmpty && !(search?.isLoading ?? false))
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: Text(
                   starter == null
                       ? "No matching contacts."
+                      : search!.hasError
+                      ? "No matching contacts, and Loom couldn’t search "
+                            "Matrix. Type a full Matrix ID, like "
+                            "@name:server."
                       : "No matching contacts. To reach someone new, type "
                             "their full Matrix ID, like @name:server.",
                 ),

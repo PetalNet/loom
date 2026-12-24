@@ -27,7 +27,9 @@ class BackupHistory extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    final IList<Contact> people = ref.watch(contactsProvider(session));
+    final IList<Contact> people =
+        ref.watch(contactsProvider(session)).value ??
+        const IListConst<Contact>([]);
     final TextEditingController field = useTextEditingController();
     final ValueNotifier<String> query = useState("");
     final String? delayed = useDebounced(

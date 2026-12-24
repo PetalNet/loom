@@ -11,6 +11,7 @@ import "../inbox/data/room_list.dart";
 import "../openbubbles/application/contacts.dart";
 import "../openbubbles/application/network.dart";
 import "../openbubbles/application/unified_rooms.dart";
+import "../session/application/sync.dart";
 import "../session/domain/session.dart";
 import "../settings/application/control.dart";
 import "chat_adapter.dart";
@@ -134,28 +135,51 @@ final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
       ]);
     });
 
+/// Every chat of the account. With none to show, a sync that has stopped is
+/// the reason they are missing, so this fails with it.
 final ProviderFamily<AsyncValue<IList<RoomSummary>>, LoomSession>
 unifiedRoomsProvider = Provider.autoDispose
-    .family<AsyncValue<IList<RoomSummary>>, LoomSession>(
-      (ref, session) => ref.watch(networkRegistryProvider(session)).rooms(ref),
-    );
+    .family<AsyncValue<IList<RoomSummary>>, LoomSession>((ref, session) {
+      final AsyncValue<IList<RoomSummary>> rooms = ref
+          .watch(networkRegistryProvider(session))
+          .rooms(ref);
+      if (rooms.hasValue) return rooms;
+      final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
+      if (status.hasError ||
+          status.value == "terminated" ||
+          (status.value?.startsWith("error:") ?? false)) {
+        return AsyncError(
+          status.error ?? StateError(status.requireValue),
+          status.stackTrace ?? StackTrace.current,
+        );
+      }
+      return rooms;
+    });
 
 /// All timeline, avatar and inbox lookups share one index for this snapshot.
-final ProviderFamily<Map<String, RoomSummary>, LoomSession> roomMapProvider =
-    Provider.autoDispose.family<Map<String, RoomSummary>, LoomSession>(
-      (ref, session) => Map.unmodifiable({
-        for (final room
-            in ref.watch(unifiedRoomsProvider(session)).value ??
-                const IListConst<RoomSummary>([]))
-          room.id: room,
-      }),
+final ProviderFamily<AsyncValue<Map<String, RoomSummary>>, LoomSession>
+roomMapProvider = Provider.autoDispose
+    .family<AsyncValue<Map<String, RoomSummary>>, LoomSession>(
+      (ref, session) => ref
+          .watch(unifiedRoomsProvider(session))
+          .derive(
+            (rooms) => Map.unmodifiable({for (final r in rooms) r.id: r}),
+          ),
     );
 
-extension RoomFeatures on Map<String, RoomSummary> {
+extension DeriveAsync<T> on AsyncValue<T> {
+  /// `whenData` that keeps a cached value: Riverpod restores a
+  /// persisted stream as AsyncLoading holding one, which whenData drops until
+  /// the first live snapshot arrives.
+  AsyncValue<R> derive<R>(R Function(T) convert) =>
+      hasValue ? AsyncData(convert(requireValue)) : whenData(convert);
+}
+
+extension RoomFeatures on AsyncValue<Map<String, RoomSummary>> {
   /// Whether [room]'s network carries a feature, as its bridge reports it
   /// (#402). What it cannot carry is left out of the chat, not disabled.
   bool carries(String room, bool Function(RoomSummary) feature) =>
-      switch (this[room]) {
+      switch (value?[room]) {
         final RoomSummary r? => feature(r),
         null => true,
       };

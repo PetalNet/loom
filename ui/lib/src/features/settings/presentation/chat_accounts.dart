@@ -21,6 +21,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
+import "../../../components/chats_pending.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
@@ -101,9 +102,8 @@ class ChatAccounts extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
-    final Iterable<RoomSummary> rooms = ref
-        .watch(roomMapProvider(session))
-        .values;
+    final Iterable<RoomSummary> rooms =
+        ref.watch(roomMapProvider(session)).value?.values ?? const [];
     final accounts = <String, Network>{
       "account:matrix:home": Network.matrix,
       if (ref.watch(localIMessageProvider)) localApple: Network.imessage,
@@ -188,8 +188,10 @@ class AssignChats extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
-    final List<RoomSummary> all = ref
-        .watch(roomMapProvider(session))
+    final AsyncValue<Map<String, RoomSummary>> rooms = ref.watch(
+      roomMapProvider(session),
+    );
+    final List<RoomSummary> all = (rooms.value ?? const <String, RoomSummary>{})
         .values
         .where(
           (r) =>
@@ -290,7 +292,9 @@ class AssignChats extends HookConsumerWidget {
               count: chosen.length,
               onAssign: chosen.isEmpty ? null : assign,
             ),
-      body: nothing
+      body: !rooms.hasValue
+          ? Center(child: ChatsPending(rooms))
+          : nothing
           ? Center(
               child: SingleChildScrollView(
                 child: EmptyState(
@@ -848,11 +852,12 @@ class _AccountPage extends HookConsumerWidget {
         [apple],
       ),
     );
-    final List<RoomSummary> rooms = ref
-        .watch(roomMapProvider(session))
-        .values
-        .where((r) => p.account(r.id) == scope)
-        .toList();
+    final List<RoomSummary> rooms =
+        (ref.watch(roomMapProvider(session)).value ??
+                const <String, RoomSummary>{})
+            .values
+            .where((r) => p.account(r.id) == scope)
+            .toList();
     final int last = rooms
         .map((r) => r.lastTs?.toInt() ?? 0)
         .fold<int>(0, (a, b) => a > b ? a : b);
@@ -1033,7 +1038,11 @@ class _AccountPage extends HookConsumerWidget {
                   "Addresses",
                   detail:
                       local.error ??
-                      (local.handles.isEmpty
+                      (local.state.isEmpty
+                          ? local.busy
+                                ? "Checking…"
+                                : "Not connected"
+                          : local.handles.isEmpty
                           ? "No addresses available"
                           : local.handles.join(" · ")),
                 ),

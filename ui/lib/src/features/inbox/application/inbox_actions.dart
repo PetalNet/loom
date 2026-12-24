@@ -117,7 +117,8 @@ class InboxActions extends _$InboxActions {
           ChatAction.read:
     }
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
-    final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.read(roomMapProvider(session)).value ?? const {};
     final bool toRead = on ?? r.unread > 0;
     final bool markUnread = action == ChatAction.read && !toRead;
     if (markUnread) reads.forget(r.latest.roomId);

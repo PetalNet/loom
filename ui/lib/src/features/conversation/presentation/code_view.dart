@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -244,7 +245,7 @@ class SaveSenderSuggestion extends HookConsumerWidget {
       contactsProvider(session).select(
         (people) =>
             asked != null &&
-            people.any(
+            (people.value ?? const IListConst<Contact>([])).any(
               (p) => p.id != person.id && sameName(p.name, asked.name),
             ),
       ),

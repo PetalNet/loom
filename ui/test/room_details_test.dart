@@ -167,7 +167,8 @@ Future<void> _open(
             builder: (c, ref, _) {
               final Contact? card = ref
                   .watch(contactsProvider(session))
-                  .where((p) => p.routes.any((r) => r.roomId == room))
+                  .value
+                  ?.where((p) => p.routes.any((r) => r.roomId == room))
                   .firstOrNull;
               return TextButton(
                 onPressed: card == null
@@ -256,7 +257,8 @@ void main() {
               appBar: AppBar(
                 actions: [
                   TrustLock(
-                    room: roomMapProvider(session).select((r) => r[_theo]),
+                    room: roomMapProvider(session)
+                        .select((r) => r.value?[_theo]),
                     cached: roomsFromCacheProvider(session),
                   ),
                 ],

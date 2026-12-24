@@ -142,7 +142,7 @@ final class TimelineProvider
   }
 }
 
-String _$timelineHash() => r'5fc35c7e323c4fd8aadf417125b9fd035fe4ed23';
+String _$timelineHash() => r'e87a1561042a10351fcf2738aa0fb5dcaf3d8404';
 
 /// One room's timeline; the newest 60 events are cached for offline opening.
 
@@ -261,7 +261,7 @@ final class MergedConversationProvider
 }
 
 String _$mergedConversationHash() =>
-    r'f13134d653d191a6779abc9be00414d82c5aedb2';
+    r'5eede8fdcc45b04a7ca4f251903986e8f0e49f20';
 
 final class MergedConversationFamily extends $Family
     with

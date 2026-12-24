@@ -111,10 +111,9 @@ void main() {
               person.id,
             ).overrideWithValue(const AsyncData(IListConst([]))),
             // The preview's rooms name no one; a live direct chat does.
-            roomMapProvider(session).overrideWithValue({
-              for (final r in rooms) r.id: r,
-              _room: row ?? _dm(),
-            }),
+            roomMapProvider(session).overrideWithValue(
+              AsyncData({for (final r in rooms) r.id: r, _room: row ?? _dm()}),
+            ),
           ],
           child: MaterialApp(
             home: Conversation(person: person, initialRoom: _room),

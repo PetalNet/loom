@@ -75,6 +75,9 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   final Set<String> _asked = {};
   final List<String> _queue = [];
   int _loading = 0;
+
+  /// Whether a room's members could not be loaded.
+  bool _failed = false;
   bool _bigRooms = false;
   Timer? _redraw;
 
@@ -117,6 +120,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       _rosters[room] = await registry.forRoom(room).members(room);
     } on Object {
       // The other rooms still list their people.
+      _failed = true;
     }
     _loading--;
     if (!mounted) return;
@@ -218,7 +222,13 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final AddressBook book = ref.watch(addressBookProvider(session));
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final AsyncValue<Map<String, RoomSummary>> chats = ref.watch(
+      roomMapProvider(session),
+    );
+    final Map<String, RoomSummary> rooms = chats.value ?? const {};
+    // Whether the groups' members are all here, still coming, or can't be.
+    final bool missed = _failed || !chats.hasValue && chats.hasError;
+    final bool looking = _loading > 0 || !chats.hasValue && !missed;
     final Control policy = ref.watch(controlProvider(session));
     // The offline preview names people by room, so look the card up by route.
     final String id = book.store.root(
@@ -609,9 +619,9 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               ],
                             ),
                           if (switch ((
-                                _loading > 0,
+                                looking,
                                 metFiltered.length > _maxPeople,
-                                met.isEmpty,
+                                met.isEmpty && !missed,
                               )) {
                                 (true, _, _) => "Looking through your groups…",
                                 (_, true, _) =>
@@ -622,6 +632,11 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               }
                               case final note?)
                             _Note(note),
+                          if (missed && !looking)
+                            const _Note(
+                              "Couldn’t load everyone in your groups. Check "
+                              "your connection and open this page again.",
+                            ),
                           if (skipsHuge)
                             const _Note(
                               "Rooms with more than 5,000 people "
@@ -652,7 +667,8 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                           if (linkedFiltered.isEmpty &&
                               accountsFiltered.isEmpty &&
                               metFiltered.isEmpty &&
-                              _loading == 0 &&
+                              !looking &&
+                              !missed &&
                               suggested.isEmpty &&
                               others.isEmpty &&
                               contacts.isEmpty)

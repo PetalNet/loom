@@ -133,9 +133,8 @@ typedef InboxPin = ({Contact person, InboxEntry? entry});
 @freezed
 abstract class InboxView with _$InboxView {
   const factory({
-    /// Whether the room list has loaded, or failed.
-    required bool loaded,
-    required bool failed,
+    /// Whether the room list is still loading, failed or is here.
+    required AsyncValue<void> rooms,
 
     /// Every chat listed, by contact ID.
     required IMap<String, InboxEntry> entries,
@@ -189,7 +188,7 @@ InboxView inboxView(Ref ref) {
       ? ref.watch(
           roomMapProvider(session).select(
             (rooms) => ISet({
-              for (final r in rooms.values)
+              for (final r in rooms.value?.values ?? const <RoomSummary>[])
                 if (r.isDirect && !r.invite) r.id,
             }),
           ),
@@ -238,7 +237,8 @@ InboxView inboxView(Ref ref) {
   };
   final waiting = <String>[];
   if (filter.channels) {
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.watch(roomMapProvider(session)).value ?? const {};
     for (final r in data) {
       if (r.folder == Folder.inbox &&
           r.contact.kind == Kind.chats &&
@@ -276,8 +276,7 @@ InboxView inboxView(Ref ref) {
     ],
   };
   return InboxView(
-    loaded: rows.hasValue,
-    failed: rows.hasError,
+    rooms: rows.derive((_) {}),
     entries: entries.lock,
     visible: [
       // A pinned channel also stays listed in its server's card (#436).

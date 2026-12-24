@@ -194,7 +194,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final NetworkAdapter adapter = registry.forRoom(id);
     final bool local = adapter.deviceOnly;
     final ReceiptPreference receipt = adapter.receiptPreference;
-    final RoomSummary? room = ref.watch(roomMapProvider(session))[id];
+    final RoomSummary? room = ref.watch(roomMapProvider(session)).value?[id];
     final bool protected = ref.watch(
       ghostProvider(session).select((g) => g.isRoomProtected(id)),
     );

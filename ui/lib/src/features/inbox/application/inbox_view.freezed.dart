@@ -610,8 +610,8 @@ $ThreadRowCopyWith<$Res> get full {
 /// @nodoc
 mixin _$InboxView {
 
-/// Whether the room list has loaded, or failed.
- bool get loaded; bool get failed;/// Every chat listed, by contact ID.
+/// Whether the room list is still loading, failed or is here.
+ AsyncValue<void> get rooms;/// Every chat listed, by contact ID.
  IMap<String, InboxEntry> get entries;/// The rows, in order, without what [pins] shows above them.
  IList<String> get visible;/// Chats in a Matrix space or a bridged community that are still in
 /// Chats: Channels lists them under their space so it can be browsed, and
@@ -630,20 +630,20 @@ $InboxViewCopyWith<InboxView> get copyWith => _$InboxViewCopyWithImpl<InboxView>
 @override
 bool operator ==(Object other) {
   final _this = this as InboxView;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxView&&(identical(other.loaded, _this.loaded) || other.loaded == _this.loaded)&&(identical(other.failed, _this.failed) || other.failed == _this.failed)&&(identical(other.entries, _this.entries) || other.entries == _this.entries)&&const DeepCollectionEquality().equals(other.visible, _this.visible)&&const DeepCollectionEquality().equals(other.waiting, _this.waiting)&&(identical(other.invites, _this.invites) || other.invites == _this.invites)&&const DeepCollectionEquality().equals(other.pinIds, _this.pinIds)&&(identical(other.pins, _this.pins) || other.pins == _this.pins));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxView&&(identical(other.rooms, _this.rooms) || other.rooms == _this.rooms)&&(identical(other.entries, _this.entries) || other.entries == _this.entries)&&const DeepCollectionEquality().equals(other.visible, _this.visible)&&const DeepCollectionEquality().equals(other.waiting, _this.waiting)&&(identical(other.invites, _this.invites) || other.invites == _this.invites)&&const DeepCollectionEquality().equals(other.pinIds, _this.pinIds)&&(identical(other.pins, _this.pins) || other.pins == _this.pins));
 }
 
 
 @override
 int get hashCode {
   final _this = this as InboxView;
-  return Object.hash(runtimeType,_this.loaded,_this.failed,_this.entries,const DeepCollectionEquality().hash(_this.visible),const DeepCollectionEquality().hash(_this.waiting),_this.invites,const DeepCollectionEquality().hash(_this.pinIds),_this.pins);
+  return Object.hash(runtimeType,_this.rooms,_this.entries,const DeepCollectionEquality().hash(_this.visible),const DeepCollectionEquality().hash(_this.waiting),_this.invites,const DeepCollectionEquality().hash(_this.pinIds),_this.pins);
 }
 
 @override
 String toString() {
   final _this = this as InboxView;
-  return 'InboxView(loaded: ${_this.loaded}, failed: ${_this.failed}, entries: ${_this.entries}, visible: ${_this.visible}, waiting: ${_this.waiting}, invites: ${_this.invites}, pinIds: ${_this.pinIds}, pins: ${_this.pins})';
+  return 'InboxView(rooms: ${_this.rooms}, entries: ${_this.entries}, visible: ${_this.visible}, waiting: ${_this.waiting}, invites: ${_this.invites}, pinIds: ${_this.pinIds}, pins: ${_this.pins})';
 }
 
 
@@ -654,7 +654,7 @@ abstract mixin class $InboxViewCopyWith<$Res>  {
   factory $InboxViewCopyWith(InboxView value, $Res Function(InboxView) _then) = _$InboxViewCopyWithImpl;
 @useResult
 $Res call({
- bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
+ AsyncValue<void> rooms, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
 });
 
 
@@ -671,11 +671,10 @@ class _$InboxViewCopyWithImpl<$Res>
 
 /// Create a copy of InboxView
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? rooms = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
   return _then(InboxView(
-loaded: null == loaded ? _self.loaded : loaded // ignore: cast_nullable_to_non_nullable
-as bool,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
-as bool,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
+rooms: null == rooms ? _self.rooms : rooms // ignore: cast_nullable_to_non_nullable
+as AsyncValue<void>,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxEntry>,visible: null == visible ? _self.visible : visible // ignore: cast_nullable_to_non_nullable
 as IList<String>,waiting: null == waiting ? _self.waiting : waiting // ignore: cast_nullable_to_non_nullable
 as IList<String>,invites: null == invites ? _self.invites : invites // ignore: cast_nullable_to_non_nullable
@@ -766,10 +765,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( AsyncValue<void> rooms,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InboxView() when $default != null:
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
+return $default(_that.rooms,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   return orElse();
 
 }
@@ -787,10 +786,10 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( AsyncValue<void> rooms,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)  $default,) {final _that = this;
 switch (_that) {
 case _InboxView():
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
+return $default(_that.rooms,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -807,10 +806,10 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool loaded,  bool failed,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( AsyncValue<void> rooms,  IMap<String, InboxEntry> entries,  IList<String> visible,  IList<String> waiting,  int invites,  IList<String> pinIds,  IMap<String, InboxPin> pins)?  $default,) {final _that = this;
 switch (_that) {
 case _InboxView() when $default != null:
-return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
+return $default(_that.rooms,_that.entries,_that.visible,_that.waiting,_that.invites,_that.pinIds,_that.pins);case _:
   return null;
 
 }
@@ -822,12 +821,11 @@ return $default(_that.loaded,_that.failed,_that.entries,_that.visible,_that.wait
 
 
 class _InboxView implements InboxView {
-  const _InboxView({required this.loaded, required this.failed, required this.entries, required this.visible, required this.waiting, required this.invites, required this.pinIds, required this.pins});
+  const _InboxView({required this.rooms, required this.entries, required this.visible, required this.waiting, required this.invites, required this.pinIds, required this.pins});
   
 
-/// Whether the room list has loaded, or failed.
-@override final  bool loaded;
-@override final  bool failed;
+/// Whether the room list is still loading, failed or is here.
+@override final  AsyncValue<void> rooms;
 /// Every chat listed, by contact ID.
 @override final  IMap<String, InboxEntry> entries;
 /// The rows, in order, without what [pins] shows above them.
@@ -852,18 +850,18 @@ _$InboxViewCopyWith<_InboxView> get copyWith => __$InboxViewCopyWithImpl<_InboxV
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxView&&(identical(other.loaded, loaded) || other.loaded == loaded)&&(identical(other.failed, failed) || other.failed == failed)&&(identical(other.entries, entries) || other.entries == entries)&&const DeepCollectionEquality().equals(other.visible, visible)&&const DeepCollectionEquality().equals(other.waiting, waiting)&&(identical(other.invites, invites) || other.invites == invites)&&const DeepCollectionEquality().equals(other.pinIds, pinIds)&&(identical(other.pins, pins) || other.pins == pins));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxView&&(identical(other.rooms, rooms) || other.rooms == rooms)&&(identical(other.entries, entries) || other.entries == entries)&&const DeepCollectionEquality().equals(other.visible, visible)&&const DeepCollectionEquality().equals(other.waiting, waiting)&&(identical(other.invites, invites) || other.invites == invites)&&const DeepCollectionEquality().equals(other.pinIds, pinIds)&&(identical(other.pins, pins) || other.pins == pins));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,loaded,failed,entries,const DeepCollectionEquality().hash(visible),const DeepCollectionEquality().hash(waiting),invites,const DeepCollectionEquality().hash(pinIds),pins);
+    return Object.hash(runtimeType,rooms,entries,const DeepCollectionEquality().hash(visible),const DeepCollectionEquality().hash(waiting),invites,const DeepCollectionEquality().hash(pinIds),pins);
 }
 
 @override
 String toString() {
-    return 'InboxView(loaded: $loaded, failed: $failed, entries: $entries, visible: $visible, waiting: $waiting, invites: $invites, pinIds: $pinIds, pins: $pins)';
+    return 'InboxView(rooms: $rooms, entries: $entries, visible: $visible, waiting: $waiting, invites: $invites, pinIds: $pinIds, pins: $pins)';
 }
 
 
@@ -874,7 +872,7 @@ abstract mixin class _$InboxViewCopyWith<$Res> implements $InboxViewCopyWith<$Re
   factory _$InboxViewCopyWith(_InboxView value, $Res Function(_InboxView) _then) = __$InboxViewCopyWithImpl;
 @override @useResult
 $Res call({
- bool loaded, bool failed, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
+ AsyncValue<void> rooms, IMap<String, InboxEntry> entries, IList<String> visible, IList<String> waiting, int invites, IList<String> pinIds, IMap<String, InboxPin> pins
 });
 
 
@@ -891,11 +889,10 @@ class __$InboxViewCopyWithImpl<$Res>
 
 /// Create a copy of InboxView
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? loaded = null,Object? failed = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? rooms = null,Object? entries = null,Object? visible = null,Object? waiting = null,Object? invites = null,Object? pinIds = null,Object? pins = null,}) {
   return _then(_InboxView(
-loaded: null == loaded ? _self.loaded : loaded // ignore: cast_nullable_to_non_nullable
-as bool,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
-as bool,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
+rooms: null == rooms ? _self.rooms : rooms // ignore: cast_nullable_to_non_nullable
+as AsyncValue<void>,entries: null == entries ? _self.entries : entries // ignore: cast_nullable_to_non_nullable
 as IMap<String, InboxEntry>,visible: null == visible ? _self.visible : visible // ignore: cast_nullable_to_non_nullable
 as IList<String>,waiting: null == waiting ? _self.waiting : waiting // ignore: cast_nullable_to_non_nullable
 as IList<String>,invites: null == invites ? _self.invites : invites // ignore: cast_nullable_to_non_nullable

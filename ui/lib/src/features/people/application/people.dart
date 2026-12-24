@@ -32,8 +32,11 @@ Map<String, String>? sharedPhotos(Ref ref, String personId) => null;
 String? roomName(Ref ref, LoomSession session, String roomId) =>
     ref.watch(addressBookProvider(session).select((b) => b.names[roomId]));
 
+/// Everyone with a chat, once the room list is there to say who has one.
 @riverpod
-IList<Contact> contacts(Ref ref, LoomSession session) => ref
-    .peopleBookOf(session)
-    .directory(ref.watch(unifiedRoomsProvider(session)).value?.unlock ?? [])
-    .lock;
+AsyncValue<IList<Contact>> contacts(Ref ref, LoomSession session) {
+  final PeopleBook book = ref.peopleBookOf(session);
+  return ref
+      .watch(unifiedRoomsProvider(session))
+      .derive((rooms) => book.directory(rooms.unlock).lock);
+}

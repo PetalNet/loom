@@ -76,7 +76,8 @@ IMap<RowKey, TimelineRow> timelineRows(
 }) {
   final Contact? person = ref
       .watch(contactsProvider(session))
-      .where((p) => p.id == personId)
+      .value
+      ?.where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IMapConst({});
   final RowKey? flash = ref.watch(
@@ -104,7 +105,7 @@ IMap<RowKey, TimelineRow> timelineRows(
     roomMapProvider(session).select(
       (all) => IMap({
         for (final id in ids)
-          if (all[id] case final room?)
+          if (all.value?[id] case final room?)
             id: (isDirect: room.isDirect, reactions: room.reactions),
       }),
     ),

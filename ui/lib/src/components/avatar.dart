@@ -127,7 +127,7 @@ class Avatar extends ConsumerWidget {
             roomMapProvider(session).select((rooms) {
               // Nothing an unanswered invite names is fetched (#242).
               final Iterable<RoomSummary> linked = p.routes
-                  .map((r) => rooms[r.roomId])
+                  .map((r) => rooms.value?[r.roomId])
                   .nonNulls
                   .where((r) => !r.invite);
               return (

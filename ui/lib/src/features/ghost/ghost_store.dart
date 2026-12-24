@@ -3,6 +3,7 @@ import "dart:convert";
 import "dart:math" as math;
 
 import "package:clock/clock.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/legacy.dart";
@@ -141,8 +142,10 @@ final ChangeNotifierProviderFamily<GhostController, LoomSession> ghostProvider =
         session: session,
       );
       ref.listen(contactsProvider(session), (_, next) {
+        final IList<Contact>? people = next.value;
+        if (people == null) return;
         ghost.updateTargets({
-          for (final c in next)
+          for (final c in people)
             for (final r in c.routes) r.roomId: c.id,
         });
       }, fireImmediately: true);

@@ -71,7 +71,8 @@ class _AccountChips extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.watch(roomMapProvider(session)).value ?? const {};
     final String? account = ref.watch(
       inboxFiltersProvider.select((f) => f.account),
     );
@@ -176,7 +177,7 @@ class _InboxList extends ConsumerWidget {
     ) = ref.watch(
       inboxViewProvider.select(
         (v) => (
-          loaded: v.loaded,
+          loaded: v.rooms.hasValue,
           visible: v.visible,
           pins: v.pinIds.isNotEmpty,
           waiting: v.waiting.isNotEmpty,
@@ -324,18 +325,12 @@ class _EmptyInbox extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool loaded, :bool failed) = ref.watch(
-      inboxViewProvider.select((v) => (loaded: v.loaded, failed: v.failed)),
+    final AsyncValue<void> rooms = ref.watch(
+      inboxViewProvider.select((v) => v.rooms),
     );
     final InboxFilter filter = ref.watch(inboxFiltersProvider);
-    return failed
-        ? const EmptyState(
-            Symbols.error_rounded,
-            "Can't load your chats",
-            "Check the connection; Loom retries on its own.",
-          )
-        : !loaded
-        ? const KnotLoader()
+    return !rooms.hasValue
+        ? ChatsPending(rooms)
         : filter.query.isNotEmpty
         ? const EmptyState(
             Symbols.search_off_rounded,
@@ -410,7 +405,8 @@ Future<void> _openMenu(
   final LoomSession session = ref.read(currentSessionProvider);
   final InboxActions actions = ref.read(inboxActionsProvider.notifier);
   final GhostController ghost = ref.read(ghostProvider(session));
-  final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+  final Map<String, RoomSummary> rooms =
+      ref.read(roomMapProvider(session)).value ?? const {};
   final IMap<String, bool> moves = ref
       .read(addressBookProvider(session))
       .channelMoves;
@@ -504,8 +500,8 @@ class _InboxTile extends ConsumerWidget {
     final (:AsyncValue<String> preview, :String? name) = ref.watch(
       roomMapProvider(session).select(
         (rooms) => (
-          preview: _preview(r, rooms[room]),
-          name: tag ? rooms[room]?.server : null,
+          preview: _preview(r, rooms.value?[room]),
+          name: !tag ? null : rooms.value?[room]?.server,
         ),
       ),
     );
@@ -633,9 +629,9 @@ Widget _liftedPin(WidgetRef ref, InboxEntry entry) {
             time: r.latest.time,
             preview: _preview(
               r,
-              ref.read(
-                roomMapProvider(ref.read(currentSessionProvider)),
-              )[r.latest.roomId],
+              ref
+                  .read(roomMapProvider(ref.read(currentSessionProvider)))
+                  .value?[r.latest.roomId],
             ),
             unread: r.unread,
             delivery: r.latest.delivery,
@@ -731,8 +727,9 @@ class _PinTile extends ConsumerWidget {
     );
     final bool direct = ref.watch(
       roomMapProvider(session).select(
-        (rooms) =>
-            person.routes.every((e) => rooms[e.roomId]?.isDirect ?? false),
+        (rooms) => person.routes.every(
+          (e) => rooms.value?[e.roomId]?.isDirect ?? false,
+        ),
       ),
     );
     @Dependencies([InboxActions])

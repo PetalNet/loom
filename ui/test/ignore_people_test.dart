@@ -11,6 +11,7 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/ignored_people.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:material_ui/material_ui.dart";
 
 const _room = "!theo-matrix:example.org";
@@ -26,7 +27,43 @@ Event _event({String? sender = _theo, bool own = false}) => Event(
   sender: sender,
 );
 
+/// A session whose list of ignored people comes when the test says.
+class _Ignores extends MockLoom {
+  final list = StreamController<List<String>>();
+  @override
+  Stream<List<String>> ignoredUsers() => list.stream;
+}
+
 void main() {
+  testWidgets("Privacy says no one is ignored only once the list is here", (
+    tester,
+  ) async {
+    final session = _Ignores();
+    addTearDown(session.list.close);
+    await tester.binding.setSurfaceSize(const Size(420, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: const MaterialApp(home: SettingsPage(initialPage: "privacy")),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder none = find.text("No one on Matrix is ignored");
+    check(find.text("Loading…").evaluate()).length.equals(1);
+    check(none.evaluate()).isEmpty();
+
+    session.list.addError(StateError("offline"));
+    await tester.pump();
+    await tester.pump();
+    check(find.text("Could not load the list").evaluate()).length.equals(1);
+    check(none.evaluate()).isEmpty();
+
+    session.list.add(const []);
+    await tester.pumpAndSettle();
+    check(none.evaluate()).length.equals(1);
+  });
+
   test("only someone else's Matrix account can be ignored", () {
     final session = MockLoom();
     final adapter = MatrixChatAdapter(session);

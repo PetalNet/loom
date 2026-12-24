@@ -60,7 +60,7 @@ class RoomAboutCard extends HookConsumerWidget {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final ProviderListenable<RoomSummary?> row = roomMapProvider(session)
-        .select((rooms) => rooms[roomId]);
+        .select((rooms) => rooms.value?[roomId]);
     final bool known = encryption && ref.watch(row) != null;
     final ChatTrust? trust = encryption
         ? watchChatTrust(

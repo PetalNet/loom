@@ -462,7 +462,8 @@ class DirectPage extends HookConsumerWidget {
         ? null
         : ref
               .watch(contactsProvider(session))
-              .where((p) => p.routes.any((r) => r.roomId == id))
+              .value
+              ?.where((p) => p.routes.any((r) => r.roomId == id))
               .firstOrNull;
     useEffect(() {
       if (peer != null || recipient == null) return null;

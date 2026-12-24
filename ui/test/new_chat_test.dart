@@ -31,6 +31,7 @@ class _Starts extends MockLoom implements RoomStarter {
   final direct = <String>[];
   final groups = <({String name, List<String> invite, Uint8List? avatar})>[];
   bool refuse = false;
+  bool unreachable = false;
 
   @override
   RoomStarter get roomStarter => this;
@@ -38,6 +39,7 @@ class _Starts extends MockLoom implements RoomStarter {
   @override
   Future<List<Typer>> findPeople({required String term}) async {
     searches.add(term);
+    if (unreachable) throw StateError("offline");
     return [
       if (term.startsWith("@noor"))
         const Typer(userId: "@noor:far.test", name: "@noor:far.test"),
@@ -251,6 +253,14 @@ void main() {
     await _search(t, find.byType(TextField), "ines");
     check(find.text("Ines Varga")).findsOne();
     check(find.text("@ines:example.test")).findsOne();
+  });
+
+  testWidgets("a Matrix search that failed is not told as nobody found", (
+    t,
+  ) async {
+    await _pump(t, _Starts()..unreachable = true, onOpen: (_, {room}) {});
+    await _search(t, find.byType(TextField), "zelda");
+    check(find.textContaining("couldn’t search Matrix")).findsOne();
   });
 
   testWidgets("a chat that can't be started says so on the page", (t) async {

@@ -40,7 +40,7 @@ void main() {
       {"!parker-discord"},
       {"!group"},
     ]);
-    final IList<Contact> all = c.read(contactsProvider(s));
+    final IList<Contact> all = c.read(contactsProvider(s)).requireValue;
     await c
         .read(addressBookProvider(s))
         .link(
@@ -65,6 +65,7 @@ void main() {
     final AddressBook book = c.read(addressBookProvider(s));
     Contact who(String room) => c
         .read(contactsProvider(s))
+        .requireValue
         .firstWhere((p) => p.routes.any((r) => r.roomId == room));
     await book.link(who("!parker-signal"), who("!parker-discord"));
     await book.link(who("!eli-sms"), who("!parker-discord"));
@@ -81,6 +82,7 @@ void main() {
     final (ProviderContainer c, _) = await launch(s);
     final Contact eli = c
         .read(contactsProvider(s))
+        .requireValue
         .firstWhere((p) => p.routes.length == 2);
     await c.read(addressBookProvider(s)).split(eli);
     final apart = [
@@ -99,6 +101,7 @@ void main() {
     // Combining them again brings them back together.
     Contact who(String room) => c2
         .read(contactsProvider(s))
+        .requireValue
         .firstWhere((p) => p.routes.any((r) => r.roomId == room));
     await c2.read(addressBookProvider(s)).link(who("!eli-gv"), who("!eli-sms"));
     check(_people(c2, s)).deepEquals([
@@ -111,7 +114,7 @@ void main() {
 }
 
 List<Set<String>> _people(ProviderContainer c, _Rooms s) => [
-  for (final p in c.read(contactsProvider(s)))
+  for (final p in c.read(contactsProvider(s)).requireValue)
     {for (final r in p.routes) r.roomId},
 ];
 

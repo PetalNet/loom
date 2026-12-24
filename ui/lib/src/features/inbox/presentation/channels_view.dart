@@ -65,7 +65,7 @@ class _ChannelsView extends HookConsumerWidget {
       roomMapProvider(session).select(
         (rooms) => IMap({
           for (final r in [...rows, ...waiting])
-            r.latest.roomId: rooms[r.latest.roomId]?.server,
+            r.latest.roomId: rooms.value?[r.latest.roomId]?.server,
         }),
       ),
     );

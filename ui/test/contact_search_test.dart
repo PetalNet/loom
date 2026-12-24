@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
@@ -253,6 +255,7 @@ void main() {
   Future<ProviderContainer> show(
     WidgetTester t, {
     required bool encrypted,
+    Stream<IList<Event>> Function()? timeline,
   }) async {
     await t.binding.setSurfaceSize(const Size(420, 860));
     addTearDown(() => t.binding.setSurfaceSize(null));
@@ -267,7 +270,8 @@ void main() {
         overrides: [
           ...previewOverrides(session),
           timelineProvider(session, room).overrideWithBuild(
-            (ref, notifier) => Stream.value(loaded.toIList()),
+            (ref, notifier) =>
+                timeline?.call() ?? Stream.value(loaded.toIList()),
           ),
           mergedConversationProvider(
             session,
@@ -278,9 +282,8 @@ void main() {
           home: Consumer(
             builder: (context, ref, _) {
               scope = ProviderScope.containerOf(context);
-              final Map<String, RoomSummary> rooms = ref.watch(
-                roomMapProvider(session),
-              );
+              final Map<String, RoomSummary> rooms =
+                  ref.watch(roomMapProvider(session)).value ?? const {};
               if (!rooms.containsKey(room)) return const SizedBox.shrink();
               return ContactSearchPage(person: person);
             },
@@ -288,7 +291,13 @@ void main() {
         ),
       ),
     );
-    await t.pumpAndSettle();
+    if (timeline == null) {
+      await t.pumpAndSettle();
+    } else {
+      // The bar over a chat still opening never settles.
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+    }
     return scope;
   }
 
@@ -329,6 +338,29 @@ void main() {
       check(find.text("No matches")).findsOne();
     },
   );
+
+  testWidgets("a chat still opening is not said to hold no match", (t) async {
+    var timeline = StreamController<IList<Event>>();
+    addTearDown(() => timeline.close());
+    await show(t, encrypted: true, timeline: () => timeline.stream);
+    await t.enterText(find.byType(TextField), "harbour");
+    await t.pump(const Duration(seconds: 1));
+    check(find.text("No matches")).findsNothing();
+    check(find.textContaining("0 messages")).findsNothing();
+    check(find.byType(LinearProgressIndicator)).findsOne();
+
+    timeline.addError(StateError("offline"));
+    await t.pumpAndSettle();
+    check(find.text("No matches")).findsNothing();
+    check(find.text("Can't load these messages")).findsOne();
+    check(find.textContaining("0 messages")).findsNothing();
+
+    unawaited(timeline.close());
+    timeline = StreamController()..add(loaded.toIList());
+    await t.tap(find.text("Try again"));
+    await t.pumpAndSettle();
+    check(find.text("No matches")).findsOne();
+  });
 
   testWidgets("a chat that is not encrypted is searched by the server", (
     t,

@@ -74,12 +74,12 @@ class Conversation extends HookConsumerWidget {
     final (:RoomSummary? invite, :bool gone) = ref.watch(
       roomMapProvider(session).select(
         (rooms) => (
-          invite: switch (rooms[id]) {
+          invite: switch (rooms.value?[id]) {
             final RoomSummary room? when room.invite => room,
             _ => null,
           },
           // Declined, or a space, which is never a chat to stay on.
-          gone: rooms[id]?.isSpace ?? true,
+          gone: rooms.value?[id]?.isSpace ?? true,
         ),
       ),
     );
@@ -92,7 +92,8 @@ class Conversation extends HookConsumerWidget {
     // Accepted, the room may turn out to be somebody already here.
     final Contact? owner = ref
         .watch(contactsProvider(session))
-        .where((p) => p.routes.any((r) => r.roomId == id))
+        .value
+        ?.where((p) => p.routes.any((r) => r.roomId == id))
         .firstOrNull;
     // One fades into the other.
     return AnimatedSwitcher(

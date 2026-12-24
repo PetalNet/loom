@@ -50,13 +50,14 @@ matrixPeopleProvider = FutureProvider.autoDispose
 /// from a name.
 final ProviderFamily<IList<Typer>, LoomSession> matrixContactsProvider =
     Provider.autoDispose.family<IList<Typer>, LoomSession>((ref, session) {
-      final Map<String, RoomSummary> rooms = ref.watch(
-        roomMapProvider(session),
-      );
+      final Map<String, RoomSummary> rooms =
+          ref.watch(roomMapProvider(session)).value ?? const {};
       final AddressBook book = ref.watch(addressBookProvider(session));
       final String me = session.userId();
       final people = <String, Typer>{};
-      for (final Contact p in ref.watch(contactsProvider(session))) {
+      for (final Contact p
+          in ref.watch(contactsProvider(session)).value ??
+              const IListConst<Contact>([])) {
         if (p.kind != Kind.chats) continue;
         final Set<String> ids = {
           ?matrixUserOf(p, rooms),
@@ -87,16 +88,13 @@ Future<Contact?> contactOfRoom(
   Duration patience = const Duration(seconds: 20),
 }) {
   final found = Completer<Contact?>();
-  final ProviderSubscription<IList<Contact>> watching = scope.listen(
-    contactsProvider(session),
-    (_, cards) {
-      final Contact? card = cards
-          .where((c) => c.routes.any((r) => r.roomId == room))
-          .firstOrNull;
-      if (card != null && !found.isCompleted) found.complete(card);
-    },
-    fireImmediately: true,
-  );
+  final ProviderSubscription<AsyncValue<IList<Contact>>> watching = scope
+      .listen(contactsProvider(session), (_, cards) {
+        final Contact? card = cards.value
+            ?.where((c) => c.routes.any((r) => r.roomId == room))
+            .firstOrNull;
+        if (card != null && !found.isCompleted) found.complete(card);
+      }, fireImmediately: true);
   return found.future
       .timeout(patience, onTimeout: () => null)
       .whenComplete(watching.close);

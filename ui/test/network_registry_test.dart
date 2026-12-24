@@ -220,6 +220,7 @@ void main() {
       check(
         container
             .read(contactsProvider(s))
+            .requireValue
             .singleWhere((p) => p.id == merged.contact.id)
             .routes,
       ).length.equals(2);

@@ -62,14 +62,11 @@ class MovedBanner extends HookConsumerWidget {
       Contact? find(Iterable<Contact> all) =>
           all.where((p) => p.routes.any((r) => r.roomId == roomId)).firstOrNull;
       final found = Completer<Contact?>();
-      final ProviderSubscription<IList<Contact>> sub = ref.listenManual(
-        contactsProvider(session),
-        (_, all) {
-          final Contact? p = find(all);
-          if (p != null && !found.isCompleted) found.complete(p);
-        },
-        fireImmediately: true,
-      );
+      final ProviderSubscription<AsyncValue<IList<Contact>>> sub = ref
+          .listenManual(contactsProvider(session), (_, all) {
+            final Contact? p = find(all.value ?? const []);
+            if (p != null && !found.isCompleted) found.complete(p);
+          }, fireImmediately: true);
       return found.future
           .timeout(_arrival, onTimeout: () => null)
           .whenComplete(sub.close);

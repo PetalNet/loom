@@ -180,7 +180,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     final List<_LinkedAvatarOption> options = _avatarOptions(
       book,
       _liveContact(book),
-      ref.read(roomMapProvider(session)),
+      ref.read(roomMapProvider(session)).value ?? const {},
     );
     final _LinkedAvatarOption? shown = options
         .where((o) => o.key == _shownKey)
@@ -279,7 +279,8 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final AddressBook book = ref.watch(addressBookProvider(session));
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.watch(roomMapProvider(session)).value ?? const {};
     final String id = _contactId(book);
     final Contact p = _liveContact(book);
     final isBanner = widget.kind == ContactMediaKind.banner;

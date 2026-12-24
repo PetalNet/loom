@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -82,7 +83,8 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
 
   _Scope get _scope {
     final LoomSession session = ref.read(currentSessionProvider);
-    final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+    final Map<String, RoomSummary> rooms =
+        ref.read(roomMapProvider(session)).value ?? const {};
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     final ({List<String> encrypted, List<String> onDevice, List<String> open})
     scope = (open: <String>[], encrypted: <String>[], onDevice: <String>[]);
@@ -209,9 +211,10 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
     final Contact p = widget.person;
     final LoomSession session = ref.watch(currentSessionProvider);
     // Watched so a room turning out encrypted, or arriving, moves it.
-    ref
-      ..watch(roomMapProvider(session))
-      ..watch(networkRegistryProvider(session));
+    final AsyncValue<Map<String, RoomSummary>> rooms = ref.watch(
+      roomMapProvider(session),
+    );
+    ref.watch(networkRegistryProvider(session));
     final ({List<String> encrypted, List<String> onDevice, List<String> open})
     scope = _scope;
     // Open as far as the room list knows, but kept from the server.
@@ -225,16 +228,25 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
       ...scope.encrypted,
       if (_serverFailed) ...scope.open else ...unsure,
     ];
-    final List<Event> loaded = [
+    final timelines = <String, AsyncValue<IList<Event>>>{
       for (final room in [...paged, ...scope.onDevice])
-        ...?ref.watch(timelineProvider(session, room)).value,
+        room: ref.watch(timelineProvider(session, room)),
+    };
+    final loaded = <Event>[for (final t in timelines.values) ...?t.value];
+    // Chats still opening have messages this has not looked at yet.
+    final bool opening = [
+      rooms,
+      ...timelines.values,
+    ].any((t) => !t.hasValue && !t.hasError);
+    final List<String> unopened = [
+      for (final MapEntry(key: room, value: t) in timelines.entries)
+        if (!t.hasValue && t.hasError) room,
     ];
     final List<Event> limited = [
       for (final e in loaded)
         if (paged.contains(e.roomId)) e,
     ];
     final Profiles profiles = ref.watch(profilesProvider(session));
-    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
     final Map<String, String> labels = ref.watch(
       controlProvider(session).select(
         (policy) => {
@@ -246,7 +258,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
     // The person's own name only for the one a direct chat is with: anyone
     // else whose message turns up in it is not passed off as them.
     String name(String roomId, String userId) {
-      final RoomSummary? room = rooms[roomId];
+      final RoomSummary? room = rooms.value?[roomId];
       return profiles[userId]?.name ??
           (room != null && room.isDirect && room.dmUser == userId
               ? p.name
@@ -260,23 +272,25 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
     final MaterialLocalizations dates = MaterialLocalizations.of(context);
     final ({int readable, int undecrypted}) counts = searchableCount(limited);
     final bool complete = paged.every(_atStart.contains);
-    final String? limits = searchLimits(
-      encrypted: scope.encrypted.length,
-      open: scope.open.length - unsure.length,
-      unsure: unsure.length,
-      serverFailed: _serverFailed,
-      readable: counts.readable,
-      undecrypted: counts.undecrypted,
-      complete: complete,
-      since: limited.isEmpty
-          ? null
-          : dates.formatShortDate(
-              limited
-                  .map((e) => e.time)
-                  .reduce((a, b) => a.isBefore(b) ? a : b)
-                  .toLocal(),
-            ),
-    );
+    final String? limits = opening || unopened.isNotEmpty && loaded.isEmpty
+        ? null
+        : searchLimits(
+            encrypted: scope.encrypted.length,
+            open: scope.open.length - unsure.length,
+            unsure: unsure.length,
+            serverFailed: _serverFailed,
+            readable: counts.readable,
+            undecrypted: counts.undecrypted,
+            complete: complete,
+            since: limited.isEmpty
+                ? null
+                : dates.formatShortDate(
+                    limited
+                        .map((e) => e.time)
+                        .reduce((a, b) => a.isBefore(b) ? a : b)
+                        .toLocal(),
+                  ),
+          );
     final TextStyle body = type(14, FontWeight.w400, cs.onSurfaceVariant);
 
     return Scaffold(
@@ -305,7 +319,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                 // server is asked.
                 SizedBox(
                   height: 4,
-                  child: _asking || _loadingEarlier
+                  child: _asking || _loadingEarlier || opening
                       ? const LinearProgressIndicator()
                       : null,
                 ),
@@ -388,7 +402,27 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                               "Type a word or phrase to find the messages "
                                   "it is in.",
                             )
-                          else if (hits.isEmpty && !_asking)
+                          else if (hits.isEmpty &&
+                              unopened.isNotEmpty &&
+                              !opening) ...[
+                            const EmptyState(
+                              Symbols.error_rounded,
+                              "Can't load these messages",
+                              "Check your connection, then try again.",
+                            ),
+                            Center(
+                              child: FilledButton.tonal(
+                                onPressed: () {
+                                  for (final room in unopened) {
+                                    ref.invalidate(
+                                      timelineProvider(session, room),
+                                    );
+                                  }
+                                },
+                                child: const Text("Try again"),
+                              ),
+                            ),
+                          ] else if (hits.isEmpty && !_asking && !opening)
                             EmptyState(
                               Symbols.search_off_rounded,
                               "No matches",

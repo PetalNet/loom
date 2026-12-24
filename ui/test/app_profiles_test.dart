@@ -404,6 +404,7 @@ void main() {
             builder: (_, ref, _) {
               final Contact? person = ref
                   .watch(contactsProvider(s))
+                  .requireValue
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
               return person == null
@@ -481,6 +482,7 @@ void main() {
             builder: (_, ref, _) {
               final Contact? person = ref
                   .watch(contactsProvider(s))
+                  .requireValue
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
               return person == null
@@ -556,6 +558,7 @@ void main() {
             builder: (_, ref, _) {
               final Contact? person = ref
                   .watch(contactsProvider(s))
+                  .requireValue
                   .where((p) => p.name == "Climbing")
                   .firstOrNull;
               return person == null
@@ -613,6 +616,7 @@ void main() {
               builder: (_, ref, _) {
                 final Contact? person = ref
                     .watch(contactsProvider(s))
+                    .requireValue
                     .where((p) => p.name == "Climbing")
                     .firstOrNull;
                 return person == null
@@ -681,6 +685,7 @@ void main() {
               builder: (_, ref, _) {
                 final Contact? person = ref
                     .watch(contactsProvider(s))
+                    .requireValue
                     .where((p) => p.name == "Climbing")
                     .firstOrNull;
                 return person == null
@@ -801,6 +806,38 @@ void main() {
     await t.tap(find.text("Unlink (1)"));
     await t.pumpAndSettle();
     check(book.profiles[_sam]).isNull();
+  });
+
+  testWidgets("the link page says when it could not look in a group", (
+    t,
+  ) async {
+    _view(t);
+    final s = _Session([
+      _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x"),
+      _room("!broken:x", "Broken", members: 5),
+    ]);
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: ContactLinkPage(
+            contact: book.cards.firstWhere((p) => p.name == "Inés"),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(s.asked).deepEquals(["!broken:x"]);
+    check(find.textContaining("Couldn’t load everyone")).findsOne();
+    check(find.text("No one else found")).findsNothing();
+    check(find.text("No matching accounts")).findsNothing();
   });
 
   testWidgets("a contact's saved photo draws from the address book", (t) async {

@@ -81,7 +81,7 @@ void main() {
             ]);
           }),
           openBubblesProvider.overrideWithValue(network),
-          contactsProvider(session).overrideWithValue([person].lock),
+          contactsProvider(session).overrideWithValue(AsyncData([person].lock)),
         ],
         child: MaterialApp(
           theme: theme(night: night),

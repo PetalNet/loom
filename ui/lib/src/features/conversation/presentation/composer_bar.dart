@@ -192,7 +192,7 @@ class ComposerBar extends HookConsumerWidget {
       onAction: (a) => unawaited(_attach(c, ref, a)),
       location: ref.watch(
         roomMapProvider(session)
-            .select((rooms) => rooms[route.roomId]?.locations ?? true),
+            .select((rooms) => rooms.value?[route.roomId]?.locations ?? true),
       ),
     );
     return Column(
@@ -594,9 +594,12 @@ class ComposerBar extends HookConsumerWidget {
           ),
         );
       case "Contact":
-        final Iterable<Contact> people = ref
-            .read(contactsProvider(session))
-            .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
+        final Iterable<Contact> people =
+            ref
+                .read(contactsProvider(session))
+                .value
+                ?.where((p) => p.kind == Kind.chats && p.routes.isNotEmpty) ??
+            const [];
         final String? handle = await showDialog<String>(
           context: c,
           builder: (c) => Dialog(

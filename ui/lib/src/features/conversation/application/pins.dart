@@ -21,7 +21,7 @@ final StreamProviderFamily<RoomPins?, (LoomSession, String)> roomPinsProvider =
       // Only whether the room is there: its row changes with every message.
       final bool joined = ref.watch(
         roomMapProvider(session).select((rooms) {
-          final RoomSummary? row = rooms[roomId];
+          final RoomSummary? row = rooms.value?[roomId];
           return row != null && !row.invite;
         }),
       );

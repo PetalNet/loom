@@ -74,7 +74,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         // What protects the chat on show: the network in use, not the
         // person as a whole (#414).
         TrustLock(
-          room: roomMapProvider(session).select((rooms) => rooms[route.roomId]),
+          room: roomMapProvider(session)
+              .select((rooms) => rooms.value?[route.roomId]),
           cached: roomsFromCacheProvider(session),
         ),
         if (direct) _CallButton(person: p, current: route),
@@ -331,7 +332,8 @@ class _HeaderStatus extends ConsumerWidget {
     // later than their last message here.
     final ({String roomId, String userId})? who = direct && !inGroup
         ? ref.watch(
-            roomMapProvider(session).select((rooms) => presenceOf(p, rooms)),
+            roomMapProvider(session)
+                .select((rooms) => presenceOf(p, rooms.value ?? const {})),
           )
         : null;
     final PersonPresence? presence = who == null

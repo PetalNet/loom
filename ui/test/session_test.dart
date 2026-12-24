@@ -1390,11 +1390,22 @@ void main() {
           if (v.hasError && !offline.isCompleted) offline.complete();
         },
       );
-      c.listen(contactsProvider(s), (_, _) {});
+      final ProviderSubscription<AsyncValue<IList<Contact>>> people = c.listen(
+        contactsProvider(s),
+        (_, _) {},
+      );
+      check(people.read().isLoading).isTrue();
+      final ProviderSubscription<AsyncValue<IList<Event>>> early = c.listen(
+        mergedConversationProvider(s, "ines"),
+        (_, _) {},
+      );
+      check(early.read().hasValue).isFalse();
+      early.close();
       check(s.lists).equals(0);
       s.statuses.add("error:offline");
       await offline.future;
       check(inbox.read().hasError).isTrue();
+      check(people.read().hasError).isTrue();
       s.statuses.add("running");
       await c.read(roomListProvider(s).future);
       final Contact p = s.book.contacts.firstWhere((p) => p.id == "ines");
