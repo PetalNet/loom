@@ -156,6 +156,7 @@ class ChatMessages extends HookConsumerWidget {
                         : null;
                     @Dependencies([
                       currentChat,
+                      chatRooms,
                       shownRoom,
                       chatOffline,
                       ChatHistory,

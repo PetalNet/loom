@@ -40,6 +40,7 @@ import "chat_controls.dart";
 import "chat_header.dart";
 import "chat_history.dart";
 import "chat_messages.dart";
+import "code_view.dart";
 import "composer_bar.dart";
 import "invite_view.dart";
 import "message_dialogs.dart";
@@ -261,6 +262,7 @@ class ChatPage extends HookConsumerWidget {
               const _Chips()
             else
               const SizedBox(height: 4),
+            SaveSenderSuggestion(session: session, person: person),
             const Expanded(child: ChatMessages()),
             ComposerBar(
               padding: MediaQuery.paddingOf(c).bottom,

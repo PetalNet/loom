@@ -42,7 +42,9 @@ import "../../../components/section.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/browser_menu.dart";
+import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart";
+import "../../conversation/presentation/code_view.dart";
 import "../../conversation/presentation/invite_view.dart" show InviteMark;
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
 import "../../conversation/presentation/open_chat.dart";
@@ -823,12 +825,26 @@ class _RowText extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final name = ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
-    final cs = Theme.of(c).colorScheme;
-    final bold = unread > 0;
-    final own = delivery != Delivery.received && delivery != Delivery.system;
-    final text = preview.value ?? "";
-    final parsed = invite
+    final String name =
+        ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final bool bold = unread > 0;
+    final bool own =
+        delivery != Delivery.received && delivery != Delivery.system;
+    final String text = preview.value ?? "";
+    // A sign-in code leads its preview as digits to tap (#443); a search
+    // shows the words it matched instead.
+    final bool direct = ref.watch(
+      roomMapProvider(session).select((m) => m[roomId]?.isDirect ?? false),
+    );
+    final VerificationCode? code =
+        invite || own || media != null || query.isNotEmpty || failed
+        ? null
+        : verificationCode(
+            text,
+            CodeSource.of(direct: direct, name: contact.name),
+          );
+    final ({IconData? icon, String text}) parsed = invite
         ? (icon: null, text: text)
         : media != null
         ? mediaPreview(media!)
@@ -934,6 +950,10 @@ class _RowText extends ConsumerWidget {
                   color: bold ? cs.onSurface : cs.onSurfaceVariant,
                 ),
                 const SizedBox(width: 4),
+              ],
+              if (code != null) ...[
+                CodeChip(roomId: roomId, code: code),
+                const SizedBox(width: 6),
               ],
               Expanded(
                 // A row still filling its preview gets a skeleton line; a

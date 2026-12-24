@@ -52,6 +52,7 @@ final class MockSignIn implements SignIn {
       typingDemo: true,
       longMessages: true,
       invites: previewInvites,
+      codes: previewCodes,
     );
   }
 }
@@ -76,6 +77,26 @@ const previewInvites = <MockInvite>[
   ),
 ];
 
+/// A sign-in code in the offline preview (#443): the number it came from,
+/// which nobody has named, its text, and how long ago it arrived.
+typedef MockCode = ({String number, String body, Duration ago});
+
+/// The codes the offline preview opens with: a new one to copy, and one
+/// old enough to have left Recent for the Codes view.
+const previewCodes = <MockCode>[
+  (
+    number: "+1 555 0142",
+    body:
+        "Your Fernhill verification code is 482913. It expires in 10 minutes.",
+    ago: Duration(minutes: 3),
+  ),
+  (
+    number: "55501",
+    body: "731405 is your Tidepool sign-in code. Don't share it.",
+    ago: Duration(days: 2),
+  ),
+];
+
 class MockLoom
     implements
         LoomSession,
@@ -90,6 +111,7 @@ class MockLoom
     this.longMessages = false,
     this.spaces = const {},
     List<MockInvite> invites = const [],
+    List<MockCode> codes = const [],
   }) : _invites = [...invites] {
     final DateTime base = now ?? DateTime.now();
     day = DateTime(base.year, base.month, base.day);
@@ -511,6 +533,52 @@ class MockLoom
         geo: "geo:38.6488,-90.3108;u=20",
       ),
     );
+    for (final code in codes) {
+      final String id = code.number.replaceAll(RegExp(r"\D"), "");
+      final roomId = "!sms-$id:example.org";
+      _people.add(
+        Contact(
+          id: id,
+          name: code.number,
+          routes: [
+            Endpoint(
+              roomId: roomId,
+              network: Network.messages,
+              handle: code.number,
+            ),
+          ],
+          kind: Kind.chats,
+        ),
+      );
+      _unread[id] = code.ago < const Duration(days: 1) ? 1 : 0;
+      _events[id] = [
+        Event(
+          id: "$id-0",
+          roomId: roomId,
+          body: code.body,
+          time: base.subtract(code.ago),
+          delivery: Delivery.received,
+        ),
+      ];
+    }
+  }
+
+  /// A message arrives in [roomId] at [at], as from the other side.
+  void receive(String roomId, String body, DateTime at) {
+    final Contact p = _people.singleWhere(
+      (p) => p.routes.any((r) => r.roomId == roomId),
+    );
+    _events[p.id]!.add(
+      Event(
+        id: "in-${_sequence++}",
+        roomId: roomId,
+        body: body,
+        time: at,
+        delivery: Delivery.received,
+      ),
+    );
+    _unread[p.id] = _unread[p.id]! + 1;
+    _updates.add(null);
   }
 
   /// The preview shows Inés typing; tests leave it off so frames settle.

@@ -22,6 +22,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
+import "../features/conversation/application/codes.dart";
 import "../features/networks/registry.dart"
     show roomMapProvider, unifiedRoomsProvider;
 import "../features/people/application/address_book.dart";
@@ -97,6 +98,9 @@ class LoomApp extends HookConsumerWidget {
     // once: an open room's route stacks a second home page under it, and a
     // listener in each showed every message twice.
     final LoomSession? session = ref.watch(accountProvider).value;
+    // Copies a code as it arrives when Settings say so (#443). Watched
+    // here, the one place that is never under another page.
+    if (session != null) ref.watch(codeArrivalsProvider(session));
     useEffect(() {
       if (!pushSupported || session is! LiveSession) return null;
       bool current() =>

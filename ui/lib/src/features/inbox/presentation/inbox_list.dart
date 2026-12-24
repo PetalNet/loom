@@ -365,6 +365,11 @@ class _EmptyInbox extends ConsumerWidget {
               "No invites",
               "When someone invites you to a chat, it waits here until you accept or decline.",
             ),
+            ChatsView.codes => const EmptyState(
+              Symbols.password_rounded,
+              "No codes",
+              "Chats that end on a sign-in code are listed here. After a day they leave Recent and wait here; Loom never deletes them.",
+            ),
             ChatsView.archive => const EmptyState(
               Symbols.archive_rounded,
               "Nothing archived",

@@ -139,7 +139,7 @@ final class InboxFiltersProvider
   }
 }
 
-String _$inboxFiltersHash() => r'1c94b2c856e85d253244ab54200064b562c5b0be';
+String _$inboxFiltersHash() => r'1713506a2f3cfc44e3e1aba2397cac7d31ccf1a9';
 
 abstract class _$InboxFilters extends $Notifier<InboxFilter> {
   InboxFilter build();
@@ -210,7 +210,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'f13cf6bfd1367ef79a107a7251cfa5ea8a243677';
+String _$inboxViewHash() => r'83a105e05f8f1881f05171c19fc1e5500269869b';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also

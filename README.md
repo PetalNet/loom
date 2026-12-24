@@ -19,6 +19,8 @@ without warning. The web version is unstable. Desktop and iOS are planned.
   verification, through
   [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
 - Replies, edits, reactions, drafts, voice messages
+- Sign-in codes shown as digits you tap to copy, with old ones tucked into
+  their own view instead of deleted
 - Cached inbox that opens before sync finishes
 - Android notifications without Google services, using
   [UnifiedPush](https://unifiedpush.org/) and a background connection

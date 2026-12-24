@@ -100,6 +100,7 @@ Rect _onScreen(BuildContext c) {
   currentChat,
   currentRowKey,
   shownRoom,
+  chatRooms,
   chatOffline,
   ChatHistory,
   Composer,
@@ -133,6 +134,7 @@ class MessageRow extends ConsumerWidget {
 
 @Dependencies([
   currentChat,
+  chatRooms,
   ChatHistory,
   Composer,
   MessageActions,

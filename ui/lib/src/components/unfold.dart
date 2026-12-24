@@ -12,9 +12,19 @@ import "../app/theme.dart";
 /// rather than vanishing and leaving a gap to shrink (#390). With reduced
 /// motion it opens and closes at once.
 class Unfold extends HookWidget {
-  const new({required this.open, required this.child, super.key});
+  const new({
+    required this.open,
+    required this.child,
+    this.sideways = false,
+    super.key,
+  });
   final bool open;
   final Widget child;
+
+  /// Also grows from the start edge to the content's width, for content
+  /// wider than what it opens under: a box sized to its contents then
+  /// widens on the same frames as it deepens, and never jumps.
+  final bool sideways;
 
   /// The easing of every [Unfold], for anything that must move with one.
   static const Curve curve = Curves.easeOutCubic;
@@ -42,8 +52,11 @@ class Unfold extends HookWidget {
         if (t == 0) return const SizedBox.shrink();
         return ClipRect(
           child: Align(
-            alignment: Alignment.topCenter,
+            alignment: sideways
+                ? AlignmentDirectional.topStart
+                : Alignment.topCenter,
             heightFactor: t,
+            widthFactor: sideways ? t : null,
             child: Opacity(opacity: t, child: content),
           ),
         );
@@ -54,6 +67,8 @@ class Unfold extends HookWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(FlagProperty("open", value: open, ifTrue: "open"));
+    properties
+      ..add(FlagProperty("open", value: open, ifTrue: "open"))
+      ..add(FlagProperty("sideways", value: sideways, ifTrue: "sideways"));
   }
 }

@@ -11,6 +11,7 @@ import "../../../app/wallpaper.dart";
 import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
 import "../../../components/settings_rows.dart";
+import "../../conversation/application/codes.dart";
 import "../../conversation/application/outgoing_typing.dart";
 import "../../conversation/domain/room_events.dart" show roomChangesKey;
 import "../../ghost/ghost_ui.dart";
@@ -62,6 +63,7 @@ class SettingsPage extends HookConsumerWidget {
     final bool hasWallpaper = ref.watch(
       wallpaperProvider.select((palette) => palette != null),
     );
+    final bool autoCopyCodes = ref.watch(autoCopyCodesProvider);
     final Control controls = ref.watch(controlProvider(session));
     final (
       :bool ghostAny,
@@ -115,7 +117,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Chats",
         detail: "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes",
+        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard",
       ),
       (
         id: "notifications",
@@ -433,6 +435,20 @@ class SettingsPage extends HookConsumerWidget {
                 controls.set(roomChangesKey, enabled ? true : null),
           ),
         ]),
+        // A browser only lets a page copy from a tap, so the web has tap
+        // to copy alone and this row is left out there (#443).
+        if (canAutoCopyCodes)
+          SettingsGroup("Sign-in codes", [
+            SettingsRow(
+              "Copy codes as they arrive",
+              detail: autoCopyCodes
+                  ? "While Loom is open, a new code replaces what is on the clipboard. Only from chats where you have copied a code before."
+                  : "Off. Tap a code to copy it.",
+              value: autoCopyCodes,
+              onChanged: (on) =>
+                  ref.read(autoCopyCodesProvider.notifier).turn(on: on),
+            ),
+          ]),
       ]),
       "privacy" => section("Privacy", [
         SettingsGroup(null, [

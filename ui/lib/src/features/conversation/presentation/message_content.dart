@@ -18,9 +18,11 @@ import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/members.dart";
 import "../application/message_actions.dart";
+import "../domain/verification_code.dart";
 import "body_blocks.dart";
 import "body_text.dart";
 import "bubble_style.dart";
+import "code_view.dart";
 import "expandable_body.dart";
 import "location_card.dart";
 import "message_dialogs.dart";
@@ -69,7 +71,7 @@ List<MessageLink> messageLinks(Event e, ChatAdapter chat) {
 /// A bubble's body: its media or text, with the previews of a text's web
 /// links under it (#172). A failed message is an outline, so its text takes
 /// the error colour.
-@Dependencies([currentChat, MessageActions, MessageDialogs])
+@Dependencies([currentChat, chatRooms, MessageActions, MessageDialogs])
 class MessageContent extends ConsumerWidget {
   const new(this.event, {required this.links, required this.onMenu, super.key});
   final Event event;
@@ -110,6 +112,35 @@ class MessageContent extends ConsumerWidget {
         [BodyBlock(TextSpan(text: cap, style: bodyStyle))],
         actionColor: own ? ink : scheme.primary,
         key: ValueKey((e.roomId, e.id, "caption")),
+      ),
+    );
+    Widget body() => HookConsumer(
+      builder: (_, ref, _) {
+        // Only a message that mentions someone needs the room's people, for
+        // the names and faces on its pills (#239).
+        final MentionNames? names = (e.html ?? "").contains("matrix.to/#/")
+            ? ref.watch(mentionNamesProvider((session, e.roomId)))
+            : null;
+        return ExpandableBody(
+          useLinkedBody(
+            e.body,
+            bodyStyle,
+            link: own ? ink : scheme.primary,
+            html: e.html,
+            session: session,
+            me: session.userId(),
+            mentioned: names,
+          ),
+          actionColor: own ? ink : scheme.primary,
+          key: ValueKey((e.roomId, e.id)),
+        );
+      },
+    );
+    final VerificationCode? code = codeOf(
+      e,
+      CodeSource.of(
+        direct: ref.watch(chatRoomsProvider.select((r) => r.direct)),
+        name: ref.watch(currentChatProvider.select((c) => c.person.name)),
       ),
     );
     final content = Column(
@@ -179,32 +210,18 @@ class MessageContent extends ConsumerWidget {
           ],
         ] else if (parseGeo(e.geo) case final point?)
           LocationCard(point, ink: ink)
+        else if (code != null)
+          // A sign-in code leads with the code; its message is one tap
+          // away under the chevron (#443).
+          CodeBody(
+            key: ValueKey((e.roomId, e.id, "code")),
+            roomId: e.roomId,
+            code: code,
+            ink: ink,
+            full: selectable(body()),
+          )
         else
-          selectable(
-            HookConsumer(
-              builder: (_, ref, _) {
-                // Only a message that mentions someone needs the room's
-                // people, for the names and faces on its pills (#239).
-                final MentionNames? names =
-                    (e.html ?? "").contains("matrix.to/#/")
-                    ? ref.watch(mentionNamesProvider((session, e.roomId)))
-                    : null;
-                return ExpandableBody(
-                  useLinkedBody(
-                    e.body,
-                    bodyStyle,
-                    link: own ? ink : scheme.primary,
-                    html: e.html,
-                    session: session,
-                    me: session.userId(),
-                    mentioned: names,
-                  ),
-                  actionColor: own ? ink : scheme.primary,
-                  key: ValueKey((e.roomId, e.id)),
-                );
-              },
-            ),
-          ),
+          selectable(body()),
       ],
     );
     if (links.isEmpty) return content;

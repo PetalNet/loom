@@ -8,6 +8,8 @@ import "package:material_ui/material_ui.dart" show IconData;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../components/search_text.dart";
+import "../../../shared/clock.dart";
+import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart" show previewOf;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
@@ -28,12 +30,15 @@ String inboxStart(Ref ref) => throw UnimplementedError();
 
 /// What the Chats list shows (#242): the inbox itself, or one of the places
 /// a chat can be put out of it. One switcher is the only way in to each, so
-/// Search has no folders of its own for them. Later views (companies and
+/// Search has no folders of its own for them. Codes lists the chats whose
+/// newest message is a sign-in code (#443); the ones older than
+/// [codeShelfLife] are only there, out of Recent and Unread. Later views (companies and
 /// promotions, spam) are further values here.
 enum ChatsView {
   recent("Recent", Symbols.schedule_rounded),
   unread("Unread", Symbols.mark_chat_unread_rounded),
   invites("Invites", Symbols.mail_rounded),
+  codes("Codes", Symbols.password_rounded),
   archive("Archive", Symbols.archive_rounded),
   low("Low priority", Symbols.low_priority_rounded);
 
@@ -41,11 +46,21 @@ enum ChatsView {
   final String label;
   final IconData icon;
 
-  /// Whether [row] is listed in this view.
-  bool lists(ThreadRow row) => switch (this) {
-    recent => row.folder == Folder.inbox,
-    unread => row.folder == Folder.inbox && row.unread > 0,
+  /// Whether [row] is listed in this view. A code that arrived before
+  /// [tuckedBefore] has left Recent and Unread for Codes. [from] says how a
+  /// code in its newest message would be worded.
+  bool lists(
+    ThreadRow row, {
+    required DateTime tuckedBefore,
+    required CodeSource from,
+  }) => switch (this) {
+    recent => row.folder == Folder.inbox && !staleCode(row, tuckedBefore, from),
+    unread =>
+      row.folder == Folder.inbox &&
+          row.unread > 0 &&
+          !staleCode(row, tuckedBefore, from),
     invites => row.folder == Folder.invites,
+    codes => row.folder == Folder.inbox && codeOf(row.latest, from) != null,
     archive => row.folder == Folder.archive,
     low => row.folder == Folder.low,
   };
@@ -162,12 +177,39 @@ InboxView inboxView(Ref ref) {
     addressBookProvider(session)
         .select((b) => (pins: b.pinIds.lock, cards: b.cards.lock)),
   );
-  final data = rows.value ?? const IListConst<ThreadRow>([]);
-  final query = filter.query.toLowerCase();
+  final IList<ThreadRow> data = rows.value ?? const IListConst<ThreadRow>([]);
+  final String query = filter.query.toLowerCase();
+  // A code older than about a day is tucked into Codes (#443). The cutoff
+  // moves on the hour, so the list is not sorted again every minute.
+  final DateTime tuckedBefore = DateTime.fromMillisecondsSinceEpoch(
+    ref.watch(
+          nowProvider(Tick.minute).select(
+            (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
+          ),
+        ) *
+        Duration.millisecondsPerHour,
+  ).subtract(codeShelfLife);
+  final ISet<String> direct = filter.chats
+      ? ref.watch(
+          roomMapProvider(session).select(
+            (rooms) => ISet({
+              for (final r in rooms.values)
+                if (r.isDirect && !r.invite) r.id,
+            }),
+          ),
+        )
+      : const ISet<String>.empty();
   bool listed(ThreadRow r) => searching
       ? filter.folder == "All" || r.folder == Folder.bridges
       : filter.chats
-      ? filter.view.lists(r)
+      ? filter.view.lists(
+          r,
+          tuckedBefore: tuckedBefore,
+          from: CodeSource.of(
+            direct: direct.contains(r.latest.roomId),
+            name: r.contact.name,
+          ),
+        )
       : r.folder == Folder.inbox;
   bool named(ThreadRow r) => r.contact.name.toLowerCase().contains(query);
   final List<ThreadRow> matches = [

@@ -89,6 +89,13 @@ String invitedTo(RoomSummary invite) {
   return name.isEmpty ? "Invite to a $to" : "Invite to a $to called “$name”";
 }
 
+/// Whether two names read the same: case, spacing and punctuation aside.
+bool sameName(String a, String b) {
+  final gaps = RegExp(r"[^\p{L}\p{N}]+", unicode: true);
+  String bare(String s) => plainName(s).toLowerCase().replaceAll(gaps, "");
+  return bare(a) == bare(b);
+}
+
 class PeopleBook {
   new(
     this.contacts,

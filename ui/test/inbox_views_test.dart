@@ -10,10 +10,10 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
     show Conversation;
 import "package:loom_ui_shell/src/features/conversation/presentation/invite_view.dart"
     show InviteMark;
-import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart"
-    show ChatsView;
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart"
     show selectedChatProvider;
+import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart"
+    show ChatsView;
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
