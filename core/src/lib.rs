@@ -16,11 +16,11 @@ mod contacts;
 mod drafts;
 pub mod edits;
 mod outbox;
-pub mod search;
 mod photo;
 pub mod pins;
 pub mod presence;
 pub mod room_details;
+pub mod search;
 pub mod state;
 pub mod upgrade;
 

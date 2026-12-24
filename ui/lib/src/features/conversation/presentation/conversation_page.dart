@@ -212,8 +212,6 @@ class ChatPage extends HookConsumerWidget {
   }
 }
 
-/// Steps through the search hits the chat was opened at, or was handed by a
-/// search since.
 /// Whether the rooms on screen were upgraded (#246), and what is pinned in
 /// them (#247).
 @Dependencies([currentChat, shownRoom, ChatHistory, Composer])
@@ -269,7 +267,8 @@ class _RoomBanners extends ConsumerWidget {
   }
 }
 
-/// Steps through the search hits the chat was opened at.
+/// Steps through the search hits the chat was opened at, or was handed by a
+/// search since.
 @Dependencies([searchMatches, ChatHistory])
 class _MatchBar extends HookConsumerWidget {
   const new();

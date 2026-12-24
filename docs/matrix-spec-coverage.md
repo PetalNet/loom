@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **27 are full, 23 partial and 14 missing** (the first
+**Summary.** Of 64 items, **27 are full, 24 partial and 13 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -16,14 +16,8 @@ sign out, device management and profile editing. The gaps fall in three groups:
   styling, thread indicators, every state event and invites. The encryption
   flag is on the details page only. `RoomEvents` still skips every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
-- **Room management that has no code at all.** Joining, leaving, inviting,
-  creating rooms, room settings, power levels, spaces, ignoring users and SSO
-  login.
-- **Room management that has no code at all.** Joining, creating rooms, room settings, power levels, spaces, ignoring users, SSO
-  login and server search.
 - **Room management that has no code at all.** Joining, creating rooms, room
-  settings, changing power levels, spaces, ignoring users, SSO login and
-  server search.
+  settings, changing power levels, spaces, ignoring users and SSO login.
 - **Event types that show only a placeholder.** Polls, calls, stickers and live
   location.
 
