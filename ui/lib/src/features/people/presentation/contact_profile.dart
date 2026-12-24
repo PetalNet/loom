@@ -19,12 +19,14 @@ import "package:url_launcher/url_launcher.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../../components/context_menu.dart";
 import "../../../components/identity.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../../components/touch_hold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/application/members.dart";
+import "../../conversation/application/room_details.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/message_parts.dart";
 import "../../conversation/presentation/open_chat.dart";
@@ -47,6 +49,7 @@ import "contact_edit_page.dart";
 import "contact_link_page.dart";
 import "contact_media_viewer.dart";
 import "contact_search_page.dart";
+import "room_details.dart";
 import "start_chat_card.dart";
 
 Future<void> openContactProfile(
@@ -123,6 +126,13 @@ enum _TopAction {
   /// Everyone in a group, each with their own menu (#252).
   people,
   sharedMedia,
+
+  /// Changes to a Matrix group that reach everyone in it, each offered only
+  /// when this account may make it, and leaving it (#244).
+  renameRoom,
+  changeRoomPhoto,
+  inviteToRoom,
+  leaveRoom,
 }
 
 enum _ChannelKind { phone, handle, email }
@@ -191,6 +201,32 @@ class _ProfileState extends ConsumerState<_Profile> {
         _flashPill(on ? "Could not ignore $name" : "$name is still ignored");
       }
     }
+  }
+
+  /// Leaves a group after asking, then closes its chat and this page: the
+  /// chat is gone from every device.
+  Future<void> _leaveRoom(
+    RoomControl control,
+    String roomId,
+    String name,
+  ) async {
+    final sure = await context.confirm(
+      title: "Leave $name?",
+      action: "Leave",
+      icon: Symbols.logout_rounded,
+      network: Network.matrix,
+      note:
+          "You stop getting its messages, and it leaves your chats on all "
+          "your devices. The people in it see that you left.",
+    );
+    if (!sure) return;
+    try {
+      await control.leaveRoom(roomId: roomId);
+    } on Object {
+      if (mounted) _flashPill("Could not leave $name");
+      return;
+    }
+    if (mounted) closeChat(context);
   }
 
   void _flashPill(String message) {
@@ -746,7 +782,43 @@ class _ProfileState extends ConsumerState<_Profile> {
               ?.length
         : null;
 
-    final double topInset = MediaQuery.paddingOf(context).top;
+    // The Matrix room behind this page (#244): a group's own room, or a
+    // person's direct Matrix chat. Only a room on Matrix itself says
+    // whether it is encrypted and can be renamed, invited to or left from
+    // here; a bridged group still shows its topic.
+    final groupRoute = person ? null : newestRoute?.route;
+    final directRoute = !person
+        ? null
+        : p.routes
+              .where(
+                (r) =>
+                    r.network == Network.matrix &&
+                    (rooms[r.roomId]?.isDirect ?? false),
+              )
+              .firstOrNull;
+    final Object live = widget.session;
+    final control = live is RoomControl ? live : null;
+    final groupRow = groupRoute == null ? null : rooms[groupRoute.roomId];
+    final roomDetails = groupRoute == null
+        ? null
+        : ref
+              .watch(roomDetailsProvider((widget.session, groupRoute.roomId)))
+              .value;
+    final ownGroup =
+        control != null &&
+        groupRoute != null &&
+        groupRoute.network == Network.matrix &&
+        groupRow != null &&
+        !groupRow.invite;
+    final canRename = ownGroup && (roomDetails?.canRename ?? false);
+    final canSetPhoto = ownGroup && (roomDetails?.canSetAvatar ?? false);
+    final canInvite = ownGroup && (roomDetails?.canInvite ?? false);
+    // A direct Matrix chat can be left too; it has nothing else to change.
+    final directRow = directRoute == null ? null : rooms[directRoute.roomId];
+    final canLeaveDirect =
+        control != null && directRow != null && !directRow.invite;
+
+    final topInset = MediaQuery.paddingOf(context).top;
     Widget frostedCircle(Widget child) {
       if (!hasBanner) return child;
       return ClipOval(
@@ -962,6 +1034,16 @@ class _ProfileState extends ConsumerState<_Profile> {
                     const SizedBox(height: 16),
                   ],
 
+                  // What kind of room a group is, before anything else
+                  // about it (#244).
+                  if (groupRoute != null)
+                    RoomAboutCard(
+                      session: widget.session,
+                      roomId: groupRoute.roomId,
+                      encryption: groupRoute.network == Network.matrix,
+                      padding: const EdgeInsets.only(bottom: 16),
+                    ),
+
                   // Unified Networks section.
                   if (channels.isNotEmpty || person) ...[
                     Padding(
@@ -1070,6 +1152,16 @@ class _ProfileState extends ConsumerState<_Profile> {
                         ),
                       ),
                   ],
+
+                  // Their Matrix chat's encryption, above whether they are
+                  // verified.
+                  if (directRoute != null)
+                    RoomAboutCard(
+                      session: widget.session,
+                      roomId: directRoute.roomId,
+                      encryption: true,
+                      padding: const EdgeInsets.only(top: 12),
+                    ),
 
                   VerifyPersonCard(
                     key: ValueKey(matrixUser),
@@ -1274,35 +1366,121 @@ class _ProfileState extends ConsumerState<_Profile> {
                               SharedMediaPage(p, widget.session),
                             ),
                           );
+                        case _TopAction.renameRoom:
+                          if (control != null && groupRoute != null) {
+                            unawaited(
+                              showRenameRoom(
+                                context,
+                                control: control,
+                                roomId: groupRoute.roomId,
+                                current: groupRow?.name ?? p.name,
+                              ),
+                            );
+                          }
+                        case _TopAction.changeRoomPhoto:
+                          if (control != null && groupRoute != null) {
+                            unawaited(
+                              changeRoomPhoto(
+                                context,
+                                control: control,
+                                roomId: groupRoute.roomId,
+                              ).then((wrong) {
+                                if (wrong != null && mounted) {
+                                  _flashPill(wrong);
+                                }
+                              }),
+                            );
+                          }
+                        case _TopAction.inviteToRoom:
+                          if (control != null && groupRoute != null) {
+                            unawaited(
+                              showInviteToRoom(
+                                context,
+                                control: control,
+                                roomId: groupRoute.roomId,
+                              ),
+                            );
+                          }
+                        case _TopAction.leaveRoom:
+                          if (control != null && canLeaveDirect) {
+                            unawaited(
+                              _leaveRoom(
+                                control,
+                                directRoute!.roomId,
+                                "the Matrix chat with ${p.name}",
+                              ),
+                            );
+                          } else if (control != null && groupRoute != null) {
+                            unawaited(
+                              _leaveRoom(
+                                control,
+                                groupRoute.roomId,
+                                groupRow?.name ?? p.name,
+                              ),
+                            );
+                          }
                       }
                     },
                     itemBuilder: (_) {
                       final banner = hasBanner ? "Edit banner" : "Add banner";
                       if (!person) {
-                        final bool people = (groupMemberCount ?? 0) > 0;
-                        final bool media = p.routes.isNotEmpty;
-                        return [
-                          RoundedMenuItem.icon(
+                        // Only what this account can do here is listed.
+                        final rows = [
+                          (
                             Symbols.panorama_rounded,
                             banner,
-                            value: _TopAction.editBanner,
-                            first: true,
-                            last: !people && !media,
+                            _TopAction.editBanner,
                           ),
-                          if (people)
-                            RoundedMenuItem.icon(
+                          if ((groupMemberCount ?? 0) > 0)
+                            (
                               Symbols.group_rounded,
                               "People",
-                              value: _TopAction.people,
-                              last: !media,
+                              _TopAction.people,
                             ),
-                          if (media)
-                            RoundedMenuItem.icon(
+                          if (p.routes.isNotEmpty)
+                            (
                               Symbols.photo_library_rounded,
                               "Shared media",
-                              value: _TopAction.sharedMedia,
+                              _TopAction.sharedMedia,
+                            ),
+                          if (canRename)
+                            (
+                              Symbols.edit_rounded,
+                              "Rename chat",
+                              _TopAction.renameRoom,
+                            ),
+                          if (canSetPhoto)
+                            (
+                              Symbols.add_a_photo_rounded,
+                              "Change chat photo",
+                              _TopAction.changeRoomPhoto,
+                            ),
+                          if (canInvite)
+                            (
+                              Symbols.person_add_rounded,
+                              "Invite people",
+                              _TopAction.inviteToRoom,
+                            ),
+                        ];
+                        return [
+                          for (final (i, (icon, label, action)) in rows.indexed)
+                            RoundedMenuItem.icon(
+                              icon,
+                              label,
+                              value: action,
+                              first: i == 0,
+                              last: !ownGroup && i == rows.length - 1,
+                            ),
+                          if (ownGroup) ...[
+                            roundedMenuDivider,
+                            RoundedMenuItem.icon(
+                              Symbols.logout_rounded,
+                              "Leave chat",
+                              value: _TopAction.leaveRoom,
+                              danger: true,
                               last: true,
                             ),
+                          ],
                         ];
                       }
                       // An account on no card can only be shared (#401).
@@ -1348,6 +1526,13 @@ class _ProfileState extends ConsumerState<_Profile> {
                             isIgnored ? "Stop ignoring" : "Ignore on Matrix",
                             value: _TopAction.toggleIgnored,
                             danger: !isIgnored,
+                          ),
+                        if (canLeaveDirect)
+                          RoundedMenuItem.icon(
+                            Symbols.logout_rounded,
+                            "Leave Matrix chat",
+                            value: _TopAction.leaveRoom,
+                            danger: true,
                           ),
                         RoundedMenuItem.icon(
                           saved

@@ -52,7 +52,7 @@ final class MockSignIn implements SignIn {
   }
 }
 
-class MockLoom implements LoomSession, EventAnnotations {
+class MockLoom implements LoomSession, EventAnnotations, RoomControl {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -1188,6 +1188,73 @@ echo "$sheets sheets written to $out"''';
   @override
   Future<void> setIgnored({required String userId, required bool on}) async {
     on ? _ignored.add(userId) : _ignored.remove(userId);
+    _updates.add(null);
+  }
+
+  /// What the preview's groups say about themselves.
+  static const topics = {
+    "!weekenders-matrix:example.org":
+        "Saturday loops around the reservoir. Bring water.",
+  };
+
+  /// Who was invited where, for tests: `(room, user)`.
+  final invited = <(String, String)>[];
+
+  /// A group can be renamed and invited to. The preview's photos are
+  /// bundled pictures, so it has no room photo to change.
+  @override
+  Future<RoomDetails> roomDetails({required String roomId}) async {
+    final group = _people.any(
+      (p) => p.kind != Kind.chats && p.routes.any((r) => r.roomId == roomId),
+    );
+    return RoomDetails(
+      topic: topics[roomId],
+      canRename: group,
+      canSetAvatar: false,
+      canInvite: group,
+    );
+  }
+
+  @override
+  Future<void> setRoomName({
+    required String roomId,
+    required String name,
+  }) async {
+    final i = _people.indexWhere(
+      (p) => p.routes.any((r) => r.roomId == roomId),
+    );
+    final p = _people[i];
+    _people[i] = (id: p.id, name: name.trim(), routes: p.routes, kind: p.kind);
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> setRoomAvatar({
+    required String roomId,
+    required List<int> bytes,
+  }) => throw UnsupportedError("The preview has no room photos");
+
+  @override
+  Future<void> inviteToRoom({
+    required String roomId,
+    required String userId,
+  }) async => invited.add((roomId, userId));
+
+  @override
+  Future<void> leaveRoom({required String roomId}) async {
+    final i = _people.indexWhere(
+      (p) => p.routes.any((r) => r.roomId == roomId),
+    );
+    final p = _people[i];
+    final rest = [
+      for (final r in p.routes)
+        if (r.roomId != roomId) r,
+    ];
+    if (rest.isEmpty) {
+      _people.removeAt(i);
+    } else {
+      _people[i] = (id: p.id, name: p.name, routes: rest, kind: p.kind);
+    }
     _updates.add(null);
   }
 

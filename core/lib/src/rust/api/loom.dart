@@ -92,6 +92,12 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// someone else.
   Future<String?> incomingVerification();
 
+  /// Invites a Matrix account to the room.
+  Future<void> inviteToRoom({required String roomId, required String userId});
+
+  /// Leaves the room, and no other room its state names.
+  Future<void> leaveRoom({required String roomId});
+
   Future<void> logoutHere();
 
   /// Fully-read marker and read receipt (private when `private`) on the
@@ -160,7 +166,12 @@ abstract class LoomSession implements RustOpaqueInterface {
     required bool dummy,
   });
 
-  Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
+  /// The room's topic and what this account may change in it (#244).
+  Future<RoomDetails> roomDetails({required String roomId});
+
+  Stream<List<RoomSummary>> rooms({
+    required SubscriptionCancellation cancellation,
+  });
 
   /// Asks the homeserver for messages containing `term` in `room_ids`,
   /// newest first (#256). Only joined rooms known not to be encrypted are
@@ -227,6 +238,15 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? gateway,
     required String deviceName,
   });
+
+  /// Sets the room's photo for everyone in it from a PNG or JPEG.
+  Future<void> setRoomAvatar({
+    required String roomId,
+    required List<int> bytes,
+  });
+
+  /// Renames the room for everyone in it.
+  Future<void> setRoomName({required String roomId, required String name});
 
   /// Sets encryption up on an account that has none: cross-signing keys,
   /// a key backup and a new recovery key. `password` answers a server
@@ -686,6 +706,40 @@ class ReplyQuote {
           senderName == other.senderName &&
           body == other.body &&
           media == other.media;
+}
+
+/// What a chat's details page shows beyond its row (#244). `topic` is plain
+/// text, already cleaned; each `can_` flag is whether this account's power
+/// level allows the change, so the page leaves out what would be refused.
+class RoomDetails {
+  final String? topic;
+  final bool canRename;
+  final bool canSetAvatar;
+  final bool canInvite;
+
+  const RoomDetails({
+    this.topic,
+    required this.canRename,
+    required this.canSetAvatar,
+    required this.canInvite,
+  });
+
+  @override
+  int get hashCode =>
+      topic.hashCode ^
+      canRename.hashCode ^
+      canSetAvatar.hashCode ^
+      canInvite.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomDetails &&
+          runtimeType == other.runtimeType &&
+          topic == other.topic &&
+          canRename == other.canRename &&
+          canSetAvatar == other.canSetAvatar &&
+          canInvite == other.canInvite;
 }
 
 class RoomSummary {

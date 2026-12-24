@@ -22,7 +22,8 @@ class LiveSession
         LoomSession,
         DeviceVerification,
         RestoringDevice,
-        PresenceControl {
+        PresenceControl,
+        RoomControl {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -444,6 +445,30 @@ class LiveSession
   @override
   Future<void> setIgnored({required String userId, required bool on}) =>
       ready.then((h) => h.setIgnored(userId: userId, on_: on));
+
+  @override
+  Future<RoomDetails> roomDetails({required String roomId}) =>
+      ready.then((h) => h.roomDetails(roomId: roomId));
+
+  @override
+  Future<void> setRoomName({required String roomId, required String name}) =>
+      ready.then((h) => h.setRoomName(roomId: roomId, name: name));
+
+  @override
+  Future<void> setRoomAvatar({
+    required String roomId,
+    required List<int> bytes,
+  }) => ready.then((h) => h.setRoomAvatar(roomId: roomId, bytes: bytes));
+
+  @override
+  Future<void> inviteToRoom({
+    required String roomId,
+    required String userId,
+  }) => ready.then((h) => h.inviteToRoom(roomId: roomId, userId: userId));
+
+  @override
+  Future<void> leaveRoom({required String roomId}) =>
+      ready.then((h) => h.leaveRoom(roomId: roomId));
 
   @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>

@@ -39,6 +39,30 @@ class ServerUnreachable implements Exception {
   const new();
 }
 
+/// What a Matrix account can do to a room from its details page (#244). A
+/// session that is not one has no such controls, so the page shows none.
+abstract interface class RoomControl {
+  /// The room's topic, as plain text that is safe to draw, and which of the
+  /// changes below this account's power level allows.
+  Future<RoomDetails> roomDetails({required String roomId});
+
+  /// Renames the room for everyone in it.
+  Future<void> setRoomName({required String roomId, required String name});
+
+  /// Sets the room's photo for everyone in it; [bytes] is a PNG or JPEG.
+  Future<void> setRoomAvatar({
+    required String roomId,
+    required List<int> bytes,
+  });
+
+  /// Invites the Matrix account [userId] to the room.
+  Future<void> inviteToRoom({required String roomId, required String userId});
+
+  /// Leaves the room. It is gone from the room list when this completes,
+  /// or soon after on a slow connection.
+  Future<void> leaveRoom({required String roomId});
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();

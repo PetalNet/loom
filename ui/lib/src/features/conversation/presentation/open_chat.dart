@@ -65,6 +65,29 @@ void openChat(BuildContext c, LoomSession session, Contact p, {String? room}) {
   );
 }
 
+/// Closes the chat that is showing along with every page above it, such as
+/// its details page, and returns to the inbox: for a chat this account has
+/// just left. [c] is the page that asked.
+void closeChat(BuildContext c) {
+  final scope = ProviderScope.containerOf(c, listen: false);
+  final root = Navigator.of(c, rootNavigator: true);
+  final near = Navigator.of(c);
+  final router = GoRouter.maybeOf(c);
+  final sidebar = c.getInheritedWidgetOfExactType<SelectedSidebarChat>();
+  scope.read(selectedChatProvider.notifier).open(null);
+  if (near != root) {
+    // Beside the chat, only the page that asked closes; in the chat's own
+    // pane, everything opened on the chat does.
+    sidebar == null ? near.popUntil((r) => r.isFirst) : near.pop();
+  }
+  if (router != null) {
+    root.popUntil((r) => r.settings is Page || r.isFirst);
+    router.go("/");
+  } else if (near == root || sidebar == null) {
+    root.popUntil((r) => r.isFirst);
+  }
+}
+
 /// Closes what was opened on top of the chat that is showing, such as its
 /// contact page: on the app's navigator, and on the chat pane's own in a wide
 /// window. Pages opened in the sidebar stay, as the chat is beside them.

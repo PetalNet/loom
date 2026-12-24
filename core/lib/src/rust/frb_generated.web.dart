@@ -303,6 +303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyQuote dco_decode_reply_quote(dynamic raw);
 
   @protected
+  RoomDetails dco_decode_room_details(dynamic raw);
+
+  @protected
   RoomSummary dco_decode_room_summary(dynamic raw);
 
   @protected
@@ -664,6 +667,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyQuote sse_decode_reply_quote(SseDeserializer deserializer);
+
+  @protected
+  RoomDetails sse_decode_room_details(SseDeserializer deserializer);
 
   @protected
   RoomSummary sse_decode_room_summary(SseDeserializer deserializer);
@@ -1101,6 +1107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_reply_quote(ReplyQuote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_details(RoomDetails self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_summary(RoomSummary self, SseSerializer serializer);

@@ -1,0 +1,333 @@
+import "dart:async";
+
+import "package:checks/checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
+
+const _walks = "!weekenders-matrix:example.org";
+const _darkroom = "!darkroom-discord:example.org";
+const _theo = "!theo-matrix:example.org";
+const _topic = "Saturday loops around the reservoir. Bring water.";
+
+/// The preview account with a room's details and encryption set by the test.
+class _Account extends MockLoom {
+  new({this.allowed = true, this.plain = const {}, this.topic});
+
+  /// Whether this account's power level allows renaming and inviting.
+  final bool allowed;
+
+  /// Rooms that are not encrypted.
+  final Set<String> plain;
+
+  /// A topic for every room, in place of the preview's own.
+  final String? topic;
+
+  /// Set to make the next change fail, as a server refusing it would.
+  bool refuse = false;
+  final renamed = <String>[];
+
+  @override
+  Future<RoomDetails> roomDetails({required String roomId}) async {
+    final own = await super.roomDetails(roomId: roomId);
+    return RoomDetails(
+      topic: topic ?? own.topic,
+      canRename: allowed && own.canRename,
+      canSetAvatar: false,
+      canInvite: allowed && own.canInvite,
+    );
+  }
+
+  @override
+  Future<void> setRoomName({
+    required String roomId,
+    required String name,
+  }) async {
+    if (refuse) throw StateError("refused");
+    renamed.add(name);
+    await super.setRoomName(roomId: roomId, name: name);
+  }
+
+  @override
+  Future<void> inviteToRoom({
+    required String roomId,
+    required String userId,
+  }) async {
+    if (refuse) throw StateError("refused");
+    await super.inviteToRoom(roomId: roomId, userId: userId);
+  }
+
+  @override
+  Future<void> leaveRoom({required String roomId}) async {
+    if (refuse) throw StateError("refused");
+    await super.leaveRoom(roomId: roomId);
+  }
+
+  @override
+  Stream<List<RoomSummary>> rooms() => super.rooms().map(
+    (rows) => [
+      for (final r in rows)
+        RoomSummary(
+          id: r.id,
+          name: r.name,
+          lastSender: r.lastSender,
+          lastMessage: r.lastMessage,
+          lastTs: r.lastTs,
+          previewSettled: r.previewSettled,
+          lastRead: r.lastRead,
+          unread: r.unread,
+          encrypted: !plain.contains(r.id),
+          // The preview's room IDs name their network.
+          network: r.id.contains("-matrix:") ? "matrix" : "discord",
+          dmIdentifiers: r.dmIdentifiers,
+          isDirect: r.isDirect,
+          markedUnread: r.markedUnread,
+          invite: r.invite,
+          isSpace: r.isSpace,
+          isChannel: r.isChannel,
+          server: r.server,
+          isBridgeBot: r.isBridgeBot,
+          favourite: r.favourite,
+          lowPriority: r.lowPriority,
+          muted: r.muted,
+          archived: r.archived,
+          faces: r.faces,
+          reactions: r.reactions,
+        ),
+    ],
+  );
+}
+
+/// A page with one button that opens the details page of [room]'s chat.
+Future<void> _open(WidgetTester tester, _Account session, String room) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: previewOverrides(session),
+      child: MaterialApp(
+        home: Scaffold(
+          body: Consumer(
+            builder: (c, ref, _) {
+              final card = ref
+                  .watch(contactsProvider(session))
+                  .where((p) => p.routes.any((r) => r.roomId == room))
+                  .firstOrNull;
+              return TextButton(
+                onPressed: card == null
+                    ? null
+                    : () => unawaited(openContactProfile(c, session, card)),
+                child: const Text("Open"),
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text("Open"));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _menu(WidgetTester tester) async {
+  await tester.tap(find.byTooltip("More options"));
+  await tester.pumpAndSettle();
+}
+
+int _count(String text) => find.text(text).evaluate().length;
+
+void main() {
+  testWidgets(
+    "a Matrix group's page says it is encrypted and gives its topic",
+    (
+      tester,
+    ) async {
+      await _open(tester, _Account(), _walks);
+      check(_count("End-to-end encrypted")).equals(1);
+      check(_count("Not encrypted")).equals(0);
+      check(_count("Topic")).equals(1);
+      check(_count(_topic)).equals(1);
+    },
+  );
+
+  testWidgets("a room that is not encrypted says so just as plainly", (
+    tester,
+  ) async {
+    await _open(tester, _Account(plain: {_walks}), _walks);
+    check(_count("Not encrypted")).equals(1);
+    check(_count("End-to-end encrypted")).equals(0);
+  });
+
+  testWidgets("a person's page gives their Matrix chat's encryption", (
+    tester,
+  ) async {
+    final session = _Account(plain: {_theo});
+    await _open(tester, session, _theo);
+    check(_count("Not encrypted")).equals(1);
+    // A direct chat has nothing to rename, invite to or leave from here.
+    await _menu(tester);
+    check(_count("Leave chat")).equals(0);
+    check(_count("Rename chat")).equals(0);
+    // The chat itself can be left, and the page says which chat that is.
+    await tester.tap(find.text("Leave Matrix chat"));
+    await tester.pumpAndSettle();
+    check(_count("Leave the Matrix chat with Theo Ellis?")).equals(1);
+    await tester.tap(find.text("Leave"));
+    await tester.pumpAndSettle();
+    check(
+      (await tester.runAsync(() => session.rooms().first))!.map((r) => r.id),
+    ).not((it) => it.contains(_theo));
+  });
+
+  testWidgets(
+    "a bridged group makes no claim about encryption and cannot be left here",
+    (tester) async {
+      await _open(tester, _Account(topic: "Test strips and timers"), _darkroom);
+      check(_count("End-to-end encrypted")).equals(0);
+      check(_count("Not encrypted")).equals(0);
+      // Its topic is still its topic.
+      check(_count("Test strips and timers")).equals(1);
+      await _menu(tester);
+      check(_count("Shared media")).equals(1);
+      for (final gone in [
+        "Rename chat",
+        "Change chat photo",
+        "Invite people",
+        "Leave chat",
+      ]) {
+        check(because: gone, _count(gone)).equals(0);
+      }
+    },
+  );
+
+  testWidgets("the menu lists only what this account may do in the room", (
+    tester,
+  ) async {
+    await _open(tester, _Account(), _walks);
+    await _menu(tester);
+    check(_count("Rename chat")).equals(1);
+    check(_count("Invite people")).equals(1);
+    check(_count("Leave chat")).equals(1);
+    // The preview has no room photos, so the row is left out, not greyed.
+    check(_count("Change chat photo")).equals(0);
+
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _Account(allowed: false), _walks);
+    await _menu(tester);
+    check(_count("Rename chat")).equals(0);
+    check(_count("Invite people")).equals(0);
+    // Anyone in a room can leave it.
+    check(_count("Leave chat")).equals(1);
+  });
+
+  testWidgets("a long topic is cut until it is tapped", (tester) async {
+    final long = List.filled(60, "Bring water and a hat.").join(" ");
+    await _open(tester, _Account(topic: long), _walks);
+    final topic = find.text(long);
+    final short = tester.getSize(topic).height;
+    check(_count("Show more")).equals(1);
+    await tester.tap(find.text("Show more"));
+    await tester.pumpAndSettle();
+    check(tester.getSize(topic).height).isGreaterThan(short);
+    check(_count("Show less")).equals(1);
+  });
+
+  testWidgets("renaming sends the name and reports a refusal in the dialog", (
+    tester,
+  ) async {
+    final session = _Account();
+    await _open(tester, session, _walks);
+    await _menu(tester);
+    await tester.tap(find.text("Rename chat"));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    check(
+      tester.widget<TextField>(field).controller!.text,
+    ).equals("Weekend walks");
+
+    await tester.enterText(field, "   ");
+    await tester.tap(find.text("Rename"));
+    await tester.pumpAndSettle();
+    check(_count("Enter a name")).equals(1);
+    check(session.renamed).isEmpty();
+
+    session.refuse = true;
+    await tester.enterText(field, "Sunday walks");
+    await tester.tap(find.text("Rename"));
+    await tester.pumpAndSettle();
+    check(_count("Could not rename the chat. Try again.")).equals(1);
+
+    session.refuse = false;
+    await tester.tap(find.text("Rename"));
+    await tester.pumpAndSettle();
+    check(session.renamed).deepEquals(["Sunday walks"]);
+    check(find.byType(TextField).evaluate()).isEmpty();
+  });
+
+  testWidgets("inviting takes a Matrix ID and nothing else", (tester) async {
+    final session = _Account();
+    await _open(tester, session, _walks);
+    await _menu(tester);
+    await tester.tap(find.text("Invite people"));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+
+    await tester.enterText(field, "nora");
+    await tester.tap(find.text("Invite"));
+    await tester.pumpAndSettle();
+    check(_count("Enter an ID like @name:example.org")).equals(1);
+    check(session.invited).isEmpty();
+
+    await tester.enterText(field, " @nora:example.org ");
+    await tester.tap(find.text("Invite"));
+    await tester.pumpAndSettle();
+    check(session.invited).deepEquals([(_walks, "@nora:example.org")]);
+    check(find.byType(TextField).evaluate()).isEmpty();
+  });
+
+  testWidgets("leaving asks first, then closes the page and drops the chat", (
+    tester,
+  ) async {
+    final session = _Account();
+    Future<bool> listed() async => (await tester.runAsync(
+      () => session.rooms().first,
+    ))!.any((r) => r.id == _walks);
+
+    await _open(tester, session, _walks);
+    await _menu(tester);
+    await tester.tap(find.text("Leave chat"));
+    await tester.pumpAndSettle();
+    check(_count("Leave Weekend walks?")).equals(1);
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+    check(await listed()).isTrue();
+    check(_count("End-to-end encrypted")).equals(1);
+
+    // A refusal keeps the page and the chat.
+    session.refuse = true;
+    await _menu(tester);
+    await tester.tap(find.text("Leave chat"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Leave"));
+    await tester.pump();
+    await tester.pump();
+    check(_count("Could not leave Weekend walks")).equals(1);
+    check(await listed()).isTrue();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    session.refuse = false;
+    await _menu(tester);
+    await tester.tap(find.text("Leave chat"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Leave"));
+    await tester.pumpAndSettle();
+    check(await listed()).isFalse();
+    check(_count("End-to-end encrypted")).equals(0);
+    check(_count("Open")).equals(1);
+  });
+}

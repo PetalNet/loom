@@ -13,12 +13,14 @@ undecryptable messages with key-backup rescue, self-verification with recovery,
 sign out, device management and profile editing. The gaps fall in three groups:
 
 - **Information the core has but the UI does not draw.** Emote and notice
-  styling, thread indicators, every state event, the room's encryption flag and
-  invites. `RoomEvents` still skips every `kind == "state"` entry
+  styling, thread indicators, every state event and invites. The encryption flag is on the
+  details page only. `RoomEvents` still skips every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
 - **Room management that has no code at all.** Joining, leaving, inviting,
   creating rooms, room settings, power levels, spaces, ignoring users and SSO
   login.
+- **Room management that has no code at all.** Joining, creating rooms, room settings, power levels, spaces, ignoring users, SSO
+  login and server search.
 - **Event types that show only a placeholder.** Polls, calls, stickers and live
   location.
 
@@ -73,12 +75,12 @@ the row's status is the same and only its references were refreshed.
 | Stickers (`m.sticker`) | Partial | No | partial | core `lib.rs:1904` gives `"sticker"` with the alt `body`; `media_info` only reads `as_message()` (`lib.rs:1989`), so stickers get no media | Shows as a text bubble with the sticker's alt text, not the image. | #238 | |
 | Mentions (`m.mentions`) | Partial | Yes | partial | Send core `markdown_message` (`Mentions::with_user_ids`, `lib.rs:1776`); autocomplete `ui/lib/src/features/composer/presentation/mentions.dart`; render `html_body.dart:349-362` | No highlight when you are mentioned; no `@room`. | #140 (closed, send); #239 | |
 | Encrypted events / UTDs | Yes | Yes | full | core `content_text` gives `"utd"`; "Unable to decrypt this message" with a lock (`room_events.dart:202`, `conversation_page.dart:3146`); key-backup rescue core `lib.rs:2801` `rescue_utds`; the SDK encrypts sends in encrypted rooms | | | |
-| `m.room.name` | Partial | No | partial | Current name in core `lib.rs:2983` `summarize`; change events become `"state"` (`lib.rs:1923-1925`) and are dropped at `room_events.dart:182` | Can't rename; renames are invisible. | #114 (closed, unnamed rooms); #241, #244 | |
-| `m.room.topic` | No | No | missing | no match for `topic` in `core/src`, `core/rust/src/api` or `ui/lib` | | #244 | |
-| `m.room.avatar` | Partial | No | partial | core `lib.rs:2938` (room avatar, DM-peer fallback) | Can't set; avatar changes are invisible. | #44, #45 (closed), #118 (open); #241, #244 | |
-| `m.room.member` (join/leave/invite/kick/ban/displayname/avatar) | Partial | No | partial | Core builds "X joined/left/was invited/was removed/was banned" (`lib.rs:1908-1921`) and "profile changed" (`lib.rs:1922`), but the UI drops `"state"` (`room_events.dart:182`) | Members are used for faces and mentions (core `lib.rs:1592` `mention_candidates`). No invite, kick or ban actions in the bridge API. If name-change notices are ever shown they must be opt-in. | #241, #245 | |
+| `m.room.name` | Partial | Yes | partial | Current name in core `lib.rs:2983` `summarize`; change events become `"state"` (`lib.rs:1923-1925`) and are dropped at `room_events.dart:182` | Renamed from a Matrix group's details page when the power level allows (core `room_details.rs` `set_room_name`). | #114 (closed, unnamed rooms); #241, #244 | Could not be renamed. |
+| `m.room.topic` | Yes | No | partial | core `room_details.rs` `room_details` (cleaned by `clean_topic`); UI `ui/lib/src/features/people/presentation/room_details.dart` `RoomAboutCard` on the chat's details page | Drawn as plain text, never as links. Can't set. | #244 | Was missing. |
+| `m.room.avatar` | Partial | Yes | partial | core `lib.rs:2938` (room avatar, DM-peer fallback) | Set from a Matrix group's details page when the power level allows (core `room_details.rs` `set_room_avatar`). | #44, #45 (closed), #118 (open); #241, #244 | Could not be set. |
+| `m.room.member` (join/leave/invite/kick/ban/displayname/avatar) | Partial | No | partial | Core builds "X joined/left/was invited/was removed/was banned" (`lib.rs:1908-1921`) and "profile changed" (`lib.rs:1922`), but the UI drops `"state"` (`room_events.dart:182`) | Members are used for faces and mentions (core `lib.rs:1592` `mention_candidates`). Invite and leave are on a Matrix group's details page (core `room_details.rs` `invite_to_room`, `leave_room`, which leaves that one room only); no kick or ban. If name-change notices are ever shown they must be opt-in. | #241, #245 | |
 | `m.room.power_levels` | No | No | missing | no match for `power_level` or `can_redact` in `core/src` or `ui/lib` | Not consulted before showing edit or delete either. | #245 | |
-| `m.room.encryption` | Partial | No | partial | `encrypted` flag core `lib.rs:3093`, only cached by the UI (`ui/lib/src/features/inbox/data/room_list.dart:56`); the SDK encrypts in encrypted rooms | No lock or "encrypted" indicator on a chat; can't enable; the enable event isn't shown. The review named this a high priority gap. | #241, #244, #414 | |
+| `m.room.encryption` | Partial | No | partial | `encrypted` flag core `lib.rs:3093`, only cached by the UI (`ui/lib/src/features/inbox/data/room_list.dart:56`); the SDK encrypts in encrypted rooms | The details page of a chat on Matrix itself says "End-to-end encrypted" or "Not encrypted" at the top (`RoomAboutCard`). No indicator in the chat itself or on a bridged chat; can't enable. | #241, #244, #414 | Was not shown anywhere. |
 | `m.room.tombstone` | No | No | missing | no match for `tombstone`, `successor` or `predecessor` | Upgraded rooms aren't followed or merged. | #246 | |
 | `m.room.join_rules` | No | No | missing | no match for `join_rule` | | #245 | |
 | `m.room.history_visibility` | No | No | missing | no match for `history_visibility` | | #245 | |

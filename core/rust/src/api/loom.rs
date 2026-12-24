@@ -124,6 +124,16 @@ pub struct Typer {
     pub avatar: Option<String>,
 }
 
+/// What a chat's details page shows beyond its row (#244). `topic` is plain
+/// text, already cleaned; each `can_` flag is whether this account's power
+/// level allows the change, so the page leaves out what would be refused.
+pub struct RoomDetails {
+    pub topic: Option<String>,
+    pub can_rename: bool,
+    pub can_set_avatar: bool,
+    pub can_invite: bool,
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -1026,6 +1036,45 @@ impl LoomSession {
     pub async fn set_ignored(&self, user_id: String, on: bool) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_ignored(&user_id, on).await }).await
+    }
+
+    /// The room's topic and what this account may change in it (#244).
+    pub async fn room_details(&self, room_id: String) -> Result<RoomDetails> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let d = c.room_details(&room_id).await?;
+            Ok(RoomDetails {
+                topic: d.topic,
+                can_rename: d.can_rename,
+                can_set_avatar: d.can_set_avatar,
+                can_invite: d.can_invite,
+            })
+        })
+        .await
+    }
+
+    /// Renames the room for everyone in it.
+    pub async fn set_room_name(&self, room_id: String, name: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_room_name(&room_id, &name).await }).await
+    }
+
+    /// Sets the room's photo for everyone in it from a PNG or JPEG.
+    pub async fn set_room_avatar(&self, room_id: String, bytes: Vec<u8>) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_room_avatar(&room_id, bytes).await }).await
+    }
+
+    /// Invites a Matrix account to the room.
+    pub async fn invite_to_room(&self, room_id: String, user_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.invite_to_room(&room_id, &user_id).await }).await
+    }
+
+    /// Leaves the room, and no other room its state names.
+    pub async fn leave_room(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.leave_room(&room_id).await }).await
     }
 
     /// Replaces the account's manual contact links.
