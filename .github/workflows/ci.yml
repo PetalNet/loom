@@ -4,7 +4,7 @@ name: CI
 # runs once, in parallel jobs.
 #   analyze  the Dart analyzer with the riverpod and hooks plugins
 #   test     the UI's tests, the F-Droid importer's and the service worker's
-#   rust     clippy and tests for the core and its bridge
+#   rust     clippy for every crate, and the core's tests
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
 #            run's build only once web, analyze and test passed and the
@@ -233,8 +233,8 @@ jobs:
 
       - name: Prepare Rust
         run: |
-          # The bridge's pinned toolchain, with clippy and rustfmt, for both
-          # crates.
+          # The bridge's pinned toolchain, with clippy and rustfmt, for every
+          # crate.
           toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust/rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
@@ -247,7 +247,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .rust-target
-          key: rust-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml') }}
+          key: rust-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'preview/Cargo.toml') }}
           restore-keys: rust-deps-
 
       - name: Date vendor/ back
@@ -261,15 +261,14 @@ jobs:
           (cd core && cargo fmt --check)
           (cd core/rust && cargo fmt --check)
 
-      - name: Clippy and test the core
-        working-directory: core
-        run: |
-          cargo clippy --locked --all-targets
-          cargo test --locked
+      # One run for every crate, so the core is checked once. Clippy exits 0 on
+      # warnings unless they are denied.
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Clippy the bridge
-        working-directory: core/rust
-        run: cargo clippy --locked --all-targets
+      - name: Test the core
+        working-directory: core
+        run: cargo test --locked
 
   web:
     runs-on: ubuntu-latest

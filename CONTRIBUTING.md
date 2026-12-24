@@ -78,7 +78,7 @@ cd ui && flutter test
 ```
 
 ```bash
-cd core && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked
+cd core && cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked
 ```
 
 Use made-up people, messages, numbers and addresses in tests, fixtures, goldens,
