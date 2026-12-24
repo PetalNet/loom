@@ -1477,6 +1477,41 @@ void main() {
     await status("synced");
     check(s.timelines[room]).equals(2);
   });
+  testWidgets("a chat that failed while connected can be tried again", (
+    t,
+  ) async {
+    final s = _Unreachable();
+    addTearDown(s.statuses.close);
+    final Contact p = s.book.contacts.firstWhere((p) => p.id == "ines");
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(s),
+        child: MaterialApp(home: Conversation(person: p)),
+      ),
+    );
+    // The connection's own notices never settle.
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    s.statuses.add("synced");
+    await settle();
+    check(find.text("Can't load this chat").evaluate()).length.equals(1);
+
+    s.down = false;
+    await t.tap(find.text("Try again"));
+    await settle();
+    check(find.text("Can't load this chat").evaluate()).isEmpty();
+    for (final Endpoint r in p.routes) {
+      check(s.timelines[r.roomId]).equals(2);
+    }
+  });
   test(
     "observing a failed command never replays it or fails another room",
     () async {

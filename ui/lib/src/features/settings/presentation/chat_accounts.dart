@@ -66,6 +66,13 @@ const noAccountNote =
 
 String _count(int n) => n == 1 ? "1 chat" : "$n chats";
 
+/// [_count] of [n] of the [chats], once there are any to count.
+String _countOf(AsyncValue<void> chats, int n) => chats.hasValue
+    ? _count(n)
+    : chats.hasError
+    ? "Can't load your chats"
+    : "Loading chats…";
+
 Widget _badge(
   ColorScheme colors,
   IconData icon,
@@ -102,8 +109,10 @@ class ChatAccounts extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Control p = ref.watch(controlProvider(session));
-    final Iterable<RoomSummary> rooms =
-        ref.watch(roomMapProvider(session)).value?.values ?? const [];
+    final AsyncValue<Map<String, RoomSummary>> chats = ref.watch(
+      roomMapProvider(session),
+    );
+    final Iterable<RoomSummary> rooms = chats.value?.values ?? const [];
     final accounts = <String, Network>{
       "account:matrix:home": Network.matrix,
       if (ref.watch(localIMessageProvider)) localApple: Network.imessage,
@@ -137,7 +146,7 @@ class ChatAccounts extends ConsumerWidget {
           ? "OpenBubbles · On this phone"
           : n == Network.matrix
           ? session.userId()
-          : _count(counts[id] ?? 0);
+          : _countOf(chats, counts[id] ?? 0);
       return SettingsRow(
         custom ?? (apple ? n.label : original),
         detail: custom != null && !apple ? "$original · $detail" : detail,
@@ -852,10 +861,11 @@ class _AccountPage extends HookConsumerWidget {
         [apple],
       ),
     );
+    final AsyncValue<Map<String, RoomSummary>> chats = ref.watch(
+      roomMapProvider(session),
+    );
     final List<RoomSummary> rooms =
-        (ref.watch(roomMapProvider(session)).value ??
-                const <String, RoomSummary>{})
-            .values
+        (chats.value ?? const <String, RoomSummary>{}).values
             .where((r) => p.account(r.id) == scope)
             .toList();
     final int last = rooms
@@ -972,7 +982,11 @@ class _AccountPage extends HookConsumerWidget {
                         status,
                         active: apple ? local.connected : sync == "synced",
                       ),
-                      _badge(colors, Symbols.forum_rounded, _count(count)),
+                      _badge(
+                        colors,
+                        Symbols.forum_rounded,
+                        apple ? _count(count) : _countOf(chats, count),
+                      ),
                     ],
                   ),
                   Row(
@@ -1060,7 +1074,9 @@ class _AccountPage extends HookConsumerWidget {
               if (bridged)
                 SettingsRow(
                   "Review chat assignments",
-                  detail: "${_count(count)} assigned",
+                  detail: chats.hasValue
+                      ? "${_count(count)} assigned"
+                      : _countOf(chats, count),
                   leading: const Icon(Symbols.account_tree_rounded),
                   onTap: () => c.openPage<void>(AssignChats(network)),
                 ),

@@ -404,25 +404,20 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                             )
                           else if (hits.isEmpty &&
                               unopened.isNotEmpty &&
-                              !opening) ...[
-                            const EmptyState(
+                              !opening)
+                            EmptyState(
                               Symbols.error_rounded,
                               "Can't load these messages",
                               "Check your connection, then try again.",
-                            ),
-                            Center(
-                              child: FilledButton.tonal(
-                                onPressed: () {
-                                  for (final room in unopened) {
-                                    ref.invalidate(
-                                      timelineProvider(session, room),
-                                    );
-                                  }
-                                },
-                                child: const Text("Try again"),
-                              ),
-                            ),
-                          ] else if (hits.isEmpty && !_asking && !opening)
+                              onRetry: () {
+                                for (final room in unopened) {
+                                  ref.invalidate(
+                                    timelineProvider(session, room),
+                                  );
+                                }
+                              },
+                            )
+                          else if (hits.isEmpty && !_asking && !opening)
                             EmptyState(
                               Symbols.search_off_rounded,
                               "No matches",

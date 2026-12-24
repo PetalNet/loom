@@ -110,10 +110,17 @@ class ChatMessages extends HookConsumerWidget {
                     if (!s.hasValue || s.hasError) {
                       // Errors are red, in the error colour (stock3, 11).
                       return s.hasError
-                          ? const EmptyState(
+                          ? EmptyState(
                               Symbols.error_rounded,
                               "Can't load this chat",
                               "Loom will retry when the connection is back.",
+                              onRetry: () {
+                                for (final Endpoint r in p.routes) {
+                                  ref.invalidate(
+                                    timelineProvider(session, r.roomId),
+                                  );
+                                }
+                              },
                             )
                           : const KnotLoader();
                     }
