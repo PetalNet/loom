@@ -39,6 +39,13 @@ class ServerUnreachable implements Exception {
   const new();
 }
 
+/// A chat now leads to another room than the one the user agreed to join.
+/// Nothing was joined; [to] is where it leads now.
+class SuccessorChanged implements Exception {
+  const new(this.to);
+  final RoomMove to;
+}
+
 /// What a Matrix account can do to a room from its details page (#244). A
 /// session that is not one has no such controls, so the page shows none.
 abstract interface class RoomControl {
@@ -81,7 +88,13 @@ abstract interface class RoomControl {
 
   /// Joins the room that replaced [roomId] and completes with its ID. Only
   /// ever for the user's own tap: nothing joins an upgraded room unasked.
-  Future<String> joinSuccessor({required String roomId});
+  /// [confirmed] is the ID of the room the user agreed to. Where the chat
+  /// leads is read again, and when that is another room this joins nothing
+  /// and throws [SuccessorChanged].
+  Future<String> joinSuccessor({
+    required String roomId,
+    required String confirmed,
+  });
 }
 
 /// A session that can say whether another Matrix account is online (#251).

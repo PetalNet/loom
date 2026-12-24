@@ -22,7 +22,9 @@ import "open_chat.dart";
 /// Where a chat went is the word of whoever upgraded it. The tap goes
 /// straight there only when the new room, which this account is already in,
 /// says it replaced this one; otherwise it first says that this is another
-/// room, and which. The old chat keeps its place in the list with its
+/// room, and which. What is joined is the room that was agreed to: when the
+/// chat has been pointed at another since, that one is named and asked about
+/// in turn. The old chat keeps its place in the list with its
 /// history, so this strip stays as the way on from it.
 class MovedBanner extends HookConsumerWidget {
   const new({required this.session, required this.rooms, super.key});
@@ -72,33 +74,52 @@ class MovedBanner extends HookConsumerWidget {
           .whenComplete(sub.close);
     }
 
+    /// Names the room [to] and asks whether to go there. [changed] says that
+    /// it is not the one the user was asked about before.
+    Future<bool> agreed(RoomMove to, {bool changed = false}) => c.confirm(
+      title: to.joined ? "Open the other chat?" : "Join the new chat?",
+      action: to.joined ? "Open" : "Join",
+      destructive: false,
+      subject: Text(
+        to.successor,
+        style: type(15, FontWeight.w600, Theme.of(c).colorScheme.onSurface),
+      ),
+      network: Network.matrix,
+      note: changed
+          ? "This chat now points to this room, not the one you agreed to. "
+                "Nothing was joined."
+          : "This is a different room, and it may have other people in it. "
+                "This chat's settings and history stay here.",
+    );
+
     Future<void> follow() async {
       final from = shown;
       final Object control = session;
       if (from == null || busy.value || control is! RoomControl) return;
-      if (!from.to.linked) {
-        final ColorScheme cs = Theme.of(c).colorScheme;
-        final bool sure = await c.confirm(
-          title: from.to.joined ? "Open the other chat?" : "Join the new chat?",
-          action: from.to.joined ? "Open" : "Join",
-          destructive: false,
-          subject: Text(
-            from.to.successor,
-            style: type(15, FontWeight.w600, cs.onSurface),
-          ),
-          network: Network.matrix,
-          note:
-              "This is a different room, and it may have other people in it. "
-              "This chat's settings and history stay here.",
-        );
-        if (!sure || !c.mounted || busy.value) return;
-      }
+      if (!from.to.linked && !await agreed(from.to)) return;
+      if (!c.mounted || busy.value) return;
       busy.value = true;
       failed.value = false;
       try {
-        final String to = from.to.joined
-            ? from.to.successor
-            : await control.joinSuccessor(roomId: from.room);
+        RoomMove at = from.to;
+        while (!at.joined) {
+          try {
+            await control.joinSuccessor(
+              roomId: from.room,
+              confirmed: at.successor,
+            );
+            break;
+          } on SuccessorChanged catch (e) {
+            // Not the room just agreed to, so asked about even when it says
+            // that it replaced this one.
+            if (!c.mounted) return;
+            busy.value = false;
+            if (!await agreed(e.to, changed: true) || !c.mounted) return;
+            busy.value = true;
+            at = e.to;
+          }
+        }
+        final String to = at.successor;
         final Contact? chat = await arrived(to);
         if (!c.mounted) return;
         if (chat == null) {

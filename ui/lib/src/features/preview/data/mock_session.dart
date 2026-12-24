@@ -1582,7 +1582,10 @@ echo "$sheets sheets written to $out"''';
   }
 
   @override
-  Stream<RoomMove?> roomMove({required String roomId}) => _watch(() {
+  Stream<RoomMove?> roomMove({required String roomId}) =>
+      _watch(() => _moveOf(roomId));
+
+  RoomMove? _moveOf(String roomId) {
     final String? to = _movedTo[roomId];
     if (to == null) return null;
     final bool joined =
@@ -1593,12 +1596,17 @@ echo "$sheets sheets written to $out"''';
       joined: joined,
       linked: joined && !unconfirmed.contains(roomId),
     );
-  });
+  }
 
   @override
-  Future<String> joinSuccessor({required String roomId}) async {
-    final String? to = _movedTo[roomId];
-    if (to == null) throw StateError("This chat has not moved");
+  Future<String> joinSuccessor({
+    required String roomId,
+    required String confirmed,
+  }) async {
+    final RoomMove? now = _moveOf(roomId);
+    if (now == null) throw StateError("This chat has not moved");
+    final String to = now.successor;
+    if (to != confirmed) throw SuccessorChanged(now);
     followed.add(roomId);
     if (arriving case final chat?) {
       _people.add(chat);

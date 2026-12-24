@@ -2,6 +2,7 @@ import "dart:async";
 
 import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/rendering.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -19,13 +20,15 @@ import "package:material_ui/material_ui.dart";
 const _group = "!weekenders-matrix:example.org";
 const _theo = "!theo-matrix:example.org";
 const _new = "!weekenders-two:example.org";
+const _other = "!elsewhere:mallory.example";
 
 void main() {
   test("the preview's upgraded room says where it went, and joins when "
       "asked", () async {
     final session = MockLoom();
     check(await session.roomMove(roomId: _group).first).isNull();
-    await check(session.joinSuccessor(roomId: _group)).throws<StateError>();
+    await check(session.joinSuccessor(roomId: _group, confirmed: _new))
+        .throws<StateError>();
 
     session.moveRoom(_group, to: _new);
     check(await session.roomMove(roomId: _group).first)
@@ -33,7 +36,19 @@ void main() {
     // Saying where it went joined nothing.
     check(session.followed).isEmpty();
 
-    check(await session.joinSuccessor(roomId: _group)).equals(_new);
+    // Agreed to another room: nothing is joined.
+    await check(session.joinSuccessor(roomId: _group, confirmed: _theo))
+        .throws<SuccessorChanged>(
+          (e) => e
+              .has((e) => e.to, "to")
+              .equals(
+                const RoomMove(successor: _new, joined: false, linked: false),
+              ),
+        );
+    check(session.followed).isEmpty();
+
+    check(await session.joinSuccessor(roomId: _group, confirmed: _new))
+        .equals(_new);
     check(session.followed).deepEquals([_group]);
     check(await session.roomMove(roomId: _group).first)
         .equals(const RoomMove(successor: _new, joined: true, linked: true));
@@ -243,6 +258,110 @@ void main() {
       Navigator.of(t.element(find.byType(Conversation))).pop();
       await t.pumpAndSettle();
       check(t.element(find.byType(Conversation))).identicalTo(under);
+    });
+
+    testWidgets("a chat pointed at another room while the dialog is up joins "
+        "neither, and asks about the other", (t) async {
+      await show(t, live: true);
+      session.moveRoom(_group, to: _new);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      check(find.text(_new).evaluate()).length.equals(1);
+
+      session.moveRoom(_group, to: _other);
+      await t.pumpAndSettle();
+      // The dialog still names the room it asked about.
+      check(find.text(_new).evaluate()).length.equals(1);
+      await t.tap(find.text("Join").last);
+      await t.pumpAndSettle();
+      check(session.followed).isEmpty();
+      check(find.text(_new).evaluate()).isEmpty();
+      check(find.text(_other).evaluate()).length.equals(1);
+      check(find.textContaining("not the one you agreed to").evaluate()).length
+          .equals(1);
+
+      // Cancel ends it: nothing joined, nothing failed, nothing working.
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(session.followed).isEmpty();
+      check(find.text("Join the new chat to carry on.").evaluate()).length
+          .equals(1);
+      check(find.byType(CircularProgressIndicator).evaluate()).isEmpty();
+
+      // Asked afresh, it names the other room, and joins that one.
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      check(find.text(_other).evaluate()).length.equals(1);
+      await t.tap(find.text("Join").last);
+      await t.pump();
+      check(session.followed).deepEquals([_group]);
+      await t.pump(const Duration(seconds: 16));
+      await t.pumpAndSettle();
+    });
+
+    testWidgets("agreeing to the other room joins it, however often it "
+        "changes", (t) async {
+      await show(t, live: true);
+      session.moveRoom(_group, to: _new);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      for (final String to in [_other, _new, _other]) {
+        session.moveRoom(_group, to: to);
+        await t.pumpAndSettle();
+        await t.tap(find.text("Join").last);
+        await t.pumpAndSettle();
+        check(session.followed).isEmpty();
+        check(find.text(to).evaluate()).length.equals(1);
+      }
+      await t.tap(find.text("Join").last);
+      await t.pump();
+      check(session.followed).deepEquals([_group]);
+      await t.pump(const Duration(seconds: 16));
+      await t.pumpAndSettle();
+    });
+
+    testWidgets("a chat pointed at one this account is in is asked about "
+        "before that opens, though it says it replaced this one", (t) async {
+      t.view
+        ..physicalSize = const Size(1400, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await show(t, live: true);
+      session.moveRoom(_group, to: _new);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      session.moveRoom(_group, to: _theo);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      check(find.text("Open the other chat?").evaluate()).length.equals(1);
+      check(find.text(_theo).evaluate()).length.equals(1);
+      check(scope.read(selectedChatProvider)?.roomId).isNull();
+      await t.tap(find.text("Open").last);
+      await t.pumpAndSettle();
+      check(session.followed).isEmpty();
+      check(scope.read(selectedChatProvider)?.roomId).equals(_theo);
+    });
+
+    testWidgets("the dialog shows all of a long room ID", (t) async {
+      t.view
+        ..physicalSize = const Size(360, 740)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await show(t, live: true);
+      final id = "!${"walks" * 45}:example.org";
+      session.moveRoom(_group, to: id);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Join"));
+      await t.pumpAndSettle();
+      check(t.takeException()).isNull();
+      final RenderParagraph shown = t.renderObject(find.text(id));
+      check(shown.didExceedMaxLines).isFalse();
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
     });
 
     testWidgets("Join joins on the tap, and says so when the new chat does "

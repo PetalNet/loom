@@ -176,6 +176,14 @@ pub struct PersonPresence {
     pub last_active: Option<u64>,
 }
 
+fn room_move(m: loom_core::upgrade::RoomMove) -> RoomMove {
+    RoomMove {
+        successor: m.successor,
+        joined: m.joined,
+        linked: m.linked,
+    }
+}
+
 fn typer(t: loom_core::Typer) -> Typer {
     Typer {
         user_id: t.user_id,
@@ -1519,12 +1527,7 @@ impl LoomSession {
         let c = self.inner.clone();
         on_rt(async move {
             c.subscribe_room_move_until(&room_id, stop, move |to| {
-                sink.add(to.map(|m| RoomMove {
-                    successor: m.successor,
-                    joined: m.joined,
-                    linked: m.linked,
-                }))
-                .is_ok()
+                sink.add(to.map(room_move)).is_ok()
             })
             .await
         })
@@ -1556,11 +1559,23 @@ impl LoomSession {
         .await
     }
 
-    /// Joins the room that replaced this one and returns its ID. Only for
-    /// the user's own request: an upgraded room is never joined unasked.
-    pub async fn join_successor(&self, room_id: String) -> Result<String> {
+    /// Joins the room that replaced this one. Only for the user's own
+    /// request: an upgraded room is never joined unasked. `confirmed` is the
+    /// ID of the room the user agreed to; no other room is joined.
+    pub async fn join_successor(
+        &self,
+        room_id: String,
+        confirmed: String,
+    ) -> Result<SuccessorJoin> {
+        use loom_core::upgrade::SuccessorJoin as Core;
         let c = self.inner.clone();
-        on_rt(async move { c.join_successor(&room_id).await }).await
+        on_rt(async move {
+            Ok(match c.join_successor(&room_id, &confirmed).await? {
+                Core::Joined(room_id) => SuccessorJoin::Joined { room_id },
+                Core::Changed(to) => SuccessorJoin::Changed { to: room_move(to) },
+            })
+        })
+        .await
     }
 
     /// Replaces the account's manual contact links.
@@ -1774,6 +1789,15 @@ pub enum ReadMark {
     /// The server could not be reached, or could not answer: worth sending
     /// again later.
     Unreachable,
+}
+
+/// How `LoomSession.join_successor` ended.
+pub enum SuccessorJoin {
+    /// This account is in the new room.
+    Joined { room_id: String },
+    /// The chat now leads to another room than the one agreed to, and
+    /// nothing was joined.
+    Changed { to: RoomMove },
 }
 
 pub enum TimelineAction {

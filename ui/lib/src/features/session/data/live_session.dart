@@ -672,8 +672,20 @@ class LiveSession
   }
 
   @override
-  Future<String> joinSuccessor({required String roomId}) =>
-      ready.then((h) => h.joinSuccessor(roomId: roomId));
+  Future<String> joinSuccessor({
+    required String roomId,
+    required String confirmed,
+  }) async {
+    final rust.LoomSession session = await ready;
+    final rust.SuccessorJoin join = await session.joinSuccessor(
+      roomId: roomId,
+      confirmed: confirmed,
+    );
+    return switch (join) {
+      rust.SuccessorJoin_Joined(:final roomId) => roomId,
+      rust.SuccessorJoin_Changed(:final to) => throw SuccessorChanged(to),
+    };
+  }
 
   @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>

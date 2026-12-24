@@ -17,7 +17,8 @@
 //!   is seen; it says where it went in a banner. Its mute, Ghost Mode and
 //!   placement stay its own: the new room is another chat with its own.
 //! - Nothing here joins a room by itself. [`LoomClient::join_successor`]
-//!   runs when the user asks, and joins the one room the tombstone names.
+//!   runs when the user asks, and joins the one room the user agreed to,
+//!   if that is still the one the tombstone names.
 use crate::{LoomClient, SdkResult, Stale, SubscriptionStop, raw_state};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
@@ -46,6 +47,16 @@ pub struct RoomMove {
     pub linked: bool,
 }
 
+/// How [`LoomClient::join_successor`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuccessorJoin {
+    /// This account is in the new room, whose ID this is.
+    Joined(String),
+    /// The chat now leads to another room than the one that was confirmed,
+    /// and nothing was joined: this is where it leads now, to ask again.
+    Changed(RoomMove),
+}
+
 /// A tombstone that counts: see [`tombstone`].
 struct Tombstone {
     successor: OwnedRoomId,
@@ -66,7 +77,9 @@ async fn tombstone(room: &matrix_sdk::Room) -> Option<Tombstone> {
         .find(|e| e["state_key"] == "")?;
     let sender = UserId::parse(event["sender"].as_str()?).ok()?;
     let successor = RoomId::parse(event["content"]["replacement_room"].as_str()?).ok()?;
-    if successor == room.room_id() {
+    // The ID is shown to the user to agree to, so one that could read as
+    // another is not an ID to follow. Servers make them of visible ASCII.
+    if successor == room.room_id() || !successor.as_str().chars().all(|c| c.is_ascii_graphic()) {
         return None;
     }
     room.power_levels_or_default()
@@ -109,15 +122,19 @@ fn linked(room: &matrix_sdk::Room, successor: &RoomId) -> bool {
 
 async fn move_of(room: &matrix_sdk::Room) -> Option<RoomMove> {
     let Tombstone { successor, .. } = tombstone(room).await?;
+    Some(moved_to(room, successor))
+}
+
+fn moved_to(room: &matrix_sdk::Room, successor: OwnedRoomId) -> RoomMove {
     let joined = room
         .client()
         .get_room(&successor)
         .is_some_and(|next| next.state() == RoomState::Joined);
-    Some(RoomMove {
+    RoomMove {
         linked: linked(room, &successor),
         successor: successor.into(),
         joined,
-    })
+    }
 }
 
 impl LoomClient {
@@ -164,20 +181,36 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Joins the room that replaced this one and returns its ID. For the
-    /// user's own request only: nothing calls this on a room's say-so.
+    /// Joins the room that replaced this one. For the user's own request
+    /// only: nothing calls this on a room's say-so.
     ///
-    /// The server is told to ask the tombstone sender's homeserver, which
-    /// is in the new room, as the room's ID alone may not say where it is.
-    pub async fn join_successor(&self, room_id: &str) -> Result<String> {
+    /// `confirmed` is the ID of the room the user was shown and agreed to.
+    /// Whoever has the power in the old room can point it somewhere else at
+    /// any time, so the tombstone is read again here, and one that names any
+    /// other room joins nothing: [`SuccessorJoin::Changed`] says which.
+    ///
+    /// The server is told which homeservers to ask: the one in the ID the
+    /// user agreed to, then the tombstone sender's, which is in the new
+    /// room, as the ID alone may not say where it is, then the old room's.
+    pub async fn join_successor(&self, room_id: &str, confirmed: &str) -> Result<SuccessorJoin> {
         let room = self.room(room_id)?;
         let Tombstone { successor, sender } =
             tombstone(&room).await.context("This chat has not moved")?;
-        let mut via: Vec<OwnedServerName> = vec![sender.server_name().to_owned()];
-        if let Some(home) = room.room_id().server_name()
-            && !via.iter().any(|s| s == home)
+        if successor != confirmed {
+            return Ok(SuccessorJoin::Changed(moved_to(&room, successor)));
+        }
+        let mut via: Vec<OwnedServerName> = Vec::new();
+        for server in [
+            successor.server_name(),
+            Some(sender.server_name()),
+            room.room_id().server_name(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            via.push(home.to_owned());
+            if !via.iter().any(|s| s == server) {
+                via.push(server.to_owned());
+            }
         }
         let joined = self
             .client
@@ -192,13 +225,13 @@ impl LoomClient {
             all: false,
             rooms: [room.room_id().to_owned(), successor.clone()].into(),
         });
-        Ok(successor.into())
+        Ok(SuccessorJoin::Joined(successor.into()))
     }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
-    use super::RoomMove;
+    use super::{RoomMove, SuccessorJoin};
     use crate::{
         LoomClient,
         room_details::tests::{ROOM, sync},
@@ -346,7 +379,7 @@ mod tests {
         .await;
         assert_eq!(listed(&loom).await, [NEW, ROOM]);
         assert_eq!(loom.room_move(ROOM).await.unwrap(), None);
-        assert!(loom.join_successor(ROOM).await.is_err());
+        assert!(loom.join_successor(ROOM, NEW).await.is_err());
         assert!(joins.lock().unwrap().is_empty());
     }
 
@@ -422,7 +455,7 @@ mod tests {
         )
         .await;
         // Not upgraded: there is nowhere to go.
-        assert!(loom.join_successor(ROOM).await.is_err());
+        assert!(loom.join_successor(ROOM, NEW).await.is_err());
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         loom.subscribe_room_move_until(ROOM, Default::default(), move |m| tx.send(m).is_ok())
@@ -454,7 +487,10 @@ mod tests {
         );
         assert!(joins.lock().unwrap().is_empty());
 
-        assert_eq!(loom.join_successor(ROOM).await.unwrap(), NEW);
+        assert_eq!(
+            loom.join_successor(ROOM, NEW).await.unwrap(),
+            SuccessorJoin::Joined(NEW.into())
+        );
         let asked = joins.lock().unwrap().clone();
         assert_eq!(asked.len(), 1, "{asked:?}");
         assert!(asked[0].contains("walks2"), "{asked:?}");
@@ -469,6 +505,132 @@ mod tests {
             })
         );
     }
+
+    /// The user agrees to one room, and whoever has the power in the old one
+    /// points it at another before the join: the one agreed to is not joined
+    /// on the old word, and the other is not joined at all.
+    #[tokio::test]
+    async fn a_room_other_than_the_one_agreed_to_is_never_joined() {
+        let (server, client, loom, me) = client().await;
+        let joins = count_joins(&server).await;
+        let point_at = async |to: &str, id: &str, ts: u64| {
+            let mut moved = tombstone("@noor:loom.test", to);
+            moved["event_id"] = json!(id);
+            moved["origin_server_ts"] = json!(ts);
+            sync(
+                &server,
+                &client,
+                json!({"join": {ROOM: {"timeline": {"events": [moved]}}}}),
+            )
+            .await;
+        };
+        sync(
+            &server,
+            &client,
+            json!({"join": {
+                ROOM: state(&me, None, vec![tombstone("@noor:loom.test", NEW)]),
+                FAMILY: state(&me, Some(ROOM), vec![]),
+            }}),
+        )
+        .await;
+        let agreed = loom.room_move(ROOM).await.unwrap().unwrap().successor;
+        assert_eq!(agreed, NEW);
+
+        // To a room this account is not in.
+        let other = "!elsewhere:mallory.test";
+        point_at(other, "$again", 900).await;
+        assert_eq!(
+            loom.join_successor(ROOM, &agreed).await.unwrap(),
+            SuccessorJoin::Changed(RoomMove {
+                successor: other.into(),
+                joined: false,
+                linked: false,
+            })
+        );
+        // To one it is in and that names the old room back: still not the
+        // one agreed to.
+        point_at(FAMILY, "$family", 901).await;
+        assert_eq!(
+            loom.join_successor(ROOM, &agreed).await.unwrap(),
+            SuccessorJoin::Changed(RoomMove {
+                successor: FAMILY.into(),
+                joined: true,
+                linked: true,
+            })
+        );
+        // Nearly the same ID is another room.
+        point_at(NEW, "$back", 902).await;
+        for near in ["!Walks2:loom.test", "!walks2:loom.test ", "!walks2", ""] {
+            assert!(
+                matches!(
+                    loom.join_successor(ROOM, near).await.unwrap(),
+                    SuccessorJoin::Changed(to) if to.successor == NEW
+                ),
+                "{near:?}"
+            );
+        }
+        assert!(joins.lock().unwrap().is_empty());
+        // Asked again and agreed to again, it is joined.
+        assert_eq!(
+            loom.join_successor(ROOM, NEW).await.unwrap(),
+            SuccessorJoin::Joined(NEW.into())
+        );
+        assert_eq!(joins.lock().unwrap().len(), 1);
+    }
+
+    /// The ID is what the user goes by, so it must read as what it is.
+    #[tokio::test]
+    async fn a_room_id_that_could_read_as_another_is_not_followed() {
+        for id in [
+            "!walks\u{202e}2:loom.test",
+            "!walks2\u{200b}:loom.test",
+            "!w\u{430}lks2:loom.test",
+            "!walks2 :loom.test",
+            "!walks2\n:loom.test",
+        ] {
+            let (server, client, loom, me) = client().await;
+            sync(
+                &server,
+                &client,
+                json!({"join": {ROOM: state(&me, None, vec![tombstone("@noor:loom.test", id)])}}),
+            )
+            .await;
+            assert_eq!(loom.room_move(ROOM).await.unwrap(), None, "{id:?}");
+        }
+    }
+
+    /// The server in the ID the user agreed to is asked before the one of
+    /// whoever wrote the tombstone last, who need not be who wrote the one
+    /// that was shown.
+    #[tokio::test]
+    async fn the_new_rooms_own_server_is_asked_first() {
+        let (server, client, loom, me) = client().await;
+        let joins = count_joins(&server).await;
+        let old = "!walks:old.test";
+        sync(
+            &server,
+            &client,
+            json!({"join": {old: state(&me, None, vec![
+                json!({"type": "m.room.power_levels", "state_key": "",
+                    "content": {"users": {"@sam:sams.test": 100}}}),
+                tombstone("@sam:sams.test", NEW),
+            ])}}),
+        )
+        .await;
+        loom.join_successor(old, NEW).await.unwrap();
+        let asked = joins.lock().unwrap()[0].clone();
+        let at = |s: &str| {
+            asked
+                .split_once('?')
+                .unwrap()
+                .1
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} in {asked}"))
+        };
+        assert!(at("loom.test") < at("sams.test"), "{asked}");
+        assert!(at("sams.test") < at("old.test"), "{asked}");
+    }
+
     /// A chat upgraded more than once: each step is confirmed on its own,
     /// and a run of upgrades longer than is ever followed still ends.
     #[tokio::test]
