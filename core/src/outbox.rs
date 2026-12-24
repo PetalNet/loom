@@ -352,6 +352,8 @@ mod tests {
     struct Homeserver {
         server: MatrixMockServer,
         online: Arc<AtomicBool>,
+        /// Whether it turns down a message that says "refused".
+        refuse: Arc<AtomicBool>,
         /// The request path, which ends in the transaction ID, and content.
         sent: Arc<Mutex<Vec<(String, Value)>>>,
         store: std::path::PathBuf,
@@ -362,9 +364,23 @@ mod tests {
         async fn new() -> Self {
             let server = MatrixMockServer::new().await;
             let online = Arc::new(AtomicBool::new(false));
+            let refuse = Arc::new(AtomicBool::new(true));
             let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
             server.mock_room_state_encryption().plain().mount().await;
-            let (up, log) = (online.clone(), sent.clone());
+            let up = online.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(r"/media/config$"))
+                .respond_with(move |_: &Request| {
+                    if up.load(Ordering::SeqCst) {
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({"m.upload.size": 1_000_000}))
+                    } else {
+                        ResponseTemplate::new(503)
+                    }
+                })
+                .mount(server.server())
+                .await;
+            let (up, refusing, log) = (online.clone(), refuse.clone(), sent.clone());
             Mock::given(method("PUT"))
                 .and(path_regex(r"/rooms/.*/send/"))
                 .respond_with(move |request: &Request| {
@@ -372,7 +388,7 @@ mod tests {
                         return ResponseTemplate::new(503);
                     }
                     let content: Value = request.body_json().unwrap();
-                    if content["body"] == "refused" {
+                    if content["body"] == "refused" && refusing.load(Ordering::SeqCst) {
                         return ResponseTemplate::new(403)
                             .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"}));
                     }
@@ -394,8 +410,9 @@ mod tests {
                 .and(path_regex(r"/media/v3/upload"))
                 .respond_with(move |_: &Request| {
                     if up.load(Ordering::SeqCst) {
-                        ResponseTemplate::new(200)
-                            .set_body_json(json!({"content_uri": "mxc://loom.test/file"}))
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "content_uri": format!("mxc://loom.test/{}", TransactionId::new())
+                        }))
                     } else {
                         ResponseTemplate::new(503)
                     }
@@ -406,6 +423,7 @@ mod tests {
             Self {
                 server,
                 online,
+                refuse,
                 sent,
                 store,
             }
@@ -439,6 +457,17 @@ mod tests {
                 client.sync_once(Default::default()).await.unwrap();
             }
             LoomClient::new(client, self.store.clone())
+        }
+
+        async fn reopen(&self, loom: LoomClient) -> LoomClient {
+            // A request still being retried would outlive the client.
+            let queue = loom.room(ROOM).unwrap().send_queue();
+            while queue.is_enabled() {
+                sleep(Duration::from_millis(50)).await;
+            }
+            loom.stop().await;
+            drop(loom);
+            self.open().await
         }
 
         async fn reconnect(&self, loom: &LoomClient) {
@@ -490,6 +519,12 @@ mod tests {
             .clone()
     }
 
+    /// The room's messages after the one it starts with.
+    async fn listed(loom: &LoomClient) -> Vec<String> {
+        let entries = entries(loom).await;
+        entries.into_iter().skip(1).map(|e| e.body).collect()
+    }
+
     async fn act(loom: &LoomClient, body: &str, action: ItemAction) {
         let id = entry(loom, body).await.id;
         loom.item_action(ROOM, &id, action).await.unwrap();
@@ -520,8 +555,7 @@ mod tests {
             assert_eq!(quote.body.as_deref(), Some("one"));
         };
         check(&entry(&loom, "two!").await);
-        loom.stop().await;
-        let loom = home.open().await;
+        let loom = home.reopen(loom).await;
         check(&entry(&loom, "two!").await);
 
         home.reconnect(&loom).await;
@@ -531,6 +565,71 @@ mod tests {
             sent.iter().map(original).collect::<Vec<_>>(),
             [None, Some("$sent1"), Some("$sent2"), None]
         );
+        loom.stop().await;
+    }
+
+    /// Everything that can wait in the queue goes out as it was written (#460),
+    /// and Loom lists it that way before, while and after it does.
+    #[tokio::test]
+    async fn a_long_offline_run_keeps_its_order() {
+        let home = Homeserver::new().await;
+        let mut loom = home.open().await;
+        let mut written: Vec<String> = Vec::new();
+        for n in 0..24 {
+            let body = format!("m{n:02}");
+            match n {
+                0 | 5 | 11 | 17 => {
+                    let thumbnail = (n == 11).then(|| crate::MediaThumbnail {
+                        bytes: vec![1; 40],
+                        mimetype: "image/jpeg".into(),
+                        width: 32,
+                        height: 18,
+                    });
+                    let name = body.as_str();
+                    let photo = vec![n as u8; 100];
+                    loom.send_media(
+                        ROOM,
+                        photo,
+                        name,
+                        "image/jpeg",
+                        None,
+                        None,
+                        None,
+                        None,
+                        thumbnail,
+                    )
+                    .await
+                    .unwrap();
+                }
+                7 | 18 => {
+                    let original = written.last().cloned().unwrap();
+                    act(&loom, &original, ItemAction::Reply(body.clone())).await;
+                }
+                9 => {
+                    loom.send_text(ROOM, "refused").await.unwrap();
+                    sleep(Duration::from_millis(2)).await;
+                    written.push("refused".into());
+                    loom.send_text(ROOM, &body).await.unwrap();
+                }
+                _ => loom.send_text(ROOM, &body).await.unwrap(),
+            }
+            written.push(body);
+            // Loom tells them apart by when they were written.
+            sleep(Duration::from_millis(2)).await;
+            if n == 14 {
+                loom = home.reopen(loom).await;
+            }
+        }
+        assert_eq!(listed(&loom).await, written);
+        home.reconnect(&loom).await;
+        let before = written.iter().position(|b| b == "refused").unwrap();
+        home.accepted(before).await;
+        assert_eq!(listed(&loom).await, written);
+        home.refuse.store(false, Ordering::SeqCst);
+        act(&loom, "refused", ItemAction::Retry).await;
+        let sent = home.accepted(written.len()).await;
+        assert_eq!(bodies(&sent), written);
+        assert_eq!(listed(&loom).await, written);
         loom.stop().await;
     }
 

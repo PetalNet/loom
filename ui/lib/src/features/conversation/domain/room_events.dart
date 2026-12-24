@@ -8,26 +8,36 @@ import "sender_label.dart";
 /// almost always arrives in time order already, so this checks and merges in
 /// linear time instead of sorting the whole history on every snapshot,
 /// which made paging back slower the further back it went (#100).
+///
+/// A message still waiting to be sent keeps its place at the end of its room
+/// (#460). It is dated when it was written, which can be before messages the
+/// server already has, but it will come after them.
 List<Event> byTime(List<List<Event>> rooms) {
-  List<Event> ordered(List<Event> room) {
-    for (var i = 1; i < room.length; i++) {
-      if (room[i].time.isBefore(room[i - 1].time)) {
-        final at = [...room.indexed]
-          ..sort((a, b) {
-            final c = a.$2.time.compareTo(b.$2.time);
-            return c != 0 ? c : a.$1 - b.$1;
-          });
-        return [for (final (_, e) in at) e];
-      }
+  List<(DateTime, Event)> ordered(List<Event> room) {
+    final dated = <(DateTime, Event)>[];
+    var sorted = true;
+    for (final e in room) {
+      final last = dated.lastOrNull?.$1;
+      final early = last != null && e.time.isBefore(last);
+      final unsent =
+          e.eventId == null &&
+          (e.delivery == Delivery.queued || e.delivery == Delivery.failed);
+      dated.add((early && unsent ? last : e.time, e));
+      if (early && !unsent) sorted = false;
     }
-    return room;
+    if (sorted) return dated;
+    final at = [...dated.indexed]
+      ..sort((a, b) {
+        final c = a.$2.$1.compareTo(b.$2.$1);
+        return c != 0 ? c : a.$1 - b.$1;
+      });
+    return [for (final (_, e) in at) e];
   }
 
   final runs = [
     for (final r in rooms)
       if (r.isNotEmpty) ordered(r),
   ];
-  if (runs.length <= 1) return runs.firstOrNull ?? const [];
   final at = List.filled(runs.length, 0);
   return [
     for (var n = runs.fold(0, (n, r) => n + r.length); n > 0; n--)
@@ -35,11 +45,11 @@ List<Event> byTime(List<List<Event>> rooms) {
         var pick = -1;
         for (final (i, r) in runs.indexed) {
           if (at[i] < r.length &&
-              (pick < 0 || r[at[i]].time.isBefore(runs[pick][at[pick]].time))) {
+              (pick < 0 || r[at[i]].$1.isBefore(runs[pick][at[pick]].$1))) {
             pick = i;
           }
         }
-        return runs[pick][at[pick]++];
+        return runs[pick][at[pick]++].$2;
       }(),
   ];
 }

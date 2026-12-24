@@ -4,12 +4,17 @@ import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart"
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
-  Event e(String room, String id, int minute) => (
+  Event e(
+    String room,
+    String id,
+    int minute, [
+    Delivery delivery = Delivery.received,
+  ]) => (
     id: id,
     roomId: room,
     body: id,
     time: DateTime.utc(2026, 12, 6, 0, minute),
-    delivery: Delivery.received,
+    delivery: delivery,
     uploadPercent: null,
     readAt: null,
     reactions: const {},
@@ -84,6 +89,24 @@ void main() {
       [e("b", "b2", 2)],
     ]);
     check(merged.map((m) => m.id)).deepEquals(["a1", "a1b", "b2", "a4"]);
+  });
+
+  // #460: after reconnecting, messages written earlier wait behind ones the
+  // server has just dated.
+  test("messages waiting to be sent stay after what their room has", () {
+    final merged = byTime([
+      [
+        e("a", "sent", 20, Delivery.sent),
+        e("a", "theirs", 21),
+        e("a", "failed", 2, Delivery.failed),
+        e("a", "queued", 3, Delivery.queued),
+        e("a", "late", 22, Delivery.queued),
+      ],
+      [e("b", "b4", 4), e("b", "b30", 30)],
+    ]);
+    check(merged.map((m) => m.id)).deepEquals([
+      ...["b4", "sent", "theirs", "failed", "queued", "late", "b30"],
+    ]);
   });
 
   // #100: each snapshot arrives as new objects; only what changed is new.

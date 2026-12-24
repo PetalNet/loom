@@ -2896,7 +2896,13 @@ fn entry(
             _ => None,
         },
         body,
-        ts: ev.timestamp().0.into(),
+        // The SDK dates a local echo from when it loaded it, which after a
+        // restart is not when it was written.
+        ts: ev
+            .local_created_at()
+            .unwrap_or_else(|| ev.timestamp())
+            .0
+            .into(),
         is_own: ev.is_own(),
         kind,
         event_id: ev.event_id().map(ToString::to_string),
@@ -2963,7 +2969,7 @@ fn shown(
     me: &str,
 ) -> Vec<TimelineEntry> {
     let ignored = |user: &str| user != me && muted.contains(user);
-    entries
+    let mut entries: Vec<_> = entries
         .filter(|e| {
             e.event_id.as_ref().is_none_or(|id| !hidden.contains(id))
                 && (e.is_own || !ignored(&e.sender))
@@ -2986,7 +2992,13 @@ fn shown(
             e.read_receipts.retain(|r| !ignored(&r.user_id));
             e
         })
-        .collect()
+        .collect();
+    // The SDK keeps what is not sent yet at the end, but after a restart it
+    // lists queued photos after all the queued text. They go out as written.
+    if let Some(first) = entries.iter().position(|e| e.event_id.is_none()) {
+        entries[first..].sort_by_key(|e| (e.event_id.is_none(), e.ts));
+    }
+    entries
 }
 
 /// A single room summary can need members for bridge, name, avatar, and
