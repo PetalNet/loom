@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `session`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `session`, `typer`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -200,6 +200,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String roomId,
     required SubscriptionCancellation cancellation,
   });
+
+  /// Everyone joined to a room by their own name in it, this account and
+  /// bots included, or their Matrix ID: who a mention names (#239).
+  Future<List<Typer>> roomPeople({required String roomId});
 
   Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 

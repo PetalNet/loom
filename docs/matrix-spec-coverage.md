@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **27 are full, 24 partial and 13 missing** (the first
+**Summary.** Of 64 items, **28 are full, 23 partial and 13 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
