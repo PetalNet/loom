@@ -12,6 +12,7 @@ use matrix_sdk::ruma::{
     },
 };
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// A message the server found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,22 +34,56 @@ pub struct MessagePage {
     pub next_batch: Option<String>,
 }
 
-/// One search result as a hit, or None for what is not a readable message.
-fn hit(event: &Value) -> Option<MessageHit> {
+/// The newest edit of a message, which the server sends along with the
+/// message it replaced.
+fn newest_edit(event: &Value) -> Option<&Value> {
+    let edit = &event["unsigned"]["m.relations"]["m.replace"];
+    edit.is_object().then_some(edit)
+}
+
+/// The message an edit replaces, or None for an event that is not an edit.
+fn edited(event: &Value) -> Option<&str> {
+    let relation = &event["content"]["m.relates_to"];
+    (relation["rel_type"] == "m.replace")
+        .then(|| relation["event_id"].as_str())
+        .flatten()
+}
+
+/// Whether `body` holds every word of `term`, whatever the case.
+fn holds(body: &str, term: &str) -> bool {
+    let body = body.to_lowercase();
+    term.to_lowercase()
+        .split_whitespace()
+        .all(|word| body.contains(word))
+}
+
+/// One search result as a hit for `term`, or None for what is not a
+/// readable message or no longer says what was found.
+fn hit(event: &Value, term: &str) -> Option<MessageHit> {
     if event["type"] != "m.room.message" {
         return None;
     }
     let content = &event["content"];
-    let relation = &content["m.relates_to"];
-    // An edit is its own event, but the timeline shows it as the message it
-    // replaced, with the new text.
-    let (event_id, body) = if relation["rel_type"] == "m.replace" {
+    let (event_id, body) = if let Some(original) = edited(event) {
+        // An edit is its own event, but the timeline shows it as the
+        // message it replaced, with the new text.
         (
-            relation["event_id"].as_str()?,
+            original,
             content["m.new_content"]["body"]
                 .as_str()
                 .or_else(|| content["body"].as_str())?,
         )
+    } else if let Some(edit) = newest_edit(event) {
+        // The server searches a message's first text even after an edit,
+        // but the timeline shows the newest. The hit is only kept when that
+        // still holds the term, and it quotes that. Where the server does
+        // not send the edit's text along, the edit is a hit of its own if
+        // it matches.
+        let body = edit["content"]["m.new_content"]["body"].as_str()?;
+        if !holds(body, term) {
+            return None;
+        }
+        (event["event_id"].as_str()?, body)
     } else {
         (event["event_id"].as_str()?, content["body"].as_str()?)
     };
@@ -67,6 +102,9 @@ impl LoomClient {
     ///
     /// Encrypted rooms, and rooms this account is not in, are left out of
     /// the request: nothing is sent at all when none remain.
+    ///
+    /// A hit says what the timeline shows: a message edited since is quoted
+    /// as it reads now, and left out when it no longer holds the term.
     pub async fn search_messages(
         &self,
         room_ids: &[String],
@@ -103,13 +141,34 @@ impl LoomClient {
             .sdk()?
             .search_categories
             .room_events;
+        let events: Vec<Value> = found
+            .results
+            .into_iter()
+            .filter_map(|result| result.result?.deserialize_as::<Value>().ok())
+            .collect();
+        // An edit that was itself edited again says nothing the timeline
+        // shows. It can be told from the newest one where the message the
+        // two replaced is on this page too.
+        let newest: HashMap<&str, &str> = events
+            .iter()
+            .filter_map(|event| {
+                Some((
+                    event["event_id"].as_str()?,
+                    newest_edit(event)?["event_id"].as_str()?,
+                ))
+            })
+            .collect();
         let mut hits = Vec::<MessageHit>::new();
-        for result in found.results {
-            let Some(raw) = result.result else { continue };
-            let Ok(event) = raw.deserialize_as::<Value>() else {
+        for event in &events {
+            if let Some(original) = edited(event)
+                && let Some(newest) = newest.get(original)
+                && event["event_id"] != *newest
+            {
+                continue;
+            }
+            let Some(hit) = hit(event, term) else {
                 continue;
             };
-            let Some(hit) = hit(&event) else { continue };
             // A message and its edit can both match.
             if !hits.iter().any(|h| h.event_id == hit.event_id) {
                 hits.push(hit);
@@ -134,7 +193,7 @@ mod tests {
 
     #[tokio::test]
     /// The server is asked only about rooms it can read, and its hits come
-    /// back as the messages the timeline shows (#256).
+    /// back as the messages the timeline shows, edits included (#256).
     async fn server_search_asks_only_about_unencrypted_rooms() {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
@@ -165,7 +224,7 @@ mod tests {
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "search_categories": {"room_events": {
-                    "count": 3,
+                    "count": 8,
                     "next_batch": "page3",
                     "results": [
                         {"rank": 1.0, "result": {
@@ -179,7 +238,56 @@ mod tests {
                             "type": "m.room.message", "room_id": open,
                             "event_id": "$first", "sender": "@quill:loom.test",
                             "origin_server_ts": 20,
-                            "content": {"msgtype": "m.text", "body": "the ferry at eight"}}},
+                            "content": {"msgtype": "m.text", "body": "the ferry at eight"},
+                            "unsigned": {"m.relations": {"m.replace": {
+                                "event_id": "$edit", "sender": "@quill:loom.test",
+                                "origin_server_ts": 30,
+                                "content": {"msgtype": "m.text", "body": "* the ferry at nine",
+                                    "m.new_content": {"msgtype": "m.text",
+                                        "body": "the ferry at nine"}}}}}}},
+                        // Edited to something else: the timeline no longer
+                        // says "ferry" here.
+                        {"rank": 1.0, "result": {
+                            "type": "m.room.message", "room_id": open,
+                            "event_id": "$stale", "sender": "@quill:loom.test",
+                            "origin_server_ts": 18,
+                            "content": {"msgtype": "m.text", "body": "ferry or bridge?"},
+                            "unsigned": {"m.relations": {"m.replace": {
+                                "event_id": "$stale2", "sender": "@quill:loom.test",
+                                "origin_server_ts": 19,
+                                "content": {"msgtype": "m.text", "body": "* the bridge",
+                                    "m.new_content": {"msgtype": "m.text",
+                                        "body": "the bridge"}}}}}}},
+                        // Edited twice: the first edit is nothing the
+                        // timeline shows, and the message reads as the last.
+                        {"rank": 1.0, "result": {
+                            "type": "m.room.message", "room_id": open,
+                            "event_id": "$mid", "sender": "@quill:loom.test",
+                            "origin_server_ts": 16,
+                            "content": {"msgtype": "m.text", "body": "* ferry at noon",
+                                "m.new_content": {"msgtype": "m.text", "body": "ferry at noon"},
+                                "m.relates_to": {"rel_type": "m.replace", "event_id": "$twice"}}}},
+                        {"rank": 1.0, "result": {
+                            "type": "m.room.message", "room_id": open,
+                            "event_id": "$twice", "sender": "@quill:loom.test",
+                            "origin_server_ts": 15,
+                            "content": {"msgtype": "m.text", "body": "ferry at ten"},
+                            "unsigned": {"m.relations": {"m.replace": {
+                                "event_id": "$last", "sender": "@quill:loom.test",
+                                "origin_server_ts": 17,
+                                "content": {"msgtype": "m.text", "body": "* The Ferry at one",
+                                    "m.new_content": {"msgtype": "m.text",
+                                        "body": "The Ferry at one"}}}}}}},
+                        // A server that names the edit without its text:
+                        // the old words are not quoted.
+                        {"rank": 1.0, "result": {
+                            "type": "m.room.message", "room_id": open,
+                            "event_id": "$bare", "sender": "@quill:loom.test",
+                            "origin_server_ts": 12,
+                            "content": {"msgtype": "m.text", "body": "ferry strike"},
+                            "unsigned": {"m.relations": {"m.replace": {
+                                "event_id": "$bare2", "sender": "@quill:loom.test",
+                                "origin_server_ts": 13}}}}},
                         {"rank": 1.0, "result": {
                             "type": "m.room.message", "room_id": open,
                             "event_id": "$reply", "sender": "@me:loom.test",
@@ -220,6 +328,13 @@ mod tests {
                     sender: "@quill:loom.test".into(),
                     body: "the ferry at nine".into(),
                     ts: 30,
+                },
+                MessageHit {
+                    room_id: open.to_string(),
+                    event_id: "$twice".into(),
+                    sender: "@quill:loom.test".into(),
+                    body: "The Ferry at one".into(),
+                    ts: 15,
                 },
                 MessageHit {
                     room_id: open.to_string(),
