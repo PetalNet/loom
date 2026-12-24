@@ -2524,7 +2524,12 @@ impl LoomClient {
 }
 
 /// A plain (unencrypted) avatar as the `MediaSource` JSON `media_bytes` takes.
+/// None for what is not an `mxc://` address: bridges clear a photo by
+/// writing an empty one, which can never load (#118).
 fn avatar_source(url: &matrix_sdk::ruma::MxcUri) -> Option<String> {
+    if !url.is_valid() {
+        return None;
+    }
     serde_json::to_string(&matrix_sdk::ruma::events::room::MediaSource::Plain(
         url.to_owned(),
     ))
@@ -4679,10 +4684,11 @@ async fn identity(
                 && !has_other_people(room, &bridge.excluded, roster).await
         }
     };
-    let avatar = match room.avatar_url() {
+    // An emptied photo is no photo: the person's own one still applies.
+    let avatar = match room.avatar_url().filter(|u| u.is_valid()) {
         Some(u) => Some(u),
         None if is_direct => match &bridge.peer {
-            Some(p) if p.avatar_url.is_some() => p.avatar_url.clone(),
+            Some(p) if p.avatar_url.as_ref().is_some_and(|u| u.is_valid()) => p.avatar_url.clone(),
             peer => {
                 dm_avatar(
                     room,
@@ -5676,12 +5682,16 @@ async fn dm_avatar(
         Some(id) => h.user_id.as_str() == id,
         None => !excluded.contains(h.user_id.as_str()),
     });
-    if let Some(u) = heroes.iter().find_map(|h| h.avatar_url.clone()) {
+    let usable = |u: &&matrix_sdk::ruma::OwnedMxcUri| u.is_valid();
+    if let Some(u) = heroes
+        .iter()
+        .find_map(|h| h.avatar_url.as_ref().filter(usable).cloned())
+    {
         return Some(u);
     }
     for h in &heroes {
         if let Ok(Some(m)) = room.get_member_no_sync(&h.user_id).await {
-            if let Some(u) = m.avatar_url() {
+            if let Some(u) = m.avatar_url().filter(|u| u.is_valid()) {
                 return Some(u.to_owned());
             }
         }
@@ -8502,6 +8512,52 @@ mod tests {
             faces("!dm:mx.test").await.is_empty(),
             "a DM shows its partner"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// A bridge clears a chat's photo by writing an empty address. That is
+    /// no photo, so the other person's own one shows (#118).
+    async fn an_emptied_room_photo_gives_way_to_the_persons_own() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        assert!(super::avatar_source("".into()).is_none());
+        assert!(super::avatar_source("https://loom.test/face.png".into()).is_none());
+        assert!(super::avatar_source("mxc://loom.test/face".into()).is_some());
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let state = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": key, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let room = |avatar: &str| {
+            json!({"state": {"events": [
+                state("m.room.member", &me, json!({"membership": "join"})),
+                state("m.room.member", "@mira:mx.test", json!({"membership": "join",
+                    "displayname": "Mira", "avatar_url": "mxc://mx.test/mira"})),
+                json!({"type": "m.room.avatar", "state_key": "", "sender": &me, "event_id": "$av",
+                    "origin_server_ts": 1, "content": {"url": avatar}}),
+            ]}, "summary": {"m.heroes": ["@mira:mx.test"],
+                "m.joined_member_count": 2, "m.invited_member_count": 0}})
+        };
+        server.mock_sync().respond_with_code_and_json(200, json!({"next_batch": "s1",
+            "account_data": {"events": [{"type": "m.direct", "content": {"@mira:mx.test": ["!dm:mx.test"]}}]},
+            "rooms": {"join": {
+                "!dm:mx.test": room(""),
+                "!pair:mx.test": room(""),
+                "!own:mx.test": room("mxc://mx.test/room"),
+            }}})).mount().await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, photo) in [
+            ("!dm:mx.test", "mxc://mx.test/mira"),
+            ("!pair:mx.test", "mxc://mx.test/mira"),
+            ("!own:mx.test", "mxc://mx.test/room"),
+        ] {
+            let row = super::summarize(&loom.room(id).unwrap(), &serde_json::Value::Null).await;
+            assert!(row.avatar.is_some_and(|a| a.contains(photo)), "{id}");
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]

@@ -235,6 +235,75 @@ void main() {
     check(session.started).equals(30);
   });
 
+  // #118: on a phone the first ask often fails (just woken, or between
+  // networks), and nothing asked again: the picture stayed a letter for as
+  // long as its row was on screen.
+  testWidgets("a photo that failed to load is asked for again", (t) async {
+    final session = _Flaky(failures: 2);
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: MatrixPhoto(
+            session: session,
+            source: "a",
+            size: 28,
+            fallback: const Text("A"),
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    check(session.asks).equals(1);
+    check(find.text("A").evaluate()).length.equals(1);
+
+    await t.pump(const Duration(seconds: 3));
+    await t.pump();
+    check(session.asks).equals(2);
+    check(find.byType(Image).evaluate()).isEmpty();
+
+    await t.pump(const Duration(seconds: 15));
+    await t.pumpAndSettle();
+    check(session.asks).equals(3);
+    check(find.byType(Image).evaluate()).length.equals(1);
+    check(find.text("A").evaluate()).isEmpty();
+
+    // Loaded: nothing asks again.
+    await t.pump(const Duration(minutes: 5));
+    check(session.asks).equals(3);
+  });
+
+  testWidgets("a photo that keeps failing stops asking, until the app is "
+      "opened again", (t) async {
+    final session = _Flaky(failures: 5);
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: MatrixPhoto(
+            session: session,
+            source: "a",
+            size: 28,
+            fallback: const Text("A"),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(seconds: 30));
+    }
+    check(session.asks).equals(4);
+    check(find.text("A").evaluate()).length.equals(1);
+
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    await t.pump();
+    check(session.asks).equals(5);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    check(session.asks).equals(6);
+    check(find.byType(Image).evaluate()).length.equals(1);
+  });
+
   testWidgets("an abandoned download gives its slot to the next photo", (
     t,
   ) async {
@@ -325,6 +394,24 @@ class _ControlledDownloads extends MockLoom {
   }) {
     unawaited(cancellation?.future.then((_) => cancellations.add(source)));
     return (loads[source] = Completer<List<int>>()).future;
+  }
+}
+
+/// Fails the first [failures] asks, then has the photo.
+class _Flaky extends MockLoom {
+  new({required this.failures});
+  final int failures;
+  int asks = 0;
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async {
+    if (asks++ < failures) throw StateError("no connection");
+    return _pixel;
   }
 }
 

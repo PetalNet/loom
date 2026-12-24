@@ -18,6 +18,16 @@ import "../shared/debug.dart";
 int _photoPx(double size, double dpr) =>
     size <= 48 ? 96 : (size * dpr.clamp(2.0, 3.0)).round();
 
+/// How long after each failed load a photo on screen asks again. A phone
+/// that just woke up, or changed networks, fails the first ask; without
+/// another one the picture stayed a letter until its row left the screen
+/// (#118). After the last wait it stops, until the app is next opened.
+const _askAgainAfter = [
+  Duration(seconds: 3),
+  Duration(seconds: 15),
+  Duration(seconds: 60),
+];
+
 /// A Matrix avatar in a circle: [fallback] (the initial) until the 96 px
 /// crop thumbnail arrives, then a short cross-fade to the photo.
 ///
@@ -28,6 +38,9 @@ int _photoPx(double size, double dpr) =>
 /// [fallback] (#405). It never downloads a stand-in, and never swaps to one
 /// that turns up later: that would be two requests and two swaps for one
 /// photo.
+///
+/// A load that fails is asked for again a few times while the photo is on
+/// screen, and once more whenever the app comes back to the front.
 class MatrixPhoto extends HookConsumerWidget {
   const new({
     required this.session,
@@ -52,6 +65,8 @@ class MatrixPhoto extends HookConsumerWidget {
     final double dpr = MediaQuery.maybeDevicePixelRatioOf(c) ?? 2;
     final int px = _photoPx(size, dpr);
     Uint8List? bytes;
+    MediaBytesProvider? request;
+    Object? failure;
     if (contactPhotoField(src) case final field?) {
       bytes = ref.watch(
         addressBookProvider(session).select((book) => book.photoField(field)),
@@ -66,10 +81,36 @@ class MatrixPhoto extends HookConsumerWidget {
       ref.listen(photo, (_, next) {
         if (next.hasError) trace("avatar: ${next.error}");
       });
-      bytes = ref.watch(photo).value;
+      final load = ref.watch(photo);
+      request = photo;
+      if (load.hasError && !load.isLoading) failure = load.error;
+      bytes = load.value;
       if (bytes?.isEmpty ?? false) bytes = null;
     }
     final key = "$src@$px";
+    // How many times this photo has been asked for again.
+    final asked = useRef((key, 0));
+    if (asked.value.$1 != key) asked.value = (key, 0);
+    // Each failure is a new error object, so a load that fails again
+    // within one frame still starts the next wait.
+    useEffect(() {
+      final again = request;
+      final count = asked.value.$2;
+      if (again == null || failure == null) return null;
+      if (count >= _askAgainAfter.length) return null;
+      final timer = Timer(_askAgainAfter[count], () {
+        asked.value = (key, count + 1);
+        ref.invalidate(again);
+      });
+      return timer.cancel;
+    }, [key, request, failure]);
+    useOnAppLifecycleStateChange((_, now) {
+      final again = request;
+      if (now != AppLifecycleState.resumed) return;
+      if (again == null || failure == null) return;
+      asked.value = (key, 0);
+      ref.invalidate(again);
+    });
     // The best smaller version already in memory, largest first.
     Uint8List? standIn() {
       if (bytes != null || src == null || contactPhotoField(src) != null) {

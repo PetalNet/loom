@@ -20,6 +20,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, SendTarget, Timeline, TimelineEventItemId,
 };
+use std::time::Duration;
 
 /// The room's `m.fully_read` marker as the last sync left it.
 async fn server_marker(room: &matrix_sdk::Room) -> Result<Option<OwnedEventId>> {
@@ -1074,34 +1075,69 @@ impl LoomClient {
     /// Downloads (and decrypts) media from a `MediaInfo.source`. With a size
     /// and an unencrypted source, asks the server for a thumbnail instead: a
     /// square is cropped to fill it, any other box holds the whole image.
+    ///
+    /// A thumbnail the server refuses, sends empty or does not send in time
+    /// gives way to the whole file, so a picture the server cannot resize
+    /// still shows (#118).
     pub async fn media_bytes(
         &self,
         source: &str,
         thumbnail: Option<(u32, u32)>,
     ) -> Result<Vec<u8>> {
+        self.media_bytes_within(source, thumbnail, THUMBNAIL_PATIENCE)
+            .await
+    }
+
+    async fn media_bytes_within(
+        &self,
+        source: &str,
+        thumbnail: Option<(u32, u32)>,
+        patience: Duration,
+    ) -> Result<Vec<u8>> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
         use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
         use matrix_sdk::ruma::events::room::MediaSource;
+        use matrix_sdk_common::timeout::timeout;
         let source: MediaSource = serde_json::from_str(source).context("media source")?;
-        let format = match (&source, thumbnail) {
-            (MediaSource::Plain(_), Some((w, h))) => {
-                // Square avatars fill their circle at the size asked; photos
-                // in a chat keep their shape.
-                let method = if w == h { Method::Crop } else { Method::Scale };
-                MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
-                    method,
-                    w.into(),
-                    h.into(),
-                ))
-            }
-            _ => MediaFormat::File,
+        let media = self.client().media();
+        let file = MediaRequestParameters {
+            source: source.clone(),
+            format: MediaFormat::File,
         };
-        Ok(self
-            .client()
-            .media()
-            .get_media_content(&MediaRequestParameters { source, format }, true)
-            .await
-            .sdk()?)
+        let (MediaSource::Plain(_), Some((w, h))) = (&source, thumbnail) else {
+            return Ok(media.get_media_content(&file, true).await.sdk()?);
+        };
+        // Square avatars fill their circle at the size asked; photos in a
+        // chat keep their shape.
+        let method = if w == h { Method::Crop } else { Method::Scale };
+        let small = MediaRequestParameters {
+            source,
+            format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+                method,
+                w.into(),
+                h.into(),
+            )),
+        };
+        // The SDK gives media requests no timeout, and retries a server
+        // error for ever: on a phone whose connection stalled, a thumbnail
+        // would otherwise never arrive and never fail, and its picture
+        // would stay a letter while holding one of the app's load slots.
+        match timeout(media.get_media_content(&small, true), patience).await {
+            Ok(Ok(bytes)) if !bytes.is_empty() => return Ok(bytes),
+            Ok(Ok(_)) => tracing::warn!("empty thumbnail; loading the whole file"),
+            Ok(Err(e)) => match e.as_client_api_error().map(|e| e.status_code) {
+                Some(status) if thumbnail_refused(status) => {
+                    tracing::warn!("thumbnail refused ({status}); loading the whole file");
+                }
+                _ => return Err(e).sdk(),
+            },
+            Err(_) => tracing::warn!("thumbnail timed out; loading the whole file"),
+        }
+        // Asked for as something small: it may not wait for ever either.
+        match timeout(media.get_media_content(&file, true), patience * 3).await {
+            Ok(bytes) => Ok(bytes.sdk()?),
+            Err(_) => anyhow::bail!("media load timed out"),
+        }
     }
 
     /// Fetches and decrypts a pushed event for a notification. With no sync
@@ -2377,6 +2413,20 @@ async fn send_read(
     .await
 }
 
+/// How long a thumbnail may take before the whole file is tried instead.
+const THUMBNAIL_PATIENCE: Duration = Duration::from_secs(20);
+
+/// Whether the server's answer to a thumbnail request means it will not make
+/// one, so the whole file is worth asking for. Not a rejected or forbidden
+/// request, and not "slow down": the file would get the same answer.
+fn thumbnail_refused(status: reqwest::StatusCode) -> bool {
+    use reqwest::StatusCode as S;
+    !matches!(
+        status,
+        S::UNAUTHORIZED | S::FORBIDDEN | S::TOO_MANY_REQUESTS
+    ) && (status.is_client_error() || status.is_server_error())
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod read_tests {
     use super::ReadMark;
@@ -2386,6 +2436,136 @@ mod read_tests {
         Mock, ResponseTemplate,
         matchers::{body_json, method, path_regex},
     };
+
+    const FACE: &str = r#"{"url":"mxc://loom.test/face"}"#;
+
+    async fn media_client() -> (MatrixMockServer, crate::LoomClient) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        (server, loom)
+    }
+
+    /// An avatar comes from the authenticated thumbnail endpoint, with this
+    /// account's token, and never from the old open one (#118).
+    #[tokio::test]
+    async fn avatar_thumbnail_uses_authenticated_media() {
+        use matrix_sdk::ruma::media::Method;
+        let (server, loom) = media_client().await;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
+        server
+            .mock_media_thumbnail(Method::Crop, 96, 96, false)
+            .ok()
+            .never()
+            .mount()
+            .await;
+        let bytes = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(bytes, b"binaryjpegthumbnaildata");
+        // The second ask is answered from the media store.
+        let again = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(again, bytes);
+    }
+
+    #[tokio::test]
+    async fn avatar_loads_whole_when_the_server_refuses_a_thumbnail() {
+        use matrix_sdk::ruma::media::Method;
+        let (server, loom) = media_client().await;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "errcode": "M_UNKNOWN", "error": "Cannot generate thumbnails for this media",
+            })))
+            .mount()
+            .await;
+        server
+            .mock_authed_media_download()
+            .ok_image()
+            .expect(1)
+            .mount()
+            .await;
+        let bytes = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(bytes, b"binaryjpegfullimagedata");
+    }
+
+    #[tokio::test]
+    async fn avatar_loads_whole_when_the_thumbnail_is_empty() {
+        use matrix_sdk::ruma::media::Method;
+        let (server, loom) = media_client().await;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(200).set_body_raw(Vec::new(), "image/jpeg"))
+            .mount()
+            .await;
+        server.mock_authed_media_download().ok_image().mount().await;
+        let bytes = loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(bytes, b"binaryjpegfullimagedata");
+    }
+
+    /// A request the server turned away for who is asking is not asked again
+    /// as a whole file.
+    #[tokio::test]
+    async fn avatar_fails_when_the_server_forbids_it() {
+        use matrix_sdk::ruma::media::Method;
+        let (server, loom) = media_client().await;
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "errcode": "M_FORBIDDEN", "error": "No",
+            })))
+            .mount()
+            .await;
+        server
+            .mock_authed_media_download()
+            .ok_image()
+            .never()
+            .mount()
+            .await;
+        assert!(loom.media_bytes(FACE, Some((96, 96))).await.is_err());
+    }
+
+    /// A stalled thumbnail gives way to the whole file, and a stalled file
+    /// fails instead of waiting for ever.
+    #[tokio::test]
+    async fn stalled_avatar_falls_back_then_fails() {
+        use matrix_sdk::ruma::media::Method;
+        use std::time::Duration;
+        let (server, loom) = media_client().await;
+        let slow = Duration::from_secs(30);
+        server
+            .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+            .respond_with(ResponseTemplate::new(200).set_delay(slow))
+            .mount()
+            .await;
+        let file = server
+            .mock_authed_media_download()
+            .ok_image()
+            .mount_as_scoped()
+            .await;
+        let patience = Duration::from_millis(200);
+        let bytes = loom
+            .media_bytes_within(FACE, Some((96, 96)), patience)
+            .await
+            .unwrap();
+        assert_eq!(bytes, b"binaryjpegfullimagedata");
+        drop(file);
+        server
+            .mock_authed_media_download()
+            .respond_with(ResponseTemplate::new(200).set_delay(slow))
+            .mount()
+            .await;
+        let other = r#"{"url":"mxc://loom.test/other"}"#;
+        let started = std::time::Instant::now();
+        let failed = loom
+            .media_bytes_within(other, Some((96, 96)), patience)
+            .await;
+        assert!(failed.unwrap_err().to_string().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     #[tokio::test]
     async fn room_list_wakes_on_a_marker_only_update() {
