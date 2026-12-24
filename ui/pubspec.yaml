@@ -98,6 +98,7 @@ flutter:
     - third_party/openbubbles/NOTICE
     - third_party/openbubbles/assets/
     - assets/badges/
+    - assets/bridges/
     - assets/element.svg
     - assets/matrix.svg
     - assets/discord.svg

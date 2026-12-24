@@ -22,6 +22,10 @@ typedef AvatarArt = ({
 
 final avatarArtProvider = Provider<AvatarArt?>((_) => null);
 
+/// The official mautrix mark, a cat in square brackets on white: the photo
+/// of every bridge bot's chat (#437).
+const mautrixMark = "assets/bridges/mautrix.png";
+
 class Avatar extends ConsumerWidget {
   const new(
     this.p, {
@@ -100,13 +104,17 @@ class Avatar extends ConsumerWidget {
         ? null
         : ref.watch(roomMapProvider(session));
     final linked = p.routes.map((r) => rooms?[r.roomId]).nonNulls;
+    // A bridge bot's management chat wears the mautrix mark, whatever photo
+    // the bot gave itself (#437); its network is on the badge. Only a photo
+    // chosen for it on this device comes first.
+    final bot = linked.isNotEmpty && linked.every((r) => r.isBridgeBot);
     final source =
         customSource ??
         linked.where((r) => r.avatar != null).firstOrNull?.avatar ??
         photoSource;
     // A group without a photo shows two of its people, the most recently
     // active in front (Eli 12-05; Beeper's stacked faces).
-    final faces = source != null || photo != null
+    final faces = bot || source != null || photo != null
         ? const <Typer>[]
         : linked.where((r) => r.faces.length >= 2).firstOrNull?.faces ??
               const <Typer>[];
@@ -165,6 +173,14 @@ class Avatar extends ConsumerWidget {
               height: size,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _initial(p, size, icon),
+            )
+          : bot
+          ? Image.asset(
+              mautrixMark,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              semanticLabel: "mautrix",
             )
           : photo == null && source != null && session != null
           ? MatrixPhoto(

@@ -25,6 +25,7 @@ import "../../verification/presentation/verification_page.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
 import "account_devices.dart";
+import "bridge_manager.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
 import "ignored_people.dart";
@@ -89,6 +90,13 @@ class SettingsPage extends HookConsumerWidget {
         icon: Symbols.hub_rounded,
         aliases:
             "networks bridges accounts reconnect openbubbles imessage engine backup history push ntfy unifiedpush delivery retry registration ${services.join(" ")}",
+      ),
+      (
+        id: "bridges",
+        title: "Bridges",
+        detail: "mautrix bot manager",
+        icon: Symbols.conversion_path_rounded,
+        aliases: "bridge bots bot mautrix manager log in login logout qr code link device commands ${services.join(" ")}",
       ),
       (
         id: "chats",
@@ -226,7 +234,8 @@ class SettingsPage extends HookConsumerWidget {
       final selected = wide && marked == item.id;
       final (fill, ink) = switch (item.id) {
         "account" ||
-        "networks" => (colors.primaryContainer, colors.onPrimaryContainer),
+        "networks" ||
+        "bridges" => (colors.primaryContainer, colors.onPrimaryContainer),
         "privacy" || "notifications" => (
           colors.tertiaryContainer,
           colors.onTertiaryContainer,
@@ -360,6 +369,7 @@ class SettingsPage extends HookConsumerWidget {
     Widget detail(String active) => switch (active) {
       "account" => AccountDevices(session: session),
       "networks" => ChatAccounts(session: session),
+      "bridges" => BridgeManager(session: session),
       "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
       "verification" => VerificationPage(session: session),

@@ -70,6 +70,14 @@ Future<void> _tap(WidgetTester tester, String text) async {
       scrollable: find.byType(Scrollable).first,
     );
   }
+  // Built, but its title is under the fold.
+  if (find.text(text).hitTestable().evaluate().isEmpty) {
+    final under =
+        tester.getCenter(find.text(text).first).dy -
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    await tester.drag(find.byType(Scrollable).first, Offset(0, -under - 48));
+    await tester.pumpAndSettle();
+  }
   await tester.tap(find.text(text).first);
   await tester.pumpAndSettle();
 }
@@ -599,6 +607,9 @@ void main() {
   testWidgets("A page picked from the Settings list tints nothing", (t) async {
     await _settings(t);
     final colors = Theme.of(t.element(find.byType(SettingsPage))).colorScheme;
+    // Its row starts under the fold on a phone this size.
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -80));
+    await t.pumpAndSettle();
     await t.tap(find.text("Privacy & security"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
