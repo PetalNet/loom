@@ -2086,7 +2086,6 @@ class _ContactBentoGrid extends ConsumerWidget {
                       void timers() => unawaited(
                         showGhostPopover(
                           tileCtx,
-                          session,
                           target: person.id,
                           rooms: [for (final r in person.routes) r.roomId],
                         ),

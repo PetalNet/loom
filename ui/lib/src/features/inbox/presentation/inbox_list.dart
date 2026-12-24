@@ -574,7 +574,6 @@ class _InboxTile extends ConsumerWidget {
     // The ghost wash and the row's own fill stay put under the swipe, so
     // the revealed action and the filled row read as one shape (#425).
     return GhostRowEffect(
-      session: session,
       contact: person,
       child: SwipeRow(
         left: left,
@@ -806,7 +805,6 @@ class _PinTile extends ConsumerWidget {
               clipBehavior: Clip.none,
               children: [
                 GhostRowEffect(
-                  session: session,
                   contact: person,
                   radius: 32,
                   child: Hero(
@@ -823,7 +821,7 @@ class _PinTile extends ConsumerWidget {
                 Positioned(
                   top: 0,
                   left: 0,
-                  child: GhostMark(session: session, contact: person, size: 18),
+                  child: GhostMark(contact: person, size: 18),
                 ),
                 if (unread > 0)
                   Positioned(top: -2, right: -2, child: _Count(unread))

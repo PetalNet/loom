@@ -869,7 +869,7 @@ class _RowText extends ConsumerWidget {
                 overflow: invite ? null : TextOverflow.ellipsis,
               ),
             ),
-            GhostMark(session: session, contact: contact),
+            GhostMark(contact: contact),
             const SizedBox(width: 8),
             AnimatedOpacity(
               opacity: covered ? 0 : 1,

@@ -477,7 +477,7 @@ class SettingsPage extends HookConsumerWidget {
             builder: (at) => SettingsRow(
               "Timer and ghosted chats",
               detail: "Set an end time or turn it off for a chat",
-              onTap: () => showGhostPopover(at, session),
+              onTap: () => showGhostPopover(at),
             ),
           ),
           SettingsRow(

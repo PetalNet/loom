@@ -368,7 +368,7 @@ void main() {
       await ghost.setChat(a.id, ghostForever);
       await ghost.setChat(b.id, ghostForever);
       await t.pumpAndSettle();
-      unawaited(showGhostPopover(t.element(find.byTooltip("Search")), session));
+      unawaited(showGhostPopover(t.element(find.byTooltip("Search"))));
       await t.pumpAndSettle();
       for (final label in ["15m", "1h", "Tomorrow", "∞", "Clear all"]) {
         check(find.text(label)).findsOne();

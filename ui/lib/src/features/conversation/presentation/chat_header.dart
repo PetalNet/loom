@@ -68,13 +68,9 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
     return AppBar(
       toolbarHeight: 64,
-      flexibleSpace: GhostHeaderTint(
-        session: session,
-        target: p.id,
-        rooms: shownRooms,
-      ),
+      flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
       actions: [
-        GhostHeaderPill(session: session, target: p.id, rooms: shownRooms),
+        GhostHeaderPill(target: p.id, rooms: shownRooms),
         // What protects the chat on show: the network in use, not the
         // person as a whole (#414).
         TrustLock(

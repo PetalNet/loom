@@ -18,6 +18,7 @@ import "package:material_ui/material_ui.dart";
 import "../../app/theme.dart";
 import "../../shared/clock.dart";
 import "../people/application/people.dart";
+import "../session/application/account.dart";
 import "../session/domain/session.dart";
 import "ghost_store.dart";
 
@@ -27,7 +28,8 @@ const _effect = Duration(milliseconds: 220);
 
 /// A ghosted chat's name as the inbox shows it: its contact or group,
 /// never a room ID.
-String ghostChatName(WidgetRef ref, LoomSession session, String target) {
+String ghostChatName(WidgetRef ref, String target) {
+  final LoomSession session = ref.watch(currentSessionProvider);
   final IList<Contact> contacts = ref.watch(contactsProvider(session));
   final Contact? contact =
       contacts.firstWhereOrNull((c) => c.id == target) ??
@@ -85,8 +87,7 @@ class _GhostLabel extends ConsumerWidget {
 /// With no [target] it manages Everywhere and lists ghosted chats; with
 /// one it manages that chat, and Everywhere when that is what applies.
 Future<void> showGhostPopover(
-  BuildContext anchor,
-  LoomSession session, {
+  BuildContext anchor, {
   String? target,
   List<String> rooms = const [],
 }) {
@@ -101,7 +102,7 @@ Future<void> showGhostPopover(
     barrierColor: Colors.transparent,
     transitionDuration: anchor.motion,
     pageBuilder: (c, _, _) =>
-        _Popover(session: session, from: from, target: target, rooms: rooms),
+        _Popover(from: from, target: target, rooms: rooms),
     transitionBuilder: (_, a, _, child) => FadeTransition(
       opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
       child: child,
@@ -110,19 +111,14 @@ Future<void> showGhostPopover(
 }
 
 class _Popover extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.from,
-    required this.target,
-    required this.rooms,
-  });
-  final LoomSession session;
+  const new({required this.from, required this.target, required this.rooms});
   final Rect? from;
   final String? target;
   final List<String> rooms;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final GhostController ghost = ref.watch(ghostProvider(session));
     final Size size = MediaQuery.sizeOf(c);
     final ColorScheme cs = Theme.of(c).colorScheme;
@@ -229,7 +225,7 @@ class _Popover extends ConsumerWidget {
             ),
           );
         for (final chat in chats) {
-          final String name = ghostChatName(ref, session, chat);
+          final String name = ghostChatName(ref, chat);
           children.add(
             Row(
               children: [
@@ -256,7 +252,7 @@ class _Popover extends ConsumerWidget {
     } else {
       final bool chatOn =
           ghost.isChatActive(t) || rooms.any(ghost.isRoomChatActive);
-      final String name = ghostChatName(ref, session, t);
+      final String name = ghostChatName(ref, t);
       Future<void> setChat(int? end) async {
         // A room flag kept from before its contact was known goes too.
         for (final String room in rooms) {
@@ -352,7 +348,6 @@ class _Popover extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Rect>("from", from))
       ..add(StringProperty("target", target))
       ..add(IterableProperty<String>("rooms", rooms));
@@ -363,18 +358,13 @@ class _Popover extends ConsumerWidget {
 /// (its visible rooms in Split mode): "Ghost", "Ghost · 42m" or
 /// "Ghost · Everywhere". Tapping it opens the popover for this chat.
 class GhostHeaderPill extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.target,
-    required this.rooms,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.target, required this.rooms, super.key});
   final String target;
   final List<String> rooms;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final (:bool chat, :int? chatUntil, :bool global) = ref.watch(
       ghostProvider(session).select(
         (g) => (
@@ -418,12 +408,8 @@ class GhostHeaderPill extends ConsumerWidget {
                     style: Theme.of(c).textTheme.labelLarge
                         ?.copyWith(color: cs.onSecondaryContainer),
                   ),
-                  onPressed: () => showGhostPopover(
-                    at,
-                    session,
-                    target: target,
-                    rooms: rooms,
-                  ),
+                  onPressed: () =>
+                      showGhostPopover(at, target: target, rooms: rooms),
                 ),
               ),
             ),
@@ -434,7 +420,6 @@ class GhostHeaderPill extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("target", target))
       ..add(IterableProperty<String>("rooms", rooms));
   }
@@ -444,18 +429,13 @@ class GhostHeaderPill extends ConsumerWidget {
 /// covers the shown chat. It watches its own answer, so the chat around it
 /// never rebuilds for a Ghost change.
 class GhostHeaderTint extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.target,
-    required this.rooms,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.target, required this.rooms, super.key});
   final String target;
   final List<String> rooms;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool on = ref.watch(
       ghostProvider(session)
           .select((g) => g.isProtected(target) || rooms.any(g.isRoomProtected)),
@@ -472,7 +452,6 @@ class GhostHeaderTint extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("target", target))
       ..add(IterableProperty<String>("rooms", rooms));
   }
@@ -488,19 +467,18 @@ bool contactGhosted(GhostController g, Contact contact) =>
 /// snackbar; the row itself shows the change.
 class GhostRowEffect extends ConsumerWidget {
   const new({
-    required this.session,
     required this.contact,
     required this.child,
     this.radius = 16,
     super.key,
   });
-  final LoomSession session;
   final Contact contact;
   final Widget child;
   final double radius;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool on = ref.watch(
       ghostProvider(session).select((g) => contactGhosted(g, contact)),
     );
@@ -532,7 +510,6 @@ class GhostRowEffect extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(DoubleProperty("radius", radius));
   }
@@ -554,18 +531,13 @@ ColorFilter _saturation(double s) {
 /// The crisp ghost mark on a row or pin, scaling in and out in place while
 /// Ghost Mode covers the chat's own flag.
 class GhostMark extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.contact,
-    this.size = 16,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.contact, this.size = 16, super.key});
   final Contact contact;
   final double size;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool on = ref.watch(
       ghostProvider(session).select((g) => contactGhosted(g, contact)),
     );
@@ -591,7 +563,6 @@ class GhostMark extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(DoubleProperty("size", size));
   }
