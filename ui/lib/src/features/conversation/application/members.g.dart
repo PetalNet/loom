@@ -8,14 +8,16 @@ part of 'members.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// A room's members, for mentions, the header and reader names (#34). A
-/// failed fetch is no one, as before: names fall back to what messages say.
+/// A room's members as the room names them, which is what a mention sends.
+/// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+/// as before: names fall back to what messages say.
 
 @ProviderFor(roomMembers)
 final roomMembersProvider = RoomMembersFamily._();
 
-/// A room's members, for mentions, the header and reader names (#34). A
-/// failed fetch is no one, as before: names fall back to what messages say.
+/// A room's members as the room names them, which is what a mention sends.
+/// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+/// as before: names fall back to what messages say.
 
 final class RoomMembersProvider
     extends
@@ -25,8 +27,9 @@ final class RoomMembersProvider
           FutureOr<IList<Typer>>
         >
     with $FutureModifier<IList<Typer>>, $FutureProvider<IList<Typer>> {
-  /// A room's members, for mentions, the header and reader names (#34). A
-  /// failed fetch is no one, as before: names fall back to what messages say.
+  /// A room's members as the room names them, which is what a mention sends.
+  /// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+  /// as before: names fall back to what messages say.
   RoomMembersProvider._({
     required RoomMembersFamily super.from,
     required (LoomSession, String) super.argument,
@@ -73,8 +76,9 @@ final class RoomMembersProvider
 
 String _$roomMembersHash() => r'7273c739932bbf3aa58341102cbf88b1c05c1a7a';
 
-/// A room's members, for mentions, the header and reader names (#34). A
-/// failed fetch is no one, as before: names fall back to what messages say.
+/// A room's members as the room names them, which is what a mention sends.
+/// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+/// as before: names fall back to what messages say.
 
 final class RoomMembersFamily extends $Family
     with
@@ -91,8 +95,9 @@ final class RoomMembersFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// A room's members, for mentions, the header and reader names (#34). A
-  /// failed fetch is no one, as before: names fall back to what messages say.
+  /// A room's members as the room names them, which is what a mention sends.
+  /// Anything on screen uses [shownMembersProvider]. A failed fetch is no one,
+  /// as before: names fall back to what messages say.
 
   RoomMembersProvider call(LoomSession session, String roomId) =>
       RoomMembersProvider._(argument: (session, roomId), from: this);

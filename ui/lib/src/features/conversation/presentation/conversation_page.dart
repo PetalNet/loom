@@ -42,7 +42,6 @@ import "../../../components/knot_loader.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
-import "../../../components/rounded_menu_item.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/section.dart";
 import "../../../shared/browser_menu.dart";
@@ -64,7 +63,6 @@ import "../../media/data/staged_drafts.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/link_card.dart";
 import "../../media/presentation/review.dart";
-import "../../media/presentation/shared_media.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
@@ -72,7 +70,6 @@ import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
-import "../../people/presentation/contact_profile.dart";
 import "../../push/data/web_notify.dart";
 import "../../session/data/saved_identity.dart"
     if (dart.library.js_interop) "../../session/data/saved_identity_web.dart";
@@ -80,6 +77,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/presentation/chat_preferences.dart";
 import "../../settings/presentation/route_settings_page.dart";
+import "../application/chat.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
 import "../application/outgoing_typing.dart";
@@ -116,7 +114,7 @@ import "timeline_divider.dart";
 import "typing.dart";
 import "voice_bar.dart";
 
-class Conversation extends ConsumerStatefulWidget {
+class Conversation extends StatelessWidget {
   const new({
     required this.session,
     required this.person,
@@ -132,8 +130,18 @@ class Conversation extends ConsumerStatefulWidget {
   /// Search hits, newest first, identified within their original room.
   final List<(String, String)> matches;
   final VoidCallback tick;
+
   @override
-  ConsumerState<Conversation> createState() => _ConversationState();
+  Widget build(BuildContext context) => ProviderScope(
+    overrides: [
+      currentChatProvider.overrideWithValue((
+        session: session,
+        person: person,
+        room: initialRoom,
+      )),
+    ],
+    child: ChatPage(this),
+  );
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -150,22 +158,35 @@ class Conversation extends ConsumerStatefulWidget {
 /// A bridge protocol's network. The chat's own `networkOf` takes a room.
 Network _bridgeNetwork(String protocol) => networkOf(protocol);
 
-class _ConversationState extends ConsumerState<Conversation> {
-  late Endpoint route = widget.person.routes.firstWhere(
-    (r) => r.roomId == widget.initialRoom,
-    orElse: () => widget.person.routes.first,
-  );
-  String? get _visibleRoom =>
-      widget.person.routes.length > 1 &&
-          !combinedChat(ref.read(controlProvider(widget.session)))
-      ? route.roomId
-      : null;
+/// The chat inside its scope.
+@Dependencies([
+  currentChat,
+  heard,
+  PickedRoute,
+  chatRoute,
+  shownRoom,
+  chatRooms,
+  chatOffline,
+  chatFailing,
+  networkNames,
+])
+class ChatPage extends ConsumerStatefulWidget {
+  const new(this.chat, {super.key});
+  final Conversation chat;
+
+  @override
+  ConsumerState<ChatPage> createState() => _ConversationState();
+}
+
+class _ConversationState extends ConsumerState<ChatPage> {
+  late Endpoint route = ref.read(chatRouteProvider);
+  String? get _visibleRoom => ref.read(shownRoomProvider);
 
   // All per-row derivations, unread boundaries, pagination triggers and
   // automatic receipts must agree on which messages are actually visible.
   TimelineListProvider get _visibleTimeline => timelineListProvider(
-    widget.session,
-    widget.person.id,
+    widget.chat.session,
+    widget.chat.person.id,
     room: _visibleRoom,
   );
   String? _shownRoom;
@@ -272,11 +293,11 @@ class _ConversationState extends ConsumerState<Conversation> {
     });
   }
 
-  EventAnnotations? get annotations => widget.session is EventAnnotations
-      ? widget.session as EventAnnotations
+  EventAnnotations? get annotations => widget.chat.session is EventAnnotations
+      ? widget.chat.session as EventAnnotations
       : null;
   late final draft = MentionController(
-    pill: (m) => MentionPill(session: widget.session, mention: m),
+    pill: (m) => MentionPill(session: widget.chat.session, mention: m),
   );
   final _typing = OutgoingTyping();
 
@@ -291,7 +312,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   // contact. A user interaction always wins over a delayed storage read.
   Future<void> _preferDraft() async {
     if (_visibleRoom != null ||
-        widget.person.routes.length < 2 ||
+        widget.chat.person.routes.length < 2 ||
         replyTo != null ||
         draft.text.isNotEmpty) {
       return;
@@ -313,7 +334,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         !panel;
     for (final candidate in [
       route,
-      ...widget.person.routes.where((r) => r.roomId != route.roomId),
+      ...widget.chat.person.routes.where((r) => r.roomId != route.roomId),
     ]) {
       if (!untouched()) return;
       final room = candidate.roomId;
@@ -333,7 +354,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         }
         if (untouched() &&
             room != route.roomId &&
-            widget.person.routes.any((r) => r.roomId == room)) {
+            widget.chat.person.routes.any((r) => r.roomId == room)) {
           setState(() => _activate(candidate));
         }
         return;
@@ -347,7 +368,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Ghost Mode and the typing setting (device-wide or this room's) allow
   /// sending typing notices here.
   bool _typingAllowed(Control policy) =>
-      !ref.read(ghostProvider(widget.session)).isRoomProtected(route.roomId) &&
+      !ref
+          .read(ghostProvider(widget.chat.session))
+          .isRoomProtected(route.roomId) &&
       policy.value(
         "typing",
         ref.read(typingPreferenceProvider),
@@ -361,7 +384,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         recording ||
         uploading ||
         value.trim().isEmpty ||
-        !_typingAllowed(ref.read(controlProvider(widget.session)))) {
+        !_typingAllowed(ref.read(controlProvider(widget.chat.session)))) {
       _typing.stop();
       return;
     }
@@ -389,12 +412,14 @@ class _ConversationState extends ConsumerState<Conversation> {
       : switch (_mentionQuery.value) {
           final q? => mentionMatches(
             ref
-                    .read(roomMembersProvider(widget.session, route.roomId))
+                    .read(
+                      roomMembersProvider(widget.chat.session, route.roomId),
+                    )
                     .value
                     ?.unlockView ??
                 const [],
             q,
-            ref.read(profilesProvider(widget.session)),
+            ref.read(profilesProvider(widget.chat.session)),
           ),
           null => const [],
         };
@@ -520,7 +545,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   final scroll = ScrollController();
   late final _drafts = RoomDrafts(
     ref.read(deviceSettingsProvider),
-    widget.session.userId(),
+    widget.chat.session.userId(),
   );
   Timer? _draftTimer;
   // Rooms whose saved draft has yet to go to the account. It follows a pause
@@ -749,75 +774,37 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Newest event seen; only a newer one (not older history) lights the dot.
   String? seen;
 
-  /// The header says "Offline · reconnecting" only once sync has failed
-  /// twice in a row or for 10 s straight, and stops on its first success.
-  /// A single failed request, such as one cut off by the app pausing,
-  /// recovers on the next and shouldn't flash it.
-  bool offline = false;
-  int _syncFailures = 0;
-  Timer? _offlineSoon;
-
-  VoidCallback? _disconnectStatus;
-
-  void _observeConnection() {
-    _disconnectStatus?.call();
-    _offlineSoon?.cancel();
-    _offlineSoon = null;
-    offline = false;
-    _syncFailures = 0;
-    _disconnectStatus = _chat(route.roomId)
-        .listenConnection(ref, _onConnection);
-  }
-
-  void _onConnection(bool connected) {
-    if (!mounted) return;
-    if (connected) {
-      if (_syncFailures > 0 || _retryReads.isNotEmpty) _scheduleRead();
-      _syncFailures = 0;
-      _offlineSoon?.cancel();
-      _offlineSoon = null;
-      if (offline) setState(() => offline = false);
-      return;
-    }
-    _syncFailures++;
-    if (_syncFailures >= 2) {
-      _offlineSoon?.cancel();
-      if (!offline) setState(() => offline = true);
-      return;
-    }
-    _offlineSoon ??= Timer(const Duration(seconds: 10), () {
-      if (mounted && _syncFailures > 0) setState(() => offline = true);
-    });
-  }
-
   @override
   void initState() {
     super.initState();
-    _registry = ref.read(networkRegistryProvider(widget.session));
+    _registry = ref.read(networkRegistryProvider(widget.chat.session));
     // A new registry can change what every adapter allows (link previews,
     // members), so the kept row widgets are dropped with the old one. The
     // watch in build rebuilds; these listeners only keep state in step and
     // never call setState, which a provider flush during a build forbids.
-    ref.listenManual(networkRegistryProvider(widget.session), (_, next) {
+    ref.listenManual(networkRegistryProvider(widget.chat.session), (_, next) {
       _registry = next;
       _rowWidgets.clear();
     });
     // Ghost Mode or the typing setting turning off stops a typing notice
     // already sent, without rebuilding the chat for every Control change.
     ref
-      ..listenManual(controlProvider(widget.session), (_, policy) {
+      ..listenManual(controlProvider(widget.chat.session), (_, policy) {
         if (!_typingAllowed(policy)) _typing.stop();
       })
-      ..listenManual(ghostProvider(widget.session), (_, ghost) {
+      ..listenManual(ghostProvider(widget.chat.session), (_, ghost) {
         if (ghost.isRoomProtected(route.roomId)) _typing.stop();
       });
     // The combined-chat setting decides whether one room or all show.
-    ref.listenManual(
-      controlProvider(widget.session).select(combinedChat),
-      (_, _) => _syncVisibleRoom(),
-    );
+    ref
+      ..listenManual(shownRoomProvider, (_, _) => _syncVisibleRoom())
+      ..listenManual(chatRouteProvider, (_, next) => route = next)
+      // Receipts that failed or waited go out once the connection is back.
+      ..listenManual(chatFailingProvider, (was, failing) {
+        if ((was ?? false) && !failing) _scheduleRead();
+      });
     _persistMedia =
-        widget.session.storesOnDevice &&
+        widget.chat.session.storesOnDevice &&
         (kIsWeb || defaultTargetPlatform == TargetPlatform.android);
     restoreDraft();
     unawaited(_restoreMedia());
@@ -862,11 +849,10 @@ class _ConversationState extends ConsumerState<Conversation> {
       },
       onFiles: addPhotos,
     );
-    _observeConnection();
-    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value;
+    final rooms = ref.read(unifiedRoomsProvider(widget.chat.session)).value;
     _shownRoom = _visibleRoom;
     final ids = {
-      for (final r in widget.person.routes)
+      for (final r in widget.chat.person.routes)
         if (_shownRoom == null || r.roomId == _shownRoom) r.roomId,
     };
     for (final r in rooms ?? const <RoomSummary>[]) {
@@ -919,7 +905,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   bool atStart = false;
   int _pageGeneration = 0;
 
-  Iterable<Endpoint> get _visibleRoutes => widget.person.routes.where(
+  Iterable<Endpoint> get _visibleRoutes => widget.chat.person.routes.where(
     (r) => _shownRoom == null || _shownRoom == r.roomId,
   );
 
@@ -978,7 +964,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   bool _openedMatch = false;
 
   void _jumpToMatch(int index) {
-    final key = widget.matches[index];
+    final key = widget.chat.matches[index];
     final event = ref
         .read(_visibleTimeline)
         .where((e) => (e.roomId, e.id) == key)
@@ -1033,8 +1019,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   /// The open time, the jump flash and what was hidden here (#291).
-  TimelineView get _view =>
-      ref.read(timelineViewProvider(widget.session, widget.person.id).notifier);
+  TimelineView get _view => ref.read(
+    timelineViewProvider(widget.chat.session, widget.chat.person.id).notifier,
+  );
 
   String? error;
   final recorder = VoiceRecorder();
@@ -1268,8 +1255,8 @@ class _ConversationState extends ConsumerState<Conversation> {
       (key, _) => key.$2 != _shownRoom || !_rows.containsKey(key.$1),
     );
     if (!_openedMatch &&
-        widget.matches.isNotEmpty &&
-        _rows.containsKey(widget.matches.first)) {
+        widget.chat.matches.isNotEmpty &&
+        _rows.containsKey(widget.chat.matches.first)) {
       _openedMatch = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _jumpToMatch(0);
@@ -1338,7 +1325,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   void emoji() {
-    widget.tick();
+    widget.chat.tick();
     if (emojiMenu.isOpen) {
       emojiMenu.close();
       field.requestFocus();
@@ -1369,7 +1356,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// panel as a popover over the add button.
   void attach() {
     if (_chat(route.roomId).readOnly) return;
-    widget.tick();
+    widget.chat.tick();
     _keyboardHandoff?.cancel();
     if (attaching) {
       // A second tap should still hit the toggle before Android delivers
@@ -1459,7 +1446,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         await shareLocation();
       case "Contact":
         final people = ref
-            .read(contactsProvider(widget.session))
+            .read(contactsProvider(widget.chat.session))
             .where((p) => p.kind == Kind.chats && p.routes.isNotEmpty);
         final handle = await showDialog<String>(
           context: context,
@@ -1515,7 +1502,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         ),
         network: net,
         destructive: false,
-        note: "Sent once to ${widget.person.name} via ${net.label}",
+        note: "Sent once to ${widget.chat.person.name} via ${net.label}",
       );
       if (!ok || !mounted) return;
       final issue = await _chat(route.roomId)
@@ -1569,11 +1556,9 @@ class _ConversationState extends ConsumerState<Conversation> {
   @override
   void dispose() {
     _typing.stop();
-    _disconnectStatus?.call();
     _typingLifecycle.dispose();
     _flashTimer?.cancel();
     _readTimer?.cancel();
-    _offlineSoon?.cancel();
     _keyboardHandoff?.cancel();
     saveDraft();
     syncDrafts();
@@ -1597,7 +1582,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (recording || capturing || uploading) return;
     final raw = draft.text.trim();
     if (raw.isEmpty) return;
-    widget.tick();
+    widget.chat.tick();
     setState(() => error = null);
     final target = route;
     final quoted = replyTo;
@@ -1682,7 +1667,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     try {
       await saveAttachment(
         bytes: Uint8List.fromList(
-          await widget.session.resolveMediaBytes(source: media.source),
+          await widget.chat.session.resolveMediaBytes(source: media.source),
         ),
         filename: switch (name) {
           "" || "." || ".." => "attachment",
@@ -1695,31 +1680,28 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
   }
 
-  Network networkOf(String roomId) => widget.person.routes
+  Network networkOf(String roomId) => widget.chat.person.routes
       .firstWhere((r) => r.roomId == roomId, orElse: () => route)
       .network;
 
   @override
-  void didUpdateWidget(Conversation oldWidget) {
+  void didUpdateWidget(ChatPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _followRoutes(oldWidget);
-    // One route left or a second arrived: the chat may now show one room
-    // or all of them.
-    _syncVisibleRoom();
-    if (widget.person.id != oldWidget.person.id) _listenTimeline();
+    // Providers can't change while widgets build.
+    scheduleMicrotask(() {
+      if (mounted) setState(() => _followRoutes(oldWidget.chat));
+    });
+    if (widget.chat.person.id != oldWidget.chat.person.id) _listenTimeline();
   }
 
   void _followRoutes(Conversation oldWidget) {
-    final routes = widget.person.routes;
+    final routes = widget.chat.person.routes;
     final current = routes.where((r) => r.roomId == route.roomId).firstOrNull;
-    final target = widget.initialRoom;
+    final target = widget.chat.initialRoom;
     final next = target == oldWidget.initialRoom
         ? current
         : routes.where((r) => r.roomId == target).firstOrNull ?? current;
-    if (next?.roomId == route.roomId) {
-      route = next!;
-      return;
-    }
+    if (next?.roomId == route.roomId) return;
     if (routes.isEmpty || uploading || recording || capturing) return;
     if (editing != null) cancelEdit();
     _typing.stop();
@@ -1732,7 +1714,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       return;
     }
     _typing.stop();
-    widget.tick();
+    widget.chat.tick();
     setState(() => _activate(r));
     if (GoRouter.maybeOf(context) case final router?) {
       router.go(Uri(pathSegments: ["", "room", r.roomId]).toString());
@@ -1744,8 +1726,8 @@ class _ConversationState extends ConsumerState<Conversation> {
     saveDraft();
     _generation++;
     route = next;
+    ref.read(pickedRouteProvider.notifier).pick(next);
     _syncVisibleRoom();
-    _observeConnection();
     error = null;
     voice = null;
     _storedMedia = false;
@@ -1765,7 +1747,9 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (editing != null) cancelEdit();
     if (route.roomId != e.roomId) {
       ref.read(pendingRepliesProvider)[e.roomId] = e;
-      pickRoute(widget.person.routes.firstWhere((r) => r.roomId == e.roomId));
+      pickRoute(
+        widget.chat.person.routes.firstWhere((r) => r.roomId == e.roomId),
+      );
       return;
     }
     setState(() {
@@ -1857,7 +1841,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// Whether the room's network carries a feature, as its bridge reports
   /// it (#402). What it cannot carry is left out of the chat, not disabled.
   bool _carries(String room, bool Function(RoomSummary) feature) =>
-      switch (ref.read(roomMapProvider(widget.session))[room]) {
+      switch (ref.read(roomMapProvider(widget.chat.session))[room]) {
         final r? => feature(r),
         null => true,
       };
@@ -1871,17 +1855,21 @@ class _ConversationState extends ConsumerState<Conversation> {
   /// context menu beside [at]. Delete asks first with the locked confirm
   /// dialog (confirm2, L1).
   Future<void> react(Event e, BuildContext bubble, {Rect? at}) async {
-    widget.tick();
+    widget.chat.tick();
     final box = bubble.findRenderObject()! as RenderBox;
     final own = e.delivery != Delivery.received;
     final from = box.localToGlobal(Offset.zero) & box.size;
     final adapter = _chat(e.roomId);
     final choices = adapter.reactions(networkOf(e.roomId));
-    final quick = reactionsFor(ref, widget.session, roomScope(e.roomId)).quick;
+    final quick = reactionsFor(
+      ref,
+      widget.chat.session,
+      roomScope(e.roomId),
+    ).quick;
     final picked = await showMessageMenu(
       context,
       event: e,
-      session: widget.session,
+      session: widget.chat.session,
       own: own,
       from: from,
       at: at,
@@ -1912,7 +1900,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       case MessageAction.hide:
         _view.hide((e.roomId, e.id));
         try {
-          await adapter.hide(ref.read(controlProvider(widget.session)), e);
+          await adapter.hide(ref.read(controlProvider(widget.chat.session)), e);
         } on Object {
           if (mounted) {
             _view.hide((e.roomId, e.id), hidden: false);
@@ -1932,7 +1920,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         await context.openPage<void>(
           SelectTextPage(
             body: e.body,
-            sender: own ? "You" : widget.person.name,
+            sender: own ? "You" : widget.chat.person.name,
             time: e.time,
           ),
         );
@@ -1952,7 +1940,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               e.body,
               own: own,
               html: e.html,
-              session: widget.session,
+              session: widget.chat.session,
             ),
           ),
           network: net,
@@ -1971,19 +1959,22 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   /// Lightbox A over the chat's photos, oldest first (stock2, 8).
   Future<void> openLightbox(Event at) {
-    final p = widget.person;
+    final p = widget.chat.person;
     final photos = [
       for (final e in ref.read(_visibleTimeline))
         if (e.kind != "sticker" && _viewable(e.media)) e,
     ];
     // Groups name and show the actual sender, as their bubbles do.
-    final rooms = ref.read(unifiedRoomsProvider(widget.session)).value?.unlock;
+    final rooms = ref
+        .read(unifiedRoomsProvider(widget.chat.session))
+        .value
+        ?.unlock;
     final group = p.routes.any(
       (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
     );
     return screens.openLightbox(
       context,
-      session: widget.session,
+      session: widget.chat.session,
       items: photos.isEmpty ? [at] : photos,
       at: at,
       sender: (e) => e.delivery != Delivery.received
@@ -1998,14 +1989,14 @@ class _ConversationState extends ConsumerState<Conversation> {
                     dimension: 32,
                     child: FittedBox(
                       child: SenderFace(
-                        session: widget.session,
+                        session: widget.chat.session,
                         name: eventSenderLabel(e),
                         avatar: e.senderAvatar,
                       ),
                     ),
                   )
                 : Avatar(p, size: 32, badges: false)
-          : AccountPhoto(session: widget.session, size: 32),
+          : AccountPhoto(session: widget.chat.session, size: 32),
       network: (e) => networkOf(e.roomId),
       reacts: _reacts,
       replies: _replies,
@@ -2034,7 +2025,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       return;
     }
     if (route.roomId != e.roomId) {
-      final next = widget.person.routes
+      final next = widget.chat.person.routes
           .where((r) => r.roomId == e.roomId)
           .firstOrNull;
       if (next == null) return;
@@ -2074,9 +2065,10 @@ class _ConversationState extends ConsumerState<Conversation> {
     // only rebuild: the listeners in initState already moved [_registry]
     // and [_shownRoom].
     ref
-      ..watch(networkRegistryProvider(widget.session))
-      ..watch(controlProvider(widget.session).select(combinedChat));
-    final p = widget.person;
+      ..watch(chatRouteProvider)
+      ..watch(networkRegistryProvider(widget.chat.session))
+      ..watch(controlProvider(widget.chat.session).select(combinedChat));
+    final p = widget.chat.person;
     final widePicker = c.isWide;
     final attachPanel = AttachPanel(
       picks: picks,
@@ -2086,7 +2078,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       onAction: (a) => unawaited(attachAction(a)),
       location: ref.watch(
         roomMapProvider(
-          widget.session,
+          widget.chat.session,
         ).select((rooms) => rooms[route.roomId]?.locations ?? true),
       ),
     );
@@ -2094,12 +2086,12 @@ class _ConversationState extends ConsumerState<Conversation> {
     // through the timeline below when it changes what shows.
     final s = ref.watch(
       mergedConversationProvider(
-        widget.session,
+        widget.chat.session,
         p.id,
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
     final list = ref.watch(_visibleTimeline).unlockView;
-    final command = ref.watch(sendMessage((widget.session, route.roomId)));
+    final command = ref.watch(sendMessage((widget.chat.session, route.roomId)));
     final sending = command is MutationPending || uploading;
     final busy = sending || capturing || recording || voice != null;
     // The gap under the composer matches the 12 dp at its sides (#393). A
@@ -2108,276 +2100,50 @@ class _ConversationState extends ConsumerState<Conversation> {
       4,
       12 - MediaQuery.paddingOf(c).bottom,
     );
-    final chips = ref.watch(chipOrderProvider(widget.session, p.id)).unlockView;
+    final chips = ref
+        .watch(chipOrderProvider(widget.chat.session, p.id))
+        .unlockView;
     // pickRoute refuses a switch during these, so the swipe is off as well.
     final canSwitch = editing == null && !uploading && !recording && !capturing;
     // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
     // and nothing staged that a switch would drop.
     final wideSwipe =
         canSwitch && p.routes.length > 1 && picks.isEmpty && voice == null;
-    // Only what this chat reads from its own rooms, so another room's
-    // update (a message elsewhere, its unread count) leaves it alone.
     final rooms = ref.watch(
-      roomMapProvider(widget.session).select((all) {
-        final mine = {
-          for (final r in [...p.routes, ...chips]) r.roomId,
-        };
-        return (
-          local: all[route.roomId]?.localBridge,
-          // Faces only make sense with more than one other reader possible.
-          group: p.routes.any((r) => all[r.roomId]?.isDirect == false),
-          direct: p.routes.every((r) => all[r.roomId]?.isDirect == true),
-          inGroup: all[route.roomId]?.isDirect == false,
-          unread: ISet({
-            for (final id in mine)
-              if (all[id] case final room?
-                  when room.markedUnread || room.unread > BigInt.zero)
-                id,
-          }),
-        );
-      }),
+      chatRoomsProvider.select(
+        (r) => (local: r.local, group: r.group, unread: r.unread),
+      ),
     );
     final local = rooms.local;
     final group = rooms.group;
-    final direct = rooms.direct;
     final reads = ref.watch(
-      roomReadsProvider(widget.session).select(
+      roomReadsProvider(widget.chat.session).select(
         (read) => ISet({...chips.map((r) => r.roomId).where(read.contains)}),
       ),
     );
-    // Header per the mocks: 64 dp, 40 dp avatar with its badge, name, and a
-    // status line ("Active on X · 2m", from their latest message here).
-    final heard = list.where((e) => e.delivery == Delivery.received).lastOrNull;
-    final heardOn = heard == null
-        ? null
-        : p.routes.where((r) => r.roomId == heard.roomId).firstOrNull?.network;
-    // Only the Control values this chat shows (#291's audit): network
-    // names and the header's labels. Ghost Mode draws its own pill.
-    final policy = ref.watch(
-      controlProvider(widget.session).select(
-        (policy) => (
-          names: IMap(
-            senderLabels(
-              policy,
-              chips,
-              senderLabel: (room) => _registry.forRoom(room).senderLabel(room),
-            ),
-          ),
-          heardLabel: heard == null || heardOn == null
-              ? null
-              : policy.label(heard.roomId, heardOn.label),
-          routeLabel: policy.label(route.roomId, route.network.label),
-        ),
-      ),
-    );
-    final names = policy.names.unlockView;
-    final shownRooms = [for (final r in _visibleRoutes) r.roomId];
+    final names = ref.watch(networkNamesProvider).unlockView;
     return Scaffold(
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !(attaching && _inlineAndroidTray),
-      appBar: AppBar(
-        toolbarHeight: 64,
-        flexibleSpace: GhostHeaderTint(
-          session: widget.session,
-          target: p.id,
-          rooms: shownRooms,
-        ),
-        actions: [
-          GhostHeaderPill(
-            session: widget.session,
-            target: p.id,
-            rooms: shownRooms,
-          ),
-          if (direct)
-            HeaderCallButton(
-              session: widget.session,
-              person: p,
-              current: route,
-            ),
-          PopupMenuButton<HeaderMenuAction>(
-            tooltip: "More options",
-            icon: const Icon(Symbols.more_vert_rounded),
-            onSelected: (action) {
-              switch (action) {
-                case HeaderMenuAction.media:
-                  unawaited(
-                    c.openPage<void>(SharedMediaPage(p, widget.session)),
-                  );
-                case HeaderMenuAction.ghost:
-                  widget.tick();
-                  final ghost = ref.read(ghostProvider(widget.session));
-                  final chatOn = contactGhosted(ghost, p);
-                  unawaited(
-                    ghost
-                        .setChat(
-                          p.id,
-                          chatOn ? null : ghostForever,
-                          rooms: [for (final r in p.routes) r.roomId],
-                        )
-                        .catchError((Object _) {}),
-                  );
-                case HeaderMenuAction.settings:
-                  unawaited(
-                    c.openPage<void>(
-                      RouteSettingsPage(
-                        session: widget.session,
-                        person: p,
-                        selected: route.roomId,
-                      ),
-                    ),
-                  );
-              }
-            },
-            itemBuilder: (menuCtx) {
-              final cs = Theme.of(menuCtx).colorScheme;
-              final ghost = ref.read(ghostProvider(widget.session));
-              final chatOn = contactGhosted(ghost, p);
-              final globalOn = ghost.isGlobalActive;
-              final active = chatOn || globalOn;
-              return [
-                RoundedMenuItem.icon(
-                  Symbols.photo_library_rounded,
-                  "Shared media",
-                  value: HeaderMenuAction.media,
-                  first: true,
-                ),
-                RoundedMenuItem(
-                  value: HeaderMenuAction.ghost,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      Icon(
-                        Symbols.visibility_off_rounded,
-                        size: 20,
-                        fill: active ? 1 : 0,
-                        color: active ? cs.primary : null,
-                      ),
-                      const Expanded(child: Text("Ghost Mode")),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: active
-                              ? cs.secondaryContainer
-                              : cs.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          chatOn
-                              ? "On"
-                              : globalOn
-                              ? "Global"
-                              : "Off",
-                          style: type(
-                            11.5,
-                            FontWeight.w600,
-                            active
-                                ? cs.onSecondaryContainer
-                                : cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                RoundedMenuItem.icon(
-                  Symbols.tune_rounded,
-                  "Chat settings",
-                  value: HeaderMenuAction.settings,
-                  last: true,
-                ),
-              ];
-            },
-          ),
-          const SizedBox(width: 4),
-        ],
-        titleSpacing: 0,
-        title: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => unawaited(openContactProfile(c, widget.session, p)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-            child: Row(
-              children: [
-                Hero(
-                  tag: p.id,
-                  // Drop overlapping badges on the header avatar when the
-                  // multi-network switcher chip bar is shown below.
-                  child: Avatar(
-                    p,
-                    size: 44,
-                    active: route.roomId,
-                    // Rooms often lack an avatar while the partner has one.
-                    photoSource: direct ? heard?.senderAvatar : null,
-                    badges:
-                        p.routes.length == 1 &&
-                        !(direct &&
-                            !_chat(route.roomId).showBadge(route.network)),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        !_chat(route.roomId).members
-                            ? p.name
-                            : ref.watch(
-                                    roomNameProvider(
-                                      widget.session,
-                                      route.roomId,
-                                    ),
-                                  ) ??
-                                  p.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(20),
-                      ),
-                      HeaderStatus(
-                        session: widget.session,
-                        person: p,
-                        chips: chips,
-                        shownRoom: _shownRoom,
-                        names: names,
-                        offline: offline,
-                        direct: direct,
-                        inGroup: rooms.inGroup,
-                        membersRoom: _chat(route.roomId).members
-                            ? route.roomId
-                            : null,
-                        heard: heard,
-                        heardLabel: policy.heardLabel,
-                        routeLabel: policy.routeLabel,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      appBar: const ChatHeader(),
       body: SafeArea(
         top: false,
         child: Column(
           key: _body,
           children: [
-            if (widget.matches.isNotEmpty)
+            if (widget.chat.matches.isNotEmpty)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   IconButton(
                     tooltip: "Older match",
-                    onPressed: _match + 1 < widget.matches.length
+                    onPressed: _match + 1 < widget.chat.matches.length
                         ? () => _jumpToMatch(_match + 1)
                         : null,
                     icon: const Icon(Symbols.keyboard_arrow_up_rounded),
                   ),
-                  Text("${_match + 1} of ${widget.matches.length}"),
+                  Text("${_match + 1} of ${widget.chat.matches.length}"),
                   IconButton(
                     tooltip: "Newer match",
                     onPressed: _match > 0
@@ -2399,7 +2165,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   routes: chips,
                   typing: watchTyping(
                     ref,
-                    widget.session,
+                    widget.chat.session,
                     p.routes,
                     chips,
                     _shownRoom,
@@ -2487,6 +2253,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                               // The oldest row's divider says where history
                               // starts; only an empty chat says it alone.
                               final alone = list.isEmpty ? start : null;
+                              @Dependencies([chatOffline])
                               Widget row(BuildContext c, int i) {
                                 final e = list[i];
                                 final key = (e.roomId, e.id);
@@ -2522,7 +2289,6 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       return _Screen(
                                         state: this,
                                         pane: box.maxWidth,
-                                        offline: offline,
                                         start: start,
                                         // Formatted on two lines to keep this change small beside others.
                                         child: TimeReveal(
@@ -2551,7 +2317,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                 builder: (_, ref, _) {
                                                   final typers = watchTyping(
                                                     ref,
-                                                    widget.session,
+                                                    widget.chat.session,
                                                     p.routes,
                                                     chips,
                                                     _shownRoom,
@@ -2572,8 +2338,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                                                                 child: TypingBubble(
                                                                   face: group
                                                                       ? TypingFaces(
-                                                                          session:
-                                                                              widget.session,
+                                                                          session: widget
+                                                                              .chat
+                                                                              .session,
                                                                           typers:
                                                                               typers,
                                                                         )
@@ -2690,8 +2457,8 @@ class _ConversationState extends ConsumerState<Conversation> {
                           right: 16,
                           bottom: 36,
                           child: JumpControls(
-                            session: widget.session,
-                            personId: widget.person.id,
+                            session: widget.chat.session,
+                            personId: widget.chat.person.id,
                             onTap: jumpDown,
                           ),
                         ),
@@ -2791,7 +2558,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         ref
                                 .watch(
                                   roomMembersProvider(
-                                    widget.session,
+                                    widget.chat.session,
                                     route.roomId,
                                   ),
                                 )
@@ -2799,7 +2566,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                 ?.unlockView ??
                             const [],
                         query,
-                        ref.watch(profilesProvider(widget.session)),
+                        ref.watch(profilesProvider(widget.chat.session)),
                       );
                       if (matches.isEmpty) return const SizedBox.shrink();
                       return Align(
@@ -2814,7 +2581,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           child: ValueListenableBuilder(
                             valueListenable: _mentionPick,
                             builder: (c, pick, _) => MentionMenu(
-                              session: widget.session,
+                              session: widget.chat.session,
                               people: matches,
                               highlight: pick.clamp(0, matches.length - 1),
                               onPick: (p) => completeMention(query, p),
@@ -2846,7 +2613,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         last: ref
                             .watch(
                               mergedConversationProvider(
-                                widget.session,
+                                widget.chat.session,
                                 p.id,
                               ).select(
                                 (s) => IMap({
@@ -2994,7 +2761,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                         ),
                                       if (thumb)
                                         QuoteThumb(
-                                          session: widget.session,
+                                          session: widget.chat.session,
                                           media: r.media!,
                                           size: 28,
                                           fallback: Container(
@@ -3221,7 +2988,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                       onPressed: busy || editing != null
                                           ? null
                                           : () {
-                                              widget.tick();
+                                              widget.chat.tick();
                                               unawaited(attachAction("Camera"));
                                             },
                                       icon: const Icon(
@@ -3397,7 +3164,12 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   /// One message row (#291), drawn from its [TimelineRow]: the row
   /// rebuilds only when that changes, not with the rest of the chat.
-  Widget _row(BuildContext c, TimelineRow r, {HistoryStart? start}) {
+  Widget _row(
+    BuildContext c,
+    TimelineRow r, {
+    required bool offline,
+    HistoryStart? start,
+  }) {
     final e = r.event;
     final prev = r.prev;
     final divider = _divider(c, r, start);
@@ -3504,7 +3276,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                 time: clock(e.time),
                 status: status,
                 own: own,
-                session: widget.session,
+                session: widget.chat.session,
                 face: face,
                 shown: !joinsNext,
                 e: e,
@@ -3573,7 +3345,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                                     ),
                                   )
                                 : PhotoStack(
-                                    session: widget.session,
+                                    session: widget.chat.session,
                                     photos: stack.unlockView,
                                     arrival: _joins[key],
                                     aim: aim,
@@ -3609,9 +3381,9 @@ class _ConversationState extends ConsumerState<Conversation> {
                       0,
                     ),
                     child: ReactionPills(
-                      session: widget.session,
+                      session: widget.chat.session,
                       roomId: m.roomId,
-                      personId: widget.person.id,
+                      personId: widget.chat.person.id,
                       loadMembers: _chat(m.roomId).members,
                       entries: pills,
                       own: own,
@@ -3656,7 +3428,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                         e,
                     readers: [for (final x in r.readers) x.receipt],
                     names: (id) => names[id]?.name ?? id,
-                    offline: _Screen.offlineOf(c),
+                    offline: offline,
                     onSeenBy: () => unawaited(
                       showSeenBy(
                         c,
@@ -3666,7 +3438,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                           final ts =>
                             "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
                         },
-                        session: widget.session,
+                        session: widget.chat.session,
                         room: _chat(e.roomId).members ? e.roomId : null,
                         known: {
                           for (final x in r.readers)
@@ -3704,7 +3476,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (links.isEmpty) return text;
     final scheme = Theme.of(c).colorScheme;
     return LinkCard(
-      session: widget.session,
+      session: widget.chat.session,
       links: links,
       ink: own ? scheme.onPrimaryContainer : scheme.onSurface,
       text: text,
@@ -3723,14 +3495,14 @@ class _ConversationState extends ConsumerState<Conversation> {
     GlobalKey? face,
   }) {
     final original = r.original;
-    final me = widget.session.userId();
+    final me = widget.chat.session.userId();
     final mine = q.sender == me || (q.sender == null && original?.sender == me);
     final name = replyQuoteSenderName(
       q,
       me: me,
       groupRoom: r.groupRoom,
       original: original,
-      peerName: widget.person.name,
+      peerName: widget.chat.person.name,
     );
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -3740,7 +3512,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           quote: q,
           name: mine ? null : name,
           hue: nameHue(q.sender ?? original?.sender ?? name ?? ""),
-          session: widget.session,
+          session: widget.chat.session,
           onTap: original == null
               ? null
               : () => unawaited(jumpToEvent(original, older: r.originalOlder)),
@@ -3766,7 +3538,7 @@ class _ConversationState extends ConsumerState<Conversation> {
               alignment: AlignmentDirectional.centerStart,
               child: SenderFace(
                 key: face,
-                session: widget.session,
+                session: widget.chat.session,
                 name: name ?? "",
                 avatar: original?.senderAvatar,
                 size: 18,
@@ -3835,14 +3607,14 @@ class _ConversationState extends ConsumerState<Conversation> {
       children: [
         if (media != null && _isSticker(e) && _isTile(e))
           MediaView(
-            session: widget.session,
+            session: widget.chat.session,
             media: media,
             sticker: true,
             label: e.body,
           )
         else if (media != null && _isTile(e)) ...[
           MediaView(
-            session: widget.session,
+            session: widget.chat.session,
             media: media,
             radius: 20,
             onOpen: _viewable(media) ? () => unawaited(openLightbox(e)) : null,
@@ -3851,7 +3623,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
             TileSizeBuilder(
-              session: widget.session,
+              session: widget.chat.session,
               media: media,
               builder: (c, tile, child) => Container(
                 constraints: BoxConstraints(
@@ -3871,7 +3643,7 @@ class _ConversationState extends ConsumerState<Conversation> {
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: MediaView(
-              session: widget.session,
+              session: widget.chat.session,
               media: media,
               audio: e.kind == "audio",
               sticker: _isSticker(e),
@@ -3899,7 +3671,7 @@ class _ConversationState extends ConsumerState<Conversation> {
                   bodyStyle,
                   link: own ? ink : scheme.primary,
                   html: e.html,
-                  session: widget.session,
+                  session: widget.chat.session,
                 ),
                 actionColor: own ? ink : scheme.primary,
                 key: ValueKey((e.roomId, e.id)),
@@ -3922,7 +3694,7 @@ class _ConversationState extends ConsumerState<Conversation> {
     }
     final emoji = reactionsFor(
       ref,
-      widget.session,
+      widget.chat.session,
       roomScope(e.roomId),
     ).favorite;
     if (emoji.isEmpty) return;
@@ -3930,7 +3702,7 @@ class _ConversationState extends ConsumerState<Conversation> {
       ...e.myReactions.keys,
       ...e.tapbacks.keys,
       for (final entry in e.reactions.entries)
-        if (entry.value.contains(widget.session.userId())) entry.key,
+        if (entry.value.contains(widget.chat.session.userId())) entry.key,
     };
     final token = (e.roomId, e.id, emoji);
     if (mine.any((key) => (tapbacks[key] ?? key) == emoji) ||
@@ -3972,14 +3744,14 @@ class _ConversationState extends ConsumerState<Conversation> {
   Future<void> _whoReacted(BuildContext c, Event e, String key) {
     final ids = {for (final v in e.reactions.values) ...v};
     final list = ref.read(
-      timelineListProvider(widget.session, widget.person.id),
+      timelineListProvider(widget.chat.session, widget.chat.person.id),
     );
     return showReactionPeople(
       c,
       reactions: e.reactions,
       labelOf: (k) => tapbacks[k] ?? k,
       initialKey: key,
-      session: widget.session,
+      session: widget.chat.session,
       room: _chat(e.roomId).members ? e.roomId : null,
       known: {
         for (final row in list)
@@ -3992,7 +3764,7 @@ class _ConversationState extends ConsumerState<Conversation> {
   }
 
   Future<void> toggleTapback(Event e, String key) async {
-    widget.tick();
+    widget.chat.tick();
     try {
       await _chat(e.roomId).react(e, key);
     } on Object {
@@ -4003,7 +3775,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   Future<void> retryTapback(Event e, String key) async {
     if (!_chat(e.roomId).canRetry) return;
-    widget.tick();
+    widget.chat.tick();
     try {
       await _chat(e.roomId).retry(e, reaction: key);
     } on Object {
@@ -4013,7 +3785,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   Future<void> retry(Event e) async {
     if (!_chat(e.roomId).canRetry) return;
-    widget.tick();
+    widget.chat.tick();
     try {
       await _chat(e.roomId).retry(e);
     } on Object {
@@ -4035,7 +3807,12 @@ class _ConversationState extends ConsumerState<Conversation> {
     if (newest != seen) {
       if (seen != null &&
           ref
-              .read(timelineViewProvider(widget.session, widget.person.id))
+              .read(
+                timelineViewProvider(
+                  widget.chat.session,
+                  widget.chat.person.id,
+                ),
+              )
               .jump
               .up) {
         final from = list.lastIndexWhere((e) => e.id == seen);
@@ -4077,11 +3854,11 @@ class _ConversationState extends ConsumerState<Conversation> {
       final state = WidgetsBinding.instance.lifecycleState;
       if (state != null && state != AppLifecycleState.resumed) return;
       final list = ref.read(_visibleTimeline);
-      final policy = ref.read(controlProvider(widget.session));
-      final ghost = ref.read(ghostProvider(widget.session));
+      final policy = ref.read(controlProvider(widget.chat.session));
+      final ghost = ref.read(ghostProvider(widget.chat.session));
       final incoming = <String, String>{};
       final newest = <String, String>{};
-      final routes = widget.person.routes;
+      final routes = widget.chat.person.routes;
       final watch =
           _peeked.isNotEmpty ||
           routes.any((r) => ghost.isRoomProtected(r.roomId));
@@ -4123,7 +3900,7 @@ class _ConversationState extends ConsumerState<Conversation> {
 
   Future<void> _acknowledge(String room, String id) async {
     try {
-      await markRoomRead(ref, widget.session, room);
+      await markRoomRead(ref, widget.chat.session, room);
       if (!mounted) return;
       _readUpTo[room] = id;
       _retryReads.remove(room);
@@ -4167,7 +3944,7 @@ class _ConversationState extends ConsumerState<Conversation> {
         return;
       }
     }
-    widget.tick();
+    widget.chat.tick();
     _typing.stop();
     final batch = _items;
     final remaining = [...batch];
@@ -4252,7 +4029,6 @@ class _ConversationState extends ConsumerState<Conversation> {
         FlagProperty("unreadBelow", value: unreadBelow, ifTrue: "unread below"),
       )
       ..add(DiagnosticsProperty<GlobalKey>("firstUnread", firstUnread))
-      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
       ..add(StringProperty("seen", seen))
       ..add(DiagnosticsProperty<bool>("uploading", uploading))
       ..add(DiagnosticsProperty<Event?>("replyTo", replyTo))
@@ -4299,12 +4075,10 @@ class _Screen extends InheritedWidget {
   const new({
     required this.state,
     required this.pane,
-    required this.offline,
     required this.start,
     required super.child,
   });
   final _ConversationState state;
-  final bool offline;
   final double pane;
 
   /// Where history stops, for the oldest row's divider, once that's known.
@@ -4317,15 +4091,12 @@ class _Screen extends InheritedWidget {
   static double paneOf(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()?.pane ?? 0;
 
-  static bool offlineOf(BuildContext c) =>
-      c.dependOnInheritedWidgetOfExactType<_Screen>()?.offline ?? false;
-
   static HistoryStart? startOf(BuildContext c) =>
       c.dependOnInheritedWidgetOfExactType<_Screen>()?.start;
 
   @override
   bool updateShouldNotify(_Screen old) =>
-      pane != old.pane || offline != old.offline || start != old.start;
+      pane != old.pane || start != old.start;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -4333,14 +4104,13 @@ class _Screen extends InheritedWidget {
     properties
       ..add(DiagnosticsProperty<_ConversationState>("state", state))
       ..add(DoubleProperty("pane", pane))
-      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
       ..add(StringProperty("start", start?.text));
   }
 }
 
 /// One message row under its own [ProviderScope] (#291), watching only its
 /// [TimelineRow].
-@Dependencies([currentRowKey])
+@Dependencies([currentRowKey, chatOffline])
 class _TimelineRow extends ConsumerWidget {
   const new({required this.room});
   final String? room;
@@ -4358,13 +4128,23 @@ class _TimelineRow extends ConsumerWidget {
     final key = ref.watch(currentRowKeyProvider);
     final row = ref.watch(
       timelineRowsProvider(
-        screen.widget.session,
-        screen.widget.person.id,
+        screen.widget.chat.session,
+        screen.widget.chat.person.id,
         room: room,
       ).select((rows) => rows[key]),
     );
+    // Only a message on its way says it is waiting for a connection (#458).
+    final offline =
+        (row?.below.delivery ?? false) && ref.watch(chatOfflineProvider);
     if (row == null) return const SizedBox.shrink();
     // Slides with every other row when times are swiped into view (#400).
-    return TimeShift(child: screen._row(c, row, start: start));
+    return TimeShift(
+      child: screen._row(
+        c,
+        row,
+        offline: offline,
+        start: start,
+      ),
+    );
   }
 }

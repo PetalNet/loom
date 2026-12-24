@@ -71,7 +71,7 @@ void main() {
     );
     await t.pumpAndSettle();
     final barSize = t.getSize(find.byType(VoiceBar));
-    final page = t.state(find.byType(Conversation));
+    final page = t.state(find.byType(ChatPage));
     // What stopping a recording leaves behind.
     (page as dynamic).setState(() {
       (page as dynamic).voice = VoiceDraft(

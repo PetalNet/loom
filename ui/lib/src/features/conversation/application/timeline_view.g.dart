@@ -58,7 +58,7 @@ final class TimelineViewProvider
   }
 }
 
-String _$timelineViewHash() => r'59ed8baeb0f08c91077ca2a3c698e9a32cdbf734';
+String _$timelineViewHash() => r'bc3a62057c97709795bdb5818482039411317aab';
 
 final class TimelineViewFamily extends $Family
     with

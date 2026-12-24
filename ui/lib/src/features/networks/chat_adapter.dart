@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:typed_data";
 
 import "package:flutter/widgets.dart";
+import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../composer/application/room_drafts.dart";
@@ -39,7 +40,7 @@ abstract class ChatAdapter {
   String removalNotice(Network service);
   String get draftOwner;
   Widget? visibility(String room);
-  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report);
+  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report);
   Future<bool> older(String room);
   FutureOr<ChatDraft> load(RoomDrafts cache, String room);
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
@@ -70,11 +71,16 @@ abstract class ChatAdapter {
   Future<void> retry(Event event, {String? reaction});
   Future<void> hide(Control prefs, Event event);
   Future<void> remove(Event event);
-  Future<bool> edit(WidgetRef ref, Event event, String plain, String markdown);
+  Future<bool> edit(
+    MutationTarget ref,
+    Event event,
+    String plain,
+    String markdown,
+  );
 
   /// Returns a user-facing failure, or null on acceptance.
   Future<String?> send(
-    WidgetRef ref,
+    MutationTarget ref,
     String room,
     String plain,
     String markdown,

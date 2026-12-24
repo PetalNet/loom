@@ -90,9 +90,9 @@ void main() {
       }
 
       await show(person.routes.first);
-      final before = t.state(find.byType(Conversation));
+      final before = t.state(find.byType(ChatPage));
       await show(person.routes.last);
-      check(identical(before, t.state(find.byType(Conversation)))).isTrue();
+      check(identical(before, t.state(find.byType(ChatPage)))).isTrue();
     },
   );
 

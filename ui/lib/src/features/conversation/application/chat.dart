@@ -1,0 +1,157 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
+import "package:riverpod_annotation/riverpod_annotation.dart";
+
+import "../../networks/registry.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/presentation/route_settings_page.dart"
+    show combinedChat, senderLabels;
+import "derived.dart";
+import "offline.dart";
+
+part "chat.g.dart";
+
+/// What an open chat was opened with.
+typedef ChatEntry = ({LoomSession session, Contact person, String? room});
+
+/// The open chat (#291). Each `Conversation` overrides it in a `ProviderScope`
+/// of its own, so everything below that depends on it lives as long as that
+/// page does.
+@Riverpod(dependencies: [])
+ChatEntry currentChat(Ref ref) => throw UnimplementedError();
+
+/// The network picked to send on.
+@Riverpod(dependencies: [currentChat])
+class PickedRoute extends _$PickedRoute {
+  @override
+  Endpoint build() {
+    // Only what the chat opened with: a later change of routes or room goes
+    // through the composer, which may be busy with the old one.
+    final chat = ref.read(currentChatProvider);
+    return chat.person.routes.firstWhere(
+      (r) => r.roomId == chat.room,
+      orElse: () => chat.person.routes.first,
+    );
+  }
+
+  // A command, not a property: callers read the provider, not the notifier.
+  // ignore: use_setters_to_change_properties
+  void pick(Endpoint route) => state = route;
+}
+
+/// The route the chat sends on, as the person's routes have it.
+@Riverpod(dependencies: [currentChat, PickedRoute])
+Endpoint chatRoute(Ref ref) {
+  final picked = ref.watch(pickedRouteProvider);
+  return ref
+          .watch(currentChatProvider)
+          .person
+          .routes
+          .where((r) => r.roomId == picked.roomId)
+          .firstOrNull ??
+      picked;
+}
+
+/// The one room the chat shows, or null when it shows all of the person's.
+@Riverpod(dependencies: [currentChat, chatRoute])
+String? shownRoom(Ref ref) {
+  final (:session, :person, room: _) = ref.watch(currentChatProvider);
+  return person.routes.length > 1 &&
+          !ref.watch(controlProvider(session).select(combinedChat))
+      ? ref.watch(chatRouteProvider).roomId
+      : null;
+}
+
+/// Whether the network the chat sends on has lost its connection.
+@Riverpod(dependencies: [currentChat, chatRoute])
+bool chatOffline(Ref ref) {
+  final session = ref.watch(currentChatProvider.select((c) => c.session));
+  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  return ref.watch(connectionProvider(session, room).select((c) => c.offline));
+}
+
+/// Whether that network's last status was a failure, lasting or not.
+@Riverpod(dependencies: [currentChat, chatRoute])
+bool chatFailing(Ref ref) {
+  final session = ref.watch(currentChatProvider.select((c) => c.session));
+  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  return ref.watch(connectionProvider(session, room).select((c) => c.failing));
+}
+
+/// What the chat reads from its own rooms.
+typedef ChatRooms = ({
+  /// The on-device bridge that keeps this route's messages elsewhere (#146).
+  String? local,
+
+  /// More than one other reader is possible.
+  bool group,
+  bool direct,
+
+  /// The route sent on is a group.
+  bool inGroup,
+  ISet<String> unread,
+});
+
+/// Another room's update (a message elsewhere, its unread count) leaves this
+/// as it was.
+@Riverpod(dependencies: [currentChat, chatRoute])
+ChatRooms chatRooms(Ref ref) {
+  final (:session, :person, room: _) = ref.watch(currentChatProvider);
+  final room = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  final routes = person.routes;
+  final mine = {
+    for (final r in [
+      ...routes,
+      ...ref.watch(chipOrderProvider(session, person.id)),
+    ])
+      r.roomId,
+  };
+  return ref.watch(
+    roomMapProvider(session).select(
+      (all) => (
+        local: all[room]?.localBridge,
+        group: routes.any((r) => all[r.roomId]?.isDirect == false),
+        direct: routes.every((r) => all[r.roomId]?.isDirect == true),
+        inGroup: all[room]?.isDirect == false,
+        unread: ISet({
+          for (final id in mine)
+            if (all[id] case final room?
+                when room.markedUnread || room.unread > BigInt.zero)
+              id,
+        }),
+      ),
+    ),
+  );
+}
+
+/// Each of the chat's networks by the name to show, by room.
+@Riverpod(dependencies: [currentChat])
+IMap<String, String> networkNames(Ref ref) {
+  final (:session, :person, room: _) = ref.watch(currentChatProvider);
+  final registry = ref.watch(networkRegistryProvider(session));
+  final chips = ref.watch(chipOrderProvider(session, person.id)).unlockView;
+  return ref.watch(
+    controlProvider(session).select(
+      (policy) => IMap(
+        senderLabels(
+          policy,
+          chips,
+          senderLabel: (room) => registry.forRoom(room).senderLabel(room),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Their latest message here.
+@Riverpod(dependencies: [currentChat, shownRoom])
+Event? heard(Ref ref) {
+  final (:session, :person, room: _) = ref.watch(currentChatProvider);
+  final room = ref.watch(shownRoomProvider);
+  return ref
+      .watch(timelineListProvider(session, person.id, room: room))
+      .where((e) => e.delivery == Delivery.received)
+      .lastOrNull;
+}

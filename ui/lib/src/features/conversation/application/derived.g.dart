@@ -79,7 +79,7 @@ final class TimelineListProvider
   }
 }
 
-String _$timelineListHash() => r'13d5fc8f313a8bcccb800d48125c8e8a2ad62b5c';
+String _$timelineListHash() => r'bad16f5ac4d14e09790edc0bf8cefaf5600a3149';
 
 /// What a chat derives from its snapshot once, for every row to select
 /// from (#291 PR 2): a jump's flash reuses them.
@@ -269,7 +269,7 @@ final class TimelineReadersProvider
   }
 }
 
-String _$timelineReadersHash() => r'ef5fc564d6ad53c5924dc8948f67d0414f08af18';
+String _$timelineReadersHash() => r'2f38bf793c8c8a44ec30356053a594c9ae76c5c9';
 
 final class TimelineReadersFamily extends $Family
     with

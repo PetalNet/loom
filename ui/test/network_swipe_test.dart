@@ -303,7 +303,7 @@ void main() {
       final (target, dir) = other(t);
       final before = current(t);
       final bar = find.byType(VoiceBar);
-      final page = t.state(find.byType(Conversation));
+      final page = t.state(find.byType(ChatPage));
       (page as dynamic).setState(() => set(page, true));
       await t.pump(const Duration(milliseconds: 500));
 

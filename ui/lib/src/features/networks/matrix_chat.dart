@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:flutter/widgets.dart";
+import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../../shared/console.dart";
@@ -47,8 +48,8 @@ final class MatrixChatAdapter extends ChatAdapter {
   @override
   Widget? visibility(String room) => null;
   @override
-  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report) {
-    final sub = ref.listenManual(syncStatusProvider(session), (_, sync) {
+  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report) {
+    final sub = ref.listen(syncStatusProvider(session), (_, sync) {
       if (sync.hasError ||
           sync.value == "terminated" ||
           (sync.value?.startsWith("error") ?? false)) {
@@ -128,14 +129,14 @@ final class MatrixChatAdapter extends ChatAdapter {
       session.redact(roomId: event.roomId, itemId: event.id);
   @override
   Future<bool> edit(
-    WidgetRef ref,
+    MutationTarget ref,
     Event event,
     String plain,
     String markdown,
   ) => submitEdit(ref, session, event, markdown);
   @override
   Future<String?> send(
-    WidgetRef ref,
+    MutationTarget ref,
     String room,
     String plain,
     String markdown,

@@ -1,5 +1,6 @@
 import "package:flutter/widgets.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../composer/application/room_drafts.dart";
@@ -37,7 +38,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   apple.Wire? _row(Event event) =>
       network.chats[_direct(event.roomId)]?[event.id];
   @override
-  VoidCallback listenConnection(WidgetRef ref, ValueChanged<bool> report) {
+  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report) {
     if (readOnly) return () {};
     bool? previous;
     void changed() {
@@ -153,7 +154,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
 
   @override
   Future<bool> edit(
-    WidgetRef ref,
+    MutationTarget ref,
     Event event,
     String plain,
     String markdown,
@@ -170,7 +171,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
 
   @override
   Future<String?> send(
-    WidgetRef ref,
+    MutationTarget ref,
     String room,
     String plain,
     String markdown,

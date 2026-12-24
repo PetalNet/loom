@@ -1,78 +1,289 @@
+import "dart:async";
+
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show
-        DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
-        FlagProperty,
-        IterableProperty,
-        StringProperty;
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
+import "../../../components/avatar.dart";
+import "../../../components/rounded_menu_item.dart";
+import "../../ghost/ghost_ui.dart";
+import "../../media/presentation/shared_media.dart";
+import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
+import "../../people/application/people.dart";
 import "../../people/presentation/call_menu.dart";
+import "../../people/presentation/contact_profile.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart";
+import "../../settings/presentation/route_settings_page.dart";
+import "../application/chat.dart";
+import "../application/derived.dart";
 import "../application/members.dart";
 import "typing.dart";
 
-/// The header's second line: connection trouble, who is typing, a group's
-/// members, or where and when the person was last active. Typing and the
-/// members are watched here, so they rebuild this line, not the chat.
-class HeaderStatus extends ConsumerWidget {
-  const new({
-    super.key,
-    required this.session,
-    required this.person,
-    required this.chips,
-    required this.shownRoom,
-    required this.names,
-    required this.offline,
-    required this.direct,
-    required this.inGroup,
-    required this.membersRoom,
-    required this.heard,
-    required this.heardLabel,
-    required this.routeLabel,
-  });
-  final LoomSession session;
-  final Contact person;
-  final List<Endpoint> chips;
-  final String? shownRoom;
-  final Map<String, String> names;
-  final bool offline;
-  final bool direct;
-  final bool inGroup;
+/// Per the mocks: 64 dp, a 40 dp avatar with its badge, the name, and a
+/// status line ("Active on X · 2m", from their latest message here).
+@Dependencies([
+  currentChat,
+  chatRoute,
+  shownRoom,
+  chatRooms,
+  chatOffline,
+  networkNames,
+  heard,
+])
+class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
+  const new({super.key});
 
-  /// The room whose members the line may list, when its network has them.
-  final String? membersRoom;
-
-  /// Their latest message here, and the label of the network it came on.
-  final Event? heard;
-  final String? heardLabel;
-  final String routeLabel;
+  @override
+  Size get preferredSize => const Size.fromHeight(64);
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final p = person;
+    final (:session, person: p, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final route = ref.watch(chatRouteProvider);
+    final chat = ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(route.roomId)
+        .chat;
+    final shown = ref.watch(shownRoomProvider);
+    final shownRooms = [
+      for (final r in p.routes)
+        if (shown == null || shown == r.roomId) r.roomId,
+    ];
+    final direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
+    return AppBar(
+      toolbarHeight: 64,
+      flexibleSpace: GhostHeaderTint(
+        session: session,
+        target: p.id,
+        rooms: shownRooms,
+      ),
+      actions: [
+        GhostHeaderPill(
+          session: session,
+          target: p.id,
+          rooms: shownRooms,
+        ),
+        if (direct)
+          _CallButton(
+            session: session,
+            person: p,
+            current: route,
+          ),
+        PopupMenuButton<_MenuAction>(
+          tooltip: "More options",
+          icon: const Icon(Symbols.more_vert_rounded),
+          onSelected: (action) {
+            switch (action) {
+              case _MenuAction.media:
+                unawaited(
+                  c.openPage<void>(SharedMediaPage(p, session)),
+                );
+              case _MenuAction.ghost:
+                ref.read(preferencesProvider.notifier).tick();
+                final ghost = ref.read(ghostProvider(session));
+                final chatOn = contactGhosted(ghost, p);
+                unawaited(
+                  ghost
+                      .setChat(
+                        p.id,
+                        chatOn ? null : ghostForever,
+                        rooms: [for (final r in p.routes) r.roomId],
+                      )
+                      .catchError((Object _) {}),
+                );
+              case _MenuAction.settings:
+                unawaited(
+                  c.openPage<void>(
+                    RouteSettingsPage(
+                      session: session,
+                      person: p,
+                      selected: route.roomId,
+                    ),
+                  ),
+                );
+            }
+          },
+          itemBuilder: (menuCtx) {
+            final cs = Theme.of(menuCtx).colorScheme;
+            final ghost = ref.read(ghostProvider(session));
+            final chatOn = contactGhosted(ghost, p);
+            final globalOn = ghost.isGlobalActive;
+            final active = chatOn || globalOn;
+            return [
+              RoundedMenuItem.icon(
+                Symbols.photo_library_rounded,
+                "Shared media",
+                value: _MenuAction.media,
+                first: true,
+              ),
+              RoundedMenuItem(
+                value: _MenuAction.ghost,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      Symbols.visibility_off_rounded,
+                      size: 20,
+                      fill: active ? 1 : 0,
+                      color: active ? cs.primary : null,
+                    ),
+                    const Expanded(child: Text("Ghost Mode")),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? cs.secondaryContainer
+                            : cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        chatOn
+                            ? "On"
+                            : globalOn
+                            ? "Global"
+                            : "Off",
+                        style: type(
+                          11.5,
+                          FontWeight.w600,
+                          active
+                              ? cs.onSecondaryContainer
+                              : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              RoundedMenuItem.icon(
+                Symbols.tune_rounded,
+                "Chat settings",
+                value: _MenuAction.settings,
+                last: true,
+              ),
+            ];
+          },
+        ),
+        const SizedBox(width: 4),
+      ],
+      titleSpacing: 0,
+      title: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => unawaited(openContactProfile(c, session, p)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Row(
+            children: [
+              Hero(
+                tag: p.id,
+                // Drop overlapping badges on the header avatar when the
+                // multi-network switcher chip bar is shown below.
+                child: Avatar(
+                  p,
+                  size: 44,
+                  active: route.roomId,
+                  // Rooms often lack an avatar while the partner has one.
+                  photoSource: direct
+                      ? ref.watch(
+                          heardProvider.select((e) => e?.senderAvatar),
+                        )
+                      : null,
+                  badges:
+                      p.routes.length == 1 &&
+                      !(direct && !chat.showBadge(route.network)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      !chat.members
+                          ? p.name
+                          : ref.watch(
+                                  roomNameProvider(
+                                    session,
+                                    route.roomId,
+                                  ),
+                                ) ??
+                                p.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(20),
+                    ),
+                    const _HeaderStatus(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The header's second line: connection trouble, who is typing, a group's
+/// members, or where and when the person was last active.
+@Dependencies([
+  currentChat,
+  chatRoute,
+  shownRoom,
+  chatRooms,
+  chatOffline,
+  networkNames,
+  heard,
+])
+class _HeaderStatus extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:session, person: p, room: _) = ref.watch(
+      currentChatProvider,
+    );
+    final route = ref.watch(chatRouteProvider);
+    final shownRoom = ref.watch(shownRoomProvider);
+    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
+    final (:direct, :inGroup) = ref.watch(
+      chatRoomsProvider.select((r) => (direct: r.direct, inGroup: r.inGroup)),
+    );
+    // The line may list the members of a room whose network has them.
+    final listed = ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(route.roomId)
+        .chat
+        .members;
     final typing = watchTyping(ref, session, p.routes, chips, shownRoom);
     final typers = typing.typers;
     // The mocks' second line (stock2, msgstates2): who is in a group, else
     // where a DM lives, with when they were last active when known.
     final members = [
-      if (membersRoom case final room?)
+      if (listed)
         for (final m
-            in ref.watch(shownMembersProvider((session, room))) ??
+            in ref.watch(shownMembersProvider((session, route.roomId))) ??
                 const IListConst<Typer>([]))
           if (m.userId != session.userId()) m.name,
     ];
     final style = type(12, FontWeight.w400, c.muted);
     // Connection trouble lives in the header, in the error colour (stock1,
-    // 2), once it has lasted ([offline]).
-    if (offline) {
+    // 2), once it has lasted.
+    if (ref.watch(chatOfflineProvider)) {
       return Row(
         spacing: 4,
         children: [
@@ -91,7 +302,7 @@ class HeaderStatus extends ConsumerWidget {
     if (typers.isNotEmpty) {
       return Text(
         direct && p.routes.length > 1 && shownRoom == null
-            ? "Typing on ${names[typing.routes.first.roomId]}…"
+            ? "Typing on ${ref.watch(networkNamesProvider)[typing.routes.first.roomId]}…"
             : typingLine([for (final t in typers) t.name]),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -108,36 +319,36 @@ class HeaderStatus extends ConsumerWidget {
         style: style,
       );
     }
-    if (heard case final heard? when heardLabel != null) {
-      return Ago(heard.time, prefix: "Active on $heardLabel · ", style: style);
+    final heard = ref.watch(heardProvider);
+    final heardOn = heard == null
+        ? null
+        : p.routes.where((r) => r.roomId == heard.roomId).firstOrNull?.network;
+    // Only the labels this line shows, not every preference.
+    final labels = ref.watch(
+      controlProvider(session).select(
+        (policy) => (
+          heard: heard == null || heardOn == null
+              ? null
+              : policy.label(heard.roomId, heardOn.label),
+          route: policy.label(route.roomId, route.network.label),
+        ),
+      ),
+    );
+    if (heard != null && labels.heard != null) {
+      return Ago(
+        heard.time,
+        prefix: "Active on ${labels.heard} · ",
+        style: style,
+      );
     }
-    return Text(routeLabel, style: style);
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person))
-      ..add(IterableProperty<Endpoint>("chips", chips))
-      ..add(StringProperty("shownRoom", shownRoom))
-      ..add(DiagnosticsProperty<Map<String, String>>("names", names))
-      ..add(FlagProperty("offline", value: offline, ifTrue: "offline"))
-      ..add(FlagProperty("direct", value: direct, ifTrue: "direct"))
-      ..add(FlagProperty("inGroup", value: inGroup, ifTrue: "group"))
-      ..add(StringProperty("membersRoom", membersRoom))
-      ..add(DiagnosticsProperty<Event?>("heard", heard))
-      ..add(StringProperty("heardLabel", heardLabel))
-      ..add(StringProperty("routeLabel", routeLabel));
+    return Text(labels.route, style: style);
   }
 }
 
-enum HeaderMenuAction { media, ghost, settings }
+enum _MenuAction { media, ghost, settings }
 
-class HeaderCallButton extends ConsumerWidget {
+class _CallButton extends ConsumerWidget {
   const new({
-    super.key,
     required this.session,
     required this.person,
     required this.current,

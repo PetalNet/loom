@@ -88,7 +88,7 @@ void main() {
     );
     await t.pump();
     // The same entry point Browse, the camera, paste and drop use.
-    (t.state(find.byType(Conversation)) as dynamic).addPhotos(files);
+    (t.state(find.byType(ChatPage)) as dynamic).addPhotos(files);
     await t.pump();
     final staged = find.byType(StagedPicks);
     check(staged).findsOne();
@@ -146,7 +146,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      (t.state(find.byType(Conversation)) as dynamic).addPhotos([
+      (t.state(find.byType(ChatPage)) as dynamic).addPhotos([
         for (final name in ["a.pdf", "b.pdf", "c.pdf"])
           XFile.fromData(
             Uint8List(1),
@@ -226,7 +226,7 @@ void main() {
         await t.pump();
         final dir = await t.runAsync(() => Directory.systemTemp.createTemp());
         final file = File("${dir!.path}/gone.png")..writeAsBytesSync(_png);
-        (t.state(find.byType(Conversation)) as dynamic).addPhotos([
+        (t.state(find.byType(ChatPage)) as dynamic).addPhotos([
           XFile(file.path, name: "gone.png", mimeType: "image/png"),
         ]);
         await t.pump();
