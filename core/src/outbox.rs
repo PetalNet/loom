@@ -915,7 +915,7 @@ mod tests {
         let original_id = echoes[0].transaction_id.clone();
         home.reconnect(&loom).await;
         home.accepted(1).await;
-        let reply = reply_to_unsent(crate::text_message("two", false), &original_id, None).unwrap();
+        let reply = reply_to_unsent(crate::text_message("two", false, false), &original_id, None).unwrap();
         let room = loom.room(ROOM).unwrap();
         let send = async { queue.send(reply.into()).await.sdk() };
         loom.outbox.park_replies(&room, send).await.unwrap();
@@ -934,7 +934,7 @@ mod tests {
     fn a_reply_in_a_thread_stays_there_without_its_original() {
         let root = OwnedEventId::try_from("$root").unwrap();
         let reply = reply_to_unsent(
-            crate::text_message("hi", false),
+            crate::text_message("hi", false, false),
             "txn".into(),
             Some(root.clone()),
         )

@@ -74,11 +74,16 @@ impl LoomClient {
     ) -> Result<bool> {
         let tl = self.timeline(room_id).await?;
         // Formatting only where the network carries it (#402).
-        let text = |body: &str, formatting| crate::text_message(body, formatting);
+        // "@room" only where this account may call on everyone (#239).
+        let text = async |body: &str| {
+            crate::text_message(
+                body,
+                self.formatting(room_id).await,
+                self.may_call_room(room_id, body).await,
+            )
+        };
         if let (ItemAction::Reply(body), Ok(original)) = (&action, EventId::parse(item_id)) {
-            tl.send_reply(text(body, self.formatting(room_id).await), original)
-                .await
-                .sdk()?;
+            tl.send_reply(text(body).await, original).await.sdk()?;
             return Ok(true);
         }
         let items = tl.items().await;
@@ -94,8 +99,7 @@ impl LoomClient {
         };
         match action {
             ItemAction::Edit(body) => {
-                let content =
-                    EditedContent::RoomMessage(text(&body, self.formatting(room_id).await));
+                let content = EditedContent::RoomMessage(text(&body).await);
                 let edit = async { tl.edit(&id, content).await.sdk() };
                 // Editing a queued reply to an unsent message would send it
                 // without its original.
@@ -107,7 +111,7 @@ impl LoomClient {
                 Ok(true)
             }
             ItemAction::Reply(body) => {
-                let content = text(&body, self.formatting(room_id).await);
+                let content = text(&body).await;
                 // A sent local echo keeps its transaction ID until it syncs.
                 match (&id, event.event_id()) {
                     (_, Some(original)) => {
@@ -1343,7 +1347,13 @@ fn audio_metadata(
 /// The loudest level in each of at most 100 equal stretches, which is what
 /// other clients expect of a voice message. None if there is nothing to draw.
 fn sent_waveform(levels: &[f32]) -> Option<Vec<f32>> {
-    let level = |v: &f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let level = |v: &f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
     if !levels.iter().any(|v| level(v) > 0.0) {
         return None;
     }
@@ -2784,5 +2794,4 @@ mod thumbnail_tests {
             assert!(attachment_thumbnail(&video, Some(broken)).is_none());
         }
     }
-
 }

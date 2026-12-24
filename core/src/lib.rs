@@ -357,8 +357,9 @@ pub struct TimelineEntry {
     pub reply_to: Option<String>,
     pub edited: bool,
     /// Someone else's message that calls on this account (#239): it names
-    /// the account or the whole room in `m.mentions`, or the account's push
-    /// rules highlight it.
+    /// the account in `m.mentions`, or the account's push rules highlight
+    /// it. The rules are what decide a whole-room mention, which counts only
+    /// from a sender the room lets notify everyone.
     pub mentions_me: bool,
     /// Who reacted with each key, oldest reaction first.
     pub reactions: HashMap<String, Vec<String>>,
@@ -1816,11 +1817,24 @@ impl LoomClient {
         }
     }
 
+    /// Whether `body` sent to this room may call on everyone in it (#239).
+    /// Only text carrying the "@room" link is worth asking the room about,
+    /// and where the answer can't be had the text calls on no one.
+    pub(crate) async fn may_call_room(&self, room_id: &str, body: &str) -> bool {
+        body.contains("](https://matrix.to/#/@room)")
+            && self.can_mention_room(room_id).await.unwrap_or(false)
+    }
+
     pub async fn send_text(&self, room_id: &str, body: &str) -> Result<()> {
         let formatting = self.formatting(room_id).await;
+        let call_room = self.may_call_room(room_id, body).await;
         self.timeline(room_id)
             .await?
-            .send(text_message(body, formatting).with_relation(None).into())
+            .send(
+                text_message(body, formatting, call_room)
+                    .with_relation(None)
+                    .into(),
+            )
             .await
             .sdk()?;
         Ok(())
@@ -2161,23 +2175,30 @@ fn mention_links(md: &str) -> Vec<(std::ops::Range<usize>, &str, &str)> {
 }
 
 /// What a picked "@room" links to in the composer's Markdown. It is no user
-/// ID, so it can only come from the picker, never from typing "@room".
+/// ID, and typing the words "@room" does not make it. The link itself can
+/// still be typed by hand, so the picker offering it is no gate: sending
+/// asks [`LoomClient::may_call_room`] before it calls on anyone.
 const ROOM_MENTION: &str = "@room";
 
 /// Text whose matrix.to user links are mentions (#140): they go in
 /// `m.mentions`, so those people are notified, and the plain body shows each
 /// link's label instead of the link. A link to [`ROOM_MENTION`] calls on the
-/// whole room (#239): it goes out as the words "@room" with `m.mentions.room`
-/// set. Markdown becomes formatting only where the network carries it
-/// (#402); elsewhere the text goes out as typed.
-pub(crate) fn text_message(body: &str, formatting: bool) -> RoomMessageEventContentWithoutRelation {
+/// whole room (#239): it goes out as the words "@room", with
+/// `m.mentions.room` set only where `call_room` says this account may notify
+/// everyone there. Markdown becomes formatting only where the network
+/// carries it (#402); elsewhere the text goes out as typed.
+pub(crate) fn text_message(
+    body: &str,
+    formatting: bool,
+    call_room: bool,
+) -> RoomMessageEventContentWithoutRelation {
     use matrix_sdk::ruma::{OwnedUserId, events::Mentions};
     let mut whole = body.to_owned();
     let mut room = false;
     for (range, _, user) in mention_links(body).iter().rev() {
         if *user == ROOM_MENTION {
             whole.replace_range(range.clone(), ROOM_MENTION);
-            room = true;
+            room = call_room;
         }
     }
     let body = whole.as_str();
@@ -2839,6 +2860,20 @@ fn upload_progress(state: &matrix_sdk_ui::timeline::EventSendState) -> Option<St
     Some(format!("sending:{percent}"))
 }
 
+/// Whether a message calls on this account (#239): its push rules
+/// highlight it, or it names the account in `m.mentions`. `m.mentions.room`
+/// alone does not count. Anyone can set it, and it calls on the room only
+/// from a sender whose power level allows room notifications, which the
+/// push rules behind `highlighted` have already checked. That is the same
+/// gate [`LoomClient::can_mention_room`] puts on sending one.
+fn calls_on_me(
+    highlighted: bool,
+    mentions: Option<&matrix_sdk::ruma::events::Mentions>,
+    me: Option<&matrix_sdk::ruma::UserId>,
+) -> bool {
+    highlighted || mentions.is_some_and(|m| me.is_some_and(|me| m.user_ids.contains(me)))
+}
+
 fn entry(
     item: &Arc<TimelineItem>,
     items: &Vector<Arc<TimelineItem>>,
@@ -2968,12 +3003,11 @@ fn entry(
         reply_to: reply.as_ref().map(|r| r.event_id.clone()),
         edited: ev.content().as_message().is_some_and(|m| m.is_edited()),
         mentions_me: !ev.is_own()
-            && (ev.is_highlighted()
-                || ev
-                    .content()
-                    .as_message()
-                    .and_then(|m| m.mentions())
-                    .is_some_and(|m| m.room || me.is_some_and(|me| m.user_ids.contains(me)))),
+            && calls_on_me(
+                ev.is_highlighted(),
+                ev.content().as_message().and_then(|m| m.mentions()),
+                me,
+            ),
         reactions: ev
             .reactions()
             .iter()
@@ -7110,6 +7144,7 @@ mod tests {
             let sent = super::text_message(
                 "[@room](https://matrix.to/#/@room) lunch, [Alice](https://matrix.to/#/@alice:x.org)?",
                 formatting,
+                true,
             );
             let mentions = sent.mentions.as_ref().unwrap();
             assert!(mentions.room);
@@ -7124,7 +7159,56 @@ mod tests {
             }
         }
         // Typing the words calls on no one.
-        assert!(super::text_message("@room lunch", true).mentions.is_none());
+        assert!(
+            super::text_message("@room lunch", true, true)
+                .mentions
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_room_link_calls_on_no_one_where_the_room_does_not_allow_it() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        // The link can be typed by hand anywhere, so the picker is no gate.
+        let sent = super::text_message(
+            "[everyone](https://matrix.to/#/@room) lunch, [Alice](https://matrix.to/#/@alice:x.org)?",
+            true,
+            false,
+        );
+        // Alice is still named; the room is not.
+        let mentions = sent.mentions.as_ref().unwrap();
+        assert!(!mentions.room);
+        assert_eq!(mentions.user_ids.len(), 1);
+        let MessageType::Text(t) = &sent.msgtype else {
+            panic!("not text")
+        };
+        assert_eq!(t.body, "@room lunch, Alice?");
+        // With no one else named there is no m.mentions at all.
+        let alone = super::text_message("[x](https://matrix.to/#/@room) lunch", true, false);
+        assert!(alone.mentions.is_none());
+        let MessageType::Text(t) = &alone.msgtype else {
+            panic!("not text")
+        };
+        assert_eq!(t.body, "@room lunch");
+    }
+
+    #[test]
+    fn a_room_mention_calls_on_you_only_when_the_push_rules_say_so() {
+        use matrix_sdk::ruma::{events::Mentions, user_id};
+        let me = user_id!("@me:x.org");
+        let mut room = Mentions::new();
+        room.room = true;
+        // From a sender the room does not let notify everyone, no push rule
+        // matches, so the message is ordinary, as it is in Element.
+        assert!(!super::calls_on_me(false, Some(&room), Some(me)));
+        // From one who may, the rules highlight it.
+        assert!(super::calls_on_me(true, Some(&room), Some(me)));
+        // Being named yourself needs nobody's permission.
+        let named = Mentions::with_user_ids([me.to_owned()]);
+        assert!(super::calls_on_me(false, Some(&named), Some(me)));
+        let other = Mentions::with_user_ids([user_id!("@noor:x.org").to_owned()]);
+        assert!(!super::calls_on_me(false, Some(&other), Some(me)));
+        assert!(!super::calls_on_me(false, None, Some(me)));
     }
 
     #[test]
@@ -7133,6 +7217,7 @@ mod tests {
         let sent = super::text_message(
             "hi [Alice](https://matrix.to/#/@alice:x.org), [Bob B](https://matrix.to/#/@bob:y.net) and [a site](https://x.org)",
             true,
+            false,
         );
         let users: Vec<String> = sent
             .mentions
@@ -7153,7 +7238,7 @@ mod tests {
             "{html}"
         );
         // No mention: Markdown as before, with no m.mentions.
-        let plain = super::text_message("**hi** [a site](https://x.org)", true);
+        let plain = super::text_message("**hi** [a site](https://x.org)", true, false);
         assert!(plain.mentions.is_none());
         let MessageType::Text(t) = &plain.msgtype else {
             panic!("not text")
@@ -7417,7 +7502,7 @@ mod tests {
     fn unformatted_networks_get_text_as_typed() {
         use matrix_sdk::ruma::events::room::message::MessageType;
         let text = |body: &str, formatting| {
-            let sent = super::text_message(body, formatting);
+            let sent = super::text_message(body, formatting, false);
             let MessageType::Text(t) = sent.msgtype else {
                 panic!("not text")
             };
