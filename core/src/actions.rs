@@ -853,6 +853,7 @@ impl LoomClient {
     /// upload, encryption, retry). `width`/`height` describe an image or
     /// video; `thumbnail` is its small preview (a video's poster frame).
     /// `waveform` is a recording's loudness over time, each level from 0 to 1.
+    #[expect(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
         room_id: &str,
@@ -1031,7 +1032,7 @@ impl LoomClient {
         };
         let ids = PusherIds::new(pushkey.to_owned(), app_id.to_owned());
         let Some(gateway) = gateway else {
-            return Ok(self.client().pusher().delete(ids).await.sdk()?);
+            return self.client().pusher().delete(ids).await.sdk();
         };
         // UnifiedPush gateway discovery: the distributor's own Matrix gateway
         // answers GET with {"unifiedpush":{"gateway":"matrix"}}; otherwise
@@ -1058,12 +1059,7 @@ impl LoomClient {
             profile_tag: None,
             lang: "en".to_owned(),
         };
-        Ok(self
-            .client()
-            .pusher()
-            .set(pusher.into(), false)
-            .await
-            .sdk()?)
+        self.client().pusher().set(pusher.into(), false).await.sdk()
     }
 
     /// Downloads (and decrypts) media from a `MediaInfo.source`. With a size

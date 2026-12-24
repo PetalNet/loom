@@ -210,12 +210,11 @@ fn preview(target: &str, shown: Option<&str>, cfg: &Config) -> Result<Option<Pre
         .join("pages")
         // v2: previews carry the site icon apart from the image.
         .join(key(&format!("{start}\n{}\nv2", shown.unwrap_or(""))));
-    if let Ok(raw) = std::fs::read(&file) {
-        if let Ok(c) = serde_json::from_slice::<Cached>(&raw) {
-            if now().saturating_sub(c.at) < cfg.ttl {
-                return Ok(c.preview);
-            }
-        }
+    if let Ok(raw) = std::fs::read(&file)
+        && let Ok(c) = serde_json::from_slice::<Cached>(&raw)
+        && now().saturating_sub(c.at) < cfg.ttl
+    {
+        return Ok(c.preview);
     }
     let result = build(start.clone(), shown, cfg);
     // Refusals mid-chain (a redirect into the LAN) and fetch failures are

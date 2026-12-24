@@ -1495,13 +1495,13 @@ impl LoomClient {
         let mut data = serde_json::Map::new();
         data.insert("token".into(), jwt.into());
         Self::login(data_dir.as_ref(), homeserver, |c| async move {
-            Ok(c.matrix_auth()
+            c.matrix_auth()
                 .login_custom("org.matrix.login.jwt", data)?
                 .initial_device_display_name(device_name)
                 .send()
                 .await
                 .sdk()
-                .context("org.matrix.login.jwt")?)
+                .context("org.matrix.login.jwt")
         })
         .await
     }
@@ -1516,13 +1516,13 @@ impl LoomClient {
         device_name: &str,
     ) -> Result<(Self, String)> {
         Self::login(data_dir.as_ref(), homeserver, |c| async move {
-            Ok(c.matrix_auth()
+            c.matrix_auth()
                 .login_username(user, password)
                 .initial_device_display_name(device_name)
                 .send()
                 .await
                 .sdk()
-                .context("m.login.password")?)
+                .context("m.login.password")
         })
         .await
     }
@@ -2568,12 +2568,11 @@ impl LoomClient {
 
     /// Back-paginates; returns true when the start of the room is reached.
     pub async fn paginate_back(&self, room_id: &str, count: u16) -> Result<bool> {
-        Ok(self
-            .timeline(room_id)
+        self.timeline(room_id)
             .await?
             .paginate_backwards(count)
             .await
-            .sdk()?)
+            .sdk()
     }
 
     /// Whether text sent to this room may carry formatting (#402). On a
@@ -3580,7 +3579,7 @@ fn media_info(c: &TimelineItemContent) -> Option<MediaInfo> {
         return sticker_media(s.content());
     }
     let msg = c.as_message()?;
-    let n = |v: Option<matrix_sdk::ruma::UInt>| v.map(|v| u64::from(v));
+    let n = |v: Option<matrix_sdk::ruma::UInt>| v.map(u64::from);
     let (source, thumbnail, filename, mimetype, w, h, size) = match msg.msgtype() {
         MessageType::Image(i) => {
             let info = i.info.as_deref();
@@ -4851,11 +4850,14 @@ pub struct FillProgress {
 /// The account's ignore list: user IDs whose messages are left out.
 type Muted = std::collections::BTreeSet<String>;
 
+/// A preview read from a cached event: its sender, text, timestamp and order.
+type Fallback = (Option<String>, String, Option<u64>, Option<u64>);
+
 /// [`fallback`], passing over anyone on the ignore list (#252).
 fn fallback_heard(
     e: &matrix_sdk::deserialized_responses::TimelineEvent,
     muted: &Muted,
-) -> Option<(Option<String>, String, Option<u64>, Option<u64>)> {
+) -> Option<Fallback> {
     fallback(e).filter(|(sender, ..)| sender.as_ref().is_none_or(|s| !muted.contains(s)))
 }
 
@@ -4865,9 +4867,7 @@ fn is_poll_start(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool 
 }
 
 /// Preview of a cached event. Callers scan newest first.
-fn fallback(
-    e: &matrix_sdk::deserialized_responses::TimelineEvent,
-) -> Option<(Option<String>, String, Option<u64>, Option<u64>)> {
+fn fallback(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Fallback> {
     let v = e.raw().deserialize_as::<serde_json::Value>().ok()?;
     if v.get("state_key").is_some() {
         return None;
@@ -4991,7 +4991,7 @@ async fn rescue_sessions(
     if let Some(ec) = client.event_cache() {
         ec.request_decryption(matrix_sdk::event_cache::DecryptionRetryRequest {
             room_id: room_id.to_owned(),
-            utd_session_ids: sessions.into_iter().map(Into::into).collect(),
+            utd_session_ids: sessions.into_iter().collect(),
             refresh_info_session_ids: Default::default(),
         });
     }
@@ -5759,9 +5759,7 @@ async fn sole_other_avatar(
     if others.next().is_some() {
         return None;
     }
-    only["content"]["avatar_url"]
-        .as_str()
-        .and_then(|u| u.try_into().ok())
+    only["content"]["avatar_url"].as_str().map(Into::into)
 }
 
 /// Joined people other than this account and the bridge's bots and users.
@@ -6089,10 +6087,10 @@ async fn dm_avatar(
         return Some(u);
     }
     for h in &heroes {
-        if let Ok(Some(m)) = room.get_member_no_sync(&h.user_id).await {
-            if let Some(u) = m.avatar_url().filter(|u| u.is_valid()) {
-                return Some(u.to_owned());
-            }
+        if let Ok(Some(m)) = room.get_member_no_sync(&h.user_id).await
+            && let Some(u) = m.avatar_url().filter(|u| u.is_valid())
+        {
+            return Some(u.to_owned());
         }
     }
     None

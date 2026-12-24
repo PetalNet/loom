@@ -1422,6 +1422,7 @@ impl LoomSession {
     /// for images and videos. `thumbnail` is the small preview other clients
     /// show first (a video's poster frame); see `MediaThumbnail`. `waveform`
     /// is a recorded voice note's loudness over time, each level from 0 to 1.
+    #[expect(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
         room_id: String,
@@ -1751,7 +1752,7 @@ impl LoomSession {
     /// This account's avatar, a source for `media_bytes`.
     pub async fn own_avatar(&self) -> Result<Option<String>> {
         let c = self.inner.clone();
-        Ok(on_rt(async move { Ok::<_, anyhow::Error>(c.own_avatar().await) }).await?)
+        on_rt(async move { Ok::<_, anyhow::Error>(c.own_avatar().await) }).await
     }
 
     /// Fills the preview of every room without one, eight at a time, each
@@ -1784,7 +1785,7 @@ impl LoomSession {
     /// someone else.
     pub async fn incoming_verification(&self) -> Result<Option<String>> {
         let c = self.inner.clone();
-        Ok(on_rt(async move { Ok::<_, anyhow::Error>(c.incoming_verification().await) }).await?)
+        on_rt(async move { Ok::<_, anyhow::Error>(c.incoming_verification().await) }).await
     }
 
     pub async fn verification_state(&self, flow_id: String) -> Result<VerificationSnapshot> {

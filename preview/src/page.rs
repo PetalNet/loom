@@ -72,10 +72,10 @@ pub fn parse(html: &str, base: &Url) -> Meta {
                 .get("property")
                 .or(attrs.get("name"))
                 .map(|n| n.to_ascii_lowercase());
-            if let (Some(n), Some(c)) = (name, attrs.get("content")) {
-                if !c.is_empty() {
-                    props.entry(n).or_insert_with(|| c.clone());
-                }
+            if let (Some(n), Some(c)) = (name, attrs.get("content"))
+                && !c.is_empty()
+            {
+                props.entry(n).or_insert_with(|| c.clone());
             }
         } else if attrs.get("rel").is_some_and(|r| {
             r.to_ascii_lowercase()
