@@ -37,12 +37,14 @@ typedef CoreFault = ({String level, String target, String file, int line});
 /// (`https://<key>@<host>/<project>`), or null if [dsn] isn't one. Only
 /// HTTPS: a report never crosses the network in the clear.
 Uri? reportEndpoint(String dsn) {
-  final from = Uri.tryParse(dsn.trim());
+  final Uri? from = Uri.tryParse(dsn.trim());
   if (from == null || from.scheme != "https" || from.host.isEmpty) return null;
-  final key = from.userInfo.split(":").first;
-  final path = from.pathSegments.where((s) => s.isNotEmpty).toList();
+  final String key = from.userInfo.split(":").first;
+  final List<String> path = from.pathSegments
+      .where((s) => s.isNotEmpty)
+      .toList();
   if (key.isEmpty || path.isEmpty) return null;
-  final project = path.removeLast();
+  final String project = path.removeLast();
   // The key rides in the query, as browsers' SDKs send it: with a plain
   // text body that needs no preflight request. It is the project's public
   // write-only key, the same in every copy of the app.
@@ -61,7 +63,7 @@ final _notCode = RegExp(r"[^A-Za-z0-9_.<>$:/ -]");
 /// a report passes through here, so a value that isn't a code name after
 /// all still can't carry a Matrix ID, an email address or a sentence.
 String _code(String s, [int max = 120]) {
-  final clean = s.replaceAll(_notCode, "");
+  final String clean = s.replaceAll(_notCode, "");
   return clean.length > max ? clean.substring(0, max) : clean;
 }
 
@@ -205,7 +207,8 @@ final class ErrorReporter {
   }
 
   void _followCore() {
-    final core = _core;
+    final ({Stream<CoreFault> Function() listen, Future<void> Function() stop})?
+    core = _core;
     if (core == null) return;
     if (enabled && _faults == null) {
       _faults = core.listen().listen(coreFault, onError: (Object _) {});
@@ -226,7 +229,11 @@ final class ErrorReporter {
   void capture(Object error, StackTrace? stack, {String? library}) {
     if (!enabled) return;
     try {
-      final report = dartReport(error, stack, library: library);
+      final Map<String, Object?> report = dartReport(
+        error,
+        stack,
+        library: library,
+      );
       _send(jsonEncode(report["exception"]), report);
     } on Object {
       // Reporting must never be what breaks.
@@ -237,7 +244,7 @@ final class ErrorReporter {
   void coreFault(CoreFault fault) {
     if (!enabled) return;
     try {
-      final report = coreReport(fault);
+      final Map<String, Object?>? report = coreReport(fault);
       if (report != null) _send("${fault.file}:${fault.line}", report);
     } on Object {
       // As above.
@@ -245,14 +252,14 @@ final class ErrorReporter {
   }
 
   void _send(String same, Map<String, Object?> report) {
-    final to = _endpoint;
+    final Uri? to = _endpoint;
     if (to == null || _sent.length >= limit || !_sent.add(same)) return;
     final random = Random.secure();
-    final id = [
+    final String id = [
       for (var i = 0; i < 16; i++)
         random.nextInt(256).toRadixString(16).padLeft(2, "0"),
     ].join();
-    final event = jsonEncode({
+    final String event = jsonEncode({
       "event_id": id,
       "release": _release,
       ...report,

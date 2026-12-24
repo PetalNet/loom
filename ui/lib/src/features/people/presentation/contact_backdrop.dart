@@ -7,6 +7,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/small_image.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 
@@ -72,7 +73,11 @@ class _ContactBackdropState extends ConsumerState<ContactBackdrop> {
       picture = Stack(
         fit: StackFit.expand,
         children: [
-          Image.memory(banner, fit: BoxFit.cover, gaplessPlayback: true),
+          Image(
+            image: SmallImage(banner, side: 1200),
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+          ),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(

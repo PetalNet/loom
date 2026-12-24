@@ -15,6 +15,7 @@ pub mod calls;
 mod contacts;
 mod drafts;
 pub mod edits;
+pub mod faults;
 pub mod log_text;
 mod members;
 pub mod moderation;
@@ -26,7 +27,6 @@ pub mod presence;
 pub mod room_details;
 pub mod rooms;
 pub mod search;
-pub mod faults;
 pub mod signin;
 pub mod stale_keys;
 pub mod state;
@@ -105,7 +105,7 @@ pub(crate) fn http() -> Result<reqwest::Client> {
 }
 
 /// What every HTTP client here has in common: [`root_certs`] alone, and no
-/// redirect that takes a private request into the clear. A redirected
+/// redirect to a plain http or private address ([`signin::may_lead_to`]). A redirected
 /// request carries its body along, which may hold a sign-in's code, its PKCE
 /// verifier or a refresh token.
 #[cfg(not(target_family = "wasm"))]
@@ -115,9 +115,9 @@ fn http_builder() -> reqwest::ClientBuilder {
         .tls_certs_only(root_certs())
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .redirect(Policy::custom(|hop| {
-            let was_private = hop.previous().last().is_none_or(signin::is_private);
-            if was_private && !signin::is_private(hop.url()) {
-                hop.error("a redirect to a plain http address")
+            let from = hop.previous().last();
+            if from.is_some_and(|from| !signin::may_lead_to(from, hop.url())) {
+                hop.error("a redirect to a plain http or private address")
             } else if hop.previous().len() > 10 {
                 hop.error("too many redirects")
             } else {
@@ -858,7 +858,11 @@ async fn build_client(
     homeserver: &str,
     refresh: bool,
 ) -> Result<(Client, Arc<matrix_sdk_base::crypto::store::DynCryptoStore>)> {
-    let builder = Client::builder().homeserver_url(homeserver);
+    let builder = Client::builder()
+        .homeserver_url(homeserver)
+        // The homeserver was settled before the login; its answer does not
+        // choose another.
+        .respect_login_well_known(false);
     // Only an OAuth session has a refresh token to renew its access token with.
     let builder = if refresh {
         builder.handle_refresh_tokens()
@@ -998,13 +1002,18 @@ async fn find_login(user: &str, homeserver: &str, sso: bool) -> Result<LoginServ
     let client = builder.build().await.sdk().context("discovery")?;
     // Someone may type a plain http address, such as a server on their own
     // network; a server's discovery may not choose one for them.
-    let typed_clear = reqwest::Url::parse(&server)
-        .is_ok_and(|typed| typed.scheme() == "http" && !signin::is_private(&typed));
-    let private = signin::is_private(&client.homeserver());
+    let typed = reqwest::Url::parse(&server)
+        .ok()
+        .filter(|typed| typed.has_host())
+        .or_else(|| reqwest::Url::parse(&format!("https://{server}")).ok());
+    let at = client.homeserver();
     anyhow::ensure!(
-        private || typed_clear,
-        "browser sign-in: the homeserver is not https"
+        typed.is_some_and(|typed| signin::may_lead_to(&typed, &at)),
+        "browser sign-in: the server's address is not one you typed"
     );
+    // The password still goes to a plain http server that was typed. The
+    // browser sign-in does not.
+    let sealed = signin::is_sealed(&at);
     let flows = client
         .matrix_auth()
         .get_login_types()
@@ -1029,8 +1038,11 @@ async fn find_login(user: &str, homeserver: &str, sso: bool) -> Result<LoginServ
             _ => None,
         })
         // `signin::begin` takes nothing that crosses the network in the clear.
-        .filter(|_| sso && private && matches!(oauth, Ok(None)));
-    let oauth = oauth.ok().flatten().filter(|_| private);
+        .filter(|_| sso && sealed && matches!(oauth, Ok(None)));
+    let oauth = oauth
+        .ok()
+        .flatten()
+        .filter(|page| signin::check_page(page, &at).is_ok());
     let page = oauth.clone().or(sso.map(|_| client.homeserver()));
     Ok(LoginServer {
         password: flows

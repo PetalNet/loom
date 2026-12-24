@@ -22,6 +22,7 @@ import "package:unifiedpush/unifiedpush.dart";
 
 import "../../../app/theme.dart" show nameHue;
 import "../../../components/avatar.dart" show initials;
+import "../../../components/small_image.dart";
 import "../../../shared/debug.dart";
 import "../../../shared/storage.dart";
 import "../../media/application/source_resolver.dart";
@@ -675,6 +676,8 @@ Future<({String? path, bool fetched})> _cache(
                 .resolveMediaBytes(source: source, width: size, height: size)
                 .timeout(const Duration(seconds: 2));
       if (bytes == null) return (path: null, fetched: false);
+      // Android decodes the file whole, wherever it shows it.
+      await checkPicture(bytes);
       await file.writeAsBytes(bytes);
       fetched = true;
     }

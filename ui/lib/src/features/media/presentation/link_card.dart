@@ -29,9 +29,13 @@ import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/cursors.dart";
 import "../../../app/theme.dart";
+import "../../../components/small_image.dart";
 import "../../conversation/presentation/bubble_style.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
+
+/// A page's preview image, whoever's page it is.
+SmallImage _picture(Uint8List bytes) => SmallImage(bytes, side: 800);
 
 typedef _Loaded = ({
   Uri sent,
@@ -85,7 +89,7 @@ class LinkCard extends HookConsumerWidget {
     if (image != null) {
       try {
         tint = await ColorScheme.fromImageProvider(
-          provider: MemoryImage(image),
+          provider: _picture(image),
           brightness: brightness,
         );
       } on Object {
@@ -100,7 +104,7 @@ class LinkCard extends HookConsumerWidget {
     Uint8List? icon = preview.icon;
     if (icon != null) {
       try {
-        (await ui.instantiateImageCodec(icon)).dispose();
+        await checkPicture(icon);
       } on Object {
         icon = null;
       }
@@ -218,8 +222,8 @@ class _Preview extends HookWidget {
           if (data.icon case final icon?)
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: Image.memory(
-                icon,
+              child: Image(
+                image: SmallImage(icon, side: 64),
                 width: compact ? 16 : 20,
                 height: compact ? 16 : 20,
                 fit: BoxFit.contain,
@@ -277,8 +281,8 @@ class _Preview extends HookWidget {
             if (data.image case final image?)
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: Image.memory(
-                  image,
+                child: Image(
+                  image: _picture(image),
                   width: 64,
                   height: 64,
                   fit: BoxFit.cover,
@@ -310,7 +314,7 @@ class _Preview extends HookWidget {
           if (data.image case final image?)
             AspectRatio(
               aspectRatio: 1.91,
-              child: Image.memory(image, fit: BoxFit.cover),
+              child: Image(image: _picture(image), fit: BoxFit.cover),
             ),
           Padding(
             padding: bubblePadding,

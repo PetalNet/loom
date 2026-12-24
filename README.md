@@ -39,7 +39,7 @@ Not implemented yet:
 - Joining, leaving or exploring spaces (the spaces you are in appear on the Channels tab; see [docs/channels.md](docs/channels.md))
 - Calls
 - Blocking people
-- SSO login
+- SSO login on Android, on servers without OAuth
 - Searching the full history of an encrypted chat. A contact's page searches
   their messages: the server searches chats that are not encrypted, and Loom
   searches what is loaded on the device in the ones that are

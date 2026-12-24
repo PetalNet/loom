@@ -20,6 +20,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/photo.dart";
+import "../../../components/small_image.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
@@ -493,8 +494,11 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       inner = Avatar(p, size: diameter, badges: false);
     } else if (option.bytes case final bytes?) {
       inner = ClipOval(
-        child: Image.memory(
-          bytes,
+        child: Image(
+          image: SmallImage(
+            bytes,
+            side: (diameter * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          ),
           width: diameter,
           height: diameter,
           fit: BoxFit.cover,
@@ -562,8 +566,8 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
               child: AspectRatio(
                 aspectRatio: 16 / 9,
                 child: shown != null
-                    ? Image.memory(
-                        shown,
+                    ? Image(
+                        image: SmallImage(shown, side: 1200),
                         fit: BoxFit.cover,
                         gaplessPlayback: true,
                       )
@@ -667,7 +671,10 @@ class _LinkedAvatarChoice extends StatelessWidget {
                 child: SizedBox.square(
                   dimension: 46,
                   child: option.bytes != null
-                      ? Image.memory(option.bytes!, fit: BoxFit.cover)
+                      ? Image(
+                          image: SmallImage(option.bytes!, side: 144),
+                          fit: BoxFit.cover,
+                        )
                       : MatrixPhoto(
                           session: session,
                           source: option.source,

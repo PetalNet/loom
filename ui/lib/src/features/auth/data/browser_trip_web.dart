@@ -13,12 +13,12 @@ final class BrowserTrip {
   /// Call at once from the tap that asks for the sign-in: a browser only
   /// lets a tap open a tab, not the work that follows it.
   factory start() {
-    final tab = web.window.open("", "_blank");
+    final web.Window? tab = web.window.open("", "_blank");
     // The sign-in page gets no handle on this tab.
     tab?.opener = null;
     final trip = BrowserTrip._(tab);
     trip._channel.onmessage = ((web.MessageEvent event) {
-      final data = event.data;
+      final JSAny? data = event.data;
       if (data.isA<JSString>() && !trip._callbacks.isClosed) {
         trip._callbacks.add((data! as JSString).toDart);
       }
@@ -32,7 +32,7 @@ final class BrowserTrip {
   var _sent = false;
 
   static Uri get _base {
-    final base = Uri.parse(web.document.baseURI);
+    final Uri base = Uri.parse(web.document.baseURI);
     return Uri(
       scheme: base.scheme,
       host: base.host,
@@ -55,13 +55,14 @@ final class BrowserTrip {
 
   /// Shows the sign-in page in the tab [BrowserTrip.start] opened.
   Future<void> open(String url) async {
-    final tab = _tab;
+    final web.Window? tab = _tab;
     if (tab == null) throw StateError("pop-up blocked");
     tab.location.href = url;
     _sent = true;
   }
 
   void close() {
+    if (closed) return;
     _channel.close();
     // An empty tab is only in the way.
     if (!_sent) _tab?.close();

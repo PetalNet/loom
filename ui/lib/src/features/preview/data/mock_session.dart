@@ -31,6 +31,7 @@ final class MockSignIn implements SignIn {
   @override
   Future<LoomSession> browser({
     required String homeserver,
+    required String shown,
     String? provider,
   }) async => throw UnsupportedError("The preview has no homeserver.");
 

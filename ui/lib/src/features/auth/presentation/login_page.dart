@@ -45,13 +45,27 @@ String signInError(Object e, SignInStep step) {
   if (s.contains("no homeserver")) {
     return _fullMatrixId;
   }
+  if (s.contains("not one you typed")) {
+    return "That server points to an address you didn't type. "
+        "Enter the homeserver itself.";
+  }
   if (step == SignInStep.browser) {
     if (s.contains("pop-up blocked")) {
       return "Allow pop-ups for Loom, then try again";
     }
     if (s.contains("no browser")) return "No browser to sign in with";
-    if (s.contains("access_denied")) return "Sign-in was cancelled";
-    if (any(["registration", "not https", "not on the homeserver"])) {
+    if (any(["access_denied", "cancelled by the user"])) {
+      return "Sign-in was cancelled";
+    }
+    if (s.contains("that was shown")) {
+      return "The sign-in page moved. Check the server and try again.";
+    }
+    if (any([
+      "registration",
+      "not https",
+      "not on the homeserver",
+      "only safe in the web app",
+    ])) {
       return "This server needs a different sign-in";
     }
   }
@@ -85,6 +99,14 @@ const _fullMatrixId = "Enter your full Matrix ID, like @you:example.org";
 final _matrixId = RegExp(r"^@[^\s:]+:[^\s:]\S*$");
 
 final _email = RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$");
+
+/// The host, and any port, of a server name or a URL, as the core names it.
+String _hostOf(String server) {
+  final String text = server.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(text.contains("://") ? text : "https://$text");
+  if (uri == null) return text;
+  return uri.hasPort ? "${uri.host}:${uri.port}" : uri.host;
+}
 
 /// `beeper.com` or a host under it, as a server name or a URL.
 final _beeperServer = RegExp(
@@ -158,20 +180,23 @@ class LoginPage extends HookConsumerWidget {
         : _matrixId.hasMatch(typed)
         ? typed
         : "";
-    final found = useState<({String of, SignInServer server})?>(null);
-    final offered = found.value?.of == lookedUp ? found.value?.server : null;
-    final offersBrowser = !beeper.value && (offered?.browser ?? false);
+    final ValueNotifier<({String of, SignInServer server})?> found =
+        useState<({String of, SignInServer server})?>(null);
+    final SignInServer? offered = found.value?.of == lookedUp
+        ? found.value?.server
+        : null;
+    final bool offersBrowser = !beeper.value && (offered?.browser ?? false);
     // Without a password to take, the fields for one would do nothing.
-    final asksPassword = !offersBrowser || offered!.password;
+    final bool asksPassword = !offersBrowser || offered!.password;
     // The browser has the sign-in page open and has not come back.
-    final waiting = useState(false);
+    final ValueNotifier<bool> waiting = useState(false);
 
     /// The server to sign [account] in to. A server typed in the visible
     /// homeserver field wins over the Matrix ID's. A lookup the user asked
     /// for ([asked]) that fails brings up the homeserver field.
     Future<SignInServer> discover(String account, {bool asked = true}) async {
       final of = lookedUp;
-      final server = await signIn
+      final SignInServer server = await signIn
           .discover(
             user: typedServer.isEmpty ? account : "",
             homeserver: typedServer,
@@ -188,7 +213,7 @@ class LoginPage extends HookConsumerWidget {
     }
 
     // The newest build's lookup, for the timer below to call.
-    final lookup = useRef<VoidCallback>(() {})
+    final ObjectRef<VoidCallback> lookup = useRef<VoidCallback>(() {})
       ..value = () => unawaited(
         // A failed lookup says so when the user asks to sign in.
         discover(typed, asked: false).then((_) {}, onError: (Object _) {}),
@@ -222,7 +247,7 @@ class LoginPage extends HookConsumerWidget {
           : request.value == null
           ? SignInStep.requestCode
           : SignInStep.code;
-      var field = switch (step) {
+      TextEditingController field = switch (step) {
         SignInStep.password || SignInStep.browser => user,
         SignInStep.requestCode => email,
         SignInStep.code => code,
@@ -243,7 +268,7 @@ class LoginPage extends HookConsumerWidget {
           }
           if (typedServer.isNotEmpty) field = server;
           final String typedAt = server.text;
-          final found = await discover(account);
+          final SignInServer found = await discover(account);
           // The fields stay open during the lookup. What is typed there since
           // is for another try, and never for the server just found.
           if (!c.mounted ||
@@ -296,14 +321,19 @@ class LoginPage extends HookConsumerWidget {
     /// Signs in on the server's own page, in the browser. Opens it at
     /// once, inside the tap, then waits for it to come back.
     Future<void> viaBrowser(String? provider) async {
-      final homeserver = offered?.homeserver;
-      if (busy.value || homeserver == null) return;
+      final String? homeserver = offered?.homeserver;
+      final String? shown = offered?.page;
+      if (busy.value || homeserver == null || shown == null) return;
       error.value = null;
       busy.value = true;
       waiting.value = true;
       try {
         await done(
-          await signIn.browser(homeserver: homeserver, provider: provider),
+          await signIn.browser(
+            homeserver: homeserver,
+            shown: shown,
+            provider: provider,
+          ),
         );
       } on BrowserSignInCancelled {
         // The user's own choice needs no message.
@@ -330,10 +360,24 @@ class LoginPage extends HookConsumerWidget {
       borderRadius: BorderRadius.circular(4),
     );
     // The buttons keep their last shape while they fold away.
-    final drawn = useRef<SignInServer?>(null);
+    final ObjectRef<SignInServer?> drawn = useRef<SignInServer?>(null);
     if (offersBrowser) drawn.value = offered;
-    final providers = drawn.value?.providers ?? const [];
-    final alone = !(drawn.value?.password ?? true);
+    final List<({String id, String name})> providers =
+        drawn.value?.providers ?? const [];
+    final bool alone = !(drawn.value?.password ?? true);
+    // Who really takes the sign-in, when that is not the server that was
+    // typed: a server's own discovery can name any other.
+    final String named = _hostOf(
+      typedServer.isNotEmpty
+          ? typedServer
+          : typed.substring(typed.indexOf(":") + 1),
+    );
+    final String? page = drawn.value?.page;
+    final String homeserver = _hostOf(offered?.homeserver ?? "");
+    Widget elsewhere(String text) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(text, style: type(14, FontWeight.w400, c.muted)),
+    );
     Widget browserButton(String label, String? provider) {
       void onPressed() => unawaited(viaBrowser(provider));
       final child = Text(label, textAlign: TextAlign.center);
@@ -514,6 +558,13 @@ class LoginPage extends HookConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (!beeper.value &&
+                            homeserver.isNotEmpty &&
+                            homeserver != named)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: elsewhere("Signs in to $homeserver"),
+                          ),
                         FilledButton(
                           onPressed: busy.value ? null : proceed,
                           style: FilledButton.styleFrom(
@@ -538,6 +589,8 @@ class LoginPage extends HookConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (page != null && page != named)
+                          elsewhere("Opens $page"),
                         if (providers.isEmpty)
                           browserButton("Continue with SSO", null)
                         else

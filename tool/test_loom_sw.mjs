@@ -1,6 +1,7 @@
 // Runs the service worker's install step against a fake HTTP cache.
 // Run: node --test tool/test_loom_sw.mjs
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -86,4 +87,39 @@ test("the page a sign-in comes back to is left to the browser", async () => {
   // cached app page.
   assert.equal(handled("https://example.org/loom/signin.html?code=one-time&state=abc"), false);
   assert.equal(handled("https://example.org/loom/"), true);
+});
+
+test("the page a sign-in comes back to runs its own script alone, and forgets the code first", () => {
+  const html = readFileSync(new URL("../ui/web/signin.html", import.meta.url), "utf8");
+  const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(policy, /default-src 'none'/);
+  for (const kind of ["script", "style"]) {
+    const [, text] = html.match(new RegExp(`<${kind}>([^]*?)</${kind}>`));
+    const hash = `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+    assert.ok(policy.includes(`${kind}-src ${hash};`), `${kind}-src should be ${hash}`);
+  }
+  assert.ok(!/<script[^>]+src=|https?:|innerHTML|postMessage\([^)]*,/.test(html));
+  const run = (search) => {
+    const did = [];
+    const [, script] = html.match(/<script>([^]*?)<\/script>/);
+    class BroadcastChannel {
+      constructor(name) { did.push(["open", name]); }
+      postMessage(data) { did.push(["post", data]); }
+      close() {}
+    }
+    vm.runInNewContext(script, {
+      location: { search, pathname: "/app/signin.html" },
+      history: { replaceState: (_, __, url) => did.push(["replace", url]) },
+      BroadcastChannel,
+      window: { close: () => did.push(["close"]) },
+    });
+    return did;
+  };
+  assert.deepEqual(run("?code=made-up&state=s"), [
+    ["replace", "/app/signin.html"],
+    ["open", "loom-signin"],
+    ["post", "code=made-up&state=s"],
+    ["close"],
+  ]);
+  assert.deepEqual(run(""), [["replace", "/app/signin.html"], ["close"]]);
 });

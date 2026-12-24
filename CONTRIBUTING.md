@@ -155,7 +155,7 @@ the default.
 ### Error reports
 
 Loom can send error reports to a GlitchTip (or any Sentry-compatible) server.
-They are off until someone turns on **Settings › Advanced & about › Send error
+They are off until someone turns on **Settings › About › Send error
 reports**, and a build has that setting only if it was given an address:
 
 ```bash

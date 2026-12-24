@@ -7,7 +7,7 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/data/sync_monitor.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
-import "package:loom_ui_shell/src/features/session/presentation/stale_keys_prompt.dart";
+import "package:loom_ui_shell/src/features/session/presentation/sign_in_again_prompt.dart";
 import "package:material_ui/material_ui.dart";
 
 /// Sync statuses come from the test, as the core reports them.
@@ -24,7 +24,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
     final sources = <StreamController<String>>[];
     final statuses = <String>[];
-    final sub = monitorSync(
+    final StreamSubscription<String> sub = monitorSync(
       subscribe: () {
         sources.add(StreamController<String>());
         return sources.last.stream;
@@ -51,7 +51,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
-          home: StaleKeysPrompt(
+          home: SignInAgainPrompt(
             session: session,
             child: const Scaffold(body: Text("Chats")),
           ),
@@ -83,9 +83,34 @@ void main() {
     await t.tap(find.text("Continue"));
     await t.pumpAndSettle();
     check(find.text("Account & devices").evaluate()).isNotEmpty();
-    check(
-      find.textContaining("Stopped · sign out and back in").evaluate(),
-    ).isNotEmpty();
+    check(find.textContaining("Stopped · sign out and back in").evaluate())
+        .isNotEmpty();
     check(find.text("Sign out of Loom?").evaluate()).isEmpty();
+  });
+
+  testWidgets("a session the server ended asks too, and says what is lost", (
+    t,
+  ) async {
+    final session = _Account();
+    addTearDown(session.status.close);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: MaterialApp(
+          home: SignInAgainPrompt(
+            session: session,
+            child: const Scaffold(body: Text("Chats")),
+          ),
+        ),
+      ),
+    );
+    session.status.add(signedOut);
+    await t.pump();
+    await t.pumpAndSettle();
+    check(find.text("Sign in again?").evaluate()).length.equals(1);
+    check(find.textContaining("Your server has ended this session").evaluate())
+        .isNotEmpty();
+    check(find.textContaining("can't be read again").evaluate()).isNotEmpty();
+    check(syncEnded("offline")).isFalse();
   });
 }

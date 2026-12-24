@@ -1107,7 +1107,7 @@ impl LoomClient {
             format: MediaFormat::File,
         };
         let (MediaSource::Plain(_), Some((w, h))) = (&source, thumbnail) else {
-            return Ok(media.get_media_content(&file, true).await.sdk()?);
+            return media.get_media_content(&file, true).await.sdk();
         };
         // Square avatars fill their circle at the size asked; photos in a
         // chat keep their shape.

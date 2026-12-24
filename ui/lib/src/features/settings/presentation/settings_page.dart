@@ -585,8 +585,9 @@ class SettingsPage extends HookConsumerWidget {
             SettingsRow(
               "Send error reports",
               detail:
-                  "Where in the code Loom broke. Never messages, names, "
-                  "IDs or keys.",
+                  "Sends Loom's developers where in the code it broke, its "
+                  "version, and whether this is Android or the web. Never "
+                  "messages, names, IDs or keys.",
               value: ref.watch(errorReportsProvider),
               onChanged: (v) =>
                   ref.read(errorReportsProvider.notifier).change(enabled: v),

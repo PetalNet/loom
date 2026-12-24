@@ -10,13 +10,14 @@ import "../../../components/confirm_dialog.dart";
 import "../application/sync.dart";
 import "../domain/session.dart";
 
-/// Asks to sign in again when [session]'s sync stops on [staleKeys] (#333).
+/// Asks to sign in again when [session]'s sync stops for good: on
+/// [staleKeys] (#333), or on [signedOut] (#255).
 ///
 /// Loom never clears a device's keys on its own. This only asks, once each
 /// time sync stops, and the answer opens Account & devices: the one place
 /// that signs out, with its own review of what leaving discards. Declining
 /// leaves everything as it is, and that page keeps saying why sync stopped.
-class StaleKeysPrompt extends ConsumerWidget {
+class SignInAgainPrompt extends ConsumerWidget {
   const new({required this.session, required this.child, super.key});
   final LoomSession session;
   final Widget child;
@@ -24,22 +25,27 @@ class StaleKeysPrompt extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen(syncStatusProvider(session), (before, now) {
-      if (now.value != staleKeys || before?.value == staleKeys) return;
-      unawaited(_ask(context));
+      final String? status = now.value;
+      if (!syncEnded(status) || before?.value == status) return;
+      unawaited(_ask(context, status!));
     });
     return child;
   }
 
-  Future<void> _ask(BuildContext context) async {
+  Future<void> _ask(BuildContext context, String status) async {
     if (!context.mounted) return;
-    final review = await context.confirm(
+    final bool review = await context.confirm(
       title: "Sign in again?",
       action: "Continue",
       destructive: false,
       note:
-          "This device's encryption keys no longer match the ones your "
-          "server holds, so Loom has stopped syncing here. Signing out and "
-          "back in sets the device up again.\n\n"
+          "${status == signedOut ? "Your server has ended this session, so Loom has "
+                    "stopped syncing here." : "This device's encryption keys no longer match the ones your "
+                    "server holds, so Loom has stopped syncing here."} "
+          "Signing out and back in sets the device up again.\n\n"
+          "Signing out removes this device's encryption keys, drafts and "
+          "unsent messages. Encrypted messages whose keys are not in your "
+          "key backup or on another device can't be read again.\n\n"
           "Nothing is removed yet: Continue opens Account & devices, where "
           "you sign out.",
     );

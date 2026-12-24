@@ -23,6 +23,7 @@ import "loom_dialog.dart";
 import "network_mark.dart";
 import "photo.dart";
 import "rounded_menu_item.dart";
+import "small_image.dart";
 
 const _symbols = <IconData>[
   Symbols.work_rounded,
@@ -110,7 +111,7 @@ Widget customMark(String data, Network network, double size) {
     // Preserve MemoryImage identity across inbox rebuilds. Dispose this
     // per-widget cache with its account instead of retaining icons globally.
     art = HookBuilder(
-      builder: (_) {
+      builder: (c) {
         final Uint8List? bytes = useMemoized(() {
           try {
             return base64Decode(data.substring(6));
@@ -119,8 +120,11 @@ Widget customMark(String data, Network network, double size) {
           }
         }, [data]);
         if (bytes == null) return fallback;
-        return Image.memory(
-          bytes,
+        return Image(
+          image: SmallImage(
+            bytes,
+            side: (size * MediaQuery.devicePixelRatioOf(c)).ceil(),
+          ),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback,
         );

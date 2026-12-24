@@ -24,6 +24,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/preview_label.dart";
+import "../../../components/small_image.dart";
 import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
@@ -281,9 +282,14 @@ class MediaView extends HookConsumerWidget {
     final Color blank = Theme.of(c).colorScheme.surfaceContainerHigh;
     // The block stays until the picture is decoded, then the two crossfade
     // as the tile eases to its shape. One already decoded shows at once.
-    Widget picture(Uint8List data) => Image.memory(
-      data,
+    Widget picture(Uint8List data) => Image(
+      image: tileImage(data),
       fit: BoxFit.cover,
+      // A photo that can't be shown here can still be opened.
+      errorBuilder: (_, _, _) => ColoredBox(
+        color: blank,
+        child: const Center(child: Icon(Symbols.image_rounded, size: 32)),
+      ),
       gaplessPlayback: true,
       frameBuilder: (c, child, frame, sync) => sync
           ? child
@@ -319,8 +325,9 @@ class MediaView extends HookConsumerWidget {
       ),
       // Nothing to tap: a sticker has no full-size view, and its time
       // comes from the sideways swipe like any message's (#400).
-      AsyncData(value: final data) when sticker => Image.memory(
-        data,
+      AsyncData(value: final data) when sticker => Image(
+        image: tileImage(data),
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
         fit: BoxFit.contain,
         semanticLabel: label,
         gaplessPlayback: true,
@@ -572,8 +579,8 @@ class QuoteThumb extends HookConsumerWidget {
           when s == src && bytes is! AsyncError =>
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: Image.memory(
-            data,
+          child: Image(
+            image: SmallImage(data, side: px, most: photoPixels),
             width: size,
             height: size,
             fit: BoxFit.cover,

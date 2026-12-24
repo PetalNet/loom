@@ -66,7 +66,7 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="io.github.petalnet.loom"/>
+                <data android:scheme="${signInScheme}"/>
             </intent-filter>
         </activity>
         <!-- Serves cached avatars and photo previews to the notification

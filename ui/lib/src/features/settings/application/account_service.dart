@@ -80,8 +80,9 @@ class LiveAccountService implements AccountService {
     } on Object {
       // Never strand a user in a session. The service also checks scope.
     }
-    // A record renewed during the sign-out must not outlive it.
-    LiveSession.stopKeepingRecord();
+    // The core keeps no renewed record from here on, or again if this fails.
     await (await session.ready).logoutHere();
+    // One it handed over before that must not outlive the sign-out.
+    await LiveSession.stopKeepingRecord();
   }
 }

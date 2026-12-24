@@ -26,8 +26,9 @@ class MainActivity : FlutterActivity() {
     private var transcripts: VoiceTranscripts? = null
     private var wallpaper: WallpaperPalette? = null
     private var signIn: MethodChannel? = null
-    // What the browser came back with while Dart was not listening.
-    private var signInCallback: String? = null
+    // Whether Dart is waiting for the browser. The sign-in itself waits in
+    // this process, so there is nothing to keep a callback for otherwise.
+    private var awaitingSignIn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before Flutter reads the intent: the callback is not a route.
@@ -41,34 +42,31 @@ class MainActivity : FlutterActivity() {
     }
 
     /// The browser coming back from a sign-in (#255, browser_trip.dart).
-    /// The URL carries a one-time code, so it goes to Dart once and is
-    /// taken off the intent: it is never a Flutter route, never logged, and
-    /// not delivered again when the activity is recreated.
+    /// The URL carries a one-time code, so it is taken off the intent
+    /// whatever happens next: it is never a Flutter route and never logged.
+    /// Any app can send one. It reaches Dart only while a sign-in waits, and
+    /// the core takes it only with the state that sign-in sent out.
     private fun takeSignIn(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "io.github.petalnet.loom") return
+        if (intent == null) return
+        val uri = intent.data ?: return
+        if (uri.scheme != signInScheme()) return
         intent.data = null
-        if (uri.path != "/signin") return
-        val callback = uri.toString()
-        val channel = signIn
-        if (channel == null) {
-            signInCallback = callback
-            return
-        }
-        channel.invokeMethod("callback", callback, object : MethodChannel.Result {
-            override fun success(result: Any?) {}
-            override fun error(code: String, message: String?, details: Any?) {}
-            override fun notImplemented() { signInCallback = callback }
-        })
+        if (!awaitingSignIn || intent.action != Intent.ACTION_VIEW) return
+        if (!uri.isHierarchical || !uri.authority.isNullOrEmpty() || uri.path != "/signin") return
+        signIn?.invokeMethod("callback", uri.toString())
     }
+
+    /// The scheme the manifest gives this build: "Loom Test" has its own.
+    private fun signInScheme(): String =
+        if (packageName.endsWith(".test")) "io.github.petalnet.loom.test" else "io.github.petalnet.loom"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         signIn = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.petalnet.loom/sign_in").also {
             it.setMethodCallHandler { call, result ->
-                if (call.method == "take") {
-                    result.success(signInCallback)
-                    signInCallback = null
+                if (call.method == "await") {
+                    awaitingSignIn = call.arguments == true
+                    result.success(null)
                 } else {
                     result.notImplemented()
                 }
@@ -177,6 +175,7 @@ class MainActivity : FlutterActivity() {
         diagnostics = null
         signIn?.setMethodCallHandler(null)
         signIn = null
+        awaitingSignIn = false
         contacts.detach()
         engines.detach()
         MatrixDelivery.detach(flutterEngine)

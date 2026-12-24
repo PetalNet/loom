@@ -12,6 +12,7 @@ import "../features/people/application/address_book.dart";
 import "../features/people/domain/app_profile.dart";
 import "../features/session/domain/session.dart";
 import "../shared/debug.dart";
+import "small_image.dart";
 
 /// The side, in pixels, a photo is asked for to fill [size] dp. Row sizes
 /// share one 96 px thumbnail; larger ones follow the screen's density.
@@ -81,7 +82,7 @@ class MatrixPhoto extends HookConsumerWidget {
       ref.listen(photo, (_, next) {
         if (next.hasError) trace("avatar: ${next.error}");
       });
-      final load = ref.watch(photo);
+      final AsyncValue<Uint8List> load = ref.watch(photo);
       request = photo;
       if (load.hasError && !load.isLoading) failure = load.error;
       bytes = load.value;
@@ -89,13 +90,13 @@ class MatrixPhoto extends HookConsumerWidget {
     }
     final key = "$src@$px";
     // How many times this photo has been asked for again.
-    final asked = useRef((key, 0));
+    final ObjectRef<(String, int)> asked = useRef((key, 0));
     if (asked.value.$1 != key) asked.value = (key, 0);
     // Each failure is a new error object, so a load that fails again
     // within one frame still starts the next wait.
     useEffect(() {
       final again = request;
-      final count = asked.value.$2;
+      final int count = asked.value.$2;
       if (again == null || failure == null) return null;
       if (count >= _askAgainAfter.length) return null;
       final timer = Timer(_askAgainAfter[count], () {
@@ -146,8 +147,8 @@ class MatrixPhoto extends HookConsumerWidget {
     final bool cached = useMemoized(() => bytes != null, [key]);
     final Image? photo = bytes == null
         ? null
-        : Image.memory(
-            bytes,
+        : Image(
+            image: SmallImage(bytes, side: px),
             key: ValueKey(key),
             width: size,
             height: size,
@@ -166,8 +167,8 @@ class MatrixPhoto extends HookConsumerWidget {
               key: ValueKey("$key cheap"),
               alignment: Alignment.center,
               children: [
-                Image.memory(
-                  low,
+                Image(
+                  image: SmallImage(low, side: px),
                   width: size,
                   height: size,
                   fit: BoxFit.cover,

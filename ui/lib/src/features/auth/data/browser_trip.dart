@@ -23,23 +23,26 @@ final class BrowserTrip {
         trip._arrived(arguments);
       }
     });
-    // One that came back before anyone listened.
-    unawaited(
-      _channel.invokeMethod<String>("take").then(
-        (callback) {
-          if (callback != null) trip._arrived(callback);
-        },
-        onError: (Object _) {},
-      ),
-    );
+    _await(true);
     return trip;
   }
+
+  /// Tells MainActivity whether to pass callbacks on: it drops them while no
+  /// sign-in waits.
+  static void _await(bool waiting) => unawaited(
+    _channel
+        .invokeMethod<void>("await", waiting)
+        .then((_) {}, onError: (Object _) {}),
+  );
 
   final _callbacks = StreamController<String>();
 
   /// The scheme is the reverse of [clientUri]'s host, as OAuth servers
   /// require of an app's own scheme (MSC2966).
-  String get redirect => "io.github.petalnet.loom:/signin";
+  /// "Loom Test" has its own, so neither app is offered the other's.
+  String get redirect => const bool.fromEnvironment("LOOM_TEST_APP")
+      ? "io.github.petalnet.loom.test:/signin"
+      : "io.github.petalnet.loom:/signin";
 
   /// Loom's home page, which an OAuth server shows beside the app's name.
   String get clientUri => "https://petalnet.github.io/loom/";
@@ -65,6 +68,9 @@ final class BrowserTrip {
   }
 
   void close() {
+    // A newer trip may be the one listening by now.
+    if (closed) return;
+    _await(false);
     _channel.setMethodCallHandler(null);
     unawaited(_callbacks.close());
   }

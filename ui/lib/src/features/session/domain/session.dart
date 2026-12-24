@@ -112,6 +112,14 @@ abstract interface class PresenceSource {
 /// has stopped for good, and only signing in again starts it (#333).
 const staleKeys = "stale-keys";
 
+/// The sync status once the server has refused this session for good: it was
+/// signed out from another device, or the server let it run out (#255). Sync
+/// has stopped here too.
+const signedOut = "signed-out";
+
+/// Whether sync stopped with [status] for good, until someone signs in again.
+bool syncEnded(String? status) => status == staleKeys || status == signedOut;
+
 /// What the SDK holds about the people in a chat, for its lock (#414). A
 /// session without it cannot check anyone, and its chats say so.
 abstract interface class RoomTrustSource {

@@ -9,6 +9,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart" show ProviderSubscription;
 import "package:http/http.dart" show Client;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../components/small_image.dart";
 import "../../../shared/http.dart";
 import "../../../shared/provider_utils.dart";
 import "../../../shared/storage.dart";
@@ -83,6 +84,11 @@ Future<Uint8List> mediaBytes(
   }
 }
 
+/// A photo, video poster or sticker as a chat's tile shows it: enough pixels
+/// for the largest tile on the sharpest screen.
+SmallImage tileImage(Uint8List bytes) =>
+    SmallImage(bytes, side: 1200, most: photoPixels);
+
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or
 /// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
@@ -106,9 +112,8 @@ Future<Size> mediaPixels(
   } finally {
     load.close();
   }
-  // The same key as Image.memory's, so the photo is decoded once for both.
-  final ImageStream stream = MemoryImage(bytes)
-      .resolve(ImageConfiguration.empty);
+  // The same key as the tile's, so the photo is decoded once for both.
+  final ImageStream stream = tileImage(bytes).resolve(ImageConfiguration.empty);
   final size = Completer<Size>();
   final listener = ImageStreamListener(
     (image, _) {

@@ -15,6 +15,7 @@ import "../features/settings/application/preferences.dart";
 import "identity.dart";
 import "network_mark.dart";
 import "photo.dart";
+import "small_image.dart";
 
 typedef AvatarArt = ({
   Map<String, String> photos,
@@ -195,8 +196,11 @@ class Avatar extends ConsumerWidget {
       color: Theme.of(c).colorScheme.surfaceContainerHighest,
       alignment: Alignment.center,
       child: savedPhoto != null
-          ? Image.memory(
-              savedPhoto,
+          ? Image(
+              image: SmallImage(
+                savedPhoto,
+                side: (size * MediaQuery.devicePixelRatioOf(c)).ceil(),
+              ),
               width: size,
               height: size,
               fit: BoxFit.cover,

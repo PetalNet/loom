@@ -42,6 +42,15 @@ void main() {
         "Sign-in was cancelled",
       ),
       (
+        "AnyhowException(oauth: authorization cancelled by the user)",
+        "Sign-in was cancelled",
+      ),
+      (
+        "AnyhowException(browser sign-in: the server's address is not one you typed)",
+        "That server points to an address you didn't type. "
+            "Enter the homeserver itself.",
+      ),
+      (
         "AnyhowException(oauth: client registration failed: invalid_redirect_uri)",
         "This server needs a different sign-in",
       ),

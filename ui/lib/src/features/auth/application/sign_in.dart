@@ -9,11 +9,13 @@ import "../../session/domain/session.dart";
 export "../../session/data/live_session.dart" show BrowserSignInCancelled;
 
 /// What a homeserver signs in with. `browser`: on its own web page (OAuth
-/// or SSO), through one of `providers` when it names any.
+/// or SSO), through one of `providers` when it names any. `page` is the server
+/// that page is on, which the server's own discovery may put elsewhere.
 typedef SignInServer = ({
   String homeserver,
   bool password,
   bool browser,
+  String? page,
   List<({String id, String name})> providers,
 });
 
@@ -30,15 +32,17 @@ abstract interface class SignIn {
 
   /// The homeserver to sign [user] in to, found from a full Matrix ID or
   /// from [homeserver], and what it signs in with.
-  Future<SignInServer> discover({
-    required String user,
-    String homeserver = "",
-  });
+  Future<SignInServer> discover({required String user, String homeserver = ""});
 
-  /// Signs in on [homeserver]'s own web page, opened in the browser. Call
+  /// Signs in on [homeserver]'s own web page, opened in the browser. The
+  /// page must be on [shown], the server the person was told of. Call
   /// at once from the tap. Waits until the browser comes back or
   /// [cancelBrowser], which makes it throw [BrowserSignInCancelled].
-  Future<LoomSession> browser({required String homeserver, String? provider});
+  Future<LoomSession> browser({
+    required String homeserver,
+    required String shown,
+    String? provider,
+  });
 
   void cancelBrowser();
 
@@ -77,6 +81,7 @@ final class LiveSignIn implements SignIn {
       homeserver: found.homeserver,
       password: found.password,
       browser: found.browser,
+      page: found.page,
       providers: [for (final p in found.providers) (id: p.id, name: p.name)],
     );
   }
@@ -84,8 +89,13 @@ final class LiveSignIn implements SignIn {
   @override
   Future<LoomSession> browser({
     required String homeserver,
+    required String shown,
     String? provider,
-  }) => LiveSession.browser(homeserver: homeserver, provider: provider);
+  }) => LiveSession.browser(
+    homeserver: homeserver,
+    shown: shown,
+    provider: provider,
+  );
 
   @override
   void cancelBrowser() => LiveSession.cancelBrowser();

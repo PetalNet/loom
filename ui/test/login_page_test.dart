@@ -300,9 +300,8 @@ void main() {
 
       await t.tap(find.text("Continue with Works Login"));
       await t.pumpAndSettle();
-      check(
-        signIn.trips,
-      ).deepEquals([("https://matrix.example.org/", "saml-works")]);
+      check(signIn.trips)
+          .deepEquals([("https://matrix.example.org/", "saml-works")]);
       // The password button is not the one that is busy.
       check(shows("Open inbox")).isTrue();
       check(shows("Signing in…")).isFalse();
@@ -311,9 +310,7 @@ void main() {
 
   testWidgets(
     "giving up on the browser, or being refused there, ends the wait",
-    (
-      t,
-    ) async {
+    (t) async {
       final signIn = _Browser();
       await openWith(t, signIn);
       await t.tap(find.text("Continue with SSO"));
@@ -339,10 +336,42 @@ void main() {
   );
 
   testWidgets(
-    "a changed server is looked up again before anything is offered",
-    (
+    "a server that sends the sign-in elsewhere says where before it opens",
+    (t) async {
+      final signIn = _Browser(takesPassword: true, page: "account.example.net");
+      await openWith(t, signIn);
+      check(shows("Opens account.example.net")).isTrue();
+      // The password would go to another server than the one typed, too.
+      check(shows("Signs in to matrix.example.org")).isTrue();
+      check(signIn.trips).isEmpty();
+      await t.tap(find.text("Continue with SSO"));
+      await t.pumpAndSettle();
+      // The core refuses a page on any server but the one shown.
+      check(signIn.told).deepEquals(["account.example.net"]);
+      signIn.comeBack(
+        error:
+            "AnyhowException(browser sign-in: the page is not on the server "
+            "that was shown)",
+      );
+      await t.pumpAndSettle();
+      check(shows("The sign-in page moved. Check the server and try again."))
+          .isTrue();
+    },
+  );
+
+  testWidgets("a server that signs in itself is not named again", (t) async {
+    await openWith(
       t,
-    ) async {
+      _Browser(takesPassword: true, homeserver: "https://example.org/"),
+    );
+    check(shows("Continue with SSO")).isTrue();
+    check(find.textContaining("Opens ").evaluate()).isEmpty();
+    check(find.textContaining("Signs in to ").evaluate()).isEmpty();
+  });
+
+  testWidgets(
+    "a changed server is looked up again before anything is offered",
+    (t) async {
       final signIn = _Browser();
       await openWith(t, signIn);
       check(shows("Continue with SSO")).isTrue();
@@ -366,8 +395,18 @@ void main() {
 
 /// A homeserver that signs in on its own web page.
 class _Browser implements SignIn {
-  new({this.takesPassword = false, this.providers = const []});
+  new({
+    this.takesPassword = false,
+    this.providers = const [],
+    this.homeserver = "https://matrix.example.org/",
+    this.page = "example.org",
+  });
   final bool takesPassword;
+  final String homeserver;
+  final String page;
+
+  /// The servers the page said it would open, one for each trip.
+  final told = <String>[];
   final List<({String id, String name})> providers;
   final account = MockLoom();
 
@@ -388,17 +427,20 @@ class _Browser implements SignIn {
     required String user,
     String homeserver = "",
   }) async => (
-    homeserver: "https://matrix.example.org/",
+    homeserver: this.homeserver,
     password: takesPassword,
     browser: true,
+    page: page,
     providers: providers,
   );
   @override
   Future<LoomSession> browser({
     required String homeserver,
+    required String shown,
     String? provider,
   }) {
     trips.add((homeserver, provider));
+    told.add(shown);
     return (_back = Completer()).future;
   }
 
@@ -439,6 +481,7 @@ class _Scripted implements SignIn {
   @override
   Future<LoomSession> browser({
     required String homeserver,
+    required String shown,
     String? provider,
   }) => throw UnimplementedError();
   @override

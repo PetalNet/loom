@@ -44,7 +44,7 @@ Future<String?> readSessionRecord(String dir) async {
   final _Seal? seal = await _seal();
   if (token.startsWith("e1:")) {
     if (seal == null) throw StateError("The saved session can't be unsealed");
-    for (final name in _secrets) {
+    for (final String name in _secrets) {
       if (record[name] case final String sealed when sealed.startsWith("e1:")) {
         record[name] = (await seal.open(key, sealed).toDart).toDart;
       }
@@ -76,7 +76,7 @@ Future<void> writeSessionRecord(String dir, String record) async {
 
 Future<String> _sealToken(_Seal seal, String key, String record) async {
   final map = jsonDecode(record) as Map<String, Object?>;
-  for (final name in _secrets) {
+  for (final String name in _secrets) {
     if (map[name] case final String token) {
       // The record's own key is bound in, as for the caches.
       map[name] = (await seal.seal(key, token).toDart).toDart;
@@ -92,12 +92,13 @@ void Function() onSessionRecordSaved(
   String dir,
   void Function(String record) saved,
 ) {
-  final listener = ((web.StorageEvent event) {
-    if (event.key != "$dir/session.json" || event.newValue == null) return;
-    readSessionRecord(dir).then((record) {
-      if (record != null) saved(record);
-    }).ignore();
-  }).toJS;
+  final JSExportedDartFunction<Null Function(web.StorageEvent event)> listener =
+      ((web.StorageEvent event) {
+        if (event.key != "$dir/session.json" || event.newValue == null) return;
+        readSessionRecord(dir).then((record) {
+          if (record != null) saved(record);
+        }).ignore();
+      }).toJS;
   web.window.addEventListener("storage", listener);
   return () => web.window.removeEventListener("storage", listener);
 }

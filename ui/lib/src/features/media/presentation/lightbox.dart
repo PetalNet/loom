@@ -25,6 +25,7 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/rounded_menu_item.dart";
+import "../../../components/small_image.dart";
 import "../../../shared/native_image.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
@@ -1001,8 +1002,10 @@ class _Strip extends StatelessWidget {
                     height: m.thumbnail == null ? 96 : null,
                   ),
                 )) {
-                  AsyncData(:final Uint8List value) => Image.memory(
-                    value,
+                  AsyncData(:final Uint8List value) => Image(
+                    image: SmallImage(value, side: 192, most: photoPixels),
+                    errorBuilder: (_, _, _) =>
+                        const ColoredBox(color: Colors.white12),
                     fit: BoxFit.cover,
                   ),
                   _ => const ColoredBox(color: Colors.white12),

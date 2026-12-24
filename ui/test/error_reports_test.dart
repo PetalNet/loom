@@ -77,17 +77,17 @@ void main() {
 
   /// The event in the one envelope [r] posted.
   Map<String, Object?> event(http.Request r) {
-    final lines = r.body.trimRight().split("\n");
+    final List<String> lines = r.body.trimRight().split("\n");
     check(lines).length.equals(3);
-    check(jsonDecode(lines[1])).isA<Map<String, Object?>>()["type"].equals(
-      "event",
-    );
+    check(jsonDecode(lines[1]))
+        .isA<Map<String, Object?>>()["type"]
+        .equals("event");
     return jsonDecode(lines[2]) as Map<String, Object?>;
   }
 
   void holdsNothingPrivate(http.Request r) {
     final sent = "${r.url} ${r.headers} ${r.body}";
-    for (final secret in [...private, ...fragments]) {
+    for (final String secret in [...private, ...fragments]) {
       check(because: secret, sent.contains(secret)).isFalse();
     }
   }
@@ -100,9 +100,7 @@ void main() {
           "https://reports.example.net/api/7/envelope/"
           "?sentry_key=0123456789abcdef&sentry_version=7",
         );
-    check(
-          reportEndpoint("https://k@reports.example.net:8443/glitch/12"),
-        )
+    check(reportEndpoint("https://k@reports.example.net:8443/glitch/12"))
         .isNotNull()
         .has((u) => "$u", "text")
         .equals(
@@ -130,7 +128,7 @@ void main() {
         file: "a/src/b.rs",
         line: 1,
       ));
-    final unset = reporter(address: "");
+    final ErrorReporter unset = reporter(address: "");
     check(unset.available).isFalse();
     unset
       ..enabled = true
@@ -150,7 +148,7 @@ void main() {
   });
 
   test("a Dart error is reported as its type and code path only", () async {
-    final r = reporter()..enabled = true;
+    final ErrorReporter r = reporter()..enabled = true;
     try {
       throw LeakyError();
     } on LeakyError catch (e, stack) {
@@ -166,21 +164,19 @@ void main() {
     }
     await pumpEventQueue();
     check(posted).length.equals(1);
-    final sent = posted.single;
+    final http.Request sent = posted.single;
     check(sent.method).equals("POST");
     check("${sent.url}").equals("${reportEndpoint(dsn)}");
     // A plain body and no extra headers: no preflight on the web.
-    check(sent.headers.keys.map((k) => k.toLowerCase())).deepEquals([
-      "content-type",
-    ]);
+    check(sent.headers.keys.map((k) => k.toLowerCase()))
+        .deepEquals(["content-type"]);
     holdsNothingPrivate(sent);
-    final e = event(sent);
+    final Map<String, Object?> e = event(sent);
     check(e["release"]).equals("loom@0.1.1+abc1234");
     check(e["level"]).equals("error");
-    check(e["tags"]).isA<Map<String, Object?>>().deepEquals({
-      "caught_by": "widgets library",
-      "os": "android",
-    });
+    check(e["tags"])
+        .isA<Map<String, Object?>>()
+        .deepEquals({"caught_by": "widgets library", "os": "android"});
     check(e.keys.toSet()).deepEquals({
       "event_id",
       "release",
@@ -198,9 +194,7 @@ void main() {
     final frames = (thrown["stacktrace"]! as Map)["frames"] as List;
     check(frames).isNotEmpty();
     // This file, by name, without the folder it was run from.
-    check(
-      (frames.last as Map)["filename"],
-    ).equals("error_reports_test.dart");
+    check((frames.last as Map)["filename"]).equals("error_reports_test.dart");
   });
 
   test("a string thrown as an error is reported as a String", () async {
@@ -232,13 +226,10 @@ void main() {
   });
 
   test("a core fault is its module, file and line, or is not sent", () async {
-    final r = reporter()..enabled = true;
+    final ErrorReporter r = reporter()..enabled = true;
     final faults = StreamController<CoreFault>();
     var stopped = 0;
-    r.coreStarted(
-      listen: () => faults.stream,
-      stop: () async => stopped++,
-    );
+    r.coreStarted(listen: () => faults.stream, stop: () async => stopped++);
     faults
       ..add((
         level: "warning",
@@ -257,16 +248,15 @@ void main() {
     // Only the first: a fault that isn't a place in the code is dropped.
     check(posted).length.equals(1);
     holdsNothingPrivate(posted.single);
-    final e = event(posted.single);
+    final Map<String, Object?> e = event(posted.single);
     check(e["level"]).equals("warning");
     check(e["logger"]).equals("rust");
     final fault =
         ((e["exception"]! as Map)["values"] as List).single
             as Map<String, Object?>;
     check(fault["type"]).equals("matrix_sdk::http_client");
-    check(
-      fault["value"],
-    ).equals("warning at matrix-sdk-0.20.0/src/http_client/mod.rs:214");
+    check(fault["value"])
+        .equals("warning at matrix-sdk-0.20.0/src/http_client/mod.rs:214");
 
     // Turning reports off lets go of the core, and nothing more is sent.
     r.enabled = false;
@@ -280,7 +270,7 @@ void main() {
   });
 
   test("a fault that repeats is sent once, and a run has a limit", () async {
-    final r = reporter()..enabled = true;
+    final ErrorReporter r = reporter()..enabled = true;
     for (var i = 0; i < 5; i++) {
       r.coreFault((
         level: "error",
@@ -310,13 +300,10 @@ void main() {
       release: "loom@test",
       os: "web",
     )..enabled = true;
-    await runZonedGuarded(
-      () async {
-        r.capture(LeakyError(), StackTrace.current);
-        await pumpEventQueue();
-      },
-      (e, _) => fail("escaped: $e"),
-    );
+    await runZonedGuarded(() async {
+      r.capture(LeakyError(), StackTrace.current);
+      await pumpEventQueue();
+    }, (e, _) => fail("escaped: $e"));
   });
 
   group("the setting", () {
@@ -325,7 +312,7 @@ void main() {
       ErrorReporter r,
     ) async {
       SharedPreferences.setMockInitialValues({});
-      final store = await SharedPreferences.getInstance();
+      final SharedPreferences store = await SharedPreferences.getInstance();
       final session = MockLoom();
       final container = ProviderContainer.test(
         overrides: [
@@ -346,7 +333,7 @@ void main() {
       return (container, store);
     }
 
-    final row = find.widgetWithText(SettingsRow, "Send error reports");
+    final Finder row = find.widgetWithText(SettingsRow, "Send error reports");
 
     testWidgets("is absent from a build with nowhere to send", (t) async {
       await open(t, reporter(address: ""));
@@ -355,9 +342,15 @@ void main() {
     });
 
     testWidgets("starts off, and turns reporting on and off", (t) async {
-      final r = reporter();
-      final (container, store) = await open(t, r);
-      final toggle = find.descendant(of: row, matching: find.byType(Switch));
+      final ErrorReporter r = reporter();
+      final (ProviderContainer container, SharedPreferences store) = await open(
+        t,
+        r,
+      );
+      final Finder toggle = find.descendant(
+        of: row,
+        matching: find.byType(Switch),
+      );
       check(t.widget<Switch>(toggle).value).isFalse();
       check(r.enabled).isFalse();
       await t.tap(toggle);

@@ -230,7 +230,7 @@ final class MediaPixelsProvider
   }
 }
 
-String _$mediaPixelsHash() => r'1035cbfb707dd2fec6d41c6d9da0f7bd53578a3a';
+String _$mediaPixelsHash() => r'bde78365b84bc459f062ef75217f317df7be290d';
 
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or

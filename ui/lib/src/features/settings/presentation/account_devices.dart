@@ -74,7 +74,7 @@ String _matrixSync(AsyncValue<String> sync) => sync.hasError
     : switch (sync.value) {
         "synced" => "Synced",
         "offline" => "Waiting for the network",
-        staleKeys => "Stopped · sign out and back in",
+        staleKeys || signedOut => "Stopped · sign out and back in",
         _ => "Connecting",
       };
 
@@ -90,7 +90,7 @@ _Sync _overall(
 }) {
   if (sync.hasError ||
       sync.value == "offline" ||
-      sync.value == staleKeys ||
+      syncEnded(sync.value) ||
       (contacts != null &&
           (contacts.locked || contacts.status == "Verify device to sync")) ||
       // iMessage that was never set up, or was stopped, is not a fault.

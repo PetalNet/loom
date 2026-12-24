@@ -8,6 +8,7 @@ import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../components/small_image.dart";
 import "../../media/application/media.dart";
 import "../../session/domain/session.dart";
 import "mention_pill.dart";
@@ -152,13 +153,14 @@ class InlineImage extends ConsumerWidget {
       child: SizedBox.fromSize(
         size: size,
         child: switch (bytes) {
-          AsyncData(:final value) => Image.memory(
-            value,
+          AsyncData(:final value) => Image(
+            image: SmallImage(
+              value,
+              side: (size.height * MediaQuery.devicePixelRatioOf(c) * 2).ceil(),
+            ),
             fit: BoxFit.contain,
             gaplessPlayback: true,
             excludeFromSemantics: true,
-            cacheHeight: (size.height * MediaQuery.devicePixelRatioOf(c) * 2)
-                .ceil(),
             frameBuilder: (_, child, frame, sync) => sync
                 ? child
                 : AnimatedOpacity(

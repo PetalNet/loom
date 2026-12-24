@@ -57,7 +57,7 @@ Stream<String> monitorSync({
       heartbeat?.cancel();
       // Sync ended on purpose and says nothing more: silence is not a lost
       // connection, and reconnecting would only hide why it stopped.
-      if (status == staleKeys) return;
+      if (syncEnded(status)) return;
       // Allow the native 90s request deadline and a full 30s backoff.
       heartbeat = Timer(const Duration(seconds: 130), () => lost(attempt));
     }

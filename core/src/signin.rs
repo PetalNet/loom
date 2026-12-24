@@ -26,8 +26,11 @@
 //!   `auth_metadata`, or its own `/login/sso/redirect`. The homeserver and
 //!   every endpoint are `https`, or plain `http` on this machine itself (a
 //!   development server).
-//! - No request follows a redirect to a plain `http` address elsewhere, and
-//!   no discovery moves a sign-in to one.
+//! - No answer of a server, a redirect or a login's included, leads to a
+//!   plain `http` or private address the person did not type:
+//!   [`may_lead_to`]. A sign-in in the browser uses no plain `http` at all,
+//!   but on this machine itself.
+//! - The page opened is on the server the person was shown.
 //! - An answer that names its issuer (RFC 9207) must name this sign-in's.
 //! - Codes and tokens are kept out of errors and logs.
 
@@ -134,7 +137,7 @@ fn is_loopback(url: &Url) -> bool {
 
 /// Whether what is sent to `url` is safe from the network: `https`, or
 /// plain `http` that never leaves this machine.
-pub(crate) fn is_private(url: &Url) -> bool {
+pub(crate) fn is_sealed(url: &Url) -> bool {
     url.scheme() == "https" || (url.scheme() == "http" && is_loopback(url))
 }
 
@@ -167,13 +170,67 @@ async fn probe(homeserver: &str) -> Result<Client> {
     builder.build().await.sdk().context("discovery")
 }
 
-/// A page to send the user to is `https`. Plain `http` is taken only on
-/// this machine, and only when the homeserver is there too (a development
-/// server).
-fn check_page(page: &Url, homeserver: &Url) -> Result<()> {
+/// Whether `url` is on a machine or network of the person's own, as far as
+/// its text says: a private address, or a name only such a network has.
+fn is_nearby(url: &Url) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    let v4 = |ip: Ipv4Addr| {
+        let [a, b, ..] = ip.octets();
+        ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            // Shared address space (RFC 6598), as VPNs use.
+            || (a == 100 && (64..128).contains(&b))
+    };
+    let Some(host) = url.host_str() else {
+        return true;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse() {
+        Ok(IpAddr::V4(ip)) => v4(ip),
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.to_ipv4_mapped().is_some_and(v4)
+        }
+        Err(_) => {
+            let host = host.trim_end_matches('.');
+            !host.contains('.')
+                || ["localhost", "local", "internal", "lan", "home.arpa"]
+                    .iter()
+                    .any(|zone| host.strip_suffix(zone).is_some_and(|h| h.ends_with('.')))
+        }
+    }
+}
+
+/// Whether an address some server gave may be used, where `chosen` is the
+/// one already settled on: what the person typed for a homeserver, the
+/// homeserver for its sign-in page and endpoints, the last hop for a
+/// redirect. It is the same origin, or the same host over `https`, or an
+/// `https` server that is not [`is_nearby`]. So nothing a server says leads
+/// to a plain `http` or private address the person did not choose.
+pub(crate) fn may_lead_to(chosen: &Url, given: &Url) -> bool {
+    chosen.origin() == given.origin() && matches!(given.scheme(), "http" | "https")
+        || given.scheme() == "https" && (given.host_str() == chosen.host_str() || !is_nearby(given))
+}
+
+/// A page or endpoint of a sign-in: see [`may_lead_to`], and nothing at all
+/// in the clear.
+pub(crate) fn check_page(page: &Url, homeserver: &Url) -> Result<()> {
     ensure!(
-        page.scheme() == "https" || (is_private(page) && is_loopback(homeserver)),
+        is_sealed(page) && may_lead_to(homeserver, page),
         "browser sign-in: the server's sign-in page is not https"
+    );
+    Ok(())
+}
+
+fn check_shown(page: &Url, shown: &str) -> Result<()> {
+    ensure!(
+        host_of(page).as_deref() == Some(shown),
+        "browser sign-in: the page is not on the server that was shown"
     );
     Ok(())
 }
@@ -201,113 +258,106 @@ fn metadata(redirect: &Url, client_uri: &Url, web: bool) -> Result<Raw<ClientMet
 /// which an OAuth server shows the user and checks `redirect` against.
 /// `provider` picks one of `LoginServer::providers`.
 ///
+/// `shown` is [`crate::LoginServer::page`], the server the person was told
+/// takes the sign-in: a page anywhere else is refused.
+///
 /// Replaces any sign-in still waiting.
 pub async fn begin(
     data_dir: &Path,
     homeserver: &str,
+    shown: &str,
     redirect: &str,
     client_uri: &str,
     web: bool,
     provider: Option<&str>,
 ) -> Result<String> {
     let turn = cancel_all();
-    let begun = begin_as(
-        turn, data_dir, homeserver, redirect, client_uri, web, provider,
-    );
+    let begun = async move {
+        let redirect = Url::parse(redirect).context("browser sign-in: redirect")?;
+        ensure!(
+            redirect.query().is_none()
+            && redirect.fragment().is_none()
+            // An app's own scheme, or a page nothing on the network reads.
+            && (redirect.scheme() != "http" || is_loopback(&redirect)),
+            "browser sign-in: redirect"
+        );
+        let client_uri = Url::parse(client_uri).context("browser sign-in: client")?;
+        let server = Url::parse(homeserver).context("discovery")?;
+        ensure!(
+            is_sealed(&server),
+            "browser sign-in: the homeserver is not https"
+        );
+        let probe = probe(homeserver).await?;
+
+        // OAuth or nothing, once the server advertises it: see the module's
+        // rules. `provider` only chooses among `m.login.sso` providers.
+        if oauth_page(&probe).await?.is_some() {
+            return begin_oauth(
+                turn,
+                data_dir,
+                homeserver,
+                shown,
+                &redirect,
+                &client_uri,
+                web,
+            )
+            .await;
+        }
+
+        ensure!(is_sealed(&redirect), SSO_NEEDS_A_PAGE);
+        let state = CsrfToken::new_random().into_secret();
+        let mut back = redirect;
+        back.query_pairs_mut().append_pair("state", &state);
+        let url = probe
+            .matrix_auth()
+            .get_sso_login_url(back.as_str(), provider)
+            .await
+            .sdk()
+            .context("m.login.sso")?;
+        let page = Url::parse(&url).context("m.login.sso")?;
+        check_page(&page, &server)?;
+        check_shown(&page, shown)?;
+        ensure!(
+            page.origin() == server.origin(),
+            "browser sign-in: the sign-in page is not on the homeserver"
+        );
+        wait(
+            turn,
+            Pending {
+                state,
+                issuer: None,
+                flow: Flow::Sso {
+                    homeserver: homeserver.to_owned(),
+                },
+                data_dir: data_dir.to_path_buf(),
+                started: Instant::now(),
+            },
+        )?;
+        Ok(url)
+    };
     // The SDK retries a server's errors for ever.
     matrix_sdk_common::timeout::timeout(begun, BEGIN_PATIENCE)
         .await
         .map_err(|_| anyhow!("browser sign-in: the server timed out"))?
 }
 
-async fn begin_as(
-    turn: u64,
-    data_dir: &Path,
-    homeserver: &str,
-    redirect: &str,
-    client_uri: &str,
-    web: bool,
-    provider: Option<&str>,
-) -> Result<String> {
-    let redirect = Url::parse(redirect).context("browser sign-in: redirect")?;
-    ensure!(
-        redirect.query().is_none()
-            && redirect.fragment().is_none()
-            // An app's own scheme, or a page nothing on the network reads.
-            && (redirect.scheme() != "http" || is_loopback(&redirect)),
-        "browser sign-in: redirect"
-    );
-    let client_uri = Url::parse(client_uri).context("browser sign-in: client")?;
-    let server = Url::parse(homeserver).context("discovery")?;
-    ensure!(
-        is_private(&server),
-        "browser sign-in: the homeserver is not https"
-    );
-    let probe = probe(homeserver).await?;
-
-    // OAuth or nothing, once the server advertises it: see the module's
-    // rules. `provider` only chooses among `m.login.sso` providers.
-    if oauth_page(&probe).await?.is_some() {
-        return begin_oauth(
-            turn,
-            data_dir,
-            homeserver,
-            &server,
-            &redirect,
-            &client_uri,
-            web,
-        )
-        .await;
-    }
-
-    ensure!(is_private(&redirect), SSO_NEEDS_A_PAGE);
-    let state = CsrfToken::new_random().into_secret();
-    let mut back = redirect;
-    back.query_pairs_mut().append_pair("state", &state);
-    let url = probe
-        .matrix_auth()
-        .get_sso_login_url(back.as_str(), provider)
-        .await
-        .sdk()
-        .context("m.login.sso")?;
-    let page = Url::parse(&url).context("m.login.sso")?;
-    check_page(&page, &server)?;
-    ensure!(
-        page.origin() == server.origin(),
-        "browser sign-in: the sign-in page is not on the homeserver"
-    );
-    wait(
-        turn,
-        Pending {
-            state,
-            issuer: None,
-            flow: Flow::Sso {
-                homeserver: homeserver.to_owned(),
-            },
-            data_dir: data_dir.to_path_buf(),
-            started: Instant::now(),
-        },
-    )?;
-    Ok(url)
-}
-
 async fn begin_oauth(
     turn: u64,
     data_dir: &Path,
     homeserver: &str,
-    server: &Url,
+    shown: &str,
     redirect: &Url,
     client_uri: &Url,
     web: bool,
 ) -> Result<String> {
+    let server = &Url::parse(homeserver).context("discovery")?;
     // Given up on already: the store may be a newer sign-in's by now.
     ensure!(is_latest(turn), REPLACED);
     let store = disk::fresh_store(data_dir);
     let (client, crypto_store) = build_client(data_dir, &store, homeserver, true).await?;
-    // For an `https` homeserver the SDK has already refused metadata with
-    // any endpoint that is not `https`. It checks nothing for an `http`
-    // one, so the same rule is applied here to the development case: codes,
-    // the PKCE verifier and tokens go to these addresses.
+    // Codes, the PKCE verifier and tokens go to these addresses. The SDK
+    // checks only that they are `https`, and nothing for a development
+    // server's.
     let found = client
         .oauth()
         .server_metadata()
@@ -322,10 +372,7 @@ async fn begin_oauth(
         found.registration_endpoint.as_ref(),
     ];
     for endpoint in endpoints.into_iter().flatten() {
-        ensure!(
-            endpoint.scheme() == "https" || (is_private(endpoint) && is_loopback(server)),
-            "browser sign-in: the server's sign-in page is not https"
-        );
+        check_page(endpoint, server)?;
     }
     let issuer = found.issuer;
     // The SDK reads the endpoints from this homeserver's `auth_metadata`,
@@ -344,6 +391,7 @@ async fn begin_oauth(
         .sdk()
         .context("oauth")?;
     check_page(&data.url, server)?;
+    check_shown(&data.url, shown)?;
     wait(
         turn,
         Pending {
@@ -488,13 +536,13 @@ pub async fn finish(callback: &str, device_name: &str) -> Result<(LoomClient, St
                 Err(anyhow!("m.login.sso: the server sent no login token"))
             } else {
                 LoomClient::login(&data_dir, &homeserver, |c| async move {
-                    Ok(c.matrix_auth()
+                    c.matrix_auth()
                         .login_token(token)
                         .initial_device_display_name(device_name)
                         .send()
                         .await
                         .sdk()
-                        .context("m.login.token")?)
+                        .context("m.login.token")
                 })
                 .await
             }
@@ -761,6 +809,11 @@ mod tests {
         dir
     }
 
+    /// The host a mock server's own sign-in page is on.
+    fn shown(server: &str) -> String {
+        host_of(&Url::parse(server).unwrap()).unwrap()
+    }
+
     fn param(url: &str, key: &str) -> Option<String> {
         Url::parse(url)
             .unwrap()
@@ -877,9 +930,17 @@ mod tests {
             .await;
         let data = dir("oauth");
 
-        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         // The page is the one this homeserver's own metadata names, and the
         // request proves itself with PKCE.
         assert!(url.starts_with(&format!("{}/oauth2/authorize?", server.uri())));
@@ -969,9 +1030,17 @@ mod tests {
             .mount(server.server())
             .await;
         let data = dir("scrub");
-        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let state = param(&url, "state").unwrap();
         let e = finish(&format!("code=secret-code-123&state={state}"), "Loom")
             .await
@@ -1009,6 +1078,7 @@ mod tests {
         let url = begin(
             &data,
             &server.uri(),
+            &shown(&server.uri()),
             WEB_REDIRECT,
             HOME,
             true,
@@ -1058,14 +1128,30 @@ mod tests {
             param(&back, "state").unwrap()
         };
         let first = state_of(
-            begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
-                .await
-                .unwrap(),
+            begin(
+                &data,
+                &server.uri(),
+                &shown(&server.uri()),
+                WEB_REDIRECT,
+                HOME,
+                true,
+                Some("a"),
+            )
+            .await
+            .unwrap(),
         );
         let second = state_of(
-            begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
-                .await
-                .unwrap(),
+            begin(
+                &data,
+                &server.uri(),
+                &shown(&server.uri()),
+                WEB_REDIRECT,
+                HOME,
+                true,
+                Some("a"),
+            )
+            .await
+            .unwrap(),
         );
         assert_ne!(first, second);
         let late = finish(&format!("loginToken=t&state={first}"), "Loom").await;
@@ -1115,7 +1201,16 @@ mod tests {
             "http://loom.example/signin.html",
             "not a url",
         ] {
-            let e = begin(&data, &server.uri(), redirect, HOME, false, Some("a")).await;
+            let e = begin(
+                &data,
+                &server.uri(),
+                &shown(&server.uri()),
+                redirect,
+                HOME,
+                false,
+                Some("a"),
+            )
+            .await;
             assert!(e.is_err(), "{redirect}");
         }
         // A homeserver reached in the clear is refused before anything is
@@ -1123,6 +1218,7 @@ mod tests {
         let e = begin(
             &data,
             "http://matrix.example.org",
+            "matrix.example.org",
             WEB_REDIRECT,
             HOME,
             true,
@@ -1145,9 +1241,17 @@ mod tests {
         oauth.mock_registration().ok().mount().await;
         oauth.mock_token().ok().mount().await;
         let data = dir("adopt");
-        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let state = param(&url, "state").unwrap();
         let (loom, record) = finish(&format!("code=c&state={state}"), "Loom")
             .await
@@ -1202,7 +1306,16 @@ mod tests {
         flows(&server, json!([{ "type": "m.login.sso" }])).await;
         let data = dir("downgrade");
         for redirect in [REDIRECT, WEB_REDIRECT] {
-            let e = begin(&data, &server.uri(), redirect, HOME, false, None).await;
+            let e = begin(
+                &data,
+                &server.uri(),
+                &shown(&server.uri()),
+                redirect,
+                HOME,
+                false,
+                None,
+            )
+            .await;
             assert!(e.is_err(), "{redirect}: {e:?}");
             assert!(nothing_waits());
         }
@@ -1241,7 +1354,16 @@ mod tests {
         let data = dir("unreadable");
         for server in [&server, &bare] {
             for provider in [None, Some("oidc-example")] {
-                let e = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, provider).await;
+                let e = begin(
+                    &data,
+                    &server.uri(),
+                    &shown(&server.uri()),
+                    WEB_REDIRECT,
+                    HOME,
+                    true,
+                    provider,
+                )
+                .await;
                 assert!(e.is_err(), "{e:?}");
                 assert!(nothing_waits());
             }
@@ -1266,6 +1388,7 @@ mod tests {
         let url = begin(
             &data,
             &server.uri(),
+            &shown(&server.uri()),
             WEB_REDIRECT,
             HOME,
             true,
@@ -1295,10 +1418,28 @@ mod tests {
         server.mock_versions().ok().mount().await;
         no_oauth(&server).await;
         let data = dir("scheme");
-        let e = begin(&data, &server.uri(), REDIRECT, HOME, false, Some("a")).await;
+        let e = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            Some("a"),
+        )
+        .await;
         assert!(e.is_err(), "{e:?}");
         assert!(nothing_waits());
-        let ok = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a")).await;
+        let ok = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            WEB_REDIRECT,
+            HOME,
+            true,
+            Some("a"),
+        )
+        .await;
         assert!(ok.is_ok(), "{ok:?}");
         cancel();
         let _ = std::fs::remove_dir_all(data);
@@ -1311,9 +1452,17 @@ mod tests {
         server.mock_versions().ok().mount().await;
         no_oauth(&server).await;
         let data = dir("late");
-        let url = begin(&data, &server.uri(), WEB_REDIRECT, HOME, true, Some("a"))
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            WEB_REDIRECT,
+            HOME,
+            true,
+            Some("a"),
+        )
+        .await
+        .unwrap();
         let state = param(&param(&url, "redirectUrl").unwrap(), "state").unwrap();
         {
             let mut slot = PENDING.0.lock().unwrap();
@@ -1341,9 +1490,17 @@ mod tests {
         oauth.mock_registration().ok().mount().await;
         oauth.mock_token().ok().never().mount().await;
         let data = dir("issuer");
-        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let state = param(&url, "state").unwrap();
         let e = finish(
             &format!("code=c&state={state}&iss=https%3A%2F%2Fother.example%2F"),
@@ -1371,9 +1528,17 @@ mod tests {
         oauth.mock_registration().ok().mount().await;
         oauth.mock_token().ok().mount().await;
         let data = dir("spelling");
-        let url = begin(&data, &server.uri(), REDIRECT, HOME, false, None)
-            .await
-            .unwrap();
+        let url = begin(
+            &data,
+            &server.uri(),
+            &shown(&server.uri()),
+            REDIRECT,
+            HOME,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         let state = param(&url, "state").unwrap();
         let iss = server.uri().replace(':', "%3A").replace('/', "%2F");
         let done = finish(&format!("code=c&state={state}&iss={iss}"), "Loom").await;
@@ -1410,19 +1575,65 @@ mod tests {
         }
     }
 
-    /// A server's own discovery cannot move the sign-in, password included,
-    /// to a homeserver reached in the clear.
+    /// What a server says never leads to an address in the clear, or on the
+    /// person's own network, that they did not choose.
+    #[test]
+    fn a_server_leads_only_where_the_person_chose_or_to_a_public_https_one() {
+        for (chosen, given, may) in [
+            ("https://a.example.org", "https://b.example.net", true),
+            ("https://a.example.org", "http://a.example.org", false),
+            ("https://a.example.org", "http://b.example.net", false),
+            ("https://a.example.org", "javascript:alert(1)", false),
+            ("http://a.example.org", "http://a.example.org/x", true),
+            ("http://a.example.org", "http://a.example.org:81", false),
+            ("http://a.example.org", "http://b.example.net", false),
+            ("http://a.example.org", "https://a.example.org", true),
+            ("http://10.1.2.3:8008", "http://10.1.2.3:8008/", true),
+            ("http://10.1.2.3:8008", "http://10.1.2.4:8008", false),
+            ("http://10.1.2.3:8008", "https://10.1.2.4", false),
+            ("http://127.0.0.1:1", "http://127.0.0.1:2", false),
+            ("https://a.example.org", "https://192.168.1.1", false),
+            ("https://a.example.org", "https://100.100.1.1", false),
+            ("https://a.example.org", "https://[::1]", false),
+            ("https://a.example.org", "https://[fd00::1]", false),
+            ("https://a.example.org", "https://[::ffff:10.0.0.1]", false),
+            ("https://a.example.org", "https://0x7f.1", false),
+            ("https://a.example.org", "https://router", false),
+            ("https://a.example.org", "https://router.local.", false),
+            ("https://a.example.org", "https://1.1.1.1", true),
+        ] {
+            let url = |s: &str| Url::parse(s).unwrap();
+            assert_eq!(
+                may_lead_to(&url(chosen), &url(given)),
+                may,
+                "{chosen} to {given}"
+            );
+        }
+    }
+
+    /// The page the server gives when the browser is about to open must be
+    /// on the server the person was shown, for either flow.
     #[tokio::test]
-    async fn discovery_does_not_move_a_sign_in_into_the_clear() {
-        let server = MatrixMockServer::new().await;
-        Mock::given(path("/.well-known/matrix/client"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "m.homeserver": { "base_url": "http://matrix.example.org" },
-            })))
-            .mount(server.server())
-            .await;
-        let e = crate::discover_login("", &server.uri()).await.unwrap_err();
-        assert!(e.to_string().contains("not https"), "{e:#}");
+    async fn a_page_on_another_server_than_was_shown_is_not_opened() {
+        let _turn = TURN.lock().await;
+        let oauth = MatrixMockServer::new().await;
+        oauth.mock_versions().ok().mount().await;
+        oauth.oauth().mock_server_metadata().ok().mount().await;
+        oauth.oauth().mock_registration().ok().mount().await;
+        let sso = MatrixMockServer::new().await;
+        sso.mock_versions().ok().mount().await;
+        no_oauth(&sso).await;
+        let data = dir("shown");
+        for server in [&oauth, &sso] {
+            for wrong in ["matrix.example.org", "", "127.0.0.1"] {
+                let e = begin(&data, &server.uri(), wrong, WEB_REDIRECT, HOME, true, None)
+                    .await
+                    .unwrap_err();
+                assert!(e.to_string().contains("that was shown"), "{e:#}");
+                assert!(nothing_waits());
+            }
+        }
+        let _ = std::fs::remove_dir_all(data);
     }
 
     /// A lookup made while someone types may not wait for ever on whatever
@@ -1498,11 +1709,23 @@ mod tests {
         no_oauth(&quick).await;
         let data = dir("late-begin");
         let (slow, quick) = (slow.uri(), quick.uri());
-        let (older, newer) =
-            tokio::join!(begin(&data, &slow, WEB_REDIRECT, HOME, true, None), async {
+        let slow_page = shown(&slow);
+        let (older, newer) = tokio::join!(
+            begin(&data, &slow, &slow_page, WEB_REDIRECT, HOME, true, None),
+            async {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                begin(&data, &quick, WEB_REDIRECT, HOME, true, None).await
-            });
+                begin(
+                    &data,
+                    &quick,
+                    &shown(&quick),
+                    WEB_REDIRECT,
+                    HOME,
+                    true,
+                    None,
+                )
+                .await
+            }
+        );
         assert!(older.is_err(), "{older:?}");
         let state = param(&param(&newer.unwrap(), "redirectUrl").unwrap(), "state").unwrap();
         assert!(claim(&state).is_some());
@@ -1548,5 +1771,59 @@ mod tests {
         let got = keeper.newer_than(Some(ours.clone())).unwrap();
         assert_eq!(got.access_token, "ours");
         assert!(keeper.newer_than(Some(ours)).is_none());
+    }
+
+    /// Typing one plain http address does not let its discovery name
+    /// another, nor a private address nobody typed.
+    #[tokio::test]
+    async fn discovery_never_moves_to_a_clear_or_private_address_nobody_typed() {
+        for elsewhere in [
+            "http://127.0.0.2:8008",
+            "http://192.168.7.7:8008",
+            "http://matrix.example.org",
+            "https://192.168.7.7",
+            "https://localhost",
+            "https://matrix.local",
+        ] {
+            let server = MatrixMockServer::new().await;
+            Mock::given(path("/.well-known/matrix/client"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "m.homeserver": { "base_url": elsewhere },
+                })))
+                .mount(server.server())
+                .await;
+            let e = crate::discover_login("", &server.uri()).await.unwrap_err();
+            assert!(
+                e.to_string().contains("not one you typed"),
+                "{elsewhere}: {e:#}"
+            );
+        }
+    }
+
+    /// Nor does the answer to a login, which the SDK would otherwise follow.
+    #[tokio::test]
+    async fn a_login_answer_does_not_move_the_session_to_another_server() {
+        let _turn = TURN.lock().await;
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "user_id": "@quill:example.org",
+                "device_id": "QUILLDEVICE",
+                "access_token": "made-up",
+                "well_known": { "m.homeserver": { "base_url": "http://matrix.example.org" } },
+            })))
+            .mount(server.server())
+            .await;
+        let data = dir("moved");
+        let (loom, record) =
+            LoomClient::login_password(&data, &server.uri(), "quill", "made-up", "Loom")
+                .await
+                .unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&record).unwrap();
+        assert_eq!(saved["homeserver"], format!("{}/", server.uri()));
+        loom.stop().await;
+        let _ = std::fs::remove_dir_all(data);
     }
 }

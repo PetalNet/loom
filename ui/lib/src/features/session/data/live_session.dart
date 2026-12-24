@@ -66,17 +66,25 @@ class LiveSession
 
   static void Function()? _stopKeeping;
 
-  /// For a sign-out: nothing more is written to the saved record.
-  static void stopKeepingRecord() {
+  /// The write of a renewed record that is under way, if any.
+  static Future<void>? _keeping;
+
+  /// For a sign-out: once this completes, nothing more is written to the
+  /// saved record. Sealing takes a moment, and a write that ended after the
+  /// record was removed would put the account back.
+  static Future<void> stopKeepingRecord() async {
     _stopKeeping?.call();
     _stopKeeping = null;
+    await _keeping;
   }
 
   /// An OAuth session's tokens are renewed every few minutes, and the saved
   /// record with them (#255): the old one no longer signs in. On the web
   /// another tab may renew first; this one then takes that tab's record.
-  /// The newest handle of this isolate keeps the record.
+  /// The newest handle of this isolate keeps the record. Elsewhere the core
+  /// writes it itself, once for every isolate (`TokenKeeper`).
   static void _keepRecord(rust.LoomSession session) {
+    if (!kIsWeb) return;
     _stopKeeping?.call();
     rust.SubscriptionCancellation? stop;
     var stopped = false;
@@ -88,22 +96,25 @@ class LiveSession
     };
     unawaited(() async {
       try {
-        final dir = await _dir;
-        final signal = stop = await rust.SubscriptionCancellation.create();
+        final String dir = await _dir;
+        final rust.SubscriptionCancellation signal = stop =
+            await rust.SubscriptionCancellation.create();
         if (stopped) return await signal.cancel();
         unwatch = onSessionRecordSaved(
           dir,
           (record) => session.adoptSessionRecord(record: record).ignore(),
         );
-        await for (final record in session.sessionRecords(
+        await for (final String record in session.sessionRecords(
           cancellation: signal,
         )) {
           if (stopped) break;
-          await writeSessionRecord(dir, record);
+          final Future<void> write = writeSessionRecord(dir, record);
+          _keeping = write.then((_) {}, onError: (Object _) {});
+          await write;
         }
       } on Object catch (e) {
         // The session still works; only its next start is at risk.
-        consoleError("Session record not kept: $e");
+        consoleError("Session record not kept: ${e.runtimeType}");
       }
     }());
   }
@@ -245,21 +256,24 @@ class LiveSession
   static const _notOurs = "not a callback this app is waiting for";
 
   /// Sign-in on the homeserver's own web page: OAuth where the server has
-  /// it, else `m.login.sso`, through [provider] if one was chosen. Call at
+  /// it, else `m.login.sso`, through [provider] if one was chosen, and only
+  /// if its page is on [shown]. Call at
   /// once from the tap that asks for it. Waits for the browser to come
   /// back, until [cancelBrowser]; then throws [BrowserSignInCancelled].
   static Future<LiveSession> browser({
     required String homeserver,
+    required String shown,
     String? provider,
   }) async {
     _trip?.close();
-    final trip = _trip = BrowserTrip.start();
+    final BrowserTrip trip = _trip = BrowserTrip.start();
     try {
       await _init;
-      final dir = await _dir;
-      final url = await rust.browserSignInUrl(
+      final String dir = await _dir;
+      final String url = await rust.browserSignInUrl(
         dataDir: dir,
         homeserver: homeserver,
+        shown: shown,
         redirect: trip.redirect,
         clientUri: trip.clientUri,
         web: kIsWeb,
@@ -268,7 +282,7 @@ class LiveSession
       // Given up on while the core was asking the server.
       if (trip.closed) throw const BrowserSignInCancelled();
       await trip.open(url);
-      await for (final callback in trip.callbacks) {
+      await for (final String callback in trip.callbacks) {
         try {
           return await _signedIn(
             await rust.browserSignInFinish(

@@ -567,6 +567,9 @@ pub struct LoginServer {
     pub password: bool,
     /// The server signs in on its own web page: `browser_sign_in_url`.
     pub browser: bool,
+    /// The server that page is on, to show before it opens and to hand to
+    /// `browser_sign_in_url`; None without one.
+    pub page: Option<String>,
     /// Providers to offer one button each for; empty for a single button.
     pub providers: Vec<SsoProvider>,
 }
@@ -578,6 +581,7 @@ pub async fn discover_login(user: String, homeserver: String) -> Result<LoginSer
             homeserver: s.homeserver,
             password: s.password,
             browser: s.browser,
+            page: s.page,
             providers: s
                 .providers
                 .into_iter()
@@ -591,10 +595,12 @@ pub async fn discover_login(user: String, homeserver: String) -> Result<LoginSer
 /// Starts a sign-in on the homeserver's own web page (OAuth, else
 /// `m.login.sso`) and returns the URL to open in the browser. `redirect` is
 /// where the browser comes back to and `client_uri` the app's home page;
-/// `web` says the app is the web app. See `loom_core::signin`.
+/// `web` says the app is the web app. `shown` is the `LoginServer::page` the
+/// person was shown: a page on any other server is refused. See `loom_core::signin`.
 pub async fn browser_sign_in_url(
     data_dir: String,
     homeserver: String,
+    shown: String,
     redirect: String,
     client_uri: String,
     web: bool,
@@ -604,6 +610,7 @@ pub async fn browser_sign_in_url(
         loom_core::signin::begin(
             data_dir.as_ref(),
             &homeserver,
+            &shown,
             &redirect,
             &client_uri,
             web,
