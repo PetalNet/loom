@@ -2,6 +2,8 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/gestures.dart" show kDoubleTapTimeout;
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
@@ -15,6 +17,7 @@ import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
 import "../../people/application/ignored.dart";
+import "../../people/application/room_admin.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -48,7 +51,21 @@ part "message_dialogs.g.dart";
 )
 class MessageDialogs extends _$MessageDialogs {
   @override
-  void build() => ref.onDispose(() => _tapTimeout?.cancel());
+  void build() {
+    ref.onDispose(() {
+      _tapTimeout?.cancel();
+      _tapTarget = null;
+    });
+    // Kept loaded for the message menu, which opens without waiting.
+    final (LoomSession session, IList<String> rooms) = ref.watch(
+      currentChatProvider.select(
+        (c) => (c.session, IList(c.person.routes.map((r) => r.roomId))),
+      ),
+    );
+    for (final room in rooms) {
+      ref.listen(roomPowersProvider((session, room)), (_, _) {});
+    }
+  }
 
   LoomSession get _session => ref.read(currentChatProvider).session;
   Contact get _person => ref.read(currentChatProvider).person;
@@ -150,6 +167,11 @@ class MessageDialogs extends _$MessageDialogs {
       ref.read(controlProvider(_session)),
       roomScope(e.roomId),
     ).quick;
+    // What the room's power levels let this account change (#245). Read
+    // again behind the menu, so a role given or taken shows next time.
+    final (LoomSession, String) key = (_session, e.roomId);
+    final RoomPowers? powers = ref.read(roomPowersProvider(key)).value;
+    ref.invalidate(roomPowersProvider(key));
     final MessageChoice? picked = await showMessageMenu(
       context,
       event: e,
@@ -166,10 +188,18 @@ class MessageDialogs extends _$MessageDialogs {
           // By its kind: a poll from an older offline cache has no answers.
           e.kind != "poll" &&
           adapter.canChange(e, unsend: false) &&
-          _actions.carries(e.roomId, (r) => r.edits),
+          _actions.carries(e.roomId, (r) => r.edits) &&
+          (powers?.canEdit ?? true),
       delete:
           adapter.canChange(e, unsend: true) &&
-          _actions.carries(e.roomId, (r) => r.deletes),
+          _actions.carries(e.roomId, (r) => r.deletes) &&
+          (powers?.canDeleteOwn ?? true),
+      // A moderator's delete, for everyone: only where the room gives this
+      // account the power, which the core never says of a bridge's room.
+      // Not by the network the inbox lists the room under: a member's own
+      // profile can sway that, and would take the delete away.
+      deleteOther:
+          e.delivery == Delivery.received && (powers?.canDeleteOthers ?? false),
       hide: !adapter.readOnly,
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
       pinned: _actions.pinned(e),
@@ -211,7 +241,9 @@ class MessageDialogs extends _$MessageDialogs {
       case MessageAction.delete:
         final Network net = _actions.network(e.roomId);
         final bool ok = await context.confirm(
-          title: "Delete this message?",
+          title: own
+              ? "Delete this message?"
+              : "Delete ${e.sender ?? "this person"}'s message?",
           action: "Delete",
           icon: Symbols.delete_rounded,
           subject: Align(
@@ -226,7 +258,9 @@ class MessageDialogs extends _$MessageDialogs {
             ),
           ),
           network: net,
-          note: adapter.removalNotice(net),
+          note: own
+              ? adapter.removalNotice(net)
+              : "Deleted for everyone in this room. This can't be undone.",
         );
         if (!ok || !ref.mounted) return;
         await _actions.remove(e);

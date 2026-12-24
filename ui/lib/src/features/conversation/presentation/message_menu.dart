@@ -192,6 +192,10 @@ Future<MessageChoice?> showMessageMenu(
   bool reply = true,
   bool edit = true,
   bool delete = true,
+
+  /// Someone else's message this account may delete for everyone: a
+  /// moderator in a Matrix room (#245).
+  bool deleteOther = false,
   bool save = false,
   bool moreReactions = true,
   List<String> shortcuts = quickReactions,
@@ -220,6 +224,13 @@ Future<MessageChoice?> showMessageMenu(
         Symbols.delete_rounded,
         "Delete for me",
         MessageAction.hide,
+        danger: true,
+      ),
+    if (!own && deleteOther)
+      const MenuEntry(
+        Symbols.delete_forever_rounded,
+        "Delete for everyone",
+        MessageAction.delete,
         danger: true,
       ),
     if (!own && ignore)

@@ -80,7 +80,7 @@ final class MessageDialogsProvider
   }
 }
 
-String _$messageDialogsHash() => r'24e272df89eee3e9218fb3dbe9f012a0b54ce939';
+String _$messageDialogsHash() => r'c319fd84c6d80c1dccdfc2231e7a8b5108e6ea95';
 
 /// What a message opens over the chat: its menu, the reaction picker, the
 /// lightbox. They belong to the page, not to the row, which may scroll away

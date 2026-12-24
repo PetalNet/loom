@@ -318,11 +318,11 @@ async fn stored(room: &Room) -> Result<BTreeSet<(OwnedUserId, bool)>> {
 }
 
 /// Everyone the server says is in a room.
-struct Present {
+pub(crate) struct Present {
     /// Who is joined (true) or invited (false), by events the SDK can read.
-    people: BTreeSet<(OwnedUserId, bool)>,
+    pub people: BTreeSet<(OwnedUserId, bool)>,
     /// The state keys of the joined and invited whose events it cannot.
-    unreadable: Vec<String>,
+    pub unreadable: Vec<String>,
 }
 
 /// Who is in the room as the server answers now. Who an event is about, and
@@ -330,7 +330,7 @@ struct Present {
 /// the SDK cannot read otherwise, such as one with a name that is no text,
 /// is there all the same. An event that does not say even that is an error:
 /// nobody knows who it stands for.
-async fn on_server(room: &Room) -> Result<Present> {
+pub(crate) async fn on_server(room: &Room) -> Result<Present> {
     use matrix_sdk::ruma::{
         api::client::membership::get_member_events::v3::Request,
         events::room::member::MembershipState,

@@ -1405,6 +1405,10 @@ echo "$sheets sheets written to $out"''';
   @override
   DeviceVerification? get verification => null;
   @override
+  RoomStarter? get roomStarter => null;
+  @override
+  RoomModerator? get moderator => null;
+  @override
   bool get receivesPushes => false;
   @override
   bool get storesOnDevice => false;

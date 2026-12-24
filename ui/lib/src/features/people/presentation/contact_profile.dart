@@ -42,6 +42,7 @@ import "../../verification/presentation/verify_person.dart";
 import "../application/address_book.dart";
 import "../application/ignored.dart";
 import "../application/people.dart";
+import "../application/room_admin.dart";
 import "../domain/people_book.dart";
 import "call_menu.dart";
 import "contact_backdrop.dart";
@@ -50,6 +51,7 @@ import "contact_link_page.dart";
 import "contact_media_viewer.dart";
 import "contact_search_page.dart";
 import "room_details.dart";
+import "room_settings_page.dart";
 import "start_chat_card.dart";
 
 Future<void> openContactProfile(
@@ -125,6 +127,9 @@ enum _TopAction {
 
   /// Everyone in a group, each with their own menu (#252).
   people,
+
+  /// A Matrix room's access settings and bans (#245).
+  roomSettings,
   sharedMedia,
 
   /// Changes to a Matrix group that reach everyone in it, each offered only
@@ -774,6 +779,18 @@ class _ProfileState extends ConsumerState<_Profile> {
         ? _commonGroups(p: p, book: book, handles: handles)
         : const <RoomSummary>[];
 
+    // A Matrix group this account can run has settings (#245); a bridged
+    // one, or one it has no power in, shows no way in. Whether it is
+    // Matrix's own is the core's answer, from room state a member can't
+    // make up, not the network the inbox lists it under.
+    final RoomPowers? powers = person || newestRoute == null
+        ? null
+        : ref
+              .watch(
+                roomPowersProvider((widget.session, newestRoute.route.roomId)),
+              )
+              .value;
+    final bool roomSettings = hasRoomSettings(powers);
     final int? groupMemberCount = !person && newestRoute != null
         ? ref
               .watch(
@@ -788,6 +805,11 @@ class _ProfileState extends ConsumerState<_Profile> {
     // whether it is encrypted and can be renamed, invited to or left from
     // here; a bridged group still shows its topic.
     final Endpoint? groupRoute = person ? null : newestRoute?.route;
+    // The network it is listed under only stands in until the core has said,
+    // or where it can't: a member's profile can change that listing.
+    final bool matrixGroup =
+        groupRoute != null &&
+        (powers?.native ?? groupRoute.network == Network.matrix);
     final Endpoint? directRoute = !person
         ? null
         : p.routes
@@ -808,11 +830,7 @@ class _ProfileState extends ConsumerState<_Profile> {
               .watch(roomDetailsProvider((widget.session, groupRoute.roomId)))
               .value;
     final bool ownGroup =
-        control != null &&
-        groupRoute != null &&
-        groupRoute.network == Network.matrix &&
-        groupRow != null &&
-        !groupRow.invite;
+        control != null && matrixGroup && groupRow != null && !groupRow.invite;
     final bool canRename = ownGroup && (roomDetails?.canRename ?? false);
     final bool canSetPhoto = ownGroup && (roomDetails?.canSetAvatar ?? false);
     final bool canInvite = ownGroup && (roomDetails?.canInvite ?? false);
@@ -1045,7 +1063,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                     RoomAboutCard(
                       session: widget.session,
                       roomId: groupRoute.roomId,
-                      encryption: groupRoute.network == Network.matrix,
+                      encryption: matrixGroup,
                       padding: const EdgeInsets.only(bottom: 16),
                     ),
 
@@ -1360,8 +1378,19 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 context,
                                 session: widget.session,
                                 room: newestRoute.route.roomId,
-                                matrix:
-                                    newestRoute.route.network == Network.matrix,
+                                matrix: matrixGroup,
+                              ),
+                            );
+                          }
+                        case _TopAction.roomSettings:
+                          if (newestRoute != null) {
+                            unawaited(
+                              context.openPage<void>(
+                                RoomSettingsPage(
+                                  session: widget.session,
+                                  room: newestRoute.route.roomId,
+                                  name: p.name,
+                                ),
                               ),
                             );
                           }
@@ -1444,6 +1473,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                               Symbols.group_rounded,
                               "People",
                               _TopAction.people,
+                            ),
+                          if (roomSettings)
+                            (
+                              Symbols.admin_panel_settings_rounded,
+                              "Room settings",
+                              _TopAction.roomSettings,
                             ),
                           if (p.routes.isNotEmpty)
                             (

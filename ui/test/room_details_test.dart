@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
+import "package:loom_ui_shell/src/features/people/application/room_admin.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/people/presentation/room_details.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -132,10 +133,34 @@ class _Account extends MockLoom implements RoomTrustSource {
 }
 
 /// A page with one button that opens the details page of [room]'s chat.
-Future<void> _open(WidgetTester tester, _Account session, String room) async {
+/// [native] is what the core says of every room, or null when it can't.
+Future<void> _open(
+  WidgetTester tester,
+  _Account session,
+  String room, {
+  bool? native,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
-      overrides: previewOverrides(session),
+      overrides: [
+        ...previewOverrides(session),
+        if (native != null)
+          roomPowersProvider.overrideWith(
+            (ref, key) async => RoomPowers(
+              native: native,
+              joinRule: "invite",
+              joinRuleChoices: const [],
+              restrictedSpaces: const [],
+              historyVisibility: "shared",
+              canSetHistory: false,
+              canSetAlias: false,
+              canEdit: true,
+              canDeleteOwn: true,
+              canDeleteOthers: false,
+              canUnban: false,
+            ),
+          ),
+      ],
       child: MaterialApp(
         home: Scaffold(
           body: Consumer(
@@ -343,6 +368,23 @@ void main() {
       ]) {
         check(because: gone, _count(gone)).equals(0);
       }
+    },
+  );
+
+  testWidgets(
+    "a member's profile can't hide or add what a group's page offers",
+    (tester) async {
+      // Listed under another network, but the core says it is Matrix's own.
+      await _open(tester, _Account(), _darkroom, native: true);
+      await _menu(tester);
+      check(_count("Leave chat")).equals(1);
+
+      // And the other way round.
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, _Account(), _walks, native: false);
+      check(_count("Encrypted, not checked")).equals(0);
+      await _menu(tester);
+      check(_count("Leave chat")).equals(0);
     },
   );
 

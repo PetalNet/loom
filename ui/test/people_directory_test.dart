@@ -36,7 +36,7 @@ void main() {
           home: DirectoryPage(
             title: "People",
             session: session,
-            onOpen: (_) {},
+            onOpen: (_, {room}) {},
           ),
         ),
       ),
@@ -65,7 +65,7 @@ void main() {
           home: DirectoryPage(
             title: "New chat",
             session: session,
-            onOpen: (_) {},
+            onOpen: (_, {room}) {},
           ),
         ),
       ),

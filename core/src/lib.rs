@@ -17,12 +17,14 @@ mod drafts;
 pub mod edits;
 pub mod log_text;
 mod members;
+pub mod moderation;
 mod outbox;
 mod photo;
 pub mod pins;
 pub mod polls;
 pub mod presence;
 pub mod room_details;
+pub mod rooms;
 pub mod search;
 pub mod state;
 pub mod upgrade;
@@ -4206,6 +4208,39 @@ fn bridge_host_in(
         return Some("beeper");
     }
     hosts.first().copied()
+}
+
+/// Whether `bot` is the bot of one of this account's own bridges, whoever
+/// runs it: [`bridge_host_in`] without the question of who. The same holds
+/// for what the caller has to vouch for.
+fn own_bridge_bot(accounts: &serde_json::Value, bot: &str, claimed: Option<&str>) -> bool {
+    let Some((name, server)) = bot.strip_prefix('@').and_then(|b| b.split_once(':')) else {
+        return false;
+    };
+    // The bridge's contacts live on that server too; its bot has its name.
+    if server.ends_with(".localhost") {
+        return own_local_server(accounts, server)
+            .is_some_and(|network| name.strip_suffix("bot") == Some(network));
+    }
+    server == "beeper.local" && own_bridges(accounts, bot, claimed).next().is_some()
+}
+
+/// Whether one of this account's own bridges sent `event`, a bridge event
+/// this account's homeserver vouches for, with its bot in the room.
+async fn from_own_bridge(
+    room: &matrix_sdk::Room,
+    accounts: &serde_json::Value,
+    event: &serde_json::Value,
+) -> bool {
+    let claimed = event["content"]["com.beeper.bridge_name"].as_str();
+    match bridge_bot(event) {
+        Some(bot) => {
+            sent_by_bridge(event, bot)
+                && own_bridge_bot(accounts, bot, claimed)
+                && has_joined(room, bot).await
+        }
+        None => false,
+    }
 }
 
 const FILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);

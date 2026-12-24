@@ -184,6 +184,64 @@ fn typer(t: loom_core::Typer) -> Typer {
     }
 }
 
+/// A space a room can be limited to: its ID, which is what the join rule
+/// names, and the name the space gives itself (anyone's to choose).
+pub struct RoomSpace {
+    pub room_id: String,
+    pub name: Option<String>,
+}
+
+/// What this account may do in a room and the room's access settings
+/// (#245), read from the room's power levels.
+pub struct RoomPowers {
+    /// A Matrix room, not a bridge's: the only kind with settings.
+    pub native: bool,
+    /// "public", "invite", "knock", "restricted", or the rule's own name
+    /// for one Loom doesn't set.
+    pub join_rule: String,
+    /// The rules this account may switch to; empty without the power.
+    pub join_rule_choices: Vec<String>,
+    /// The spaces "restricted" would let in, verified from room state. Show
+    /// each by ID before the rule is set, and hand them to `set_join_rule`.
+    pub restricted_spaces: Vec<RoomSpace>,
+    /// "shared", "invited", "joined" or "world_readable".
+    pub history_visibility: String,
+    pub can_set_history: bool,
+    /// The room's main address (`#name:server`).
+    pub alias: Option<String>,
+    pub can_set_alias: bool,
+    /// May send messages, so may edit its own.
+    pub can_edit: bool,
+    pub can_delete_own: bool,
+    /// May delete other people's messages. Never in a bridged room.
+    pub can_delete_others: bool,
+    pub can_unban: bool,
+}
+
+/// Someone in a Matrix room, or banned from it, and what this account may
+/// do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
+pub struct RoomPerson {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// "join", "invite" or "ban".
+    pub membership: String,
+    /// "owner", "admin", "moderator" or "member".
+    pub role: String,
+    /// Why they were banned, when the ban says.
+    pub reason: Option<String>,
+    /// The roles this account may give them, other than the one they have.
+    pub roles: Vec<String>,
+    pub can_kick: bool,
+    pub can_ban: bool,
+    pub can_unban: bool,
+    /// This account itself.
+    pub me: bool,
+    /// On this account's own entry: nobody else is at its level or above,
+    /// so a role it gives up no one can give back.
+    pub only_admin: bool,
+}
+
 /// `source` is opaque JSON: hand it back to `LoomSession.mediaBytes`.
 pub struct MediaInfo {
     pub source: String,
@@ -865,6 +923,167 @@ impl LoomSession {
                 .collect())
         })
         .await
+    }
+
+    /// The people a search finds to start a chat with: the owner of a
+    /// Matrix ID typed in full first, then the homeserver's directory.
+    /// `name` is the user ID for someone with no display name.
+    pub async fn find_people(&self, term: String) -> Result<Vec<Typer>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.find_people(&term, 20)
+                .await?
+                .into_iter()
+                .map(|u| Typer {
+                    name: u.name.unwrap_or_else(|| u.user_id.clone()),
+                    user_id: u.user_id,
+                    avatar: u.avatar,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    /// The room ID of the direct chat with a Matrix user: the existing one,
+    /// or a new encrypted one listed in `m.direct`.
+    pub async fn start_direct_chat(&self, user_id: String) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.start_direct_chat(&user_id).await }).await
+    }
+
+    /// Creates an encrypted private group and returns its room ID. `avatar`
+    /// is a PNG or JPEG.
+    pub async fn create_group(
+        &self,
+        name: String,
+        avatar: Option<Vec<u8>>,
+        invite: Vec<String>,
+    ) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.create_group(&name, avatar, &invite).await }).await
+    }
+
+    /// What this account may do in a room, and who may join it, read its
+    /// history and find it by address.
+    pub async fn room_powers(&self, room_id: String) -> Result<RoomPowers> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let p = c.room_powers(&room_id).await?;
+            Ok(RoomPowers {
+                native: p.native,
+                join_rule: p.join_rule,
+                join_rule_choices: p.join_rule_choices,
+                restricted_spaces: p
+                    .restricted_spaces
+                    .into_iter()
+                    .map(|s| RoomSpace {
+                        room_id: s.room_id,
+                        name: s.name,
+                    })
+                    .collect(),
+                history_visibility: p.history_visibility,
+                can_set_history: p.can_set_history,
+                alias: p.alias,
+                can_set_alias: p.can_set_alias,
+                can_edit: p.can_edit,
+                can_delete_own: p.can_delete_own,
+                can_delete_others: p.can_delete_others,
+                can_unban: p.can_unban,
+            })
+        })
+        .await
+    }
+
+    /// Everyone joined, invited or banned in a Matrix room, highest role
+    /// first. Fails for a bridged room.
+    pub async fn moderated_people(&self, room_id: String) -> Result<Vec<RoomPerson>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.moderated_people(&room_id)
+                .await?
+                .into_iter()
+                .map(|p| RoomPerson {
+                    user_id: p.user_id,
+                    name: p.name,
+                    avatar: p.avatar,
+                    membership: p.membership,
+                    role: p.role,
+                    reason: p.reason,
+                    roles: p.roles,
+                    can_kick: p.can_kick,
+                    can_ban: p.can_ban,
+                    can_unban: p.can_unban,
+                    me: p.me,
+                    only_admin: p.only_admin,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    /// Sets who may join: "public", "invite", "knock" or "restricted".
+    /// For "restricted", `spaces` are the room IDs the person was shown and
+    /// agreed to, from `RoomPowers.restricted_spaces`; empty otherwise.
+    pub async fn set_join_rule(
+        &self,
+        room_id: String,
+        rule: String,
+        spaces: Vec<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_join_rule(&room_id, &rule, &spaces).await }).await
+    }
+
+    /// Sets who may read history: "shared", "invited", "joined" or
+    /// "world_readable".
+    pub async fn set_history_visibility(&self, room_id: String, visibility: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_history_visibility(&room_id, &visibility).await }).await
+    }
+
+    /// Sets the room's main address (`#name:server`, or just the name), or
+    /// with None removes it. Returns the address now set.
+    pub async fn set_room_alias(
+        &self,
+        room_id: String,
+        alias: Option<String>,
+    ) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_room_alias(&room_id, alias.as_deref()).await }).await
+    }
+
+    /// Gives someone a role: "member", "moderator" or "admin".
+    pub async fn set_role(&self, room_id: String, user_id: String, role: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_role(&room_id, &user_id, &role).await }).await
+    }
+
+    /// Removes someone from a room; they may come back if it lets them.
+    pub async fn kick(
+        &self,
+        room_id: String,
+        user_id: String,
+        reason: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.kick(&room_id, &user_id, reason.as_deref()).await }).await
+    }
+
+    /// Removes someone and keeps them out until the ban is lifted.
+    pub async fn ban(
+        &self,
+        room_id: String,
+        user_id: String,
+        reason: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.ban(&room_id, &user_id, reason.as_deref()).await }).await
+    }
+
+    /// Lifts a ban.
+    pub async fn unban(&self, room_id: String, user_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.unban(&room_id, &user_id).await }).await
     }
 
     /// Sends an m.location message with a `geo:` URI (RFC 5870).

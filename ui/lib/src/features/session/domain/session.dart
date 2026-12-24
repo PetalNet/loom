@@ -107,6 +107,78 @@ abstract interface class RoomTrustSource {
   Stream<void> trustChanges();
 }
 
+/// Starting chats on Matrix (#243): a direct chat with one person, or a new
+/// group. Both are end-to-end encrypted from the start.
+abstract interface class RoomStarter {
+  /// The people [term] finds: the owner of a Matrix ID typed in full first,
+  /// then the homeserver's user directory. `name` is the user ID for someone
+  /// without a display name. Never lists this account.
+  Future<List<Typer>> findPeople({required String term});
+
+  /// The room of the direct chat with [userId]: the one this account
+  /// already has with them, or a new one they are invited to.
+  Future<String> startDirectChat({required String userId});
+
+  /// Creates a private group named [name], with [avatar] (a PNG or JPEG) as
+  /// its photo, and invites [invite]. Returns its room.
+  Future<String> createGroup({
+    required String name,
+    required List<String> invite,
+    Uint8List? avatar,
+  });
+}
+
+/// Running a Matrix room (#245): who may join it and read its history, its
+/// address, people's roles, and removing or banning someone. What this
+/// account may do comes from the room's power levels, and the core checks
+/// them again before every change.
+abstract interface class RoomModerator {
+  /// What this account may do in [roomId], and the room's access settings.
+  Future<RoomPowers> roomPowers({required String roomId});
+
+  /// Everyone joined, invited or banned in a Matrix room, highest role
+  /// first. Fails for a bridged room.
+  Future<List<RoomPerson>> moderatedPeople({required String roomId});
+
+  /// [rule] is "public", "invite", "knock" or "restricted". For
+  /// "restricted", [spaces] are the room IDs of the spaces the person was
+  /// shown and agreed to let in, from [RoomPowers.restrictedSpaces]; the
+  /// core sends the rule only for spaces it still verifies.
+  Future<void> setJoinRule({
+    required String roomId,
+    required String rule,
+    List<String> spaces = const [],
+  });
+
+  /// [visibility] is "shared", "invited", "joined" or "world_readable".
+  Future<void> setHistoryVisibility({
+    required String roomId,
+    required String visibility,
+  });
+
+  /// Sets the room's main address (`#name:server`, or just the name), or
+  /// with null removes it. Returns the address now set.
+  Future<String?> setRoomAlias({required String roomId, String? alias});
+
+  /// [role] is "member", "moderator" or "admin".
+  Future<void> setRole({
+    required String roomId,
+    required String userId,
+    required String role,
+  });
+  Future<void> kick({
+    required String roomId,
+    required String userId,
+    String? reason,
+  });
+  Future<void> ban({
+    required String roomId,
+    required String userId,
+    String? reason,
+  });
+  Future<void> unban({required String roomId, required String userId});
+}
+
 abstract interface class LoomSession {
   String userId();
   Stream<String> startSync();
@@ -168,6 +240,14 @@ abstract interface class LoomSession {
   /// when the session has no devices to verify against (the offline
   /// preview).
   DeviceVerification? get verification;
+
+  /// Starting new Matrix chats and groups, or null when the session has no
+  /// homeserver to create them on (the offline preview).
+  RoomStarter? get roomStarter;
+
+  /// Room settings and moderation, or null when the session has no
+  /// homeserver to change them on (the offline preview).
+  RoomModerator? get moderator;
 
   /// Whether this account can be woken by pushes, so signing in to it
   /// registers this device for them. False for the offline preview.

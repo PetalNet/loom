@@ -76,12 +76,27 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// two people and in larger ones, and the keywords.
   Future<AlertRules> alertRules();
 
+  /// Removes someone and keeps them out until the ban is lifted.
+  Future<void> ban({
+    required String roomId,
+    required String userId,
+    String? reason,
+  });
+
   /// Whether "@room" can be offered in a room: a Matrix group where this
   /// account's power level lets it notify everyone (#239).
   Future<bool> canMentionRoom({required String roomId});
 
   Stream<BigInt> contactsUpdates({
     required SubscriptionCancellation cancellation,
+  });
+
+  /// Creates an encrypted private group and returns its room ID. `avatar`
+  /// is a PNG or JPEG.
+  Future<String> createGroup({
+    required String name,
+    Uint8List? avatar,
+    required List<String> invite,
   });
 
   /// Declines an invite: leaves the room and forgets it.
@@ -92,6 +107,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
   Future<void> fillPreviews();
+
+  /// The people a search finds to start a chat with: the owner of a
+  /// Matrix ID typed in full first, then the homeserver's directory.
+  /// `name` is the user ID for someone with no display name.
+  Future<List<Typer>> findPeople({required String term});
 
   /// The room's `m.fully_read` marker as the server holds it: where the
   /// account last read up to, on any device (#250).
@@ -119,6 +139,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Joins the room that replaced this one and returns its ID. Only for
   /// the user's own request: an upgraded room is never joined unasked.
   Future<String> joinSuccessor({required String roomId});
+
+  /// Removes someone from a room; they may come back if it lets them.
+  Future<void> kick({
+    required String roomId,
+    required String userId,
+    String? reason,
+  });
 
   /// Leaves the room, and no other room its state names.
   Future<void> leaveRoom({required String roomId});
@@ -149,6 +176,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Whether the room only alerts for mentions and keywords.
   Future<bool> mentionsOnly({required String roomId});
+
+  /// Everyone joined, invited or banned in a Matrix room, highest role
+  /// first. Fails for a bridged room.
+  Future<List<RoomPerson>> moderatedPeople({required String roomId});
 
   /// The newest event the server has given the room, which `mark_read`
   /// reads up to by default.
@@ -227,6 +258,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// bots included, or their Matrix ID: who a mention names (#239).
   Future<List<Typer>> roomPeople({required String roomId});
 
+  /// What this account may do in a room, and who may join it, read its
+  /// history and find it by address.
+  Future<RoomPowers> roomPowers({required String roomId});
+
   /// Who else is in a room and whether each is verified, with this
   /// device's own keys, for the chat's lock.
   Future<RoomTrust> roomTrust({required String roomId});
@@ -288,9 +323,25 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<void> setGhostPresence({required bool offline});
 
+  /// Sets who may read history: "shared", "invited", "joined" or
+  /// "world_readable".
+  Future<void> setHistoryVisibility({
+    required String roomId,
+    required String visibility,
+  });
+
   /// Ignores a Matrix user or stops ignoring them. Their messages leave
   /// every chat while they are ignored.
   Future<void> setIgnored({required String userId, required bool on_});
+
+  /// Sets who may join: "public", "invite", "knock" or "restricted".
+  /// For "restricted", `spaces` are the room IDs the person was shown and
+  /// agreed to, from `RoomPowers.restricted_spaces`; empty otherwise.
+  Future<void> setJoinRule({
+    required String roomId,
+    required String rule,
+    required List<String> spaces,
+  });
 
   Future<void> setLowPriority({required String roomId, required bool on_});
 
@@ -316,6 +367,17 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String deviceName,
   });
 
+  /// Gives someone a role: "member", "moderator" or "admin".
+  Future<void> setRole({
+    required String roomId,
+    required String userId,
+    required String role,
+  });
+
+  /// Sets the room's main address (`#name:server`, or just the name), or
+  /// with None removes it. Returns the address now set.
+  Future<String?> setRoomAlias({required String roomId, String? alias});
+
   /// Sets the room's photo for everyone in it from a PNG or JPEG.
   Future<void> setRoomAvatar({
     required String roomId,
@@ -329,6 +391,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// a key backup and a new recovery key. `password` answers a server
   /// that asks for it before taking the keys.
   Future<RecoverySetup> setupRecovery({String? password});
+
+  /// The room ID of the direct chat with a Matrix user: the existing one,
+  /// or a new encrypted one listed in `m.direct`.
+  Future<String> startDirectChat({required String userId});
 
   Stream<String> startSync();
 
@@ -353,6 +419,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Names of the people typing in the room, now and on every change. The
   /// SDK handler goes away once Dart cancels the stream.
   Stream<List<Typer>> typing({required String roomId});
+
+  /// Lifts a ban.
+  Future<void> unban({required String roomId, required String userId});
 
   Future<void> unlockContacts({required String key});
 
@@ -1107,6 +1176,84 @@ class RoomMove {
           linked == other.linked;
 }
 
+/// Someone in a Matrix room, or banned from it, and what this account may
+/// do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
+class RoomPerson {
+  final String userId;
+  final String name;
+  final String? avatar;
+
+  /// "join", "invite" or "ban".
+  final String membership;
+
+  /// "owner", "admin", "moderator" or "member".
+  final String role;
+
+  /// Why they were banned, when the ban says.
+  final String? reason;
+
+  /// The roles this account may give them, other than the one they have.
+  final List<String> roles;
+  final bool canKick;
+  final bool canBan;
+  final bool canUnban;
+
+  /// This account itself.
+  final bool me;
+
+  /// On this account's own entry: nobody else is at its level or above,
+  /// so a role it gives up no one can give back.
+  final bool onlyAdmin;
+
+  const RoomPerson({
+    required this.userId,
+    required this.name,
+    this.avatar,
+    required this.membership,
+    required this.role,
+    this.reason,
+    required this.roles,
+    required this.canKick,
+    required this.canBan,
+    required this.canUnban,
+    required this.me,
+    required this.onlyAdmin,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      name.hashCode ^
+      avatar.hashCode ^
+      membership.hashCode ^
+      role.hashCode ^
+      reason.hashCode ^
+      roles.hashCode ^
+      canKick.hashCode ^
+      canBan.hashCode ^
+      canUnban.hashCode ^
+      me.hashCode ^
+      onlyAdmin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomPerson &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          name == other.name &&
+          avatar == other.avatar &&
+          membership == other.membership &&
+          role == other.role &&
+          reason == other.reason &&
+          roles == other.roles &&
+          canKick == other.canKick &&
+          canBan == other.canBan &&
+          canUnban == other.canUnban &&
+          me == other.me &&
+          onlyAdmin == other.onlyAdmin;
+}
+
 /// A room's pinned messages, oldest message first, and whether this
 /// account's power level lets it pin and unpin.
 class RoomPins {
@@ -1125,6 +1272,108 @@ class RoomPins {
           runtimeType == other.runtimeType &&
           messages == other.messages &&
           canPin == other.canPin;
+}
+
+/// What this account may do in a room and the room's access settings
+/// (#245), read from the room's power levels.
+class RoomPowers {
+  /// A Matrix room, not a bridge's: the only kind with settings.
+  final bool native;
+
+  /// "public", "invite", "knock", "restricted", or the rule's own name
+  /// for one Loom doesn't set.
+  final String joinRule;
+
+  /// The rules this account may switch to; empty without the power.
+  final List<String> joinRuleChoices;
+
+  /// The spaces "restricted" would let in, verified from room state. Show
+  /// each by ID before the rule is set, and hand them to `set_join_rule`.
+  final List<RoomSpace> restrictedSpaces;
+
+  /// "shared", "invited", "joined" or "world_readable".
+  final String historyVisibility;
+  final bool canSetHistory;
+
+  /// The room's main address (`#name:server`).
+  final String? alias;
+  final bool canSetAlias;
+
+  /// May send messages, so may edit its own.
+  final bool canEdit;
+  final bool canDeleteOwn;
+
+  /// May delete other people's messages. Never in a bridged room.
+  final bool canDeleteOthers;
+  final bool canUnban;
+
+  const RoomPowers({
+    required this.native,
+    required this.joinRule,
+    required this.joinRuleChoices,
+    required this.restrictedSpaces,
+    required this.historyVisibility,
+    required this.canSetHistory,
+    this.alias,
+    required this.canSetAlias,
+    required this.canEdit,
+    required this.canDeleteOwn,
+    required this.canDeleteOthers,
+    required this.canUnban,
+  });
+
+  @override
+  int get hashCode =>
+      native.hashCode ^
+      joinRule.hashCode ^
+      joinRuleChoices.hashCode ^
+      restrictedSpaces.hashCode ^
+      historyVisibility.hashCode ^
+      canSetHistory.hashCode ^
+      alias.hashCode ^
+      canSetAlias.hashCode ^
+      canEdit.hashCode ^
+      canDeleteOwn.hashCode ^
+      canDeleteOthers.hashCode ^
+      canUnban.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomPowers &&
+          runtimeType == other.runtimeType &&
+          native == other.native &&
+          joinRule == other.joinRule &&
+          joinRuleChoices == other.joinRuleChoices &&
+          restrictedSpaces == other.restrictedSpaces &&
+          historyVisibility == other.historyVisibility &&
+          canSetHistory == other.canSetHistory &&
+          alias == other.alias &&
+          canSetAlias == other.canSetAlias &&
+          canEdit == other.canEdit &&
+          canDeleteOwn == other.canDeleteOwn &&
+          canDeleteOthers == other.canDeleteOthers &&
+          canUnban == other.canUnban;
+}
+
+/// A space a room can be limited to: its ID, which is what the join rule
+/// names, and the name the space gives itself (anyone's to choose).
+class RoomSpace {
+  final String roomId;
+  final String? name;
+
+  const RoomSpace({required this.roomId, this.name});
+
+  @override
+  int get hashCode => roomId.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomSpace &&
+          runtimeType == other.runtimeType &&
+          roomId == other.roomId &&
+          name == other.name;
 }
 
 class RoomSummary {

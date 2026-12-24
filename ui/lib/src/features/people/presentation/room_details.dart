@@ -28,6 +28,7 @@ import "../../conversation/presentation/trust_lock.dart";
 import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
+import "../application/new_chat.dart";
 
 /// Who can read the room, said plainly at the top of its page, and its topic
 /// under that.
@@ -269,10 +270,6 @@ class _TopicState extends State<_Topic> {
   }
 }
 
-/// One whole Matrix ID in visible ASCII, so what is confirmed is what is
-/// invited; the core checks it again.
-final _matrixId = RegExp(r"^@[!-9;-~]+:[A-Za-z0-9.:\[\]-]+$");
-
 /// Asks for the room's new name and renames it. The dialog stays open until
 /// the server has taken the name, and says so when it has not.
 Future<void> showRenameRoom(
@@ -320,7 +317,7 @@ Future<void> showInviteToRoom(
     note: "They get an invitation and join when they accept it.",
     failed: "Could not invite them. Check the ID and try again.",
     check: (id) =>
-        _matrixId.hasMatch(id) ? null : "Enter an ID like @name:example.org",
+        matrixId(id) == id ? null : "Enter an ID like @name:example.org",
     sure: (context, id) => context.confirm(
       title: "Invite this account?",
       action: "Invite",

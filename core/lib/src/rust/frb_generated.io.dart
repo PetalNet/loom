@@ -262,6 +262,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, Tapback)> dco_decode_list_record_string_tapback(dynamic raw);
 
   @protected
+  List<RoomPerson> dco_decode_list_room_person(dynamic raw);
+
+  @protected
+  List<RoomSpace> dco_decode_list_room_space(dynamic raw);
+
+  @protected
   List<RoomSummary> dco_decode_list_room_summary(dynamic raw);
 
   @protected
@@ -328,6 +334,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint16List? dco_decode_opt_list_prim_u_16_strict(dynamic raw);
 
   @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   PersonPresence dco_decode_person_presence(dynamic raw);
 
   @protected
@@ -388,7 +397,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove dco_decode_room_move(dynamic raw);
 
   @protected
+  RoomPerson dco_decode_room_person(dynamic raw);
+
+  @protected
   RoomPins dco_decode_room_pins(dynamic raw);
+
+  @protected
+  RoomPowers dco_decode_room_powers(dynamic raw);
+
+  @protected
+  RoomSpace dco_decode_room_space(dynamic raw);
 
   @protected
   RoomSummary dco_decode_room_summary(dynamic raw);
@@ -704,6 +722,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RoomPerson> sse_decode_list_room_person(SseDeserializer deserializer);
+
+  @protected
+  List<RoomSpace> sse_decode_list_room_space(SseDeserializer deserializer);
+
+  @protected
   List<RoomSummary> sse_decode_list_room_summary(SseDeserializer deserializer);
 
   @protected
@@ -790,6 +814,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
   PersonPresence sse_decode_person_presence(SseDeserializer deserializer);
 
   @protected
@@ -860,7 +887,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove sse_decode_room_move(SseDeserializer deserializer);
 
   @protected
+  RoomPerson sse_decode_room_person(SseDeserializer deserializer);
+
+  @protected
   RoomPins sse_decode_room_pins(SseDeserializer deserializer);
+
+  @protected
+  RoomPowers sse_decode_room_powers(SseDeserializer deserializer);
+
+  @protected
+  RoomSpace sse_decode_room_space(SseDeserializer deserializer);
 
   @protected
   RoomSummary sse_decode_room_summary(SseDeserializer deserializer);
@@ -1251,6 +1287,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_room_person(
+    List<RoomPerson> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_room_space(
+    List<RoomSpace> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_room_summary(
     List<RoomSummary> self,
     SseSerializer serializer,
@@ -1356,6 +1404,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_person_presence(
     PersonPresence self,
     SseSerializer serializer,
@@ -1435,7 +1489,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_room_move(RoomMove self, SseSerializer serializer);
 
   @protected
+  void sse_encode_room_person(RoomPerson self, SseSerializer serializer);
+
+  @protected
   void sse_encode_room_pins(RoomPins self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_powers(RoomPowers self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_space(RoomSpace self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_summary(RoomSummary self, SseSerializer serializer);

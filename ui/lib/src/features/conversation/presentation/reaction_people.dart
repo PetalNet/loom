@@ -10,7 +10,9 @@ import "package:material_ui/material_ui.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../people/application/ignored.dart";
+import "../../people/application/room_admin.dart";
 import "../../people/presentation/people_sheet.dart";
+import "../../people/presentation/room_moderation.dart";
 import "../../session/domain/session.dart";
 import "../application/members.dart";
 
@@ -71,8 +73,10 @@ Future<void> showSeenBy(
 );
 
 /// Everyone in [room], in the same sheet. In a Matrix room each person has a
-/// menu to ignore them, or to stop (#252); a bridged person is not on
-/// Matrix's ignore list, so a bridged room's rows have no menu.
+/// menu to ignore them, or to stop (#252), and, where the room's power
+/// levels give this account the power, to change their role, remove them or
+/// ban them (#245). A bridged person is not on Matrix's ignore list and is
+/// moderated on their own network, so a bridged room's rows have no menu.
 Future<void> showRoomPeople(
   BuildContext context, {
   required LoomSession session,
@@ -108,6 +112,43 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
   final _busy = <String>{};
   ({String user, bool on})? _failed;
 
+  /// What was just done to someone, and what could not be.
+  final _done = <String, String>{};
+  ({String user, String note})? _refused;
+
+  Future<void> _moderate(
+    RoomPerson person,
+    String name,
+    Moderation action,
+  ) async {
+    final RoomModerator? moderator = widget.session.moderator;
+    final String user = person.userId;
+    if (moderator == null || _busy.contains(user)) return;
+    setState(() => _refused = null);
+    String? done;
+    try {
+      done = await moderate(
+        context,
+        moderator: moderator,
+        room: widget.room,
+        person: person,
+        name: name,
+        action: action,
+      );
+      if (done == null) return;
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _refused = (user: user, note: moderationFailure(action)),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _done[user] = done!);
+    ref.invalidate(moderatedPeopleProvider((widget.session, widget.room)));
+  }
+
   Future<void> _setIgnored(String user, String name, {required bool on}) async {
     if (_busy.contains(user)) return;
     if (on && !await context.confirmIgnore(name)) return;
@@ -139,13 +180,34 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
         ? ref.watch(ignoredUsersProvider(widget.session)).value
         : null;
     final ({bool on, String user})? failed = _failed;
-    String? note(String id) => failed?.user == id
-        ? (failed!.on
-              ? "Could not ignore. Check your connection."
-              : "Still ignored. Check your connection.")
-        : (ignored?.contains(id) ?? false)
-        ? "Ignored"
-        : null;
+    final ({String note, String user})? refused = _refused;
+    // Roles and powers come from the room's state, by Matrix ID, and
+    // whether the room is Matrix's own from the core: not from the network
+    // the inbox lists it under, which a member's profile can sway. The
+    // core answers nobody for a bridge's room.
+    final Map<String, RoomPerson> roles = {
+      for (final p
+          in ref
+                  .watch(moderatedPeopleProvider((widget.session, widget.room)))
+                  .value ??
+              const IListConst(<RoomPerson>[]))
+        p.userId: p,
+    };
+    String? note(String id) {
+      if (refused?.user == id) return refused!.note;
+      if (failed?.user == id) {
+        return failed!.on
+            ? "Could not ignore. Check your connection."
+            : "Still ignored. Check your connection.";
+      }
+      if (_done[id] case final done?) return done;
+      final List<String> said = [
+        ?roleLabel(roles[id]?.role ?? ""),
+        if (ignored?.contains(id) ?? false) "Ignored",
+      ];
+      return said.isEmpty ? null : said.join(" · ");
+    }
+
     return PeopleSheet(
       leading: Icon(Symbols.group_rounded, color: cs.primary),
       title: "People",
@@ -160,29 +222,49 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
       ],
       session: widget.session,
       room: widget.room,
-      failed: {?failed?.user},
-      // Only once the account's list is known: the row says which way the
-      // change goes.
-      trailing: ignored == null
-          ? null
-          : (c, id, name) => PopupMenuButton<bool>(
-              tooltip: "More for $name",
-              icon: const Icon(Symbols.more_vert_rounded),
-              onSelected: (on) => unawaited(_setIgnored(id, name, on: on)),
-              itemBuilder: (_) {
-                final bool isIgnored = ignored.contains(id);
-                return [
-                  RoundedMenuItem.icon(
-                    isIgnored ? Symbols.undo_rounded : Symbols.block_rounded,
-                    isIgnored ? "Stop ignoring" : "Ignore on Matrix",
-                    value: !isIgnored,
-                    danger: !isIgnored,
-                    first: true,
-                    last: true,
-                  ),
-                ];
-              },
-            ),
+      failed: {?failed?.user, ?refused?.user},
+      // Ignoring only once the account's list is known: the row says which
+      // way the change goes. Someone just acted on keeps no stale choices.
+      trailing: (c, id, name) {
+        final RoomPerson? person = _done.containsKey(id) ? null : roles[id];
+        final List<ModerationItem> actions = person == null
+            ? const <ModerationItem>[]
+            : moderationItems(person);
+        if (ignored == null && actions.isEmpty) return null;
+        return PopupMenuButton<Object>(
+          tooltip: "More for $name",
+          icon: const Icon(Symbols.more_vert_rounded),
+          onSelected: (picked) => unawaited(switch (picked) {
+            final bool on => _setIgnored(id, name, on: on),
+            final Moderation action => _moderate(person!, name, action),
+            _ => Future<void>.value(),
+          }),
+          itemBuilder: (_) {
+            final bool isIgnored = ignored?.contains(id) ?? false;
+            final int count = actions.length + (ignored == null ? 0 : 1);
+            return [
+              for (final (i, item) in actions.indexed)
+                RoundedMenuItem<Object>.icon(
+                  item.icon,
+                  item.label,
+                  value: item.action,
+                  danger: item.danger,
+                  first: i == 0,
+                  last: i == count - 1,
+                ),
+              if (ignored != null)
+                RoundedMenuItem<Object>.icon(
+                  isIgnored ? Symbols.undo_rounded : Symbols.block_rounded,
+                  isIgnored ? "Stop ignoring" : "Ignore on Matrix",
+                  value: !isIgnored,
+                  danger: !isIgnored,
+                  first: count == 1,
+                  last: true,
+                ),
+            ];
+          },
+        );
+      },
     );
   }
 }

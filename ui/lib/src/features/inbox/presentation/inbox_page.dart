@@ -334,9 +334,9 @@ class _InboxPage extends HookConsumerWidget {
                         DirectoryPage(
                           title: "New chat",
                           session: session,
-                          onOpen: (p) {
+                          onOpen: (p, {room}) {
                             ref.read(preferencesProvider.notifier).tick();
-                            openChat(c, session, p);
+                            openChat(c, session, p, room: room);
                           },
                         ),
                       ),

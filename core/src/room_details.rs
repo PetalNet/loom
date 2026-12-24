@@ -5,7 +5,7 @@
 //! is cleaned before it leaves the core, and nothing in a room's state is
 //! followed anywhere: leaving a room leaves that room and no other.
 use crate::{LoomClient, SdkResult, Stale};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use matrix_sdk::ruma::{
     UserId,
     api::client::membership::leave_room,
@@ -104,15 +104,7 @@ pub(crate) fn reorders(c: char) -> bool {
 /// is not exactly one: `@name:server` in visible ASCII, with nothing
 /// around it and no character that could make it read as another ID.
 pub fn invitee(typed: &str) -> Result<matrix_sdk::ruma::OwnedUserId> {
-    let bad = || anyhow::anyhow!("Not a Matrix user ID");
-    ensure!(
-        typed.len() <= 255 && typed.chars().all(|c| c.is_ascii_graphic()),
-        bad()
-    );
-    let user = UserId::parse(typed).map_err(|_| bad())?;
-    user.validate_historical().map_err(|_| bad())?;
-    ensure!(!user.localpart().is_empty(), bad());
-    Ok(user)
+    crate::rooms::full_user_id(typed).context("Not a Matrix user ID")
 }
 
 fn permissions(levels: &RoomPowerLevels, me: &UserId) -> (bool, bool, bool) {

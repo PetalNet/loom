@@ -191,6 +191,7 @@ impl LoomClient {
         };
         match action {
             ItemAction::Edit(body) => {
+                self.ensure_may_change(room_id, true, false).await?;
                 let content = EditedContent::RoomMessage(text(&body).await);
                 let edit = async { tl.edit(&id, content).await.sdk() };
                 // Editing a queued reply to an unsent message would send it
@@ -366,6 +367,10 @@ impl LoomClient {
             }
             ItemAction::Cancel => Ok(tl.abort_send(&id, SendTarget::Event).await.sdk()?),
             ItemAction::Redact { reason } => {
+                // A moderator deletes other people's messages only where
+                // the room's power levels say so (#245).
+                self.ensure_may_change(room_id, event.is_own(), true)
+                    .await?;
                 tl.redact(&id, reason.as_deref()).await.sdk()?;
                 Ok(true)
             }

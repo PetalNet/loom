@@ -28,7 +28,9 @@ class LiveSession
         RoomInvites,
         AccountAlerts,
         ReadMarkers,
-        RoomTrustSource {
+        RoomTrustSource,
+        RoomStarter,
+        RoomModerator {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -302,6 +304,86 @@ class LiveSession
 
   @override
   DeviceVerification get verification => this;
+
+  @override
+  RoomStarter get roomStarter => this;
+
+  @override
+  Future<List<Typer>> findPeople({required String term}) =>
+      ready.then((h) => h.findPeople(term: term));
+
+  @override
+  Future<String> startDirectChat({required String userId}) =>
+      ready.then((h) => h.startDirectChat(userId: userId));
+
+  @override
+  Future<String> createGroup({
+    required String name,
+    required List<String> invite,
+    Uint8List? avatar,
+  }) => ready.then(
+    (h) => h.createGroup(name: name, avatar: avatar, invite: invite),
+  );
+
+  @override
+  RoomModerator get moderator => this;
+
+  @override
+  Future<RoomPowers> roomPowers({required String roomId}) =>
+      ready.then((h) => h.roomPowers(roomId: roomId));
+
+  @override
+  Future<List<RoomPerson>> moderatedPeople({required String roomId}) =>
+      ready.then((h) => h.moderatedPeople(roomId: roomId));
+
+  @override
+  Future<void> setJoinRule({
+    required String roomId,
+    required String rule,
+    List<String> spaces = const [],
+  }) => ready.then(
+    (h) => h.setJoinRule(roomId: roomId, rule: rule, spaces: spaces),
+  );
+
+  @override
+  Future<void> setHistoryVisibility({
+    required String roomId,
+    required String visibility,
+  }) => ready.then(
+    (h) => h.setHistoryVisibility(roomId: roomId, visibility: visibility),
+  );
+
+  @override
+  Future<String?> setRoomAlias({required String roomId, String? alias}) =>
+      ready.then((h) => h.setRoomAlias(roomId: roomId, alias: alias));
+
+  @override
+  Future<void> setRole({
+    required String roomId,
+    required String userId,
+    required String role,
+  }) =>
+      ready.then((h) => h.setRole(roomId: roomId, userId: userId, role: role));
+
+  @override
+  Future<void> kick({
+    required String roomId,
+    required String userId,
+    String? reason,
+  }) =>
+      ready.then((h) => h.kick(roomId: roomId, userId: userId, reason: reason));
+
+  @override
+  Future<void> ban({
+    required String roomId,
+    required String userId,
+    String? reason,
+  }) =>
+      ready.then((h) => h.ban(roomId: roomId, userId: userId, reason: reason));
+
+  @override
+  Future<void> unban({required String roomId, required String userId}) =>
+      ready.then((h) => h.unban(roomId: roomId, userId: userId));
 
   @override
   bool get receivesPushes => true;
