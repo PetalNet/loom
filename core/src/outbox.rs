@@ -915,7 +915,8 @@ mod tests {
         let original_id = echoes[0].transaction_id.clone();
         home.reconnect(&loom).await;
         home.accepted(1).await;
-        let reply = reply_to_unsent(crate::text_message("two", false, false), &original_id, None).unwrap();
+        let reply =
+            reply_to_unsent(crate::text_message("two", false, false), &original_id, None).unwrap();
         let room = loom.room(ROOM).unwrap();
         let send = async { queue.send(reply.into()).await.sdk() };
         loom.outbox.park_replies(&room, send).await.unwrap();

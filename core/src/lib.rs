@@ -1865,7 +1865,11 @@ impl LoomClient {
             return Ok(false);
         }
         let accounts = bridge_accounts(&self.client).await;
-        if bridge_info(&room, &accounts, &Roster::default()).await.network != "matrix" {
+        if bridge_info(&room, &accounts, &Roster::default())
+            .await
+            .network
+            != "matrix"
+        {
             return Ok(false);
         }
         let levels = room.power_levels().await.sdk()?;
