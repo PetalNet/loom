@@ -15,7 +15,6 @@ import "../../../components/avatar.dart";
 import "../../../components/section.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
-import "../../settings/presentation/open_settings.dart";
 import "../application/address_book.dart";
 import "../application/directory.dart";
 import "contact_profile.dart";
@@ -26,9 +25,7 @@ class DirectoryPage extends HookConsumerWidget {
     required this.session,
     required this.onOpen,
     super.key,
-    this.settings,
   });
-  final Widget? settings;
   final String title;
   final LoomSession session;
   final ValueChanged<Contact> onOpen;
@@ -90,15 +87,8 @@ class DirectoryPage extends HookConsumerWidget {
                   title: "Contacts",
                   session: session,
                   onOpen: onOpen,
-                  settings: settings,
                 ),
               ),
-            ),
-          if (settings != null)
-            IconButton(
-              tooltip: "Settings",
-              icon: const Icon(Symbols.tune_rounded),
-              onPressed: () => c.openSettings(settings!),
             ),
         ],
       ),

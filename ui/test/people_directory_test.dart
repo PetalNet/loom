@@ -54,4 +54,29 @@ void main() {
     check(alex).findsOne();
     check(zoe).findsOne();
   });
+
+  // Settings has one way in, the account button beside search (#54).
+  testWidgets("New chat and Contacts carry no Settings button", (t) async {
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          home: DirectoryPage(
+            title: "New chat",
+            session: session,
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.byTooltip("Settings")).findsNothing();
+    if (find.byTooltip("Contacts").evaluate().isNotEmpty) {
+      await t.tap(find.byTooltip("Contacts"));
+      await t.pumpAndSettle();
+      check(find.text("Contacts")).findsAny();
+      check(find.byTooltip("Settings")).findsNothing();
+    }
+  });
 }
