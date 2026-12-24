@@ -800,13 +800,14 @@ mod tests {
         })
         .await
         .unwrap();
-        let row = async |muted: &[&str]| {
+        let row_without = async |muted: &[&str], hidden: &[&str]| {
             let muted = muted.iter().map(|u| (*u).to_owned()).collect();
-            let r =
-                crate::summarize_without(&loom.room(room.as_str()).unwrap(), &json!({}), &muted)
-                    .await;
+            let hidden = hidden.iter().map(|id| (*id).to_owned()).collect();
+            let room = loom.room(room.as_str()).unwrap();
+            let r = crate::summarize_without(&room, &json!({}), &muted, &hidden).await;
             (r.last_sender, r.last_message, r.last_ts)
         };
+        let row = async |muted: &[&str]| row_without(muted, &[]).await;
         assert_eq!(
             row(&[]).await,
             (
@@ -828,6 +829,33 @@ mod tests {
             row(&["@pest:loom.test", "@friend:loom.test"]).await,
             (None, None, None)
         );
+        // A message deleted for this account only is passed over too.
+        assert_eq!(
+            row_without(&[], &["$b"]).await,
+            (
+                Some("@friend:loom.test".into()),
+                Some("lunch?".into()),
+                Some(10)
+            )
+        );
+
+        // The room list follows as it happens.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rows| {
+            let _ = tx.send(rows.into_iter().next().and_then(|r| r.last_message));
+        })
+        .await
+        .unwrap();
+        let mut until = async |want: &str| {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while rx.recv().await.unwrap().as_deref() != Some(want) {}
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the row never showed {want:?}"));
+        };
+        until("buy my coins").await;
+        LoomClient::merge_hidden(&loom.hidden, &json!({"events": ["$b"]}));
+        until("lunch?").await;
     }
 
     #[tokio::test]

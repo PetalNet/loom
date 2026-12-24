@@ -771,7 +771,7 @@ pub struct LoomClient {
     /// "room|session" pairs `rescue_utds` already fetched from backup.
     rescued: Arc<Mutex<std::collections::HashSet<String>>>,
     /// "Delete for me": event IDs hidden on this account's devices only.
-    pub(crate) hidden: tokio::sync::watch::Sender<std::collections::HashSet<String>>,
+    pub(crate) hidden: tokio::sync::watch::Sender<Hidden>,
     /// The account's `m.ignored_user_list`: user IDs whose messages are left
     /// out of every timeline. Read from the store once, then kept by /sync
     /// and by this device's own changes.
@@ -1948,6 +1948,8 @@ impl LoomClient {
         let mut notable = client.room_info_notable_update_receiver();
         self.show_ignored().await;
         let mut ignored = self.ignored.subscribe();
+        self.load_hidden().await;
+        let mut hidden_changes = self.hidden.subscribe();
         let fill = self.fill.clone();
         let sync_from = self.sync_from.clone();
         self.spawn_subscription(stop, async move {
@@ -2002,6 +2004,7 @@ impl LoomClient {
                 let accounts = bridge_accounts(&client).await;
                 // An ignored person's message never names a row (#252).
                 let muted = ignored.borrow_and_update().clone();
+                let hidden = hidden_changes.borrow_and_update().clone();
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
@@ -2014,7 +2017,7 @@ impl LoomClient {
                     let cached = previous.remove(&id);
                     let listening = cached.as_ref().is_some_and(|(_, active)| *active);
                     let cached = cached.filter(|_| !all && !touched.contains(&id));
-                    let (accounts, muted) = (&accounts, &muted);
+                    let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
                     let spaces = &spaces;
                     async move {
                         let listening = listening
@@ -2026,7 +2029,7 @@ impl LoomClient {
                             };
                         let row = match cached {
                             Some((row, _)) => row,
-                            None => summarize_in(&room, accounts, spaces, muted).await,
+                            None => summarize_in(&room, accounts, spaces, muted, hidden).await,
                         };
                         (id, row, listening)
                     }
@@ -2101,6 +2104,11 @@ impl LoomClient {
                             Ok(()) => stale.all = true,
                             Err(_) => return,
                         },
+                        // A message was deleted for this account only.
+                        changed = hidden_changes.changed() => match changed {
+                            Ok(()) => stale.all = true,
+                            Err(_) => return,
+                        },
                         () = sleep(FULL_REFRESH.saturating_sub(full_at.elapsed())) => stale.all = true,
                     }
                     break;
@@ -2172,7 +2180,8 @@ impl LoomClient {
         // events are state, membership, receipts or unknown types have one and
         // no text.
         let muted = self.ignored.borrow().clone();
-        if local_bridge(room.room_id()).is_some() || has_preview(&room, &muted).await {
+        let hidden = self.hidden.borrow().clone();
+        if local_bridge(room.room_id()).is_some() || has_preview(&room, &muted, &hidden).await {
             return Ok(());
         }
         {
@@ -2199,7 +2208,7 @@ impl LoomClient {
             for _ in 0..3 {
                 if seen
                     .iter()
-                    .find_map(|e| fallback_heard(e, &muted))
+                    .find_map(|e| fallback_heard(e, &muted, &hidden))
                     .is_some()
                 {
                     break;
@@ -2275,15 +2284,18 @@ impl LoomClient {
             f.started.get_or_insert_with(Instant::now);
         }
         self.show_ignored().await;
+        self.load_hidden().await;
         loop {
             let mut todo = Vec::new();
             let muted = self.ignored.borrow().clone();
+            let hidden = self.hidden.borrow().clone();
             for room in self.client.joined_rooms() {
                 // A local bridge's room has no timeline to fetch, but its
                 // members still name it.
                 if !room.is_space()
                     && self.fill.lock().unwrap().can_fetch(room.room_id())
-                    && (local_bridge(room.room_id()).is_none() && !has_preview(&room, &muted).await
+                    && (local_bridge(room.room_id()).is_none()
+                        && !has_preview(&room, &muted, &hidden).await
                         || is_alone(&room) && !room.are_members_synced())
                 {
                     todo.push(room.room_id().to_string());
@@ -4031,7 +4043,7 @@ fn entry(
 /// (`me`) is never ignored, whatever the list says.
 fn shown(
     entries: impl Iterator<Item = TimelineEntry>,
-    hidden: &std::collections::HashSet<String>,
+    hidden: &Hidden,
     muted: &Muted,
     me: &str,
 ) -> Vec<TimelineEntry> {
@@ -4856,14 +4868,40 @@ pub struct FillProgress {
 /// The account's ignore list: user IDs whose messages are left out.
 type Muted = std::collections::BTreeSet<String>;
 
+/// "Delete for me": the IDs of the events this account no longer shows.
+type Hidden = std::collections::HashSet<String>;
+
 /// A preview read from a cached event: its sender, text, timestamp and order.
 type Fallback = (Option<String>, String, Option<u64>, Option<u64>);
 
-/// [`fallback`], passing over anyone on the ignore list (#252).
+/// Whether this is a message deleted for this account, or an edit of one.
+fn deleted_for_me(e: &matrix_sdk::deserialized_responses::TimelineEvent, hidden: &Hidden) -> bool {
+    if hidden.is_empty() {
+        return false;
+    }
+    if e.event_id().is_some_and(|id| hidden.contains(id.as_str())) {
+        return true;
+    }
+    let content = e.raw().get_field::<serde_json::Value>("content");
+    content.ok().flatten().is_some_and(|c| {
+        let relation = &c["m.relates_to"];
+        relation["rel_type"].as_str() == Some("m.replace")
+            && relation["event_id"]
+                .as_str()
+                .is_some_and(|id| hidden.contains(id))
+    })
+}
+
+/// [`fallback`], passing over anyone on the ignore list (#252) and what was
+/// deleted for this account.
 fn fallback_heard(
     e: &matrix_sdk::deserialized_responses::TimelineEvent,
     muted: &Muted,
+    hidden: &Hidden,
 ) -> Option<Fallback> {
+    if deleted_for_me(e, hidden) {
+        return None;
+    }
     fallback(e).filter(|(sender, ..)| sender.as_ref().is_none_or(|s| !muted.contains(s)))
 }
 
@@ -5013,8 +5051,20 @@ fn is_state(c: &TimelineItemContent) -> bool {
     )
 }
 
+/// [`deleted_for_me`] for the SDK's latest event.
+fn latest_deleted_for_me(
+    latest: &matrix_sdk::latest_events::LatestEventValue,
+    hidden: &Hidden,
+) -> bool {
+    matches!(latest, matrix_sdk::latest_events::LatestEventValue::Remote(e)
+        if deleted_for_me(e, hidden))
+}
+
 /// Whether the room list already has a real (non-state) latest event.
-async fn has_preview(room: &matrix_sdk::Room, muted: &Muted) -> bool {
+async fn has_preview(room: &matrix_sdk::Room, muted: &Muted, hidden: &Hidden) -> bool {
+    if latest_deleted_for_me(&(**room).latest_event(), hidden) {
+        return false;
+    }
     match RoomExt::latest_event(room).await {
         // An ignored person's message is no preview: look further back.
         LatestEventValue::Remote { sender, .. } if muted.contains(sender.as_str()) => false,
@@ -5258,7 +5308,7 @@ fn names_its_space(row: &RoomSummary) -> bool {
 
 #[cfg(test)]
 async fn summarize(room: &matrix_sdk::Room, accounts: &serde_json::Value) -> RoomSummary {
-    summarize_without(room, accounts, &Muted::new()).await
+    summarize_without(room, accounts, &Muted::new(), &Hidden::new()).await
 }
 
 /// [`summarize_in`] with the spaces read here.
@@ -5267,24 +5317,29 @@ async fn summarize_without(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
     muted: &Muted,
+    hidden: &Hidden,
 ) -> RoomSummary {
-    summarize_in(room, accounts, &Spaces::read(&room.client()).await, muted).await
+    let spaces = Spaces::read(&room.client()).await;
+    summarize_in(room, accounts, &spaces, muted, hidden).await
 }
 
 /// A room's row. `muted` is the account's ignore list: the preview, its
 /// sender and its time come from the newest event by anyone else, since the
-/// SDK's latest event still names an ignored person's message (#252).
+/// SDK's latest event still names an ignored person's message (#252). They
+/// pass over the `hidden` events the same way.
 async fn summarize_in(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
     spaces: &Spaces,
     muted: &Muted,
+    hidden: &Hidden,
 ) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
     // latest event while the preview loaded.
     let raw_latest = (**room).latest_event();
     let latest_id = raw_latest.event_id();
+    let deleted = latest_deleted_for_me(&raw_latest, hidden);
     let mut names_poll = false;
     let (mut last_sender, mut last_message, mut last_ts) = match RoomExt::latest_event(room).await {
         // Membership and other state neither preview nor bump the room, as in
@@ -5294,7 +5349,7 @@ async fn summarize_in(
         {
             (None, None, None)
         }
-        LatestEventValue::Remote { sender, .. } if muted.contains(sender.as_str()) => {
+        LatestEventValue::Remote { sender, .. } if deleted || muted.contains(sender.as_str()) => {
             (None, None, None)
         }
         LatestEventValue::Remote {
@@ -5345,7 +5400,7 @@ async fn summarize_in(
             .rfind_map_event_in_memory_by(|e| {
                 let id = e.event_id().filter(|_| is_poll_start(e));
                 let id = id.map(ToOwned::to_owned);
-                fallback_heard(e, muted).map(|found| (found, id))
+                fallback_heard(e, muted, hidden).map(|found| (found, id))
             })
             .await
     {
