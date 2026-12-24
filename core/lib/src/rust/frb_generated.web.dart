@@ -420,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomsEdit dco_decode_rooms_edit(dynamic raw);
 
   @protected
+  SuccessorJoin dco_decode_successor_join(dynamic raw);
+
+  @protected
   Tapback dco_decode_tapback(dynamic raw);
 
   @protected
@@ -908,6 +911,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomsEdit sse_decode_rooms_edit(SseDeserializer deserializer);
+
+  @protected
+  SuccessorJoin sse_decode_successor_join(SseDeserializer deserializer);
 
   @protected
   Tapback sse_decode_tapback(SseDeserializer deserializer);
@@ -1510,6 +1516,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rooms_edit(RoomsEdit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_successor_join(SuccessorJoin self, SseSerializer serializer);
 
   @protected
   void sse_encode_tapback(Tapback self, SseSerializer serializer);

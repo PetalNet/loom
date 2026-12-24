@@ -1241,6 +1241,7 @@ fn wire__crate__api__loom__LoomSession_join_successor_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>,
             >>::sse_decode(&mut deserializer);
             let api_room_id = <String>::sse_decode(&mut deserializer);
+            let api_confirmed = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -1265,6 +1266,7 @@ fn wire__crate__api__loom__LoomSession_join_successor_impl(
                         let output_ok = crate::api::loom::LoomSession::join_successor(
                             &*api_that_guard,
                             api_room_id,
+                            api_confirmed,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -7448,6 +7450,28 @@ impl SseDecode for crate::api::loom::RoomsEdit {
     }
 }
 
+impl SseDecode for crate::api::loom::SuccessorJoin {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_roomId = <String>::sse_decode(deserializer);
+                return crate::api::loom::SuccessorJoin::Joined {
+                    room_id: var_roomId,
+                };
+            }
+            1 => {
+                let mut var_to = <crate::api::loom::RoomMove>::sse_decode(deserializer);
+                return crate::api::loom::SuccessorJoin::Changed { to: var_to };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for crate::api::loom::Tapback {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8908,6 +8932,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::RoomsEdit>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::SuccessorJoin {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::loom::SuccessorJoin::Joined { room_id } => {
+                [0.into_dart(), room_id.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::loom::SuccessorJoin::Changed { to } => {
+                [1.into_dart(), to.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::loom::SuccessorJoin
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::SuccessorJoin>
+    for crate::api::loom::SuccessorJoin
+{
+    fn into_into_dart(self) -> crate::api::loom::SuccessorJoin {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::Tapback {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -10153,6 +10204,25 @@ impl SseEncode for crate::api::loom::RoomsEdit {
         <u32>::sse_encode(self.start, serializer);
         <u32>::sse_encode(self.remove, serializer);
         <Vec<crate::api::loom::RoomSummary>>::sse_encode(self.insert, serializer);
+    }
+}
+
+impl SseEncode for crate::api::loom::SuccessorJoin {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::loom::SuccessorJoin::Joined { room_id } => {
+                <i32>::sse_encode(0, serializer);
+                <String>::sse_encode(room_id, serializer);
+            }
+            crate::api::loom::SuccessorJoin::Changed { to } => {
+                <i32>::sse_encode(1, serializer);
+                <crate::api::loom::RoomMove>::sse_encode(to, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 

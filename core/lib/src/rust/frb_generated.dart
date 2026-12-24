@@ -173,9 +173,10 @@ abstract class RustLibApi extends BaseApi {
     required String userId,
   });
 
-  Future<String> crateApiLoomLoomSessionJoinSuccessor({
+  Future<SuccessorJoin> crateApiLoomLoomSessionJoinSuccessor({
     required LoomSession that,
     required String roomId,
+    required String confirmed,
   });
 
   Future<void> crateApiLoomLoomSessionKick({
@@ -1378,9 +1379,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiLoomLoomSessionJoinSuccessor({
+  Future<SuccessorJoin> crateApiLoomLoomSessionJoinSuccessor({
     required LoomSession that,
     required String roomId,
+    required String confirmed,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1391,6 +1393,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(roomId, serializer);
+          sse_encode_String(confirmed, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1399,11 +1402,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
+          decodeSuccessData: sse_decode_successor_join,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLoomLoomSessionJoinSuccessorConstMeta,
-        argValues: [that, roomId],
+        argValues: [that, roomId, confirmed],
         apiImpl: this,
       ),
     );
@@ -1412,7 +1415,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiLoomLoomSessionJoinSuccessorConstMeta =>
       const TaskConstMeta(
         debugName: "LoomSession_join_successor",
-        argNames: ["that", "roomId"],
+        argNames: ["that", "roomId", "confirmed"],
       );
 
   @override
@@ -5686,6 +5689,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SuccessorJoin dco_decode_successor_join(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return SuccessorJoin_Joined(roomId: dco_decode_String(raw[1]));
+      case 1:
+        return SuccessorJoin_Changed(
+          to: dco_decode_box_autoadd_room_move(raw[1]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   Tapback dco_decode_tapback(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -7231,6 +7249,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SuccessorJoin sse_decode_successor_join(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_roomId = sse_decode_String(deserializer);
+        return SuccessorJoin_Joined(roomId: var_roomId);
+      case 1:
+        var var_to = sse_decode_box_autoadd_room_move(deserializer);
+        return SuccessorJoin_Changed(to: var_to);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   Tapback sse_decode_tapback(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_step = sse_decode_String(deserializer);
@@ -8758,6 +8793,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_successor_join(SuccessorJoin self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case SuccessorJoin_Joined(roomId: final roomId):
+        sse_encode_i_32(0, serializer);
+        sse_encode_String(roomId, serializer);
+      case SuccessorJoin_Changed(to: final to):
+        sse_encode_i_32(1, serializer);
+        sse_encode_box_autoadd_room_move(to, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_tapback(Tapback self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.step, serializer);
@@ -9057,10 +9105,17 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
         userId: userId,
       );
 
-  /// Joins the room that replaced this one and returns its ID. Only for
-  /// the user's own request: an upgraded room is never joined unasked.
-  Future<String> joinSuccessor({required String roomId}) => RustLib.instance.api
-      .crateApiLoomLoomSessionJoinSuccessor(that: this, roomId: roomId);
+  /// Joins the room that replaced this one. Only for the user's own
+  /// request: an upgraded room is never joined unasked. `confirmed` is the
+  /// ID of the room the user agreed to; no other room is joined.
+  Future<SuccessorJoin> joinSuccessor({
+    required String roomId,
+    required String confirmed,
+  }) => RustLib.instance.api.crateApiLoomLoomSessionJoinSuccessor(
+    that: this,
+    roomId: roomId,
+    confirmed: confirmed,
+  );
 
   /// Removes someone from a room; they may come back if it lets them.
   Future<void> kick({

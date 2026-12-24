@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `session`, `typer`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `init_native_logging`, `media`, `on_rt`, `preview`, `room_move`, `session`, `typer`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
@@ -136,9 +136,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Invites a Matrix account to the room.
   Future<void> inviteToRoom({required String roomId, required String userId});
 
-  /// Joins the room that replaced this one and returns its ID. Only for
-  /// the user's own request: an upgraded room is never joined unasked.
-  Future<String> joinSuccessor({required String roomId});
+  /// Joins the room that replaced this one. Only for the user's own
+  /// request: an upgraded room is never joined unasked. `confirmed` is the
+  /// ID of the room the user agreed to; no other room is joined.
+  Future<SuccessorJoin> joinSuccessor({
+    required String roomId,
+    required String confirmed,
+  });
 
   /// Removes someone from a room; they may come back if it lets them.
   Future<void> kick({
@@ -1704,6 +1708,20 @@ class RoomsEdit {
           start == other.start &&
           remove == other.remove &&
           insert == other.insert;
+}
+
+@freezed
+sealed class SuccessorJoin with _$SuccessorJoin {
+  const SuccessorJoin._();
+
+  /// This account is in the new room.
+  const factory SuccessorJoin.joined({required String roomId}) =
+      SuccessorJoin_Joined;
+
+  /// The chat now leads to another room than the one agreed to, and
+  /// nothing was joined.
+  const factory SuccessorJoin.changed({required RoomMove to}) =
+      SuccessorJoin_Changed;
 }
 
 /// Tapback receipt step for one of this account's reactions (mock #5).

@@ -368,6 +368,302 @@ String toString() {
 
 
 /// @nodoc
+mixin _$SuccessorJoin {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SuccessorJoin);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'SuccessorJoin()';
+}
+
+
+}
+
+/// @nodoc
+class $SuccessorJoinCopyWith<$Res>  {
+$SuccessorJoinCopyWith(SuccessorJoin _, $Res Function(SuccessorJoin) __);
+}
+
+
+/// Adds pattern-matching-related methods to [SuccessorJoin].
+extension SuccessorJoinPatterns on SuccessorJoin {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( SuccessorJoin_Joined value)?  joined,TResult Function( SuccessorJoin_Changed value)?  changed,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined() when joined != null:
+return joined(_that);case SuccessorJoin_Changed() when changed != null:
+return changed(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( SuccessorJoin_Joined value)  joined,required TResult Function( SuccessorJoin_Changed value)  changed,}){
+final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined():
+return joined(_that);case SuccessorJoin_Changed():
+return changed(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( SuccessorJoin_Joined value)?  joined,TResult? Function( SuccessorJoin_Changed value)?  changed,}){
+final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined() when joined != null:
+return joined(_that);case SuccessorJoin_Changed() when changed != null:
+return changed(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String roomId)?  joined,TResult Function( RoomMove to)?  changed,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined() when joined != null:
+return joined(_that.roomId);case SuccessorJoin_Changed() when changed != null:
+return changed(_that.to);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String roomId)  joined,required TResult Function( RoomMove to)  changed,}) {final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined():
+return joined(_that.roomId);case SuccessorJoin_Changed():
+return changed(_that.to);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String roomId)?  joined,TResult? Function( RoomMove to)?  changed,}) {final _that = this;
+switch (_that) {
+case SuccessorJoin_Joined() when joined != null:
+return joined(_that.roomId);case SuccessorJoin_Changed() when changed != null:
+return changed(_that.to);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class SuccessorJoin_Joined extends SuccessorJoin {
+  const SuccessorJoin_Joined({required this.roomId}): super._();
+  
+
+ final  String roomId;
+
+/// Create a copy of SuccessorJoin
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$SuccessorJoin_JoinedCopyWith<SuccessorJoin_Joined> get copyWith => _$SuccessorJoin_JoinedCopyWithImpl<SuccessorJoin_Joined>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SuccessorJoin_Joined&&(identical(other.roomId, roomId) || other.roomId == roomId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,roomId);
+}
+
+@override
+String toString() {
+    return 'SuccessorJoin.joined(roomId: $roomId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $SuccessorJoin_JoinedCopyWith<$Res> implements $SuccessorJoinCopyWith<$Res> {
+  factory $SuccessorJoin_JoinedCopyWith(SuccessorJoin_Joined value, $Res Function(SuccessorJoin_Joined) _then) = _$SuccessorJoin_JoinedCopyWithImpl;
+@useResult
+$Res call({
+ String roomId
+});
+
+
+
+
+}
+/// @nodoc
+class _$SuccessorJoin_JoinedCopyWithImpl<$Res>
+    implements $SuccessorJoin_JoinedCopyWith<$Res> {
+  _$SuccessorJoin_JoinedCopyWithImpl(this._self, this._then);
+
+  final SuccessorJoin_Joined _self;
+  final $Res Function(SuccessorJoin_Joined) _then;
+
+/// Create a copy of SuccessorJoin
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? roomId = null,}) {
+  return _then(SuccessorJoin_Joined(
+roomId: null == roomId ? _self.roomId : roomId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class SuccessorJoin_Changed extends SuccessorJoin {
+  const SuccessorJoin_Changed({required this.to}): super._();
+  
+
+ final  RoomMove to;
+
+/// Create a copy of SuccessorJoin
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$SuccessorJoin_ChangedCopyWith<SuccessorJoin_Changed> get copyWith => _$SuccessorJoin_ChangedCopyWithImpl<SuccessorJoin_Changed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SuccessorJoin_Changed&&(identical(other.to, to) || other.to == to));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,to);
+}
+
+@override
+String toString() {
+    return 'SuccessorJoin.changed(to: $to)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $SuccessorJoin_ChangedCopyWith<$Res> implements $SuccessorJoinCopyWith<$Res> {
+  factory $SuccessorJoin_ChangedCopyWith(SuccessorJoin_Changed value, $Res Function(SuccessorJoin_Changed) _then) = _$SuccessorJoin_ChangedCopyWithImpl;
+@useResult
+$Res call({
+ RoomMove to
+});
+
+
+
+
+}
+/// @nodoc
+class _$SuccessorJoin_ChangedCopyWithImpl<$Res>
+    implements $SuccessorJoin_ChangedCopyWith<$Res> {
+  _$SuccessorJoin_ChangedCopyWithImpl(this._self, this._then);
+
+  final SuccessorJoin_Changed _self;
+  final $Res Function(SuccessorJoin_Changed) _then;
+
+/// Create a copy of SuccessorJoin
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? to = null,}) {
+  return _then(SuccessorJoin_Changed(
+to: null == to ? _self.to : to // ignore: cast_nullable_to_non_nullable
+as RoomMove,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$TimelineAction {
 
 
