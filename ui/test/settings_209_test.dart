@@ -134,9 +134,9 @@ void main() {
     "Settings search uses feature aliases and services, never messages",
     (t) async {
       await _settings(t);
-      for (final MapEntry<String, String> entry in {
-        "invisible": "Privacy & security",
-        "read receipts": "Privacy & security",
+      for (final entry in {
+        "invisible": "Privacy",
+        "read receipts": "Privacy",
         "Tapback": "Reactions",
         "Snapchat": "Chat accounts",
         "swipe": "Swipe actions",
@@ -176,7 +176,7 @@ void main() {
       check(find.text("Swipe left").evaluate()).isNotEmpty();
       await t.pageBack();
       await t.pumpAndSettle();
-      check(find.text("Read behavior").evaluate()).isNotEmpty();
+      check(find.text("Show chat changes").evaluate()).isNotEmpty();
       await t.pageBack();
       await t.pumpAndSettle();
       check(find.text("Settings").evaluate()).isNotEmpty();
@@ -428,7 +428,7 @@ void main() {
     await _settings(t);
     await t.enterText(find.byType(TextField).first, "invisible");
     await t.pumpAndSettle();
-    await _tap(t, "Privacy & security");
+    await _tap(t, "Privacy");
     await t.pageBack();
     await t.pumpAndSettle();
     check(t.widget<TextField>(find.byType(TextField).first).controller?.text)
@@ -449,7 +449,7 @@ void main() {
 
   testWidgets("Device verification is only under Account & devices", (t) async {
     await _settings(t);
-    await _tap(t, "Privacy & security");
+    await _tap(t, "Privacy");
     check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
     check(find.text("Device verification").evaluate()).isEmpty();
     await t.pageBack();
@@ -459,9 +459,9 @@ void main() {
     check(find.text("Device verification").evaluate()).isNotEmpty();
   });
 
-  testWidgets("Privacy & security opens the Ghost Mode timers", (t) async {
+  testWidgets("Privacy opens the Ghost Mode timers", (t) async {
     await _settings(t);
-    await _tap(t, "Privacy & security");
+    await _tap(t, "Privacy");
     await _tap(t, "Timer and ghosted chats");
     for (final label in ["15m", "1h", "Tomorrow", "∞"]) {
       check(find.text(label).evaluate()).length.equals(1);
@@ -473,9 +473,29 @@ void main() {
     check(find.text("Ghost Mode is on everywhere").evaluate()).isEmpty();
   });
 
+  testWidgets(
+    "Chats and About hold settings, not notes or a second sync status",
+    (t) async {
+      await _settings(t);
+      await _tap(t, "Chats");
+      check(find.text("Read behavior").evaluate()).isEmpty();
+      // Every row on the page does something.
+      for (final row in t.widgetList<SettingsRow>(find.byType(SettingsRow))) {
+        check(row.onTap != null || row.onChanged != null).isTrue();
+      }
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(find.text("Advanced & about").evaluate()).isEmpty();
+      await _tap(t, "About");
+      check(find.text("Version").evaluate()).isNotEmpty();
+      check(find.text("Open-source licenses").evaluate()).isNotEmpty();
+      check(find.text("Matrix sync").evaluate()).isEmpty();
+    },
+  );
+
   testWidgets("Settings pages have no On this device heading", (t) async {
     await _settings(t);
-    for (final page in ["Chats", "Privacy & security", "Appearance"]) {
+    for (final page in ["Chats", "Privacy", "Appearance"]) {
       await _tap(t, page);
       check(find.byType(SettingsGroup).evaluate()).isNotEmpty();
       check(find.text("On this device").evaluate()).isEmpty();
@@ -606,7 +626,7 @@ void main() {
     // Its row starts under the fold on a phone this size.
     await t.drag(find.byType(Scrollable).first, const Offset(0, -80));
     await t.pumpAndSettle();
-    await t.tap(find.text("Privacy & security"));
+    await t.tap(find.text("Privacy"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
     check(surface(t, "Private Matrix receipts"))

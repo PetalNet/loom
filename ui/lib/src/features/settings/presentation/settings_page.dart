@@ -17,7 +17,6 @@ import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
-import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_note_settings.dart";
@@ -76,9 +75,8 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    final String? sync = ref.watch(syncStatusProvider(session)).value;
-    final bool typing = ref.watch(typingPreferenceProvider);
-    final int? ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
+    final typing = ref.watch(typingPreferenceProvider);
+    final ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
       for (final r
@@ -137,7 +135,7 @@ class SettingsPage extends HookConsumerWidget {
         ),
       (
         id: "privacy",
-        title: "Privacy & security",
+        title: "Privacy",
         detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
         aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
@@ -156,10 +154,10 @@ class SettingsPage extends HookConsumerWidget {
       ),
       (
         id: "advanced",
-        title: "Advanced & about",
+        title: "About",
         detail: buildLabel,
         icon: Symbols.info_rounded,
-        aliases: "sync diagnostics version licenses open source",
+        aliases: "advanced version build licenses open source",
       ),
       if (query.value.isNotEmpty) ...[
         if (transcripts)
@@ -187,7 +185,7 @@ class SettingsPage extends HookConsumerWidget {
         (
           id: "ignored",
           title: "Ignored people",
-          detail: "Privacy & security",
+          detail: "Privacy",
           icon: Symbols.block_rounded,
           aliases: "ignore block blocked hide mute matrix users",
         ),
@@ -418,7 +416,7 @@ class SettingsPage extends HookConsumerWidget {
             ),
           SettingsRow(
             "Read receipts",
-            detail: "Privacy & security",
+            detail: "Privacy",
             onTap: () => open("privacy", row: "Private Matrix receipts"),
           ),
         ]),
@@ -431,14 +429,8 @@ class SettingsPage extends HookConsumerWidget {
                 controls.set(roomChangesKey, enabled ? true : null),
           ),
         ]),
-        const SettingsGroup("Read behavior", [
-          SettingsRow(
-            "At the bottom of a visible chat",
-            detail: "Mark as read covers linked routes. Archive keeps unread badges. Open Chat settings for diagnostics.",
-          ),
-        ]),
       ]),
-      "privacy" => section("Privacy & security", [
+      "privacy" => section("Privacy", [
         SettingsGroup(null, [
           SettingsRow(
             "Ghost Mode everywhere",
@@ -544,17 +536,9 @@ class SettingsPage extends HookConsumerWidget {
           ),
         ]),
       ]),
-      _ => section("Advanced & about", [
-        SettingsGroup("Loom", [
-          SettingsRow(
-            "Matrix sync",
-            detail: switch (sync) {
-              "synced" => "Synced",
-              "running" => "Connecting",
-              null => "Waiting for sync",
-              _ => "Check connection",
-            },
-          ),
+      // Sync status has one home, the indicator on Account & devices (#418).
+      _ => section("About", [
+        SettingsGroup(null, [
           SettingsRow("Version", detail: buildLabel),
           SettingsRow(
             "Open-source licenses",

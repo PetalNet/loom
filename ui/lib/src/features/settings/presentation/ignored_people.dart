@@ -12,7 +12,7 @@ import "../../people/application/ignored.dart";
 import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 
-/// Settings › Privacy & security › Ignored people (#252): everyone on the
+/// Settings › Privacy › Ignored people (#252): everyone on the
 /// account's Matrix ignore list, each with a way off it.
 class IgnoredPeople extends ConsumerStatefulWidget {
   const new({required this.session, super.key});

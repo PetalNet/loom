@@ -7,8 +7,8 @@ import "../application/control.dart";
 /// The Settings page that holds the app-wide value of each setting a chat
 /// account or chat can override.
 const _home = {
-  "typing": "Privacy & security",
-  "privateReceipts": "Privacy & security",
+  "typing": "Privacy",
+  "privateReceipts": "Privacy",
   "notifications": "Notifications",
   "notificationPreview": "Notifications",
   "reaction.favorite": "Reactions",
