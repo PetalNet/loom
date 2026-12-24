@@ -4,7 +4,6 @@ import "dart:ui" as ui;
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
-        DiagnosticsProperty,
         DoubleProperty,
         EnumProperty,
         StringProperty;
@@ -45,18 +44,17 @@ const _colors = [
 
 class AccountMark extends ConsumerWidget {
   const new({
-    required this.session,
     required this.network,
     required this.scope,
     this.size = 24,
     super.key,
   });
-  final LoomSession session;
   final Network network;
   final String scope;
   final double size;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final (String data, bool beeper) = ref.watch(
       controlProvider(session)
           .select((c) => (c.scopeMark(scope), c.scopeBeeperHosted(scope))),
@@ -72,7 +70,6 @@ class AccountMark extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(EnumProperty<Network>("network", network))
       ..add(StringProperty("scope", scope))
       ..add(DoubleProperty("size", size));
@@ -134,8 +131,7 @@ Widget customMark(String data, Network network, double size) {
     art = Consumer(
       builder: (_, ref, _) => switch (ref.watch(accountProvider).value) {
         null => fallback,
-        final LoomSession session => MatrixPhoto(
-          session: session,
+        _ => MatrixPhoto(
           source: data.substring(mediaMark.length),
           size: size,
           fallback: fallback,

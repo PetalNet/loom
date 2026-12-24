@@ -1,19 +1,18 @@
-import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
+import "../features/session/application/account.dart";
 import "../features/session/application/sync.dart";
 import "../features/session/domain/session.dart";
 
 /// Reports explicit history recovery; opening the inbox never paginates rooms.
 class HistoryProgress extends ConsumerWidget {
-  const new(this.session, {super.key});
-  final LoomSession session;
+  const new({super.key});
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final List<int>? history = ref
         .watch(historyProgressProvider(session))
         .value;
@@ -41,11 +40,5 @@ class HistoryProgress extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
   }
 }

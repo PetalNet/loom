@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/app/screens.dart";
 import "package:loom_ui_shell/src/components/deferred.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -56,6 +57,7 @@ void main() {
     final session = _Bytes();
     await t.pumpWidget(
       ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
         child: MaterialApp(
           home: Builder(
             builder: (c) => Center(
@@ -63,7 +65,6 @@ void main() {
                 onPressed: () => unawaited(
                   openLightbox(
                     c,
-                    session: session,
                     items: [_photo],
                     at: _photo,
                     sender: (_) => "Fixture",

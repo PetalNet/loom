@@ -140,7 +140,7 @@ class ChatAccounts extends ConsumerWidget {
       return SettingsRow(
         custom ?? (apple ? n.label : original),
         detail: custom != null && !apple ? "$original · $detail" : detail,
-        leading: AccountMark(session: session, network: n, scope: id, size: 36),
+        leading: AccountMark(network: n, scope: id, size: 36),
         onTap: () => c.openPage<void>(_AccountPage(session, n, id)),
       );
     }
@@ -937,12 +937,7 @@ class _AccountPage extends HookConsumerWidget {
                   Row(
                     spacing: 14,
                     children: [
-                      AccountMark(
-                        session: session,
-                        network: network,
-                        scope: scope,
-                        size: 56,
-                      ),
+                      AccountMark(network: network, scope: scope, size: 56),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

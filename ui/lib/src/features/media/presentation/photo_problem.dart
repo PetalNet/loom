@@ -4,6 +4,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/small_image.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
 
@@ -11,18 +12,13 @@ import "../application/media.dart";
 /// One that is too large has its thumbnail, if there is one. The view keeps
 /// Save beside this.
 class PhotoProblem extends ConsumerWidget {
-  const new({
-    required this.session,
-    required this.media,
-    required this.error,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.media, required this.error, super.key});
   final MediaInfo media;
   final Object? error;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final large = error is PictureTooLarge;
     final (:String source, :int? width, :int? height) = tileSource(media);
     final Uint8List? thumbnail = large
@@ -65,7 +61,6 @@ class PhotoProblem extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DiagnosticsProperty<Object?>("error", error));
   }

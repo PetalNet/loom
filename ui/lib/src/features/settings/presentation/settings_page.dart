@@ -318,10 +318,10 @@ class SettingsPage extends HookConsumerWidget {
           leading: leaves
               ? BackButton(onPressed: () => Navigator.maybePop(c))
               : null,
-          actions: [
+          actions: const [
             // Not a button: "Account & devices" is the first row below.
-            AccountPhoto(session: session, size: 34),
-            const SizedBox(width: 20),
+            AccountPhoto(size: 34),
+            SizedBox(width: 20),
           ],
           slivers: [
             SliverPadding(

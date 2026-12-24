@@ -8,6 +8,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -103,9 +104,9 @@ Future<Size> _shown(
   await t.runAsync(() async {
     await t.pumpWidget(
       ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => _Bytes(png))],
         child: MaterialApp(
           home: Lightbox(
-            session: _Bytes(png),
             items: [photo("p"), if (multiple) photo("q")],
             initial: 0,
             sender: (_) => "A",

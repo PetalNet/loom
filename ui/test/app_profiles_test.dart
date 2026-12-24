@@ -829,7 +829,6 @@ void main() {
         container: c,
         child: MaterialApp(
           home: MatrixPhoto(
-            session: s,
             source: book.profiles[_sam]!.avatar,
             size: 40,
             fallback: const Text("fallback"),

@@ -10,6 +10,7 @@ import "../app/theme.dart";
 import "../features/media/application/media.dart";
 import "../features/people/application/address_book.dart";
 import "../features/people/domain/app_profile.dart";
+import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
 import "../shared/debug.dart";
 import "small_image.dart";
@@ -44,14 +45,12 @@ const _askAgainAfter = [
 /// screen, and once more whenever the app comes back to the front.
 class MatrixPhoto extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.source,
     required this.size,
     required this.fallback,
     this.shownAt,
     super.key,
   });
-  final LoomSession session;
   final String? source;
   final double size;
   final Widget fallback;
@@ -62,6 +61,7 @@ class MatrixPhoto extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final String? src = source;
     final double dpr = MediaQuery.maybeDevicePixelRatioOf(c) ?? 2;
     final int px = _photoPx(size, dpr);
@@ -190,7 +190,6 @@ class MatrixPhoto extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("source", source))
       ..add(DoubleProperty("size", size))
       ..add(DoubleProperty("shownAt", shownAt));
@@ -199,16 +198,16 @@ class MatrixPhoto extends HookConsumerWidget {
 
 /// This account's photo, or the person placeholder until it loads (or when
 /// there is none).
-class AccountPhoto extends HookWidget {
-  const new({required this.session, required this.size, super.key});
-  final LoomSession session;
+class AccountPhoto extends HookConsumerWidget {
+  const new({required this.size, super.key});
   final double size;
 
   static final _sources = Expando<Future<String?>>();
   static void refresh(LoomSession session) => _sources[session] = null;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final String? source = useFuture(
       _sources[session] ??= session.ownAvatar().catchError((Object _) => null),
     ).data;
@@ -220,12 +219,7 @@ class AccountPhoto extends HookWidget {
     return SizedBox.square(
       dimension: size,
       child: ClipOval(
-        child: MatrixPhoto(
-          session: session,
-          source: source,
-          size: size,
-          fallback: placeholder,
-        ),
+        child: MatrixPhoto(source: source, size: size, fallback: placeholder),
       ),
     );
   }
@@ -233,9 +227,7 @@ class AccountPhoto extends HookWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DoubleProperty("size", size));
+    properties.add(DoubleProperty("size", size));
   }
 }
 
@@ -244,8 +236,7 @@ class AccountPhoto extends HookWidget {
 /// and not as decoration. [AccountPhoto] alone stays plain wherever the
 /// photo is not a button.
 class AccountButton extends StatelessWidget {
-  const new({required this.session, required this.onPressed, super.key});
-  final LoomSession session;
+  const new({required this.onPressed, super.key});
   final VoidCallback onPressed;
 
   /// The ring's outer width: a 28 dp photo, a 2 dp gap and the 2 dp ring.
@@ -266,15 +257,15 @@ class AccountButton extends StatelessWidget {
         shape: BoxShape.circle,
         border: Border.all(color: Theme.of(c).colorScheme.primary, width: 2),
       ),
-      child: AccountPhoto(session: session, size: extent - 8),
+      child: const AccountPhoto(size: extent - 8),
     ),
   );
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed));
+    properties.add(
+      ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed),
+    );
   }
 }

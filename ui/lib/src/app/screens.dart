@@ -42,7 +42,6 @@ Widget settingsPage({required LoomSession session, String? initialPage}) =>
 /// second one and a slow or failed download shows on the page.
 Future<void> openLightbox(
   BuildContext c, {
-  required LoomSession session,
   required List<Event> items,
   required Event at,
   required String Function(Event) sender,
@@ -60,7 +59,6 @@ Future<void> openLightbox(
       library: lightboxLibrary,
       dark: true,
       builder: (_) => lightbox.Lightbox(
-        session: session,
         items: items,
         initial: math.max(0, items.indexWhere((e) => e.id == at.id)),
         sender: sender,

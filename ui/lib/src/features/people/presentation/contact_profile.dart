@@ -1396,11 +1396,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             );
                           }
                         case _TopAction.sharedMedia:
-                          unawaited(
-                            context.openPage<void>(
-                              SharedMediaPage(p, widget.session),
-                            ),
-                          );
+                          unawaited(context.openPage<void>(SharedMediaPage(p)));
                         case _TopAction.renameRoom:
                           if (control != null && groupRoute != null) {
                             unawaited(
@@ -2024,7 +2020,7 @@ class _ContactBentoGrid extends ConsumerWidget {
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   onTap: () => unawaited(
-                    context.openPage<void>(SharedMediaPage(person, session)),
+                    context.openPage<void>(SharedMediaPage(person)),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(13),

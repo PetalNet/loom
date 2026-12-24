@@ -510,7 +510,6 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         child: ColoredBox(
           color: cs.surfaceContainerHighest,
           child: MatrixPhoto(
-            session: widget.session,
             source: option.source,
             size: diameter,
             // The photo this opened on is already on the contact page.
@@ -676,7 +675,6 @@ class _LinkedAvatarChoice extends StatelessWidget {
                           fit: BoxFit.cover,
                         )
                       : MatrixPhoto(
-                          session: session,
                           source: option.source,
                           size: 46,
                           fallback: ColoredBox(

@@ -824,7 +824,6 @@ class _PersonRow extends StatelessWidget {
             children: [
               ClipOval(
                 child: MatrixPhoto(
-                  session: session,
                   source: avatar,
                   size: 44,
                   fallback: Face(name, size: 44),

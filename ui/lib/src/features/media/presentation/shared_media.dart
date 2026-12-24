@@ -23,6 +23,7 @@ import "../../conversation/presentation/message_parts.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../people/application/people.dart";
 import "../../people/presentation/contact_backdrop.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 
 bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
@@ -48,9 +49,8 @@ String _summary(int photos, int videos) => [
 /// to edge square tiles with hairline gaps, newest first, under the day they
 /// were sent. A tile opens the chat's own viewer.
 class SharedMediaPage extends ConsumerWidget {
-  const new(this.person, this.session, {super.key});
+  const new(this.person, {super.key});
   final Contact person;
-  final LoomSession session;
 
   static const _grid = SliverGridDelegateWithMaxCrossAxisExtent(
     maxCrossAxisExtent: 140,
@@ -64,6 +64,7 @@ class SharedMediaPage extends ConsumerWidget {
     List<Event> newest,
     Event at,
   ) {
+    final LoomSession session = ref.read(currentSessionProvider);
     final List<RoomSummary>? rooms = ref
         .read(unifiedRoomsProvider(session))
         .value
@@ -74,17 +75,15 @@ class SharedMediaPage extends ConsumerWidget {
     String name(Event e) => group ? eventSenderLabel(e) : person.name;
     return openLightbox(
       c,
-      session: session,
       // The viewer runs oldest first, as the chat does.
       items: newest.reversed.toList(),
       at: at,
       sender: (e) => e.delivery == Delivery.received ? name(e) : "You",
       avatar: (e) => e.delivery != Delivery.received
-          ? AccountPhoto(session: session, size: 32)
+          ? const AccountPhoto(size: 32)
           : group
           ? ClipOval(
               child: MatrixPhoto(
-                session: session,
                 source: e.senderAvatar,
                 size: 32,
                 fallback: Face(name(e), size: 32),
@@ -106,6 +105,7 @@ class SharedMediaPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final List<MapEntry<String, String>>? photos = ref
         .watch(sharedPhotosProvider(person.id))
@@ -255,9 +255,7 @@ class SharedMediaPage extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<Contact>("person", person))
-      ..add(DiagnosticsProperty<LoomSession>("session", session));
+    properties.add(DiagnosticsProperty<Contact>("person", person));
   }
 }
 

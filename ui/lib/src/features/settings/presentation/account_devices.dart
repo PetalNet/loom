@@ -467,7 +467,7 @@ class _Devices extends ConsumerState<AccountDevices> {
       fontWeight: FontWeight.w600,
     );
     final name = _profile?["name"] as String?;
-    final photo = AccountPhoto(session: _session, size: 96);
+    const photo = AccountPhoto(size: 96);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),

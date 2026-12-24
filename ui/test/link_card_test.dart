@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/body_text.d
 import "package:loom_ui_shell/src/features/media/data/link_preview_service.dart";
 import "package:loom_ui_shell/src/features/media/presentation/link_card.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/http.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -81,10 +82,12 @@ void main() {
       t.runAsync(() async {
         await t.pumpWidget(
           ProviderScope(
+            overrides: [
+              accountProvider.overrideWithBuild((_, _) => MockLoom()),
+            ],
             child: MaterialApp(
               home: Scaffold(
                 body: LinkCard(
-                  session: MockLoom(),
                   links: [(uri: Uri.parse(url), whole: whole, shown: null)],
                   ink: Colors.black,
                   text: const Text("text"),
@@ -118,10 +121,10 @@ void main() {
     await t.runAsync(() async {
       await t.pumpWidget(
         ProviderScope(
+          overrides: [accountProvider.overrideWithBuild((_, _) => session)],
           child: MaterialApp(
             home: Scaffold(
               body: LinkCard(
-                session: session,
                 links: [
                   for (final site in ["first", "none", "last"])
                     (
@@ -174,10 +177,12 @@ void main() {
     await t.runAsync(() async {
       await t.pumpWidget(
         ProviderScope(
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => _Lookalike()),
+          ],
           child: MaterialApp(
             home: Scaffold(
               body: LinkCard(
-                session: _Lookalike(),
                 links: [
                   (
                     uri: Uri.parse("https://bit.ly/3xAa"),
@@ -237,11 +242,13 @@ void main() {
     await t.runAsync(() async {
       await t.pumpWidget(
         ProviderScope(
-          overrides: [httpClientProvider.overrideWithValue(service)],
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => _ViaService()),
+            httpClientProvider.overrideWithValue(service),
+          ],
           child: MaterialApp(
             home: Scaffold(
               body: LinkCard(
-                session: _ViaService(),
                 links: [
                   (
                     uri: Uri.parse("https://news.example/story"),

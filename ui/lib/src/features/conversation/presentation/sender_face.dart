@@ -107,7 +107,6 @@ class SenderFace extends StatelessWidget {
     dimension: size,
     child: ClipOval(
       child: MatrixPhoto(
-        session: session,
         source: avatar,
         size: size,
         fallback: Face(name, size: size),

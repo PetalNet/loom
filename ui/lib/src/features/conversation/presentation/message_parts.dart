@@ -495,7 +495,6 @@ class _FullPhoto extends HookConsumerWidget {
               ),
             ),
           AsyncError(:final Object error) => PhotoProblem(
-            session: session,
             media: media,
             error: error,
           ),

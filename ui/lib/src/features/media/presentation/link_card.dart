@@ -31,6 +31,7 @@ import "../../../app/cursors.dart";
 import "../../../app/theme.dart";
 import "../../../components/small_image.dart";
 import "../../conversation/presentation/bubble_style.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
 
@@ -51,13 +52,11 @@ typedef _Loaded = ({
 /// bubble around it has no padding.
 class LinkCard extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.links,
     required this.ink,
     required this.text,
     super.key,
   });
-  final LoomSession session;
 
   /// Each link, whether it is the whole message, and the domain its text
   /// displays, if any.
@@ -73,7 +72,6 @@ class LinkCard extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty("links", links))
       ..add(ColorProperty("ink", ink));
   }
@@ -114,6 +112,7 @@ class LinkCard extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ui.Brightness brightness = Theme.of(c).brightness;
     final List<AsyncValue<LinkPreview?>> states = [
       for (final l in links)

@@ -25,6 +25,7 @@ import "../../../components/loom_dialog.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../../components/small_image.dart";
 import "../../../shared/native_image.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
@@ -43,9 +44,8 @@ import "photo_problem.dart";
 /// Pinch or double-tap zooms; the chrome hides and a minimap and the zoom
 /// level show. On Android, tap a photo to toggle the controls. Swipe up
 /// (or Info in the menu) opens the Info dialog (lbinfo).
-class Lightbox extends HookWidget {
+class Lightbox extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.items,
     required this.initial,
     required this.sender,
@@ -57,7 +57,6 @@ class Lightbox extends HookWidget {
     this.onReact,
     super.key,
   });
-  final LoomSession session;
 
   /// The chat's photo messages, oldest first.
   final List<Event> items;
@@ -85,7 +84,7 @@ class Lightbox extends HookWidget {
   final ValueChanged<Event>? onReact;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     final ValueNotifier<int> page = useState(initial);
     final PageController pager = usePageController(initialPage: initial);
     final ValueNotifier<double> scale = useState<double>(1);
@@ -122,7 +121,7 @@ class Lightbox extends HookWidget {
       if (items.length > 1) "${page.value + 1} of ${items.length}",
     ].join(" · ");
     void close() => Navigator.pop(c);
-    void info() => unawaited(_info(c, e, say));
+    void info() => unawaited(_info(c, ref, e, say));
     void toggleControls() => hidePhotoControls.value = !hidePhotoControls.value;
     void act(ValueChanged<Event> f) {
       close();
@@ -170,13 +169,11 @@ class Lightbox extends HookWidget {
                       itemBuilder: (_, i) => _isVideo(items[i].media!)
                           ? _Video(
                               key: ValueKey(items[i].id),
-                              session: session,
                               media: items[i].media!,
                               bottom: clear.bottom,
                             )
                           : _Photo(
                               key: ValueKey(items[i].id),
-                              session: session,
                               media: items[i].media!,
                               clear: clear,
                               onTap: android && !zoomed ? toggleControls : null,
@@ -239,8 +236,8 @@ class Lightbox extends HookWidget {
                                 iconColor: white,
                                 onSelected: (v) => switch (v) {
                                   "Info" => info(),
-                                  "Copy image" => unawaited(_copy(e, say)),
-                                  _ => unawaited(_save(e, say)),
+                                  "Copy image" => unawaited(_copy(ref, e, say)),
+                                  _ => unawaited(_save(ref, e, say)),
                                 },
                                 itemBuilder: (_) => [
                                   for (final v in [
@@ -270,7 +267,7 @@ class Lightbox extends HookWidget {
                     Positioned(
                       top: 16,
                       left: 16,
-                      child: _Minimap(session: session, media: media, view: r),
+                      child: _Minimap(media: media, view: r),
                     ),
                   Positioned(
                     bottom: 24,
@@ -306,7 +303,6 @@ class Lightbox extends HookWidget {
                         children: [
                           if (items.length > 1)
                             _Strip(
-                              session: session,
                               items: items,
                               current: page.value,
                               onPick: (i) => pager.animateToPage(
@@ -366,12 +362,12 @@ class Lightbox extends HookWidget {
                                     (
                                       "Share",
                                       Symbols.share_rounded,
-                                      () => unawaited(_share(e, say)),
+                                      () => unawaited(_share(ref, e, say)),
                                     ),
                                   (
                                     "Save",
                                     Symbols.download_rounded,
-                                    () => unawaited(_save(e, say)),
+                                    () => unawaited(_save(ref, e, say)),
                                   ),
                                 ])
                                   TextButton.icon(
@@ -402,23 +398,28 @@ class Lightbox extends HookWidget {
     );
   }
 
-  Future<Uint8List> _bytes(Event e) async => Uint8List.fromList(
-    await session.resolveMediaBytes(source: e.media!.source),
-  );
+  Future<Uint8List> _bytes(WidgetRef ref, Event e) async {
+    final LoomSession session = ref.read(currentSessionProvider);
+    return Uint8List.fromList(
+      await session.resolveMediaBytes(source: e.media!.source),
+    );
+  }
 
   String _mime(MediaInfo m) => m.mimetype ?? "image/jpeg";
 
-  Future<void> _save(Event e, ValueChanged<String> say) async =>
-      say(await savePhoto(session, e.media!));
+  Future<void> _save(WidgetRef ref, Event e, ValueChanged<String> say) async {
+    final LoomSession session = ref.read(currentSessionProvider);
+    say(await savePhoto(session, e.media!));
+  }
 
-  Future<void> _share(Event e, ValueChanged<String> say) async {
+  Future<void> _share(WidgetRef ref, Event e, ValueChanged<String> say) async {
     try {
       final MediaInfo m = e.media!;
       await SharePlus.instance.share(
         ShareParams(
           files: [
             XFile.fromData(
-              await _bytes(e),
+              await _bytes(ref, e),
               mimeType: _mime(m),
               name: m.filename,
             ),
@@ -433,9 +434,9 @@ class Lightbox extends HookWidget {
     }
   }
 
-  Future<void> _copy(Event e, ValueChanged<String> say) async {
+  Future<void> _copy(WidgetRef ref, Event e, ValueChanged<String> say) async {
     try {
-      await copyImage(await _bytes(e));
+      await copyImage(await _bytes(ref, e));
       say("Image copied");
     } on PictureTooLarge {
       say("This image is too large to copy.");
@@ -448,6 +449,7 @@ class Lightbox extends HookWidget {
   /// file and how it arrived. Rows only show for data Loom actually has.
   Future<void> _info(
     BuildContext c,
+    WidgetRef ref,
     Event e,
     ValueChanged<String> say,
   ) => showLoomDialog<void>(
@@ -506,7 +508,7 @@ class Lightbox extends HookWidget {
                         canCopyImage
                             ? () {
                                 Navigator.pop(s);
-                                unawaited(_copy(e, say));
+                                unawaited(_copy(ref, e, say));
                               }
                             : null,
                       ),
@@ -594,7 +596,6 @@ class Lightbox extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<Event>("items", items))
       ..add(IntProperty("initial", initial))
       ..add(ObjectFlagProperty<String Function(Event)>.has("sender", sender))
@@ -655,14 +656,12 @@ double imageScale(
 
 class _Photo extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.media,
     required this.clear,
     required this.onTap,
     required this.onZoom,
     super.key,
   });
-  final LoomSession session;
   final MediaInfo media;
 
   /// What the lightbox's controls cover at the page's edges. The photo opens
@@ -675,6 +674,7 @@ class _Photo extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<({Uint8List bytes, int eighths})> bytes = ref.watch(
       wholePictureProvider(session, media.source),
     );
@@ -839,11 +839,7 @@ class _Photo extends HookConsumerWidget {
           child: bytes.hasError
               ? Padding(
                   padding: clear,
-                  child: PhotoProblem(
-                    session: session,
-                    media: media,
-                    error: bytes.error,
-                  ),
+                  child: PhotoProblem(media: media, error: bytes.error),
                 )
               : const CircularProgressIndicator(color: Colors.white),
         );
@@ -855,7 +851,6 @@ class _Photo extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DiagnosticsProperty<EdgeInsets>("clear", clear))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
@@ -868,13 +863,13 @@ class _Photo extends HookConsumerWidget {
 /// Where you are in a zoomed photo: the page in miniature, the visible part
 /// outlined.
 class _Minimap extends HookConsumerWidget {
-  const new({required this.session, required this.media, required this.view});
-  final LoomSession session;
+  const new({required this.media, required this.view});
   final MediaInfo media;
   final Rect view;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<Uint8List> bytes = ref.watch(
       mediaBytesProvider(session, media.source),
     );
@@ -925,100 +920,95 @@ class _Minimap extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DiagnosticsProperty<Rect>("view", view));
   }
 }
 
 /// Thumbnails of the chat's photos; the current one is outlined.
-class _Strip extends StatelessWidget {
-  const new({
-    required this.session,
-    required this.items,
-    required this.current,
-    required this.onPick,
-  });
-  final LoomSession session;
+class _Strip extends ConsumerWidget {
+  const new({required this.items, required this.current, required this.onPick});
   final List<Event> items;
   final int current;
   final ValueChanged<int> onPick;
 
   @override
-  Widget build(BuildContext c) => SizedBox(
-    height: 48,
-    child: Center(
-      child: ListView.separated(
-        shrinkWrap: true,
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 4),
-        itemBuilder: (c, i) {
-          final MediaInfo m = items[i].media!;
-          // A video without a poster gets a play mark, not broken bytes.
-          if (_isVideo(m) && m.thumbnail == null) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
+    return SizedBox(
+      height: 48,
+      child: Center(
+        child: ListView.separated(
+          shrinkWrap: true,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: items.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 4),
+          itemBuilder: (c, i) {
+            final MediaInfo m = items[i].media!;
+            // A video without a poster gets a play mark, not broken bytes.
+            if (_isVideo(m) && m.thumbnail == null) {
+              return GestureDetector(
+                onTap: () => onPick(i),
+                child: Container(
+                  width: i == current ? 48 : 40,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: Colors.white12,
+                    borderRadius: BorderRadius.circular(6),
+                    border: i == current
+                        ? Border.all(color: Colors.white, width: 2)
+                        : null,
+                  ),
+                  child: const Icon(
+                    Symbols.play_arrow_rounded,
+                    color: Colors.white,
+                  ),
+                ),
+              );
+            }
             return GestureDetector(
               onTap: () => onPick(i),
               child: Container(
                 width: i == current ? 48 : 40,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: Colors.white12,
                   borderRadius: BorderRadius.circular(6),
                   border: i == current
                       ? Border.all(color: Colors.white, width: 2)
                       : null,
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
-                  color: Colors.white,
+                clipBehavior: Clip.antiAlias,
+                child: Consumer(
+                  builder: (_, ref, _) => switch (ref.watch(
+                    mediaBytesProvider(
+                      session,
+                      m.thumbnail ?? m.source,
+                      width: m.thumbnail == null ? 96 : null,
+                      height: m.thumbnail == null ? 96 : null,
+                    ),
+                  )) {
+                    AsyncData(:final Uint8List value) => Image(
+                      image: SmallImage(value, side: 192),
+                      errorBuilder: (_, _, _) =>
+                          const ColoredBox(color: Colors.white12),
+                      fit: BoxFit.cover,
+                    ),
+                    _ => const ColoredBox(color: Colors.white12),
+                  },
                 ),
               ),
             );
-          }
-          return GestureDetector(
-            onTap: () => onPick(i),
-            child: Container(
-              width: i == current ? 48 : 40,
-              height: 48,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: i == current
-                    ? Border.all(color: Colors.white, width: 2)
-                    : null,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Consumer(
-                builder: (_, ref, _) => switch (ref.watch(
-                  mediaBytesProvider(
-                    session,
-                    m.thumbnail ?? m.source,
-                    width: m.thumbnail == null ? 96 : null,
-                    height: m.thumbnail == null ? 96 : null,
-                  ),
-                )) {
-                  AsyncData(:final Uint8List value) => Image(
-                    image: SmallImage(value, side: 192),
-                    errorBuilder: (_, _, _) =>
-                        const ColoredBox(color: Colors.white12),
-                    fit: BoxFit.cover,
-                  ),
-                  _ => const ColoredBox(color: Colors.white12),
-                },
-              ),
-            ),
-          );
-        },
+          },
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<Event>("items", items))
       ..add(IntProperty("current", current))
       ..add(ObjectFlagProperty<ValueChanged<int>>.has("onPick", onPick));
@@ -1054,18 +1044,13 @@ String _length(Duration d) {
 /// A video page (lightbox2, Video): the core downloads and decrypts the
 /// file, then it plays in the same viewer.
 class _Video extends HookConsumerWidget {
-  const new({
-    required this.session,
-    required this.media,
-    required this.bottom,
-    super.key,
-  });
-  final LoomSession session;
+  const new({required this.media, required this.bottom, super.key});
   final MediaInfo media;
   final double bottom;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final AsyncValue<Uint8List> bytes = ref.watch(
       mediaBytesProvider(session, media.source),
     );
@@ -1086,7 +1071,6 @@ class _Video extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DoubleProperty("bottom", bottom));
   }

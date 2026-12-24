@@ -89,7 +89,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
           onSelected: (action) {
             switch (action) {
               case _MenuAction.media:
-                unawaited(c.openPage<void>(SharedMediaPage(p, session)));
+                unawaited(c.openPage<void>(SharedMediaPage(p)));
               case _MenuAction.ghost:
                 ref.read(preferencesProvider.notifier).tick();
                 final GhostController ghost = ref.read(ghostProvider(session));

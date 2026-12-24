@@ -25,12 +25,8 @@ import "../data/mac_code.dart";
 import "backup_section.dart";
 import "cloud_page.dart";
 
-Widget _badge(LoomSession session) => AccountMark(
-  session: session,
-  network: Network.imessage,
-  scope: localApple,
-  size: 34,
-);
+Widget _badge(LoomSession session) =>
+    const AccountMark(network: Network.imessage, scope: localApple, size: 34);
 
 class LocalIMessagePage extends HookConsumerWidget {
   const new({super.key});

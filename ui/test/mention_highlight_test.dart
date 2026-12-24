@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/inline_imag
 import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -284,6 +285,7 @@ void main() {
       ProviderScope(
         overrides: [
           mentionNamesProvider((session, "!room:x")).overrideWithValue(known),
+          accountProvider.overrideWithBuild((_, _) => session),
         ],
         child: MaterialApp(
           home: Builder(

@@ -114,8 +114,7 @@ class MentionPill extends StatelessWidget {
                 : ClipOval(
                     child: switch (session) {
                       null => Face(label, size: face),
-                      final LoomSession session => MatrixPhoto(
-                        session: session,
+                      _ => MatrixPhoto(
                         source: avatar,
                         size: face,
                         fallback: Face(label, size: face),

@@ -11,6 +11,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_par
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -57,11 +58,12 @@ void main() {
     return t.pumpWidget(
       ProviderScope(
         overrides: [
+          accountProvider.overrideWithBuild((_, _) => session),
           mergedConversationProvider(session, person.id).overrideWithValue(
             AsyncData(events(person.routes.first.roomId).lock),
           ),
         ],
-        child: MaterialApp(home: SharedMediaPage(person, session)),
+        child: MaterialApp(home: SharedMediaPage(person)),
       ),
     );
   }

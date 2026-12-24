@@ -461,17 +461,12 @@ class _PersonPhoto extends StatelessWidget {
     if (session == null) return fallback;
     final String? source = avatar;
     if (source == null || source.isEmpty) {
-      return own ? AccountPhoto(session: session, size: _size) : fallback;
+      return own ? const AccountPhoto(size: _size) : fallback;
     }
     return SizedBox.square(
       dimension: _size,
       child: ClipOval(
-        child: MatrixPhoto(
-          session: session,
-          source: source,
-          size: _size,
-          fallback: fallback,
-        ),
+        child: MatrixPhoto(source: source, size: _size, fallback: fallback),
       ),
     );
   }

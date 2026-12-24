@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_par
 import "package:loom_ui_shell/src/features/media/application/media.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -175,7 +176,6 @@ void main() {
   ) async {
     for (final Widget view in [
       Lightbox(
-        session: session,
         items: [photo],
         initial: 0,
         sender: (_) => "Quill",
@@ -196,6 +196,7 @@ void main() {
     ]) {
       await t.pumpWidget(
         ProviderScope(
+          overrides: [accountProvider.overrideWithBuild((_, _) => session)],
           key: UniqueKey(),
           child: MaterialApp(home: view),
         ),
@@ -284,13 +285,13 @@ void main() {
   testWidgets("a face with too many pixels keeps its initial", (t) async {
     await t.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: MatrixPhoto(
-            session: _Sends(blackPng(5000, 5000)),
-            source: "a",
-            size: 28,
-            fallback: const Text("Q"),
+        overrides: [
+          accountProvider.overrideWithBuild(
+            (_, _) => _Sends(blackPng(5000, 5000)),
           ),
+        ],
+        child: const MaterialApp(
+          home: MatrixPhoto(source: "a", size: 28, fallback: Text("Q")),
         ),
       ),
     );

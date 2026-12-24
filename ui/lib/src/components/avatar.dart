@@ -216,7 +216,6 @@ class Avatar extends ConsumerWidget {
             )
           : photo == null && source != null && session != null
           ? MatrixPhoto(
-              session: session,
               source: source,
               size: size,
               fallback: _initial(p, size, icon),
@@ -239,7 +238,7 @@ class Avatar extends ConsumerWidget {
           // A channel is a place, not a person: a rounded square, and never
           // its members' faces (#436).
           if (faces.length >= 2 && session != null && !squared)
-            _FaceStack(session: session, faces: faces, size: size)
+            _FaceStack(faces: faces, size: size)
           else if (squared)
             ClipRRect(
               borderRadius: BorderRadius.circular(channelRadius(size)),
@@ -354,13 +353,13 @@ class Avatar extends ConsumerWidget {
 /// diagonal runs this way so the network badge in the lower right corner
 /// never covers a face's initial.
 class _FaceStack extends ConsumerWidget {
-  const new({required this.session, required this.faces, required this.size});
-  final LoomSession session;
+  const new({required this.faces, required this.size});
   final IList<Typer> faces;
   final double size;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final Profiles profiles = ref.watch(profilesProvider(session));
     final double face = size * .64;
     final ring = size >= 56 ? 2.0 : 1.5;
@@ -372,7 +371,6 @@ class _FaceStack extends ConsumerWidget {
         color: s.surfaceContainerHighest,
         alignment: Alignment.center,
         child: MatrixPhoto(
-          session: session,
           source: t.avatar,
           size: face,
           fallback: Text(
@@ -411,7 +409,6 @@ class _FaceStack extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(IterableProperty<Typer>("faces", faces))
       ..add(DoubleProperty("size", size));
   }

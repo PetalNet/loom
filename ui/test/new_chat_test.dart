@@ -391,12 +391,15 @@ void main() {
     // The end of an ID is its server: an ellipsis there hides who it is.
     final id = "@noor:far.test.${"a" * 120}.example";
     await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MatrixPersonTile(
-            session: MockLoom(),
-            person: Typer(userId: id, name: "Noor Haddad"),
-            onTap: () {},
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(
+          home: Scaffold(
+            body: MatrixPersonTile(
+              session: MockLoom(),
+              person: Typer(userId: id, name: "Noor Haddad"),
+              onTap: () {},
+            ),
           ),
         ),
       ),

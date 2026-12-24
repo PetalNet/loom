@@ -239,7 +239,6 @@ class MessageContent extends ConsumerWidget {
     );
     if (links.isEmpty) return content;
     return LinkCard(
-      session: session,
       links: links,
       ink: own ? scheme.onPrimaryContainer : scheme.onSurface,
       text: content,

@@ -51,7 +51,6 @@ class _SearchBar extends ConsumerWidget {
             // the search pill. Ringed so it reads as
             // a button (#408).
             AccountButton(
-              session: session,
               onPressed: () => c.openSettings(settingsPage(session: session)),
             ),
           ],
@@ -106,7 +105,6 @@ class _AccountChips extends ConsumerWidget {
               child: FilterChip(
                 label: Text(x.name),
                 avatar: AccountMark(
-                  session: session,
                   network: x.network,
                   scope: x.scope,
                   size: 20,
@@ -168,7 +166,6 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(currentSessionProvider);
     final (:bool searching, :bool channels, :bool chats) = ref.watch(
       inboxFiltersProvider.select(
         (f) => (searching: f.searching, channels: f.channels, chats: f.chats),
@@ -216,7 +213,7 @@ class _InboxList extends ConsumerWidget {
               else
                 const SliverToBoxAdapter(child: SizedBox(height: 12)),
               if (!searching)
-                SliverToBoxAdapter(child: HistoryProgress(session)),
+                const SliverToBoxAdapter(child: HistoryProgress()),
               if (visible.isEmpty && !(channels ? waiting : pins))
                 const SliverFillRemaining(
                   hasScrollBody: false,

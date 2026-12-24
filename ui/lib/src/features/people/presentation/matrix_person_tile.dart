@@ -55,7 +55,6 @@ class MatrixPersonTile extends StatelessWidget {
         dimension: _size,
         child: ClipOval(
           child: MatrixPhoto(
-            session: session,
             source: person.avatar,
             size: _size,
             fallback: fallback,

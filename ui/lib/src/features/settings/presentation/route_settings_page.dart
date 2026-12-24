@@ -319,7 +319,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   selected: r.roomId == id,
                   leading: switch (prefs.account(r.roomId)) {
                     final String account? => AccountMark(
-                      session: session,
                       network: r.network,
                       scope: account,
                     ),

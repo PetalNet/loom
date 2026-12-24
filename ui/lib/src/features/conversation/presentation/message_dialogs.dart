@@ -294,7 +294,6 @@ class MessageDialogs extends _$MessageDialogs {
     );
     await screens.openLightbox(
       context,
-      session: session,
       items: photos.isEmpty ? [at] : photos,
       at: at,
       sender: (e) => e.delivery != Delivery.received
@@ -316,7 +315,7 @@ class MessageDialogs extends _$MessageDialogs {
                     ),
                   )
                 : Avatar(p, size: 32, badges: false)
-          : AccountPhoto(session: session, size: 32),
+          : const AccountPhoto(size: 32),
       network: (e) => networkIn(p, route, e.roomId),
       reacts: _actions.reacts,
       replies: _actions.replies,

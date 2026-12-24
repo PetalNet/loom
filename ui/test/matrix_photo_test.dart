@@ -8,7 +8,17 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/features/media/application/media.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+Future<void> _pump(WidgetTester t, LoomSession session, Widget child) =>
+    t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+        child: child,
+      ),
+    );
 
 void main() {
   // A reply's pill face has no source until its original loads, then gets
@@ -17,34 +27,22 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    Widget faces(String? second) => ProviderScope(
-      child: MaterialApp(
-        home: Column(
-          children: [
-            MatrixPhoto(
-              session: session,
-              source: "brick",
-              size: 28,
-              fallback: const Text("A"),
-            ),
-            MatrixPhoto(
-              session: session,
-              source: second,
-              size: 28,
-              fallback: const Text("B"),
-            ),
-          ],
-        ),
+    Widget faces(String? second) => MaterialApp(
+      home: Column(
+        children: [
+          const MatrixPhoto(source: "brick", size: 28, fallback: Text("A")),
+          MatrixPhoto(source: second, size: 28, fallback: const Text("B")),
+        ],
       ),
     );
-    await t.pumpWidget(faces(null));
+    await _pump(t, session, faces(null));
     await t.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     await t.pumpAndSettle();
     check(find.byType(Image).evaluate()).length.equals(1);
 
-    await t.pumpWidget(faces("brick"));
+    await _pump(t, session, faces("brick"));
     check(t.takeException()).isNull();
     check(find.byType(Image).evaluate()).length.equals(2);
   });
@@ -55,33 +53,21 @@ void main() {
     "a large photo wears the cached thumbnail until its own bytes arrive",
     (t) async {
       final session = _Tiered();
-      Widget app({required bool large}) => ProviderScope(
-        child: MaterialApp(
-          home: Column(
-            children: [
-              MatrixPhoto(
-                session: session,
-                source: "a",
-                size: 28,
-                fallback: const Text("S"),
-              ),
-              if (large)
-                MatrixPhoto(
-                  session: session,
-                  source: "a",
-                  size: 200,
-                  fallback: const Text("L"),
-                ),
-            ],
-          ),
+      Widget app({required bool large}) => MaterialApp(
+        home: Column(
+          children: [
+            const MatrixPhoto(source: "a", size: 28, fallback: Text("S")),
+            if (large)
+              const MatrixPhoto(source: "a", size: 200, fallback: Text("L")),
+          ],
         ),
       );
-      await t.pumpWidget(app(large: false));
+      await _pump(t, session, app(large: false));
       await t.pumpAndSettle();
       check(find.byType(Image).evaluate()).length.equals(1);
 
       // The very first frame of the large photo is the thumbnail.
-      await t.pumpWidget(app(large: true));
+      await _pump(t, session, app(large: true));
       check(find.text("L").evaluate()).isEmpty();
       check(find.byType(Image).evaluate()).length.equals(2);
       await t.pump(const Duration(seconds: 1));
@@ -108,13 +94,9 @@ void main() {
       final session = _Tiered();
       await t.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: MatrixPhoto(
-              session: session,
-              source: "a",
-              size: 200,
-              fallback: const Text("L"),
-            ),
+          overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+          child: const MaterialApp(
+            home: MatrixPhoto(source: "a", size: 200, fallback: Text("L")),
           ),
         ),
       );
@@ -134,29 +116,17 @@ void main() {
   testWidgets("a thumbnail that arrives after a large photo showed is not "
       "swapped in", (t) async {
     final session = _SlowThumbnail();
-    Widget app({required bool large}) => ProviderScope(
-      child: MaterialApp(
-        home: Column(
-          children: [
-            MatrixPhoto(
-              session: session,
-              source: "a",
-              size: 28,
-              fallback: const Text("S"),
-            ),
-            if (large)
-              MatrixPhoto(
-                session: session,
-                source: "a",
-                size: 200,
-                fallback: const Text("L"),
-              ),
-          ],
-        ),
+    Widget app({required bool large}) => MaterialApp(
+      home: Column(
+        children: [
+          const MatrixPhoto(source: "a", size: 28, fallback: Text("S")),
+          if (large)
+            const MatrixPhoto(source: "a", size: 200, fallback: Text("L")),
+        ],
       ),
     );
-    await t.pumpWidget(app(large: false));
-    await t.pumpWidget(app(large: true));
+    await _pump(t, session, app(large: false));
+    await _pump(t, session, app(large: true));
     await t.pump();
     check(find.byType(Image).evaluate()).isEmpty();
 
@@ -178,31 +148,24 @@ void main() {
     t,
   ) async {
     final session = _Counting();
-    Widget app({required bool shown}) => ProviderScope(
-      child: MaterialApp(
-        home: shown
-            ? MatrixPhoto(
-                session: session,
-                source: "a",
-                size: 28,
-                fallback: const Text("A"),
-              )
-            : const SizedBox(),
-      ),
+    Widget app({required bool shown}) => MaterialApp(
+      home: shown
+          ? const MatrixPhoto(source: "a", size: 28, fallback: Text("A"))
+          : const SizedBox(),
     );
-    await t.pumpWidget(app(shown: true));
+    await _pump(t, session, app(shown: true));
     await t.pumpAndSettle();
     check(find.byType(Image).evaluate()).length.equals(1);
 
-    await t.pumpWidget(app(shown: false));
+    await _pump(t, session, app(shown: false));
     await t.pump(const Duration(seconds: 20));
-    await t.pumpWidget(app(shown: true));
+    await _pump(t, session, app(shown: true));
     check(find.byType(Image).evaluate()).length.equals(1);
     check(session.fetches).equals(1);
 
-    await t.pumpWidget(app(shown: false));
+    await _pump(t, session, app(shown: false));
     await t.pump(const Duration(seconds: 31));
-    await t.pumpWidget(app(shown: true));
+    await _pump(t, session, app(shown: true));
     check(find.byType(Image).evaluate()).isEmpty();
     await t.pumpAndSettle();
     check(session.fetches).equals(2);
@@ -216,16 +179,12 @@ void main() {
     final session = _Hanging();
     await t.pumpWidget(
       ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
         child: MaterialApp(
           home: Wrap(
             children: [
               for (var i = 0; i < 30; i++)
-                MatrixPhoto(
-                  session: session,
-                  source: "photo$i",
-                  size: 28,
-                  fallback: Text("$i"),
-                ),
+                MatrixPhoto(source: "photo$i", size: 28, fallback: Text("$i")),
             ],
           ),
         ),
@@ -242,13 +201,9 @@ void main() {
     final session = _Flaky(failures: 2);
     await t.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: MatrixPhoto(
-            session: session,
-            source: "a",
-            size: 28,
-            fallback: const Text("A"),
-          ),
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+        child: const MaterialApp(
+          home: MatrixPhoto(source: "a", size: 28, fallback: Text("A")),
         ),
       ),
     );
@@ -277,13 +232,9 @@ void main() {
     final session = _Flaky(failures: 5);
     await t.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: MatrixPhoto(
-            session: session,
-            source: "a",
-            size: 28,
-            fallback: const Text("A"),
-          ),
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+        child: const MaterialApp(
+          home: MatrixPhoto(source: "a", size: 28, fallback: Text("A")),
         ),
       ),
     );
