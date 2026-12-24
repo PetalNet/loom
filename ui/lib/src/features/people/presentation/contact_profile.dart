@@ -35,6 +35,7 @@ import "../../conversation/presentation/reaction_people.dart";
 import "../../ghost/ghost_ui.dart";
 import "../../media/presentation/shared_media.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -55,13 +56,9 @@ import "room_details.dart";
 import "room_settings_page.dart";
 import "start_chat_card.dart";
 
-Future<void> openContactProfile(
-  BuildContext context,
-  LoomSession session,
-  Contact contact,
-) async {
+Future<void> openContactProfile(BuildContext context, Contact contact) async {
   await context.openPage<void>(
-    _Profile(session, contact),
+    _Profile(contact),
     screen: Screen("profile", screenIds(contact)),
   );
 }
@@ -72,8 +69,7 @@ Future<void> openContactProfile(
 /// and otherwise a page about the account itself, so a person who is not a
 /// saved contact still opens (#401).
 Future<void> openAccountProfile(
-  BuildContext context,
-  LoomSession session, {
+  BuildContext context, {
   required String userId,
   required String name,
   String? avatar,
@@ -82,6 +78,7 @@ Future<void> openAccountProfile(
     context,
     listen: false,
   );
+  final LoomSession session = scope.read(currentSessionProvider);
   final AddressBook book = scope.read(addressBookProvider(session));
   final String? owner = scope
       .read(profilesProvider(session))[userId]
@@ -106,9 +103,8 @@ Future<void> openAccountProfile(
   }
   await context.openPage<void>(
     card != null
-        ? _Profile(session, card)
+        ? _Profile(card)
         : _Profile(
-            session,
             Contact(id: userId, name: name, routes: const [], kind: Kind.chats),
             account: (userId: userId, avatar: avatar),
           ),
@@ -155,8 +151,7 @@ typedef _ChannelCard = ({
 });
 
 class _Profile extends ConsumerStatefulWidget {
-  const new(this.session, this.initial, {this.account});
-  final LoomSession session;
+  const new(this.initial, {this.account});
   final Contact initial;
 
   /// Set when the page shows an account that is on no contact card: its ID
@@ -170,7 +165,6 @@ class _Profile extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("initial", initial))
       ..add(
         DiagnosticsProperty<({String userId, String? avatar})?>(
@@ -199,9 +193,10 @@ class _ProfileState extends ConsumerState<_Profile> {
   /// Puts the person's Matrix account on the ignore list after asking, or
   /// takes it off. The menu row changes once the account's list has.
   Future<void> _setIgnored(String user, String name, {required bool on}) async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (on && !await context.confirmIgnore(name)) return;
     try {
-      await widget.session.setIgnored(userId: user, on: on);
+      await session.setIgnored(userId: user, on: on);
     } on Object {
       if (mounted) {
         _flashPill(on ? "Could not ignore $name" : "$name is still ignored");
@@ -452,7 +447,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     required AddressBook book,
     required List<String> handles,
   }) {
-    final String me = widget.session.userId().toLowerCase();
+    final String me = ref.read(currentSessionProvider).userId().toLowerCase();
     final String targetName = p.name.trim().toLowerCase();
     final targetIds = <String>{
       for (final h in handles) h.trim().toLowerCase(),
@@ -636,16 +631,15 @@ class _ProfileState extends ConsumerState<_Profile> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final AddressBook book = ref.watch(addressBookProvider(widget.session));
-    final Map<String, RoomSummary> rooms = ref.watch(
-      roomMapProvider(widget.session),
-    );
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
     final String id = book.store.root(widget.initial.id);
     final Contact p =
         book.cards.where((card) => card.id == id).firstOrNull ?? widget.initial;
     final IList<String> labels = ref.watch(
-      controlProvider(widget.session).select(
+      controlProvider(session).select(
         (policy) => [
           for (final route in p.routes)
             policy.label(route.roomId, route.network.label),
@@ -665,7 +659,7 @@ class _ProfileState extends ConsumerState<_Profile> {
     final Uint8List? bannerBytes = book.banner(id);
     final hasBanner = bannerBytes != null;
     final List<NewChatTarget> targets = ref
-        .watch(networkRegistryProvider(widget.session))
+        .watch(networkRegistryProvider(session))
         .destinations(handles)
         .toList();
 
@@ -716,7 +710,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         sortedRoutes.firstOrNull;
 
     void openRoute(Endpoint route) {
-      openChat(context, widget.session, p, room: route.roomId);
+      openChat(context, session, p, room: route.roomId);
     }
 
     Future<void> startTarget(NewChatTarget target) async {
@@ -726,54 +720,35 @@ class _ProfileState extends ConsumerState<_Profile> {
         await WidgetsBinding.instance.endOfFrame;
         if (!context.mounted) return;
         final Contact? created = ref
-            .read(contactsProvider(widget.session))
+            .read(contactsProvider(session))
             .where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
         if (created == null) return;
-        openChat(context, widget.session, created, room: room);
+        openChat(context, session, created, room: room);
       } finally {
         target.release();
       }
     }
 
     void openEdit() {
-      unawaited(
-        context.openPage<void>(
-          ContactEditPage(session: widget.session, contact: p),
-        ),
-      );
+      unawaited(context.openPage<void>(ContactEditPage(contact: p)));
     }
 
     void openLink() {
-      unawaited(
-        context.openPage<void>(
-          ContactLinkPage(session: widget.session, contact: p),
-        ),
-      );
+      unawaited(context.openPage<void>(ContactLinkPage(contact: p)));
     }
 
     void openAvatarViewer() {
-      unawaited(
-        context.openPage<void>(
-          ContactMediaViewer.avatar(session: widget.session, contact: p),
-        ),
-      );
+      unawaited(context.openPage<void>(ContactMediaViewer.avatar(contact: p)));
     }
 
     void openBannerViewer() {
-      unawaited(
-        context.openPage<void>(
-          ContactMediaViewer.banner(session: widget.session, contact: p),
-        ),
-      );
+      unawaited(context.openPage<void>(ContactMediaViewer.banner(contact: p)));
     }
 
     final bool isIgnored =
         matrixUser != null &&
-        (ref
-                .watch(ignoredUsersProvider(widget.session))
-                .value
-                ?.contains(matrixUser) ??
+        (ref.watch(ignoredUsersProvider(session)).value?.contains(matrixUser) ??
             false);
 
     final List<RoomSummary> commonGroups = person
@@ -787,16 +762,12 @@ class _ProfileState extends ConsumerState<_Profile> {
     final RoomPowers? powers = person || newestRoute == null
         ? null
         : ref
-              .watch(
-                roomPowersProvider((widget.session, newestRoute.route.roomId)),
-              )
+              .watch(roomPowersProvider((session, newestRoute.route.roomId)))
               .value;
     final bool roomSettings = hasRoomSettings(powers);
     final int? groupMemberCount = !person && newestRoute != null
         ? ref
-              .watch(
-                roomMembersProvider(widget.session, newestRoute.route.roomId),
-              )
+              .watch(roomMembersProvider(session, newestRoute.route.roomId))
               .value
               ?.length
         : null;
@@ -820,16 +791,14 @@ class _ProfileState extends ConsumerState<_Profile> {
                     (rooms[r.roomId]?.isDirect ?? false),
               )
               .firstOrNull;
-    final Object live = widget.session;
+    final Object live = session;
     final RoomControl? control = live is RoomControl ? live : null;
     final RoomSummary? groupRow = groupRoute == null
         ? null
         : rooms[groupRoute.roomId];
     final RoomDetails? roomDetails = groupRoute == null
         ? null
-        : ref
-              .watch(roomDetailsProvider((widget.session, groupRoute.roomId)))
-              .value;
+        : ref.watch(roomDetailsProvider((session, groupRoute.roomId))).value;
     final bool ownGroup =
         control != null && matrixGroup && groupRow != null && !groupRow.invite;
     final bool canRename = ownGroup && (roomDetails?.canRename ?? false);
@@ -1062,7 +1031,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                   // about it (#244).
                   if (groupRoute != null)
                     RoomAboutCard(
-                      session: widget.session,
                       roomId: groupRoute.roomId,
                       encryption: matrixGroup,
                       padding: const EdgeInsets.only(bottom: 16),
@@ -1181,7 +1149,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                   // verified.
                   if (directRoute != null)
                     RoomAboutCard(
-                      session: widget.session,
                       roomId: directRoute.roomId,
                       encryption: true,
                       padding: const EdgeInsets.only(top: 12),
@@ -1206,7 +1173,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                   // Media beside the Ghost toggle. Chat settings is the gear up top.
                   if (p.routes.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    _ContactBentoGrid(session: widget.session, person: p),
+                    _ContactBentoGrid(person: p),
                   ],
 
                   // Groups in common (only shown when > 0 real groups match).
@@ -1248,7 +1215,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                       children: [
                         for (var i = 0; i < commonGroups.length; i++)
                           _CommonGroupCard(
-                            session: widget.session,
                             room: commonGroups[i],
                             isFirst: i == 0,
                             isLast: i == commonGroups.length - 1,
@@ -1278,7 +1244,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                   );
                               openChat(
                                 context,
-                                widget.session,
+                                session,
                                 groupContact,
                                 room: g.id,
                               );
@@ -1316,7 +1282,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                       icon: const Icon(Symbols.search_rounded),
                       onPressed: () => unawaited(
                         context.openPage<void>(
-                          ContactSearchPage(session: widget.session, person: p),
+                          ContactSearchPage(person: p),
                           screen: Screen("search", screenIds(p)),
                         ),
                       ),
@@ -1375,7 +1341,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                             unawaited(
                               showRoomPeople(
                                 context,
-                                session: widget.session,
                                 room: newestRoute.route.roomId,
                                 matrix: matrixGroup,
                               ),
@@ -1386,7 +1351,6 @@ class _ProfileState extends ConsumerState<_Profile> {
                             unawaited(
                               context.openPage<void>(
                                 RoomSettingsPage(
-                                  session: widget.session,
                                   room: newestRoute.route.roomId,
                                   name: p.name,
                                 ),
@@ -1619,7 +1583,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         ],
       ),
     );
-    return ContactBackdrop(session: widget.session, contact: p, child: page);
+    return ContactBackdrop(contact: p, child: page);
   }
 }
 
@@ -1972,13 +1936,13 @@ class _NetworkRouteChip extends StatelessWidget {
 }
 
 class _ContactBentoGrid extends ConsumerWidget {
-  const new({required this.session, required this.person});
+  const new({required this.person});
 
-  final LoomSession session;
   final Contact person;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final List<MapEntry<String, String>>? previewPhotos = ref
         .watch(sharedPhotosProvider(person.id))
@@ -2227,9 +2191,7 @@ class _ContactBentoGrid extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("person", person));
+    properties.add(DiagnosticsProperty<Contact>("person", person));
   }
 }
 
@@ -2308,14 +2270,12 @@ class _MediaMosaic extends StatelessWidget {
 
 class _CommonGroupCard extends StatelessWidget {
   const new({
-    required this.session,
     required this.room,
     required this.isFirst,
     required this.isLast,
     required this.onTap,
   });
 
-  final LoomSession session;
   final RoomSummary room;
   final bool isFirst;
   final bool isLast;
@@ -2382,7 +2342,6 @@ class _CommonGroupCard extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<RoomSummary>("room", room))
       ..add(FlagProperty("isFirst", value: isFirst, ifTrue: "first"))
       ..add(FlagProperty("isLast", value: isLast, ifTrue: "last"))

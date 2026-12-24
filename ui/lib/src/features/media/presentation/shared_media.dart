@@ -222,7 +222,6 @@ class SharedMediaPage extends ConsumerWidget {
     }
 
     return ContactBackdrop(
-      session: session,
       contact: person,
       child: Scaffold(
         backgroundColor: Colors.transparent,

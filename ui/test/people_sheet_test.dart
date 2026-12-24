@@ -47,6 +47,7 @@ class _Numbered extends MockLoom {
 }
 
 Widget _host(Future<void> Function(BuildContext c) open) => ProviderScope(
+  overrides: previewOverrides(MockLoom()),
   child: MaterialApp(
     home: Scaffold(
       body: Builder(
@@ -166,7 +167,6 @@ void main() {
                   onPressed: () => showSeenBy(
                     c,
                     readers: ["@nobody-saved:example.org", session.userId()],
-                    session: session,
                     known: {
                       "@nobody-saved:example.org": (
                         name: "Ines Okafor",
@@ -229,7 +229,6 @@ void main() {
                 onPressed: () => showSeenBy(
                   c,
                   readers: const [_number],
-                  session: session,
                   known: const {_number: (name: "+1 555 0100", avatar: null)},
                 ),
                 child: const Text("View"),

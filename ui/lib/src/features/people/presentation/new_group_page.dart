@@ -3,7 +3,7 @@ import "dart:typed_data";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
+    show DiagnosticPropertiesBuilder, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -13,6 +13,7 @@ import "../../../app/theme.dart";
 import "../../../components/pick_photo.dart";
 import "../../../components/section.dart";
 import "../../../shared/shown_id.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/new_chat.dart";
 import "matrix_person_tile.dart";
@@ -33,16 +34,12 @@ Future<({Uint8List? bytes, String? wrong})> _choosePhoto(BuildContext c) => c
 /// Matrix ID. The group is private and end-to-end encrypted. Pops with the
 /// [NewGroup] it created. Only for a session that can start chats.
 class NewGroupPage extends HookConsumerWidget {
-  const new({
-    required this.session,
-    this.choosePhoto = _choosePhoto,
-    super.key,
-  });
-  final LoomSession session;
+  const new({this.choosePhoto = _choosePhoto, super.key});
   final ChoosePhoto choosePhoto;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final TextEditingController name = useTextEditingController();
     final bool named = useListenableSelector(
@@ -333,7 +330,6 @@ class NewGroupPage extends HookConsumerWidget {
                   final bool on = picked.contains(p.userId);
                   return MatrixPersonTile(
                     key: ValueKey(p.userId),
-                    session: session,
                     person: p,
                     onTap: busy.value ? null : () => toggle(p),
                     trailing: AnimatedSwitcher(
@@ -366,8 +362,8 @@ class NewGroupPage extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(ObjectFlagProperty<ChoosePhoto>.has("choosePhoto", choosePhoto));
+    properties.add(
+      ObjectFlagProperty<ChoosePhoto>.has("choosePhoto", choosePhoto),
+    );
   }
 }

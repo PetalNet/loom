@@ -8,6 +8,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/small_image.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 
@@ -20,14 +21,8 @@ import "../application/address_book.dart";
 /// the details editor and the networks page all use it, so moving between
 /// them never changes the background.
 class ContactBackdrop extends ConsumerStatefulWidget {
-  const new({
-    required this.session,
-    required this.contact,
-    required this.child,
-    super.key,
-  });
+  const new({required this.contact, required this.child, super.key});
 
-  final LoomSession session;
   final Contact contact;
   final Widget child;
 
@@ -40,9 +35,7 @@ class ContactBackdrop extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("contact", contact));
+    properties.add(DiagnosticsProperty<Contact>("contact", contact));
   }
 }
 
@@ -63,8 +56,9 @@ class _ContactBackdropState extends ConsumerState<ContactBackdrop> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final AddressBook book = ref.watch(addressBookProvider(session));
     final Uint8List? banner = book.banner(book.store.root(widget.contact.id));
     final double topInset = MediaQuery.paddingOf(context).top;
 

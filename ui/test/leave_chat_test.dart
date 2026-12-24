@@ -76,7 +76,7 @@ void main() {
   testWidgets("leaving the chat on screen returns to the inbox", (t) async {
     final MockLoom session = await open(t, "theo");
     final Contact theo = named(session, "theo");
-    openContactProfile(t.element(chat), session, theo).ignore();
+    openContactProfile(t.element(chat), theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
@@ -90,7 +90,7 @@ void main() {
   ) async {
     final MockLoom session = await open(t, "weekenders");
     final Contact theo = named(session, "theo");
-    openContactProfile(t.element(chat), session, theo).ignore();
+    openContactProfile(t.element(chat), theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
@@ -106,7 +106,7 @@ void main() {
     openChat(t.element(chat), session, theo);
     await t.pumpAndSettle();
     check(t.widget<Conversation>(chat).person.name).equals("Theo Ellis");
-    openContactProfile(t.element(chat), session, theo).ignore();
+    openContactProfile(t.element(chat), theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
@@ -120,7 +120,7 @@ void main() {
     final MockLoom session = await open(t, "weekenders", desktop: true);
     final String before = address(t);
     final Contact theo = named(session, "theo");
-    openContactProfile(t.element(inbox), session, theo).ignore();
+    openContactProfile(t.element(inbox), theo).ignore();
     await t.pumpAndSettle();
     await leave(t, session, theo, theo.routes.single.roomId);
     check(profile).findsNothing();
@@ -133,7 +133,7 @@ void main() {
     final MockLoom session = await open(t, "ines");
     final Contact ines = named(session, "ines");
     check(ines.routes.length).isGreaterThan(1);
-    openContactProfile(t.element(chat), session, ines).ignore();
+    openContactProfile(t.element(chat), ines).ignore();
     await t.pumpAndSettle();
     await leave(t, session, ines, ines.routes.first.roomId);
     // Their page stays, over the chat on a route that is left.

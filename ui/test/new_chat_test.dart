@@ -95,9 +95,7 @@ Future<void> _pump(
         ),
       ],
       child: MaterialApp(
-        home:
-            home ??
-            DirectoryPage(title: title, session: session, onOpen: onOpen),
+        home: home ?? DirectoryPage(title: title, onOpen: onOpen),
       ),
     ),
   );
@@ -315,7 +313,7 @@ void main() {
       home: Builder(
         builder: (c) => TextButton(
           onPressed: () async => made = await c.openPage<NewGroup>(
-            NewGroupPage(session: session, choosePhoto: (_) async => next),
+            NewGroupPage(choosePhoto: (_) async => next),
           ),
           child: const Text("open"),
         ),
@@ -396,7 +394,6 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             body: MatrixPersonTile(
-              session: MockLoom(),
               person: Typer(userId: id, name: "Noor Haddad"),
               onTap: () {},
             ),

@@ -2,7 +2,7 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -13,6 +13,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/shown_id.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/room_admin.dart";
 import "people_sheet.dart";
@@ -24,14 +25,8 @@ import "room_moderation.dart";
 /// here; a bridged room has no such page. Roles, removing and banning are
 /// on each person in the profile's People list.
 class RoomSettingsPage extends ConsumerStatefulWidget {
-  const new({
-    required this.session,
-    required this.room,
-    required this.name,
-    super.key,
-  });
+  const new({required this.room, required this.name, super.key});
 
-  final LoomSession session;
   final String room;
 
   /// The room's name, for the confirmations.
@@ -44,7 +39,6 @@ class RoomSettingsPage extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("room", room))
       ..add(StringProperty("name", name));
   }
@@ -62,8 +56,6 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   String? _history;
   ({String? alias})? _alias;
 
-  (LoomSession, String) get _key => (widget.session, widget.room);
-
   Future<void> _send(_Setting setting, Future<void> Function() change) async {
     // One change at a time: the rows stay as they are while it is sent.
     if (_busy != null) return;
@@ -77,7 +69,9 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
       if (mounted) setState(() => _failed = setting);
     } finally {
       if (mounted) setState(() => _busy = null);
-      ref.invalidate(roomPowersProvider(_key));
+      ref.invalidate(
+        roomPowersProvider((ref.read(currentSessionProvider), widget.room)),
+      );
     }
   }
 
@@ -143,7 +137,8 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   };
 
   Future<void> _pickJoinRule(RoomPowers powers, String current) async {
-    final RoomModerator? moderator = widget.session.moderator;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
     final String? rule = await _pick(
       context,
       title: "Who can join",
@@ -207,7 +202,8 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   }
 
   Future<void> _pickHistory(String current) async {
-    final RoomModerator? moderator = widget.session.moderator;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
     final String? visibility = await _pick(
       context,
       title: "Who can read history",
@@ -241,8 +237,9 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   }
 
   Future<void> _editAlias(String? current) async {
-    final RoomModerator? moderator = widget.session.moderator;
-    final String server = widget.session.userId().split(":").skip(1).join(":");
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
+    final String server = session.userId().split(":").skip(1).join(":");
     final String? typed = await showLoomDialog<String>(
       context: context,
       builder: (_) => _AddressDialog(current: current, server: server),
@@ -259,7 +256,9 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<RoomPowers?> powers = ref.watch(roomPowersProvider(_key));
+    final AsyncValue<RoomPowers?> powers = ref.watch(
+      roomPowersProvider((ref.watch(currentSessionProvider), widget.room)),
+    );
     return Scaffold(
       appBar: AppBar(title: const Text("Room settings")),
       body: SafeArea(
@@ -321,8 +320,7 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
               onTap: () => unawaited(
                 showLoomDialog<void>(
                   context: context,
-                  builder: (_) =>
-                      _Banned(session: widget.session, room: widget.room),
+                  builder: (_) => _Banned(room: widget.room),
                 ),
               ),
             ),
@@ -516,8 +514,7 @@ class _AddressDialogState extends State<_AddressDialog> {
 /// The people banned from a room, in the shared people sheet, each with a
 /// way to lift the ban.
 class _Banned extends ConsumerStatefulWidget {
-  const new({required this.session, required this.room});
-  final LoomSession session;
+  const new({required this.room});
   final String room;
 
   @override
@@ -526,9 +523,7 @@ class _Banned extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("room", room));
+    properties.add(StringProperty("room", room));
   }
 }
 
@@ -540,7 +535,8 @@ class _BannedState extends ConsumerState<_Banned> {
   static const Moderation _lift = (kind: ModerationKind.unban, role: null);
 
   Future<void> _unban(RoomPerson person) async {
-    final RoomModerator? moderator = widget.session.moderator;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
     final String user = person.userId;
     if (moderator == null || _busy.contains(user)) return;
     setState(() {
@@ -561,15 +557,16 @@ class _BannedState extends ConsumerState<_Banned> {
       if (mounted) setState(() => _failed = user);
     } finally {
       if (mounted) setState(() => _busy.remove(user));
-      ref.invalidate(moderatedPeopleProvider((widget.session, widget.room)));
+      ref.invalidate(moderatedPeopleProvider((session, widget.room)));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final AsyncValue<IList<RoomPerson>> people = ref.watch(
-      moderatedPeopleProvider((widget.session, widget.room)),
+      moderatedPeopleProvider((session, widget.room)),
     );
     final List<RoomPerson> banned = [
       for (final p in people.value ?? const IListConst(<RoomPerson>[]))
@@ -615,7 +612,6 @@ class _BannedState extends ConsumerState<_Banned> {
           people: [for (final p in banned) (userId: p.userId, note: note(p))],
         ),
       ],
-      session: widget.session,
       // Banned people are not in the room's roster: their names come from
       // the bans themselves.
       room: null,

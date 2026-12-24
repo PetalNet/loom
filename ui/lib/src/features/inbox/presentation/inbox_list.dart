@@ -455,9 +455,7 @@ Future<void> _openMenu(
   );
   if (action == null || !page.mounted) return;
   if (action == ChatAction.combine) {
-    await page.openPage<void>(
-      ContactLinkPage(session: session, contact: person),
-    );
+    await page.openPage<void>(ContactLinkPage(contact: person));
     return;
   }
   await actions.apply(entry, action);
@@ -789,7 +787,7 @@ class _PinTile extends ConsumerWidget {
       onMenu: menu,
       onOpen: () => entry != null
           ? _open(c, ref, entry)
-          : unawaited(openContactProfile(c, session, person)),
+          : unawaited(openContactProfile(c, person)),
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: Column(

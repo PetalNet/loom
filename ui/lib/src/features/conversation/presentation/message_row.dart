@@ -435,7 +435,6 @@ class _MessageRow extends ConsumerWidget {
                           final BigInt ts =>
                             "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
                         },
-                        session: session,
                         room: actions.chat(e.roomId).members ? e.roomId : null,
                         known: {
                           for (final x in r.readers)

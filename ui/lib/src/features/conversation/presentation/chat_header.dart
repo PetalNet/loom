@@ -175,7 +175,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       titleSpacing: 0,
       title: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => unawaited(openContactProfile(c, session, p)),
+        onTap: () => unawaited(openContactProfile(c, p)),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Row(

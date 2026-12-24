@@ -94,7 +94,7 @@ void main() {
   ) async {
     // The 23 December review: start on a contact, open a network's chat.
     final (MockLoom session, Contact ines) = await open(t);
-    openContactProfile(t.element(inbox), session, ines).ignore();
+    openContactProfile(t.element(inbox), ines).ignore();
     await t.pumpAndSettle();
     check(profile).findsOne();
     await tapChat(t);

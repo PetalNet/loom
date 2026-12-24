@@ -344,7 +344,6 @@ class MessageDialogs extends _$MessageDialogs {
       reactions: e.reactions,
       labelOf: (k) => tapbacks[k] ?? k,
       initialKey: key,
-      session: _session,
       room: _actions.chat(e.roomId).members ? e.roomId : null,
       known: {
         for (final row in list)

@@ -134,14 +134,8 @@ void main() {
             home: Scaffold(
               body: Builder(
                 builder: (c) => TextButton(
-                  onPressed: () => unawaited(
-                    showRoomPeople(
-                      c,
-                      session: session,
-                      room: _room,
-                      matrix: matrix,
-                    ),
-                  ),
+                  onPressed: () =>
+                      unawaited(showRoomPeople(c, room: _room, matrix: matrix)),
                   child: const Text("Open"),
                 ),
               ),

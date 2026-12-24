@@ -12,13 +12,11 @@ import "../../session/domain/session.dart";
 /// ID, since a display name is whatever its owner typed.
 class MatrixPersonTile extends StatelessWidget {
   const new({
-    required this.session,
     required this.person,
     required this.onTap,
     this.trailing,
     super.key,
   });
-  final LoomSession session;
   final Typer person;
   final VoidCallback? onTap;
   final Widget? trailing;
@@ -76,7 +74,6 @@ class MatrixPersonTile extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Typer>("person", person))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap));
   }

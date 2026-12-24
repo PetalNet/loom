@@ -17,6 +17,7 @@ import "../../../components/photo.dart";
 import "../../../shared/shown_id.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/domain/sender_label.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "../domain/app_profile.dart";
@@ -58,7 +59,6 @@ Future<void> showPeopleSheet(
   BuildContext context, {
   required String title,
   required List<PeopleGroup> groups,
-  LoomSession? session,
   String? room,
   String? initialGroup,
   Map<String, KnownPerson> known = const {},
@@ -68,7 +68,6 @@ Future<void> showPeopleSheet(
   builder: (_) => PeopleSheet(
     title: title,
     groups: groups,
-    session: session,
     room: room,
     initialGroup: groups.any((g) => g.key == initialGroup)
         ? initialGroup
@@ -84,7 +83,6 @@ class PeopleSheet extends ConsumerStatefulWidget {
   const new({
     required this.title,
     required this.groups,
-    required this.session,
     required this.room,
     this.initialGroup,
     this.known = const {},
@@ -107,9 +105,6 @@ class PeopleSheet extends ConsumerStatefulWidget {
   /// People whose note reports something that went wrong.
   final Set<String> failed;
 
-  /// Whose chats these are: loads photos and opens profiles.
-  final LoomSession? session;
-
   /// The room to read member names and photos from, when it has a roster.
   final String? room;
   final String? initialGroup;
@@ -125,7 +120,6 @@ class PeopleSheet extends ConsumerStatefulWidget {
     properties
       ..add(StringProperty("title", title))
       ..add(IterableProperty<PeopleGroup>("groups", groups))
-      ..add(DiagnosticsProperty<LoomSession?>("session", session))
       ..add(StringProperty("room", room))
       ..add(StringProperty("initialGroup", initialGroup))
       ..add(DiagnosticsProperty<Map<String, KnownPerson>>("known", known))
@@ -159,14 +153,12 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final LoomSession? session = widget.session;
+    final LoomSession session = ref.watch(currentSessionProvider);
     final String? room = widget.room;
-    final IList<Typer>? members = session == null || room == null
+    final IList<Typer>? members = room == null
         ? null
         : ref.watch(shownMembersProvider((session, room)));
-    final Profiles profiles = session == null
-        ? Profiles.none
-        : ref.watch(profilesProvider(session));
+    final Profiles profiles = ref.watch(profilesProvider(session));
     final Map<String, Typer> byId = {
       if (members != null)
         for (final m in members) m.userId: m,
@@ -201,11 +193,9 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
     void openPerson(String id) {
       final String name = nameOf(id);
       if (open != null) return open(context, id, name);
-      if (session == null) return;
       unawaited(
         openAccountProfile(
           context,
-          session,
           userId: id,
           name: name,
           avatar: avatarOf(id),
@@ -305,11 +295,10 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                           ),
                           minVerticalPadding: 10,
                           leading: _PersonPhoto(
-                            session: session,
                             id: id,
                             name: name,
                             avatar: avatarOf(id),
-                            own: id == session?.userId(),
+                            own: id == session.userId(),
                           ),
                           title: Text(
                             name,
@@ -337,9 +326,7 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                                       ),
                                     )
                                   : null),
-                          onTap: open == null && session == null
-                              ? null
-                              : () => openPerson(id),
+                          onTap: () => openPerson(id),
                         );
                       },
                     ),
@@ -421,14 +408,12 @@ class _TabChip extends StatelessWidget {
 
 class _PersonPhoto extends StatelessWidget {
   const new({
-    required this.session,
     required this.id,
     required this.name,
     required this.avatar,
     required this.own,
   });
 
-  final LoomSession? session;
   final String id;
   final String name;
   final String? avatar;
@@ -457,8 +442,6 @@ class _PersonPhoto extends StatelessWidget {
         ),
       ),
     );
-    final LoomSession? session = this.session;
-    if (session == null) return fallback;
     final String? source = avatar;
     if (source == null || source.isEmpty) {
       return own ? const AccountPhoto(size: _size) : fallback;
@@ -475,7 +458,6 @@ class _PersonPhoto extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession?>("session", session))
       ..add(StringProperty("id", id))
       ..add(StringProperty("name", name))
       ..add(StringProperty("avatar", avatar))

@@ -532,8 +532,7 @@ void main() {
                 return Scaffold(
                   body: Center(
                     child: FilledButton(
-                      onPressed: () =>
-                          openContactProfile(context, session, card),
+                      onPressed: () => openContactProfile(context, card),
                       child: const Text("Open profile"),
                     ),
                   ),

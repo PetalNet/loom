@@ -172,7 +172,7 @@ Future<void> _open(
               return TextButton(
                 onPressed: card == null
                     ? null
-                    : () => unawaited(openContactProfile(c, session, card)),
+                    : () => unawaited(openContactProfile(c, card)),
                 child: const Text("Open"),
               );
             },
@@ -262,11 +262,7 @@ void main() {
                   ),
                 ],
               ),
-              body: RoomAboutCard(
-                session: session,
-                roomId: _theo,
-                encryption: true,
-              ),
+              body: const RoomAboutCard(roomId: _theo, encryption: true),
             ),
           ),
         ),

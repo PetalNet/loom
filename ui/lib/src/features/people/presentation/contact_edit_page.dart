@@ -13,6 +13,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "../domain/people_book.dart";
@@ -40,9 +41,8 @@ class _EditableField {
 /// Apple-calm Material 3 full-page editor for a contact's structured details
 /// (name, phone numbers, emails) plus direct access to avatar & banner editors.
 class ContactEditPage extends ConsumerStatefulWidget {
-  const new({required this.session, required this.contact, super.key});
+  const new({required this.contact, super.key});
 
-  final LoomSession session;
   final Contact contact;
 
   @override
@@ -51,9 +51,7 @@ class ContactEditPage extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("contact", contact));
+    properties.add(DiagnosticsProperty<Contact>("contact", contact));
   }
 }
 
@@ -66,8 +64,9 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
 
   @override
   void initState() {
+    final LoomSession session = ref.read(currentSessionProvider);
     super.initState();
-    final AddressBook book = ref.read(addressBookProvider(widget.session));
+    final AddressBook book = ref.read(addressBookProvider(session));
     final String id = book.store.root(widget.contact.id);
     final Contact p =
         book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
@@ -148,10 +147,11 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   Future<void> _save() async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final AddressBook book = ref.read(addressBookProvider(widget.session));
+      final AddressBook book = ref.read(addressBookProvider(session));
       final String id = book.store.root(widget.contact.id);
       final String combinedName = [
         _first.text.trim(),
@@ -221,8 +221,9 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final AddressBook book = ref.watch(addressBookProvider(widget.session));
+    final AddressBook book = ref.watch(addressBookProvider(session));
     final String id = book.store.root(widget.contact.id);
     final Contact p =
         book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
@@ -274,10 +275,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
                     GestureDetector(
                       onTap: () => unawaited(
                         context.openPage<void>(
-                          ContactMediaViewer.avatar(
-                            session: widget.session,
-                            contact: p,
-                          ),
+                          ContactMediaViewer.avatar(contact: p),
                         ),
                       ),
                       child: Container(
@@ -299,10 +297,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
                       borderRadius: BorderRadius.circular(16),
                       onTap: () => unawaited(
                         context.openPage<void>(
-                          ContactMediaViewer.banner(
-                            session: widget.session,
-                            contact: p,
-                          ),
+                          ContactMediaViewer.banner(contact: p),
                         ),
                       ),
                       child: Container(
@@ -404,7 +399,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
         ),
       ),
     );
-    return ContactBackdrop(session: widget.session, contact: p, child: page);
+    return ContactBackdrop(contact: p, child: page);
   }
 }
 

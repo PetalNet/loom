@@ -280,7 +280,7 @@ void main() {
                 roomMapProvider(session),
               );
               if (!rooms.containsKey(room)) return const SizedBox.shrink();
-              return ContactSearchPage(session: session, person: person);
+              return ContactSearchPage(person: person);
             },
           ),
         ),
@@ -519,7 +519,7 @@ void main() {
         child: MaterialApp(
           home: Builder(
             builder: (context) => FilledButton(
-              onPressed: () => openContactProfile(context, session, person),
+              onPressed: () => openContactProfile(context, person),
               child: const Text("Open profile"),
             ),
           ),

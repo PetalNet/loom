@@ -13,6 +13,7 @@ import "../../people/application/ignored.dart";
 import "../../people/application/room_admin.dart";
 import "../../people/presentation/people_sheet.dart";
 import "../../people/presentation/room_moderation.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/members.dart";
 
@@ -24,7 +25,6 @@ Future<void> showReactionPeople(
   required Map<String, List<String>> reactions,
   required String Function(String key) labelOf,
   String? initialKey,
-  LoomSession? session,
   String? room,
   Map<String, KnownPerson> known = const {},
   OpenPerson? onOpen,
@@ -40,7 +40,6 @@ Future<void> showReactionPeople(
       ),
   ],
   initialGroup: initialKey,
-  session: session,
   room: room,
   known: known,
   onOpen: onOpen,
@@ -52,7 +51,6 @@ Future<void> showSeenBy(
   BuildContext context, {
   required List<String> readers,
   String? Function(String userId)? readAt,
-  LoomSession? session,
   String? room,
   Map<String, KnownPerson> known = const {},
   OpenPerson? onOpen,
@@ -66,7 +64,6 @@ Future<void> showSeenBy(
       people: [for (final id in readers) (userId: id, note: readAt?.call(id))],
     ),
   ],
-  session: session,
   room: room,
   known: known,
   onOpen: onOpen,
@@ -79,18 +76,16 @@ Future<void> showSeenBy(
 /// moderated on their own network, so a bridged room's rows have no menu.
 Future<void> showRoomPeople(
   BuildContext context, {
-  required LoomSession session,
   required String room,
   required bool matrix,
 }) => showLoomDialog<void>(
   context: context,
-  builder: (c) => _RoomPeople(session: session, room: room, matrix: matrix),
+  builder: (c) => _RoomPeople(room: room, matrix: matrix),
 );
 
 class _RoomPeople extends ConsumerStatefulWidget {
-  const new({required this.session, required this.room, required this.matrix});
+  const new({required this.room, required this.matrix});
 
-  final LoomSession session;
   final String room;
   final bool matrix;
 
@@ -101,7 +96,6 @@ class _RoomPeople extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("room", room))
       ..add(DiagnosticsProperty<bool>("matrix", matrix));
   }
@@ -121,7 +115,8 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     String name,
     Moderation action,
   ) async {
-    final RoomModerator? moderator = widget.session.moderator;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
     final String user = person.userId;
     if (moderator == null || _busy.contains(user)) return;
     setState(() => _refused = null);
@@ -146,10 +141,11 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     }
     if (!mounted) return;
     setState(() => _done[user] = done!);
-    ref.invalidate(moderatedPeopleProvider((widget.session, widget.room)));
+    ref.invalidate(moderatedPeopleProvider((session, widget.room)));
   }
 
   Future<void> _setIgnored(String user, String name, {required bool on}) async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (_busy.contains(user)) return;
     if (on && !await context.confirmIgnore(name)) return;
     if (!mounted) return;
@@ -158,7 +154,7 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
       _failed = null;
     });
     try {
-      await widget.session.setIgnored(userId: user, on: on);
+      await session.setIgnored(userId: user, on: on);
     } on Object {
       if (mounted) setState(() => _failed = (user: user, on: on));
     } finally {
@@ -168,16 +164,17 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final String self = widget.session.userId();
+    final String self = session.userId();
     final List<Typer> people =
         ref
-            .watch(shownMembersProvider((widget.session, widget.room)))
+            .watch(shownMembersProvider((session, widget.room)))
             ?.where((m) => m.userId != self)
             .toList() ??
         const <Typer>[];
     final IList<String>? ignored = widget.matrix
-        ? ref.watch(ignoredUsersProvider(widget.session)).value
+        ? ref.watch(ignoredUsersProvider(session)).value
         : null;
     final ({bool on, String user})? failed = _failed;
     final ({String note, String user})? refused = _refused;
@@ -187,9 +184,7 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     // core answers nobody for a bridge's room.
     final Map<String, RoomPerson> roles = {
       for (final p
-          in ref
-                  .watch(moderatedPeopleProvider((widget.session, widget.room)))
-                  .value ??
+          in ref.watch(moderatedPeopleProvider((session, widget.room))).value ??
               const IListConst(<RoomPerson>[]))
         p.userId: p,
     };
@@ -220,7 +215,6 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
           ],
         ),
       ],
-      session: widget.session,
       room: widget.room,
       failed: {?failed?.user, ?refused?.user},
       // Ignoring only once the account's list is known: the row says which

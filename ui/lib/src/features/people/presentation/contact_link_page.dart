@@ -24,6 +24,7 @@ import "../../networks/registry.dart"
         networkRegistryProvider,
         roomMapProvider,
         unifiedRoomsProvider;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/address_book.dart";
@@ -37,9 +38,8 @@ import "contact_backdrop.dart";
 /// followed by heuristic-matched suggestions and other direct chats. A live
 /// floating dock previews the resulting contact + network marks before saving.
 class ContactLinkPage extends ConsumerStatefulWidget {
-  const new({required this.session, required this.contact, super.key});
+  const new({required this.contact, super.key});
 
-  final LoomSession session;
   final Contact contact;
 
   @override
@@ -48,9 +48,7 @@ class ContactLinkPage extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<Contact>("contact", contact));
+    properties.add(DiagnosticsProperty<Contact>("contact", contact));
   }
 }
 
@@ -88,20 +86,20 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   @override
   void initState() {
     super.initState();
+    final LoomSession session = ref.read(currentSessionProvider);
     // Rooms may still be arriving when the page opens.
     ref.listenManual(
-      unifiedRoomsProvider(widget.session),
+      unifiedRoomsProvider(session),
       (_, _) => _findPeople(),
       fireImmediately: true,
     );
   }
 
   void _findPeople() {
-    final NetworkRegistry registry = ref.read(
-      networkRegistryProvider(widget.session),
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     final IList<RoomSummary>? rooms = ref
-        .read(unifiedRoomsProvider(widget.session))
+        .read(unifiedRoomsProvider(session))
         .value;
     for (final RoomSummary r in groupRooms(rooms ?? const [], big: _bigRooms)) {
       if (!registry.forRoom(r.id).deviceOnly && _asked.add(r.id)) {
@@ -217,12 +215,11 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final AddressBook book = ref.watch(addressBookProvider(widget.session));
-    final Map<String, RoomSummary> rooms = ref.watch(
-      roomMapProvider(widget.session),
-    );
-    final Control policy = ref.watch(controlProvider(widget.session));
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Control policy = ref.watch(controlProvider(session));
     // The offline preview names people by room, so look the card up by route.
     final String id = book.store.root(
       book.sources[widget.contact.routes.firstOrNull?.roomId] ??
@@ -250,7 +247,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       groups,
       _rosters,
       known: {
-        widget.session.userId(),
+        session.userId(),
         for (final r in book.rooms)
           if (r.isDirect) ?r.dmUser,
         for (final all in book.accounts.values)
@@ -537,7 +534,6 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                   ),
                                 for (final a in accountsFiltered)
                                   _PersonRow(
-                                    session: widget.session,
                                     name: a.name,
                                     detail: shownId(a.userId),
                                     checked: !_unlinkedAccounts.contains(
@@ -594,7 +590,6 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               children: [
                                 for (final m in metFiltered.take(_maxPeople))
                                   _PersonRow(
-                                    session: widget.session,
                                     name: m.person.name,
                                     avatar: m.person.avatar,
                                     network: networkOf(m.room.network),
@@ -756,7 +751,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
         ),
       ),
     );
-    return ContactBackdrop(session: widget.session, contact: p, child: page);
+    return ContactBackdrop(contact: p, child: page);
   }
 }
 
@@ -789,7 +784,6 @@ class _Note extends StatelessWidget {
 /// An account with no chat of its own: someone from a group.
 class _PersonRow extends StatelessWidget {
   const new({
-    required this.session,
     required this.name,
     required this.detail,
     required this.checked,
@@ -798,7 +792,6 @@ class _PersonRow extends StatelessWidget {
     this.network,
   });
 
-  final LoomSession session;
   final String name;
 
   /// The room you share, or the user ID once linked.
@@ -869,7 +862,6 @@ class _PersonRow extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("name", name))
       ..add(StringProperty("detail", detail))
       ..add(StringProperty("avatar", avatar))

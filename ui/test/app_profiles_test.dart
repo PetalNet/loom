@@ -768,7 +768,6 @@ void main() {
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<bool>(
                     builder: (_) => ContactLinkPage(
-                      session: s,
                       contact: book.cards.firstWhere((p) => p.name == "Inés"),
                     ),
                   ),

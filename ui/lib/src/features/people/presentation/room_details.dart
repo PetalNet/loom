@@ -27,6 +27,7 @@ import "../../conversation/domain/chat_trust.dart";
 import "../../conversation/presentation/trust_lock.dart";
 import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/new_chat.dart";
 
@@ -42,14 +43,12 @@ import "../application/new_chat.dart";
 /// opens it rather than popping in.
 class RoomAboutCard extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.roomId,
     required this.encryption,
     this.padding = EdgeInsets.zero,
     super.key,
   });
 
-  final LoomSession session;
   final String roomId;
   final bool encryption;
 
@@ -58,6 +57,7 @@ class RoomAboutCard extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final ProviderListenable<RoomSummary?> row = roomMapProvider(session)
         .select((rooms) => rooms[roomId]);
@@ -108,7 +108,6 @@ class RoomAboutCard extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("roomId", roomId))
       ..add(FlagProperty("encryption", value: encryption, ifTrue: "shown"))
       ..add(DiagnosticsProperty<EdgeInsets>("padding", padding));

@@ -171,8 +171,7 @@ void main() {
                 return Scaffold(
                   body: Center(
                     child: FilledButton(
-                      onPressed: () =>
-                          openContactProfile(context, session, maya),
+                      onPressed: () => openContactProfile(context, maya),
                       child: const Text("Open profile"),
                     ),
                   ),
@@ -330,7 +329,7 @@ void main() {
                   .firstOrNull;
               if (card == null) return const SizedBox.shrink();
               id = book.store.root(card.id);
-              return ContactMediaViewer.avatar(session: session, contact: card);
+              return ContactMediaViewer.avatar(contact: card);
             },
           ),
         ),
@@ -427,7 +426,7 @@ void main() {
                 .firstOrNull;
             if (card == null || !open) return const SizedBox.shrink();
             id = book.store.root(card.id);
-            return ContactMediaViewer.avatar(session: session, contact: card);
+            return ContactMediaViewer.avatar(contact: card);
           },
         ),
       ),
@@ -504,8 +503,7 @@ void main() {
                 return Scaffold(
                   body: Center(
                     child: FilledButton(
-                      onPressed: () =>
-                          openContactProfile(context, session, maya),
+                      onPressed: () => openContactProfile(context, maya),
                       child: const Text("Open profile"),
                     ),
                   ),
@@ -711,7 +709,7 @@ void main() {
               return Scaffold(
                 body: Center(
                   child: FilledButton(
-                    onPressed: () => openContactProfile(context, session, card),
+                    onPressed: () => openContactProfile(context, card),
                     child: const Text("Open profile"),
                   ),
                 ),
@@ -764,8 +762,7 @@ void main() {
                 return Scaffold(
                   body: Center(
                     child: FilledButton(
-                      onPressed: () =>
-                          openContactProfile(context, session, maya),
+                      onPressed: () => openContactProfile(context, maya),
                       child: const Text("Open profile"),
                     ),
                   ),

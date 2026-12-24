@@ -33,11 +33,7 @@ void main() {
           contactsProvider(session).overrideWithValue(contacts),
         ],
         child: MaterialApp(
-          home: DirectoryPage(
-            title: "People",
-            session: session,
-            onOpen: (_, {room}) {},
-          ),
+          home: DirectoryPage(title: "People", onOpen: (_, {room}) {}),
         ),
       ),
     );
@@ -62,11 +58,7 @@ void main() {
       ProviderScope(
         overrides: previewOverrides(session),
         child: MaterialApp(
-          home: DirectoryPage(
-            title: "New chat",
-            session: session,
-            onOpen: (_, {room}) {},
-          ),
+          home: DirectoryPage(title: "New chat", onOpen: (_, {room}) {}),
         ),
       ),
     );

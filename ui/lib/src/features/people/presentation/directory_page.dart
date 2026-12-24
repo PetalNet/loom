@@ -17,6 +17,7 @@ import "../../../components/avatar.dart";
 import "../../../components/section.dart";
 import "../../../shared/shown_id.dart";
 import "../../networks/registry.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/address_book.dart";
@@ -31,20 +32,15 @@ import "new_group_page.dart";
 const _newGroup = Object();
 
 class DirectoryPage extends HookConsumerWidget {
-  const new({
-    required this.title,
-    required this.session,
-    required this.onOpen,
-    super.key,
-  });
+  const new({required this.title, required this.onOpen, super.key});
   final String title;
-  final LoomSession session;
 
   /// Opens a person's chat, on the room named when they have several.
   final void Function(Contact contact, {String? room}) onOpen;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ValueNotifier<String> query = useState("");
     final String term = query.value.trim();
     final String needle = term.toLowerCase();
@@ -162,9 +158,7 @@ class DirectoryPage extends HookConsumerWidget {
 
     Future<void> newGroup() async {
       notice.value = null;
-      final NewGroup? made = await c.openPage<NewGroup>(
-        NewGroupPage(session: session),
-      );
+      final NewGroup? made = await c.openPage<NewGroup>(const NewGroupPage());
       if (made == null || !c.mounted) return;
       if (made.contact case final contact?) {
         onOpen(contact, room: made.room);
@@ -198,11 +192,7 @@ class DirectoryPage extends HookConsumerWidget {
               tooltip: "Contacts",
               icon: const Icon(Symbols.contacts_rounded),
               onPressed: () => c.openPage<void>(
-                DirectoryPage(
-                  title: "Contacts",
-                  session: session,
-                  onOpen: onOpen,
-                ),
+                DirectoryPage(title: "Contacts", onOpen: onOpen),
               ),
             ),
         ],
@@ -283,7 +273,6 @@ class DirectoryPage extends HookConsumerWidget {
                   if (item is Typer) {
                     return MatrixPersonTile(
                       key: ValueKey(item.userId),
-                      session: session,
                       person: item,
                       onTap: () => unawaited(start(item.userId)),
                       trailing: _StartMark(busy: starting.value == item.userId),
@@ -327,7 +316,7 @@ class DirectoryPage extends HookConsumerWidget {
                           title == "New chat" && p.routes.isNotEmpty) {
                         onOpen(p);
                       } else {
-                        await openContactProfile(c, session, p);
+                        await openContactProfile(c, p);
                       }
                     },
                   );
@@ -345,7 +334,6 @@ class DirectoryPage extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("title", title))
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(
         ObjectFlagProperty<void Function(Contact, {String? room})>.has(
           "onOpen",

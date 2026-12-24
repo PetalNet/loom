@@ -1,7 +1,7 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -16,6 +16,7 @@ import "../../conversation/presentation/open_chat.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart"
     show NetworkRegistry, networkRegistryProvider, roomMapProvider;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/address_book.dart";
@@ -30,8 +31,7 @@ import "../domain/app_profile.dart";
 /// so, with a way to load more. A hit opens the chat on that message, with
 /// every other hit one step away.
 class ContactSearchPage extends ConsumerStatefulWidget {
-  const new({required this.session, required this.person, super.key});
-  final LoomSession session;
+  const new({required this.person, super.key});
   final Contact person;
 
   @override
@@ -40,9 +40,7 @@ class ContactSearchPage extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(StringProperty("person", person.id));
+    properties.add(StringProperty("person", person.id));
   }
 }
 
@@ -83,12 +81,9 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   bool _loadingEarlier = false;
 
   _Scope get _scope {
-    final Map<String, RoomSummary> rooms = ref.read(
-      roomMapProvider(widget.session),
-    );
-    final NetworkRegistry registry = ref.read(
-      networkRegistryProvider(widget.session),
-    );
+    final LoomSession session = ref.read(currentSessionProvider);
+    final Map<String, RoomSummary> rooms = ref.read(roomMapProvider(session));
+    final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     final ({List<String> encrypted, List<String> onDevice, List<String> open})
     scope = (open: <String>[], encrypted: <String>[], onDevice: <String>[]);
     for (final Endpoint r in widget.person.routes) {
@@ -132,12 +127,13 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   }
 
   Future<void> _ask() async {
+    final LoomSession session = ref.read(currentSessionProvider);
     final int search = _search;
     final List<String> rooms = _scope.open;
     if (_term.isEmpty || rooms.isEmpty) return;
     if (!_asking) setState(() => _asking = true);
     try {
-      final MessageSearchPage page = await widget.session.searchMessages(
+      final MessageSearchPage page = await session.searchMessages(
         rooms: rooms,
         term: _term,
         nextBatch: _next,
@@ -170,11 +166,10 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   /// Loads more history of the chats searched on this device, which then
   /// search themselves: the hits follow the timelines.
   Future<void> _loadEarlier(List<String> rooms) async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (_loadingEarlier) return;
     setState(() => _loadingEarlier = true);
-    final NetworkRegistry registry = ref.read(
-      networkRegistryProvider(widget.session),
-    );
+    final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     try {
       await Future.wait([
         for (final room in rooms)
@@ -197,6 +192,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   }
 
   void _open(List<FoundMessage> hits, int index) {
+    final LoomSession session = ref.read(currentSessionProvider);
     FocusScope.of(context).unfocus();
     ref
         .read(foundInChatProvider.notifier)
@@ -205,14 +201,14 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
           keys: [for (final h in hits) (h.roomId, h.id)],
           at: index,
         );
-    openChat(context, widget.session, widget.person, room: hits[index].roomId);
+    openChat(context, session, widget.person, room: hits[index].roomId);
   }
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Contact p = widget.person;
-    final LoomSession session = widget.session;
+    final LoomSession session = ref.watch(currentSessionProvider);
     // Watched so a room turning out encrypted, or arriving, moves it.
     ref
       ..watch(roomMapProvider(session))

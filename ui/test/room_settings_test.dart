@@ -143,13 +143,10 @@ class _Runs extends MockLoom implements RoomModerator {
 Future<void> _settings(WidgetTester t, _Runs session) async {
   await t.pumpWidget(
     ProviderScope(
+      key: ObjectKey(session),
       overrides: previewOverrides(session),
-      child: MaterialApp(
-        home: RoomSettingsPage(
-          session: session,
-          room: _room,
-          name: "Allotment crew",
-        ),
+      child: const MaterialApp(
+        home: RoomSettingsPage(room: _room, name: "Allotment crew"),
       ),
     ),
   );
@@ -168,14 +165,8 @@ Future<void> _people(
         home: Scaffold(
           body: Builder(
             builder: (c) => TextButton(
-              onPressed: () => unawaited(
-                showRoomPeople(
-                  c,
-                  session: session,
-                  room: _room,
-                  matrix: matrix,
-                ),
-              ),
+              onPressed: () =>
+                  unawaited(showRoomPeople(c, room: _room, matrix: matrix)),
               child: const Text("Open"),
             ),
           ),

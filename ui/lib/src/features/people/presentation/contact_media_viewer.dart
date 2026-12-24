@@ -22,6 +22,7 @@ import "../../../components/avatar.dart";
 import "../../../components/photo.dart";
 import "../../../components/small_image.dart";
 import "../../networks/registry.dart" show roomMapProvider;
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "contact_backdrop.dart";
@@ -33,16 +34,15 @@ enum ContactMediaKind { avatar, banner }
 /// picture left and right moves between them, every change is saved as it is
 /// made, and the X at the top closes.
 class ContactMediaViewer extends ConsumerStatefulWidget {
-  const new avatar({required this.session, required this.contact, super.key})
+  const new avatar({required this.contact, super.key})
     : kind = ContactMediaKind.avatar;
 
-  const new banner({required this.session, required this.contact, super.key})
+  const new banner({required this.contact, super.key})
     : kind = ContactMediaKind.banner;
 
   /// The pager that swipes between a contact's photo choices.
   static const Key pagerKey = ValueKey("contact-photo-pager");
 
-  final LoomSession session;
   final Contact contact;
   final ContactMediaKind kind;
 
@@ -53,7 +53,6 @@ class ContactMediaViewer extends ConsumerStatefulWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(EnumProperty<ContactMediaKind>("kind", kind));
   }
@@ -176,11 +175,12 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
   /// Saves the choice the pager came to rest on.
   Future<void> _saveShown() async {
-    final AddressBook book = ref.read(addressBookProvider(widget.session));
+    final LoomSession session = ref.read(currentSessionProvider);
+    final AddressBook book = ref.read(addressBookProvider(session));
     final List<_LinkedAvatarOption> options = _avatarOptions(
       book,
       _liveContact(book),
-      ref.read(roomMapProvider(widget.session)),
+      ref.read(roomMapProvider(session)),
     );
     final _LinkedAvatarOption? shown = options
         .where((o) => o.key == _shownKey)
@@ -211,6 +211,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   }
 
   Future<void> _pickAvatar(ImageSource source) async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -225,7 +226,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       if (file == null || !mounted) return;
       final Uint8List bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      final AddressBook book = ref.read(addressBookProvider(widget.session));
+      final AddressBook book = ref.read(addressBookProvider(session));
       // Stored before the rebuild, so the new photo is a choice to rest on.
       final Future<void> saved = book.setAvatarBytes(_contactId(book), bytes);
       setState(() => _shownKey = _customKey);
@@ -240,12 +241,14 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   }
 
   Future<void> _removeCustomAvatar() async {
-    final AddressBook book = ref.read(addressBookProvider(widget.session));
+    final LoomSession session = ref.read(currentSessionProvider);
+    final AddressBook book = ref.read(addressBookProvider(session));
     setState(() => _shownKey = null);
     await book.removeAvatarUpload(_contactId(book));
   }
 
   Future<void> _pickBanner() async {
+    final LoomSession session = ref.read(currentSessionProvider);
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -260,7 +263,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       if (file == null || !mounted) return;
       final Uint8List bytes = await file.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
-      final AddressBook book = ref.read(addressBookProvider(widget.session));
+      final AddressBook book = ref.read(addressBookProvider(session));
       await book.setBanner(_contactId(book), bytes);
     } on Object {
       if (mounted) {
@@ -273,11 +276,10 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
   @override
   Widget build(BuildContext context) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final AddressBook book = ref.watch(addressBookProvider(widget.session));
-    final Map<String, RoomSummary> rooms = ref.watch(
-      roomMapProvider(widget.session),
-    );
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
     final String id = _contactId(book);
     final Contact p = _liveContact(book);
     final isBanner = widget.kind == ContactMediaKind.banner;
@@ -333,7 +335,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
         ),
       ),
     );
-    return ContactBackdrop(session: widget.session, contact: p, child: page);
+    return ContactBackdrop(contact: p, child: page);
   }
 
   Widget? _status(BuildContext context) {
@@ -443,7 +445,6 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
               children: [
                 for (final (i, opt) in options.indexed)
                   _LinkedAvatarChoice(
-                    session: widget.session,
                     option: opt,
                     selected: opt.key == _shownKey,
                     onTap: () => _showChoice(i),
@@ -635,13 +636,11 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
 
 class _LinkedAvatarChoice extends StatelessWidget {
   const new({
-    required this.session,
     required this.option,
     required this.selected,
     required this.onTap,
   });
 
-  final LoomSession session;
   final _LinkedAvatarOption option;
   final bool selected;
   final VoidCallback onTap;
@@ -707,7 +706,6 @@ class _LinkedAvatarChoice extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(StringProperty("label", option.label))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(DiagnosticsProperty<VoidCallback>("onTap", onTap));
