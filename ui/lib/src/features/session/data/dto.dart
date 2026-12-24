@@ -5,6 +5,8 @@ export "package:loom_spike/src/rust/api/loom.dart"
         InAppNotice,
         MediaInfo,
         MediaThumbnail,
+        MessageHit,
+        MessageSearchPage,
         PushPreview,
         ReadReceipt,
         RecoverySetup,

@@ -33,6 +33,7 @@ final class ChatHistoryProvider
           shownRoomProvider,
           shownTimelineProvider,
           chatControlsProvider,
+          composerProvider,
           receiptsProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
@@ -46,6 +47,7 @@ final class ChatHistoryProvider
           ChatHistoryProvider.$allTransitiveDependencies7,
           ChatHistoryProvider.$allTransitiveDependencies8,
           ChatHistoryProvider.$allTransitiveDependencies9,
+          ChatHistoryProvider.$allTransitiveDependencies10,
         },
       );
 
@@ -60,8 +62,9 @@ final class ChatHistoryProvider
   static final $allTransitiveDependencies6 = chatControlsProvider;
   static final $allTransitiveDependencies7 =
       ChatControlsProvider.$allTransitiveDependencies1;
-  static final $allTransitiveDependencies8 = receiptsProvider;
-  static final $allTransitiveDependencies9 =
+  static final $allTransitiveDependencies8 = composerProvider;
+  static final $allTransitiveDependencies9 = receiptsProvider;
+  static final $allTransitiveDependencies10 =
       ReceiptsProvider.$allTransitiveDependencies5;
 
   @override
@@ -80,7 +83,7 @@ final class ChatHistoryProvider
   }
 }
 
-String _$chatHistoryHash() => r'fb16fd8bd89e232c9b67daa7cd3a4749b386fccc';
+String _$chatHistoryHash() => r'58d8e6208e9bfbeb2e53731b29d4210dc7cac650';
 
 /// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
 /// and holding still what is being read.

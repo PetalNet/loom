@@ -10,6 +10,26 @@ use tokio::sync::Notify;
 
 use crate::frb_generated::StreamSink;
 
+/// A message the homeserver's search found (#256).
+#[frb]
+pub struct MessageHit {
+    pub room_id: String,
+    /// The message's event ID; a hit on an edit names the message edited.
+    pub event_id: String,
+    pub sender: String,
+    /// Plain text, without a reply's quoted fallback.
+    pub body: String,
+    pub ts: u64,
+}
+
+/// One page of server search hits, newest first.
+#[frb]
+pub struct MessageSearchPage {
+    pub hits: Vec<MessageHit>,
+    /// Passed back for the next, older page; None on the last.
+    pub next_batch: Option<String>,
+}
+
 // `frb` here only so the field defaults below reach the Dart constructor.
 #[frb]
 pub struct RoomSummary {
@@ -655,6 +675,37 @@ impl LoomSession {
     pub async fn paginate_back(&self, room_id: String, count: u16) -> Result<bool> {
         let c = self.inner.clone();
         on_rt(async move { c.paginate_back(&room_id, count).await }).await
+    }
+
+    /// Asks the homeserver for messages containing `term` in `room_ids`,
+    /// newest first (#256). Only rooms that are not encrypted are asked
+    /// about: a server cannot read the others, which the UI searches from
+    /// what is loaded on the device. `next_batch` continues a search.
+    pub async fn search_messages(
+        &self,
+        room_ids: Vec<String>,
+        term: String,
+        next_batch: Option<String>,
+    ) -> Result<MessageSearchPage> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let page = c.search_messages(&room_ids, &term, next_batch).await?;
+            Ok(MessageSearchPage {
+                hits: page
+                    .hits
+                    .into_iter()
+                    .map(|h| MessageHit {
+                        room_id: h.room_id,
+                        event_id: h.event_id,
+                        sender: h.sender,
+                        body: h.body,
+                        ts: h.ts,
+                    })
+                    .collect(),
+                next_batch: page.next_batch,
+            })
+        })
+        .await
     }
 
     pub async fn send_text(&self, room_id: String, body: String) -> Result<()> {

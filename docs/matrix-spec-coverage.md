@@ -4,7 +4,7 @@ This is how much of the Matrix Client-Server spec Loom's UI can meet. It is the
 living copy of the audit first written in issue #260, which was checked against
 `1e673ef`. This copy was re-checked against `e8b08c1` on 23 December 2026.
 
-**Summary.** Of 64 items, **26 are full, 20 partial and 18 missing** (the first
+**Summary.** Of 64 items, **26 are full, 21 partial and 17 missing** (the first
 audit had 63 items: 19 full, 22 partial, 22 missing). Everyday messaging works:
 text with HTML and Markdown, images, video, audio with an inline player, files,
 location, replies, edits with an "Edited" mark, reactions, redactions, public
@@ -17,8 +17,8 @@ sign out, device management and profile editing. The gaps fall in three groups:
   invites. `RoomEvents` still skips every `kind == "state"` entry
   (`ui/lib/src/features/conversation/domain/room_events.dart:182`).
 - **Room management that has no code at all.** Joining, leaving, inviting,
-  creating rooms, room settings, power levels, spaces, ignoring users, SSO
-  login and server search.
+  creating rooms, room settings, power levels, spaces, ignoring users and SSO
+  login.
 - **Event types that show only a placeholder.** Polls, calls, stickers and live
   location.
 
@@ -109,7 +109,7 @@ the row's status is the same and only its references were refreshed.
 | Login: SSO | No | n/a | missing | `discover_login` checks only `LoginType::Password` (core `lib.rs:586`) | | #255 | |
 | Login: `m.login.token` | No | n/a | missing | no match for `login_token` or `LoginToken` | No QR or token sign-in. | #255 | |
 | Room creation | n/a | No | missing | Only `create_test_room` (core `lib.rs:1688`), not in the bridge API | "New chat" in the inbox opens the people directory; it can open an existing Matrix chat but cannot create a room or DM. | #243 | |
-| Search | No | n/a | missing | Inbox search is client-side over names and previews (`ui/lib/src/features/inbox/presentation/inbox_page.dart:202-217`); `search` in `core/src` is only a comment | No `/search`, no in-chat search. | #256 | |
+| Search | Partial | n/a | partial | `core/src/search.rs` `search_messages` sends `POST /search` for rooms that are not encrypted; `ui/lib/src/features/people/presentation/contact_search_page.dart` searches one contact's chats from their page and opens the chat on a hit | Encrypted rooms are searched only over what is loaded on the device, and the page says so. Inbox search is still client-side over names and previews; there is no search across every chat's messages. | #256 | Server search and a per-contact message search were added. |
 | Notifications / push | Yes | n/a | full | Pusher (UnifiedPush) core `actions.rs:546` `set_pusher`; resolve `actions.rs:631` `notification`; Android conversation notifications with avatars, pictures and inline reply, and web notifications, in `ui/lib/src/features/push/application/push.dart` | | #123, #95 (closed) | Was partial: bare Android notifications, no web. |
 | Live location (MSC3489 beacons) | No | No | missing | `MsgLikeKind::LiveLocation` falls to `"(unsupported message)"` (core `lib.rs:1906`) | | #262 | |
 | Unread counts | Yes | n/a | full | `num_unread_messages` core `lib.rs:3092` | | | |

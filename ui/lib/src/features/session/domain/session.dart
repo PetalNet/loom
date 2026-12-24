@@ -46,6 +46,16 @@ abstract interface class LoomSession {
   Stream<List<TimelineEntry>> timeline({required String roomId});
   Future<bool> paginateBack({required String roomId, required int count});
 
+  /// Asks the homeserver for messages containing [term] in [rooms], newest
+  /// first (#256); [nextBatch] is the last page's, for older hits. A server
+  /// can only read rooms that are not encrypted, so only those are asked
+  /// about: the rest are searched from what is loaded on this device.
+  Future<MessageSearchPage> searchMessages({
+    required List<String> rooms,
+    required String term,
+    String? nextBatch,
+  });
+
   /// Fetches the newest events of every room the inbox has no preview or
   /// time for yet, so its row fills in without being opened. A call during
   /// a fill makes it go round again for rooms that arrived since.

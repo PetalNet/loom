@@ -422,6 +422,14 @@ class LiveSession
   Future<void> setPeopleLinks(String json) =>
       ready.then((h) => h.setPeopleLinks(json: json));
   @override
+  Future<MessageSearchPage> searchMessages({
+    required List<String> rooms,
+    required String term,
+    String? nextBatch,
+  }) => ready.then(
+    (h) => h.searchMessages(roomIds: rooms, term: term, nextBatch: nextBatch),
+  );
+  @override
   Stream<List<String>> ignoredUsers() async* {
     final rust.LoomSession session = await ready;
     final rust.SubscriptionCancellation stop =

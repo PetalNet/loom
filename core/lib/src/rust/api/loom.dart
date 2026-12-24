@@ -162,6 +162,16 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<RoomsEdit> rooms({required SubscriptionCancellation cancellation});
 
+  /// Asks the homeserver for messages containing `term` in `room_ids`,
+  /// newest first (#256). Only rooms that are not encrypted are asked
+  /// about: a server cannot read the others, which the UI searches from
+  /// what is loaded on the device. `next_batch` continues a search.
+  Future<MessageSearchPage> searchMessages({
+    required List<String> roomIds,
+    required String term,
+    String? nextBatch,
+  });
+
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
   Future<void> sendLocation({
     required String roomId,
@@ -477,6 +487,70 @@ class MediaThumbnail {
           mimetype == other.mimetype &&
           width == other.width &&
           height == other.height;
+}
+
+/// A message the homeserver's search found (#256).
+class MessageHit {
+  final String roomId;
+
+  /// The message's event ID; a hit on an edit names the message edited.
+  final String eventId;
+  final String sender;
+
+  /// Plain text, without a reply's quoted fallback.
+  final String body;
+  final BigInt ts;
+
+  const MessageHit({
+    required this.roomId,
+    required this.eventId,
+    required this.sender,
+    required this.body,
+    required this.ts,
+  });
+
+  @override
+  int get hashCode =>
+      roomId.hashCode ^
+      eventId.hashCode ^
+      sender.hashCode ^
+      body.hashCode ^
+      ts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageHit &&
+          runtimeType == other.runtimeType &&
+          roomId == other.roomId &&
+          eventId == other.eventId &&
+          sender == other.sender &&
+          body == other.body &&
+          ts == other.ts;
+}
+
+/// One page of server search hits, newest first.
+class MessageSearchPage {
+  final List<MessageHit> hits;
+
+  /// Passed back for the next, older page; None on the last.
+  final String? nextBatch;
+
+  const MessageSearchPage({
+    required this.hits,
+    this.nextBatch,
+  });
+
+  @override
+  int get hashCode => hits.hashCode ^ nextBatch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageSearchPage &&
+          runtimeType == other.runtimeType &&
+          hits == other.hits &&
+          nextBatch == other.nextBatch;
 }
 
 @freezed

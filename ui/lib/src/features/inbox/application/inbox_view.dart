@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../components/search_text.dart";
 import "../../conversation/presentation/body_text.dart" show previewOf;
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
@@ -135,7 +136,7 @@ InboxView inboxView(Ref ref) {
       if ((searching && filter.folder == "All" || r.folder == folder) &&
           (searching || r.contact.kind.name == filter.tab.toLowerCase()) &&
           (named(r) ||
-              flat(previewOf(r.latest.body)).toLowerCase().contains(query)))
+              flatText(previewOf(r.latest.body)).toLowerCase().contains(query)))
         r,
   ];
   // Search ranks name matches above message matches (review 12-03), each
@@ -246,6 +247,3 @@ typedef InboxRowSpec = ({
 
 @Riverpod(dependencies: [])
 InboxRowSpec inboxRow(Ref ref) => throw UnimplementedError();
-
-/// [s] on one line.
-String flat(String s) => s.replaceAll(RegExp(r"\s+"), " ").trim();

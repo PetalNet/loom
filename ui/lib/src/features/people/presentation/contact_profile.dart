@@ -46,6 +46,7 @@ import "contact_backdrop.dart";
 import "contact_edit_page.dart";
 import "contact_link_page.dart";
 import "contact_media_viewer.dart";
+import "contact_search_page.dart";
 import "start_chat_card.dart";
 
 Future<void> openContactProfile(
@@ -1191,6 +1192,23 @@ class _ProfileState extends ConsumerState<_Profile> {
                   ),
                 ),
                 const Spacer(),
+                // Search within this person's messages (#256). Only with a
+                // chat to search.
+                if (p.routes.isNotEmpty) ...[
+                  frostedCircle(
+                    IconButton(
+                      tooltip: "Search messages",
+                      icon: const Icon(Symbols.search_rounded),
+                      onPressed: () => unawaited(
+                        context.openPage<void>(
+                          ContactSearchPage(session: widget.session, person: p),
+                          screen: Screen("search", screenIds(p)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 // Every setting of this chat, where it is seen at a glance.
                 if (newestRoute != null) ...[
                   frostedCircle(

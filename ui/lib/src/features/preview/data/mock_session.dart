@@ -1113,6 +1113,13 @@ echo "$sheets sheets written to $out"''';
   }) async => true;
   @override
   Future<void> fillPreviews() async {}
+  // Every preview chat is encrypted, so none is the server's to search.
+  @override
+  Future<MessageSearchPage> searchMessages({
+    required List<String> rooms,
+    required String term,
+    String? nextBatch,
+  }) async => const MessageSearchPage(hits: []);
   @override
   Future<void> recover({required String recoveryKey}) async =>
       throw UnsupportedError("Recovery is unavailable in preview.");

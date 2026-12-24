@@ -20,6 +20,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
 import "../../inbox/application/room_reads.dart";
@@ -29,6 +30,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/message_actions.dart";
+import "../application/message_search.dart";
 import "../application/receipts.dart";
 import "chat_controls.dart";
 import "chat_header.dart";
@@ -191,34 +193,61 @@ class ChatPage extends HookConsumerWidget {
   }
 }
 
-/// Steps through the search hits the chat was opened at.
+/// Steps through the search hits the chat was opened at, or was handed by a
+/// search since.
 @Dependencies([searchMatches, ChatHistory])
-class _MatchBar extends ConsumerWidget {
+class _MatchBar extends HookConsumerWidget {
   const new();
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final IList<(String, String)> matches = ref.watch(searchMatchesProvider);
-    if (matches.isEmpty) return const SizedBox.shrink();
-    final int match = ref.watch(chatHistoryProvider.select((s) => s.match));
-    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        IconButton(
-          tooltip: "Older match",
-          onPressed: match + 1 < matches.length
-              ? () => history.jumpToMatch(match + 1)
-              : null,
-          icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+    final opened = ref.watch(searchMatchesProvider);
+    final (:match, :found, :count) = ref.watch(
+      chatHistoryProvider.select(
+        (s) => (
+          match: s.match,
+          found: s.found,
+          count: s.matches(opened).length,
         ),
-        Text("${match + 1} of ${matches.length}"),
-        IconButton(
-          tooltip: "Newer match",
-          onPressed: match > 0 ? () => history.jumpToMatch(match - 1) : null,
-          icon: const Icon(Symbols.keyboard_arrow_down_rounded),
-        ),
-      ],
+      ),
+    );
+    final history = ref.watch(chatHistoryProvider.notifier);
+    // The bar as last built with hits, shown while it closes.
+    final last = useRef<Widget>(const SizedBox.shrink());
+    if (count > 0) {
+      last.value = Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          IconButton(
+            tooltip: "Older match",
+            onPressed: match + 1 < count
+                ? () => history.jumpToMatch(match + 1)
+                : null,
+            icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+          ),
+          Text("${match + 1} of $count"),
+          IconButton(
+            tooltip: "Newer match",
+            onPressed: match > 0 ? () => history.jumpToMatch(match - 1) : null,
+            icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+          ),
+          // Hits handed over by a search are put away here; a chat opened
+          // on its hits keeps them until it closes.
+          if (opened.isEmpty)
+            IconButton(
+              tooltip: "Done",
+              onPressed: () =>
+                  ref.read(foundInChatProvider.notifier).done(found),
+              icon: const Icon(Symbols.close_rounded),
+            ),
+        ],
+      );
+    }
+    // Opens and closes with the timeline moving on the same frames, when
+    // hits arrive in a chat already open or are put away.
+    return Unfold(
+      open: count > 0,
+      child: IgnorePointer(ignoring: count == 0, child: last.value),
     );
   }
 }

@@ -16,6 +16,7 @@ mod contacts;
 mod drafts;
 pub mod edits;
 mod outbox;
+pub mod search;
 pub mod state;
 
 pub use actions::{MediaThumbnail, ReadMark};

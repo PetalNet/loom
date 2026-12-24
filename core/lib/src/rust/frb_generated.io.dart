@@ -180,6 +180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<MessageHit> dco_decode_list_message_hit(dynamic raw);
+
+  @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
 
   @protected
@@ -227,6 +230,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaThumbnail dco_decode_media_thumbnail(dynamic raw);
+
+  @protected
+  MessageHit dco_decode_message_hit(dynamic raw);
+
+  @protected
+  MessageSearchPage dco_decode_message_search_page(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -506,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
+
+  @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
 
   @protected
@@ -559,6 +571,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaThumbnail sse_decode_media_thumbnail(SseDeserializer deserializer);
+
+  @protected
+  MessageHit sse_decode_message_hit(SseDeserializer deserializer);
+
+  @protected
+  MessageSearchPage sse_decode_message_search_page(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -894,6 +914,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_message_hit(
+    List<MessageHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_16_strict(
     Uint16List self,
     SseSerializer serializer,
@@ -968,6 +994,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_media_thumbnail(
     MediaThumbnail self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_message_hit(MessageHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_message_search_page(
+    MessageSearchPage self,
     SseSerializer serializer,
   );
 

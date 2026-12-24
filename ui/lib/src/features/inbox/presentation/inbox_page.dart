@@ -37,6 +37,7 @@ import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
+import "../../../components/search_text.dart";
 import "../../../components/section.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
@@ -372,34 +373,6 @@ class _Count extends StatelessWidget {
     super.debugFillProperties(properties);
     properties.add(IntProperty("n", n));
   }
-}
-
-/// One line of text: a message body's line breaks would hide everything
-/// after them in a one-line preview.
-/// A match deep in a long message starts the preview just before it.
-String _snippet(String text, String q) {
-  final int i = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
-  return i > 24 ? "…${text.substring(i - 16)}" : text;
-}
-
-/// [text] with every case-insensitive match of [q] in bold.
-TextSpan _hits(String text, String q, TextStyle style, Color hit) {
-  if (q.isEmpty) return TextSpan(text: text, style: style);
-  final String lower = text.toLowerCase();
-  final String needle = q.toLowerCase();
-  final TextStyle strong = style.copyWith(
-    fontWeight: FontWeight.w800,
-    color: hit,
-  );
-  final spans = <TextSpan>[];
-  var at = 0;
-  for (int i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, at)) {
-    if (i > at) spans.add(TextSpan(text: text.substring(at, i)));
-    spans.add(TextSpan(text: text.substring(i, i + q.length), style: strong));
-    at = i + q.length;
-  }
-  if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
-  return TextSpan(style: style, children: spans);
 }
 
 /// A row's preview as the core knows it: loading until the room's newest
@@ -825,7 +798,7 @@ class _RowText extends ConsumerWidget {
           children: [
             Expanded(
               child: Text.rich(
-                _hits(
+                searchHits(
                   name,
                   query,
                   type(
@@ -932,7 +905,7 @@ class _RowText extends ConsumerWidget {
                     : Text.rich(
                         query.isEmpty
                             ? bodySpan(
-                                flat(shown),
+                                flatText(shown),
                                 type(
                                   14,
                                   FontWeight.w400,
@@ -940,8 +913,11 @@ class _RowText extends ConsumerWidget {
                                 ).copyWith(letterSpacing: .25),
                                 link: bold ? cs.onSurface : cs.onSurfaceVariant,
                               )
-                            : _hits(
-                                _snippet(flat(previewOf(shown)), query),
+                            : searchHits(
+                                searchSnippet(
+                                  flatText(previewOf(shown)),
+                                  query,
+                                ),
                                 query,
                                 type(
                                   14,

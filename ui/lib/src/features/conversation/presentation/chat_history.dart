@@ -10,6 +10,8 @@ import "../../../app/theme.dart";
 import "../../networks/registry.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
+import "../application/composer.dart";
+import "../application/message_search.dart";
 import "../application/receipts.dart";
 import "../application/timeline_view.dart";
 import "../domain/photo_stack.dart";
@@ -39,6 +41,9 @@ abstract class ChatHistoryState with _$ChatHistoryState {
     /// Which search hit is shown.
     @Default(0) int match,
 
+    /// Hits the contact page's search handed to this chat (#256).
+    ChatMatches? found,
+
     /// Height of the controls under the timeline (composer, reply bar,
     /// drafts, panels). History scrolls on under them and eases out above
     /// them (#155, Beeper), so the list reaches past its own box by this
@@ -55,6 +60,11 @@ abstract class ChatHistoryState with _$ChatHistoryState {
   /// Nothing sits between the timeline and the message bar, so history
   /// fades through the bar itself (#392).
   bool get barOnTop => barTop != null && barTop! < 1;
+
+  /// The hits to step through, newest first: the ones the chat was [opened]
+  /// with, else the ones a search has handed it since.
+  List<(String, String)> matches(IList<(String, String)> opened) =>
+      opened.isNotEmpty ? opened.unlockView : found?.keys ?? const [];
 }
 
 /// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
@@ -66,6 +76,7 @@ abstract class ChatHistoryState with _$ChatHistoryState {
     shownRoom,
     shownTimeline,
     chatControls,
+    Composer,
     Receipts,
   ],
 )
@@ -81,11 +92,24 @@ class ChatHistory extends _$ChatHistory {
   ChatHistoryState build() {
     _controls = ref.watch(chatControlsProvider);
     _scroll.addListener(_onScroll);
+    // A search on the contact page hands its hits to the open chat (#256).
+    // One made before this chat opened is here already.
+    final handed = ref.read(foundInChatProvider.notifier);
+    _held = ref.read(searchMatchesProvider).isEmpty
+        ? _mine(ref.read(foundInChatProvider))
+        : null;
     ref
       ..listen(shownTimelineProvider, _onTimeline)
+      ..listen(foundInChatProvider, (_, found) {
+        if (ref.read(searchMatchesProvider).isEmpty) _takeFound(_mine(found));
+      })
       ..onDispose(() {
         _scroll.removeListener(_onScroll);
         _flashTimer?.cancel();
+        // Hits belong to the chat they were handed to. A provider cannot
+        // change while another is being disposed, hence the microtask.
+        final held = _held;
+        scheduleMicrotask(() => handed.done(held));
       });
     final (:LoomSession session, :Contact person, room: _) = ref.read(
       currentChatProvider,
@@ -120,7 +144,12 @@ class ChatHistory extends _$ChatHistory {
         if (ref.mounted) unawaited(_older());
       });
     }
-    return ChatHistoryState(unread: unread, paging: events.isEmpty);
+    return ChatHistoryState(
+      unread: unread,
+      paging: events.isEmpty,
+      found: _held,
+      match: _held?.first ?? 0,
+    );
   }
 
   ScrollController get _scroll => _controls.scroll;
@@ -172,10 +201,12 @@ class ChatHistory extends _$ChatHistory {
     _generation++;
     _splitKey = null;
     _splitIndex = -1;
+    _roomMoved = true;
     anchors.index(list);
     _seen = list.lastOrNull?.id;
     state = state.copyWith(paging: false, atStart: false, unread: 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _roomMoved = false;
       if (!ref.mounted) return;
       _view.clearCount();
       if (_scroll.hasClients) {
@@ -311,30 +342,157 @@ class ChatHistory extends _$ChatHistory {
     if (ref.mounted) state = state.copyWith(unread: 0);
   }
 
+  // Search hits.
+
   bool _openedMatch = false;
 
-  /// Jumps to the first search hit once its row is there.
+  /// The shown room changed and the list has not been put at its newest
+  /// message yet.
+  bool _roomMoved = false;
+
+  /// The state's `found`, for when the chat closes.
+  ChatMatches? _held;
+
+  List<(String, String)> get _matches =>
+      state.matches(ref.read(searchMatchesProvider));
+
+  /// [found] when it is about one of this person's rooms.
+  ChatMatches? _mine(ChatMatches? found) =>
+      found != null &&
+          ref
+              .read(currentChatProvider)
+              .person
+              .routes
+              .any((r) => found.rooms.contains(r.roomId))
+      ? found
+      : null;
+
+  void _takeFound(ChatMatches? found) {
+    if (found == null && _held == null) return;
+    _held = found;
+    state = state.copyWith(found: found, match: found?.first ?? 0);
+    if (found == null) return;
+    _openedMatch = false;
+    final key = found.keys[state.match];
+    // A room moved to opens the hit once its timeline shows.
+    if (_shows(key.$1)) {
+      _openMatch();
+    } else {
+      _showMatchRoom(key);
+    }
+  }
+
+  /// Whether [room]'s messages are in the shown timeline: all of them in a
+  /// combined chat, else those of the network picked.
+  bool _shows(String room) {
+    final shown = ref.read(shownRoomProvider);
+    return shown == null || shown == room;
+  }
+
+  /// A chat showing one network at a time moves to the hit's. False when it
+  /// cannot just now (an edit, upload or recording holds the chat where it
+  /// is), so nothing goes looking for the hit in a room it is not in.
+  bool _showMatchRoom((String, String) key) {
+    final next = ref
+        .read(currentChatProvider)
+        .person
+        .routes
+        .where((r) => r.roomId == key.$1)
+        .firstOrNull;
+    if (next == null) return false;
+    ref.read(composerProvider.notifier).pickRoute(next);
+    return _shows(key.$1);
+  }
+
+  /// The loaded message a hit names. The server names a message by its
+  /// event ID; a hit from the loaded timeline by its row.
+  Event? _matchEvent((String, String) key) {
+    for (final e in ref.read(shownTimelineProvider).events) {
+      if (e.roomId == key.$1 && (e.id == key.$2 || e.eventId == key.$2)) {
+        return anchors.rows.containsKey((e.roomId, e.id)) ? e : null;
+      }
+    }
+    return null;
+  }
+
+  /// Jumps to the search hit to show once its row is there, paging back for
+  /// one older than what is loaded.
   void _openMatch() {
-    if (_openedMatch) return;
-    final (String, String)? first = ref.read(searchMatchesProvider).firstOrNull;
-    if (first == null || !anchors.rows.containsKey(first)) return;
+    final matches = _matches;
+    final at = state.match;
+    if (_openedMatch || at >= matches.length || !_shows(matches[at].$1)) {
+      return;
+    }
+    if (_matchEvent(matches[at]) == null) return unawaited(_seekMatch());
     _openedMatch = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (ref.mounted) jumpToMatch(0);
+    final moved = _roomMoved;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // A room just moved to is laid out from its newest message on the
+      // frame after this one: the jump starts from there.
+      if (moved) await WidgetsBinding.instance.endOfFrame;
+      if (ref.mounted && at < _matches.length) jumpToMatch(at);
     });
   }
 
   void jumpToMatch(int index) {
-    final (String, String) key = ref.read(searchMatchesProvider)[index];
-    final Event? event = ref
-        .read(shownTimelineProvider)
-        .events
-        .where((e) => (e.roomId, e.id) == key)
-        .firstOrNull;
-    if (event == null || !anchors.rows.containsKey(key)) return;
-    final bool older = index >= state.match;
+    final key = _matches[index];
+    final (match, opened) = (state.match, _openedMatch);
+    if (!_shows(key.$1)) {
+      // A hit in another of the person's rooms: the chat moves there, and
+      // that room's timeline opens the hit once it shows. Where the chat
+      // cannot move, the step is not taken.
+      state = state.copyWith(match: index);
+      _openedMatch = false;
+      if (!_showMatchRoom(key)) {
+        state = state.copyWith(match: match);
+        _openedMatch = opened;
+      }
+      return;
+    }
+    final event = _matchEvent(key);
     state = state.copyWith(match: index);
-    unawaited(jumpTo(event, older: older));
+    _openedMatch = event != null;
+    if (event == null) return unawaited(_seekMatch());
+    unawaited(jumpTo(event, older: index >= match));
+  }
+
+  bool _seeking = false;
+
+  /// A hit the server found can be older than anything loaded: pages back
+  /// until its row is here, the chat's start is reached, or paging stops
+  /// bringing anything (offline). The timeline listener jumps to it.
+  Future<void> _seekMatch() async {
+    if (_seeking) return;
+    _seeking = true;
+    try {
+      // The caller may be about to page for reasons of its own.
+      await Future<void>.value();
+      var stalled = 0;
+      for (
+        var i = 0;
+        i < 200 &&
+            stalled < 3 &&
+            ref.mounted &&
+            !_openedMatch &&
+            !state.atStart &&
+            state.match < _matches.length &&
+            _shows(_matches[state.match].$1);
+        i++
+      ) {
+        if (state.paging) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          continue;
+        }
+        final before = ref.read(shownTimelineProvider).events.length;
+        await _older();
+        if (!ref.mounted) return;
+        stalled = ref.read(shownTimelineProvider).events.length == before
+            ? stalled + 1
+            : 0;
+      }
+    } finally {
+      _seeking = false;
+    }
   }
 
   int _jumpSeq = 0;
