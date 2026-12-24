@@ -47,5 +47,5 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Rust core for web, built by flutter_rust_bridge_codegen build-web (README, Web)
+# Rust core for web, built by tool/build_web_core.dart (README, Web)
 /web/pkg/
