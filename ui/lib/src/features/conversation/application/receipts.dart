@@ -10,12 +10,13 @@ import "../../push/data/web_notify.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "chat.dart";
+import "new_messages.dart";
 
 part "receipts.g.dart";
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
-@Riverpod(dependencies: [currentChat, shownTimeline, chatFailing])
+@Riverpod(dependencies: [currentChat, shownTimeline, chatFailing, NewMessages])
 class Receipts extends _$Receipts {
   bool _current = false;
   bool _newest = true;
@@ -23,6 +24,7 @@ class Receipts extends _$Receipts {
   @override
   void build() {
     ref
+      ..listen(newMessagesProvider, (_, _) {})
       ..listen(shownTimelineProvider, (_, _) => _schedule())
       // Receipts that failed or waited go out once the connection is back.
       ..listen(chatFailingProvider, (was, failing) {
@@ -125,6 +127,10 @@ class Receipts extends _$Receipts {
 
   Future<void> _acknowledge(LoomSession session, String room, String id) async {
     try {
+      // The "New" line is drawn from where the marker was before this moves
+      // it.
+      await ref.read(newMessagesProvider.future);
+      if (!ref.mounted) return;
       await ref.read(roomReadsProvider(session).notifier).mark(room);
       if (!ref.mounted) return;
       _readUpTo[room] = id;

@@ -1,11 +1,12 @@
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, StringProperty;
+    show DiagnosticPropertiesBuilder, FlagProperty, StringProperty;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../session/domain/session.dart";
+import "message_arrival.dart" show Arrival, arrivalMotion;
 
 /// Where a chat's history stops: its start, or a note that the rest is
 /// elsewhere. `short` stands in for `text` where the line is tight.
@@ -16,8 +17,14 @@ const HistoryStart conversationStart = (
   short: "Start",
 );
 
-/// What the divider above a message says.
-typedef TimelineGap = ({HistoryStart? start, bool network, bool day});
+/// What the divider above a message says. `fresh` is the "New" line: what
+/// follows came in since the account last read the chat (#250).
+typedef TimelineGap = ({
+  HistoryStart? start,
+  bool network,
+  bool day,
+  bool fresh,
+});
 
 /// The one divider above [e], or null for none. This is the only place that
 /// decides where the timeline gets a divider: each row draws at most one, on
@@ -30,13 +37,64 @@ TimelineGap? gapAbove(
   Event e, {
   required bool merged,
   HistoryStart? start,
+  bool fresh = false,
 }) {
-  final ({bool day, bool network, HistoryStart? start}) gap = (
+  final ({bool day, bool fresh, bool network, HistoryStart? start}) gap = (
     start: prev == null ? start : null,
     network: merged && prev?.roomId != e.roomId,
     day: prev == null || !DateUtils.isSameDay(prev.time, e.time),
+    // Nothing is new at the top of all history: there, it is the start.
+    fresh: fresh && prev != null,
   );
-  return gap.start == null && !gap.network && !gap.day ? null : gap;
+  return gap.start == null && !gap.network && !gap.day && !gap.fresh
+      ? null
+      : gap;
+}
+
+/// Where the "New" line goes (#250): the first message from someone else
+/// after the account's read marker, which the server holds, so the line is
+/// in the same place on every device.
+///
+/// [list] is the shown timeline, oldest first, and [markers] is each room's
+/// marker as the chat opened. Returns null while that can't be known yet (a
+/// marker older than the history loaded so far), and otherwise the row the
+/// line sits above, or `(above: null)` when everything is read.
+({(String, String)? above})? newLineAbove(
+  List<Event> list,
+  Map<String, ReadMarker> markers,
+) {
+  if (markers.isEmpty) return (above: null);
+  String id(Event e) => e.eventId ?? e.id;
+  // A marker on a row is placed by that row. One on an event no row shows
+  // (a reaction, an edit) is placed by its time, once history reaches back
+  // past it.
+  final Set<String> onRow = {
+    for (final e in list)
+      if (markers[e.roomId]?.eventId == id(e)) e.roomId,
+  };
+  final reached = <String>{};
+  final read = <String>{};
+  for (final e in list) {
+    final String room = e.roomId;
+    final ReadMarker? marker = markers[room];
+    if (marker == null) continue;
+    if (!read.contains(room)) {
+      if (onRow.contains(room)) {
+        if (marker.eventId == id(e)) read.add(room);
+        continue;
+      }
+      final DateTime? time = marker.time;
+      if (time == null) continue;
+      if (!e.time.isAfter(time)) {
+        reached.add(room);
+        continue;
+      }
+      if (!reached.contains(room)) continue;
+      read.add(room);
+    }
+    if (e.delivery == Delivery.received) return (above: (room, e.id));
+  }
+  return read.isEmpty ? null : (above: null);
 }
 
 /// The timeline's divider: what changes here, centred between two lines, as
@@ -44,13 +102,24 @@ TimelineGap? gapAbove(
 ///
 /// When it doesn't fit, the start takes its short form, then the network's
 /// name is cut, then the parts stack. The day is never cut.
+///
+/// A [fresh] divider is the "New" line, in the accent colour: it leads with
+/// "New" where another would lead with the start, and the two never meet
+/// (see [gapAbove]).
 class TimelineDivider extends StatelessWidget {
-  const new({this.start, this.network, this.day, super.key})
+  const new({this.start, this.network, this.day, this.fresh = false, super.key})
     : assert(
-        start != null || network != null || day != null,
+        fresh || start != null || network != null || day != null,
         "A divider says something",
-      );
+      ),
+      assert(!fresh || start == null, "New messages are never the start");
   final HistoryStart? start;
+  final bool fresh;
+
+  static const HistoryStart _new = (text: "New", short: null);
+
+  /// What the divider leads with.
+  HistoryStart? get _lead => fresh ? _new : start;
   final ({Widget mark, String label})? network;
   final String? day;
 
@@ -65,10 +134,18 @@ class TimelineDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     final line = Expanded(
-      child: Divider(height: 1, color: Theme.of(c).colorScheme.outlineVariant),
+      child: Divider(
+        height: 1,
+        color: fresh ? scheme.primary : scheme.outlineVariant,
+      ),
     );
-    final TextStyle style = type(12, FontWeight.w500, c.muted);
+    final TextStyle style = type(
+      12,
+      FontWeight.w500,
+      fresh ? scheme.primary : c.muted,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(_inset, 16, _inset, 12),
       child: LayoutBuilder(
@@ -77,7 +154,11 @@ class TimelineDivider extends StatelessWidget {
             0,
             box.maxWidth - 2 * (_gap + _minLine),
           );
-          final List<_Parts> rows = _rows(c, style, max);
+          final List<({bool day, bool network, String? start})> rows = _rows(
+            c,
+            style,
+            max,
+          );
           return Row(
             spacing: _gap,
             children: [
@@ -85,7 +166,11 @@ class TimelineDivider extends StatelessWidget {
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: max),
                 child: Semantics(
-                  label: [?start?.text, ?network?.label, ?day].join(", "),
+                  label: [
+                    if (fresh) "New messages" else ?start?.text,
+                    ?network?.label,
+                    ?day,
+                  ].join(", "),
                   excludeSemantics: true,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -136,6 +221,7 @@ class TimelineDivider extends StatelessWidget {
       return parts.fold<double>(dots + 1, (a, b) => a + b) <= max;
     }
 
+    final HistoryStart? start = _lead;
     final hasNetwork = network != null;
     final hasDay = day != null;
     final ({bool day, bool network, String? start}) full = (
@@ -145,7 +231,7 @@ class TimelineDivider extends StatelessWidget {
     );
     if (fits(full)) return [full];
     // Without a short form, the start goes on its own row instead.
-    if (start == null || start!.short != null) {
+    if (start == null || start.short != null) {
       final ({bool day, bool network, String? start}) short = (
         start: start?.short,
         network: hasNetwork,
@@ -205,9 +291,136 @@ class TimelineDivider extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("start", start?.text))
+      ..add(FlagProperty("fresh", value: fresh, ifTrue: "new"))
       ..add(StringProperty("network", network?.label))
       ..add(StringProperty("day", day));
   }
 }
 
 typedef _Parts = ({String? start, bool network, bool day});
+
+/// The "New" line above a row (#250). It folds open when it is placed in a
+/// chat already on screen, and folds away when it clears, so the messages
+/// around it move with it instead of jumping by its height.
+///
+/// [line] is the divider with "New" in it. [rest] is what the same divider
+/// says without it (the day, the network), which stays when the line clears;
+/// with nothing else to say, the divider closes.
+class NewLineFold extends StatefulWidget {
+  const new({
+    required this.shown,
+    required this.line,
+    this.rest,
+    this.arrival,
+    super.key,
+  });
+  final bool shown;
+  final Widget line;
+  final Widget? rest;
+
+  /// Set when the line is placed after the chat was painted without it: the
+  /// row that takes it opens the line. Any other row shows it at rest.
+  final Arrival? arrival;
+
+  @override
+  State<NewLineFold> createState() => _NewLineFoldState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("shown", value: shown, ifTrue: "shown"))
+      ..add(FlagProperty("arrival", value: arrival != null, ifTrue: "opening"));
+  }
+}
+
+class _NewLineFoldState extends State<NewLineFold>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _open;
+  late final Animation<double> _size;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    final bool opens = widget.shown && (widget.arrival?.take() ?? false);
+    _open = AnimationController(
+      vsync: this,
+      duration: arrivalMotion,
+      value: widget.shown && !opens ? 1 : 0,
+    );
+    _size = CurvedAnimation(parent: _open, curve: Easing.standard);
+    // Opaque before it is fully open, so the edge it opens from never shows
+    // as a second line.
+    _fade = CurvedAnimation(
+      parent: _open,
+      curve: const Interval(0, .7, curve: Easing.standardDecelerate),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settle();
+  }
+
+  @override
+  void didUpdateWidget(NewLineFold old) {
+    super.didUpdateWidget(old);
+    if (old.shown != widget.shown) _settle();
+  }
+
+  void _settle() {
+    final target = widget.shown ? 1.0 : 0.0;
+    if (_open.value == target) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _open.value = target;
+    } else if (widget.shown) {
+      _open.forward();
+    } else {
+      _open.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _open.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => AnimatedBuilder(
+    animation: _open,
+    builder: (c, _) {
+      final Widget? rest = widget.rest;
+      if (_open.isCompleted) return widget.line;
+      if (_open.isDismissed) {
+        return rest ?? const SizedBox.shrink();
+      }
+      // With something left to say, one divider turns into the other in
+      // place. Where "New" takes a row of its own the line is the taller,
+      // and gives its height up with the fade instead of at its end.
+      if (rest != null) {
+        return ClipRect(
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Opacity(opacity: 1 - _size.value, child: rest),
+              Align(
+                heightFactor: _size.value,
+                child: Opacity(opacity: _size.value, child: widget.line),
+              ),
+            ],
+          ),
+        );
+      }
+      return ClipRect(
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: _size.value,
+          child: Opacity(opacity: _fade.value, child: widget.line),
+        ),
+      );
+    },
+  );
+}

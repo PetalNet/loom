@@ -194,6 +194,9 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
     return _hidden.length + _queue.length != count;
   }
 
+  /// The event a read that waits for a connection goes up to.
+  String? waitingUpTo(String id) => _queue[id]?.upTo;
+
   void forget(String id) {
     _deadlines.remove(id)?.cancel();
     final hidden = _hidden.remove(id) != null;

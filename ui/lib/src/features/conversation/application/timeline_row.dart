@@ -44,6 +44,9 @@ typedef TimelineRow = ({
   DateTime? read,
   bool flash,
 
+  /// The "New" line, when it belongs above this row (#250).
+  NewLine? newLine,
+
   /// The person has more than one other reader possible, or none.
   bool group,
   bool groupRoom,
@@ -78,6 +81,9 @@ IMap<RowKey, TimelineRow> timelineRows(
   if (person == null) return const IMapConst({});
   final RowKey? flash = ref.watch(
     timelineViewProvider(session, personId).select((v) => v.flash),
+  );
+  final NewLine? newLine = ref.watch(
+    timelineViewProvider(session, personId).select((v) => v.newLine),
   );
   final List<Event> list = ref
       .watch(timelineListProvider(session, personId, room: room))
@@ -183,6 +189,15 @@ IMap<RowKey, TimelineRow> timelineRows(
           flash:
               flash == key ||
               (members?.any((m) => flash == (m.roomId, m.id)) ?? false),
+          // A stack takes the line of any of its photos: the earlier ones
+          // have no row to draw it above.
+          newLine:
+              newLine != null &&
+                  (newLine.above == key ||
+                      (members?.any((m) => newLine.above == (m.roomId, m.id)) ??
+                          false))
+              ? newLine
+              : null,
           group: group,
           groupRoom: rooms[e.roomId]?.isDirect == false,
           reactions: rooms[e.roomId]?.reactions,

@@ -26,7 +26,8 @@ class LiveSession
         PresenceSource,
         RoomControl,
         RoomInvites,
-        AccountAlerts {
+        AccountAlerts,
+        ReadMarkers {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -379,6 +380,23 @@ class LiveSession
       case rust.ReadMark.unreachable:
         throw const ServerUnreachable();
     }
+  }
+
+  /// The core tells a marker this device just moved as where it now is,
+  /// before the server's echo of it.
+  @override
+  Future<ReadMarker?> fullyRead({required String roomId}) async {
+    final rust.ReadMarker? marker = await (await ready).fullyRead(
+      roomId: roomId,
+    );
+    if (marker == null) return null;
+    return (
+      eventId: marker.eventId,
+      time: switch (marker.ts) {
+        final BigInt ts? => DateTime.fromMillisecondsSinceEpoch(ts.toInt()),
+        null => null,
+      },
+    );
   }
 
   @override

@@ -104,7 +104,8 @@ class MockLoom
         RoomControl,
         PresenceSource,
         RoomInvites,
-        AccountAlerts {
+        AccountAlerts,
+        ReadMarkers {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -963,6 +964,14 @@ echo "$sheets sheets written to $out"''';
     }
     _updates.add(null);
   }
+
+  /// Where each room was read up to, as another device left it (#250).
+  /// Empty unless a demo or a test sets it: the preview opens all read.
+  final readUpTo = <String, ReadMarker>{};
+
+  @override
+  Future<ReadMarker?> fullyRead({required String roomId}) async =>
+      readUpTo[roomId];
 
   @override
   DateTime? readTime(String room, String event) => _events.values

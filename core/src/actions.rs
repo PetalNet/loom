@@ -21,6 +21,29 @@ use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, SendTarget, Timeline, TimelineEventItemId,
 };
 
+/// The room's `m.fully_read` marker as the last sync left it.
+async fn server_marker(room: &matrix_sdk::Room) -> Result<Option<OwnedEventId>> {
+    use matrix_sdk::ruma::events::fully_read::FullyReadEventContent;
+    Ok(
+        match room
+            .account_data_static::<FullyReadEventContent>()
+            .await
+            .sdk()?
+        {
+            Some(raw) => Some(raw.deserialize()?.content.event_id),
+            None => None,
+        },
+    )
+}
+
+/// The event an account has read up to in a room, and when it was sent
+/// (milliseconds), if this device holds it (#250).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadMarker {
+    pub event_id: String,
+    pub ts: Option<u64>,
+}
+
 /// What alerts by default in one kind of chat (#253).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlertLevel {
@@ -417,7 +440,72 @@ impl LoomClient {
             }
             return read_mark(room.set_unread_flag(false).await);
         };
-        read_mark(send_read(&tl, target, newest.as_ref(), private).await)
+        // Where the marker was, to tell its move from the server's echo of it.
+        let room = self.room(room_id)?;
+        let before = server_marker(&room).await;
+        let mark = read_mark(send_read(&tl, target.clone(), newest.as_ref(), private).await)?;
+        if mark == ReadMark::Sent {
+            let mut marked = self.marked.lock().unwrap();
+            match before {
+                // The marker moved: until a sync brings it back it is here.
+                Ok(before) if before.as_ref() != Some(&target) => {
+                    marked.insert(room.room_id().to_owned(), (before, target));
+                }
+                // It was already there, so nothing is awaited.
+                _ => {
+                    marked.remove(room.room_id());
+                }
+            }
+        }
+        Ok(mark)
+    }
+
+    /// Where the account last read up to in the room, on any device: the
+    /// server's `m.fully_read` marker (#250). None when the room has none.
+    ///
+    /// The marker can sit on an event no chat draws (a reaction, an edit), so
+    /// its time comes too when this device holds the event. Nothing is
+    /// fetched for it: a chat asks as it opens, and must not wait on the
+    /// network before it marks itself read.
+    ///
+    /// The server's echo of a marker this device moved comes with a later
+    /// sync. Until it does the marker is where `mark_read` put it, not where
+    /// the server last said: that would mark as new what was just read.
+    pub async fn fully_read(&self, room_id: &str) -> Result<Option<ReadMarker>> {
+        let room = self.room(room_id)?;
+        let server = server_marker(&room).await?;
+        let id = {
+            let mut marked = self.marked.lock().unwrap();
+            match marked.get(room.room_id()) {
+                Some((before, to)) if *before == server => Some(to.clone()),
+                // The server has moved it since, here or on another device.
+                Some(_) => {
+                    marked.remove(room.room_id());
+                    server
+                }
+                None => server,
+            }
+        };
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let ts = match self.client().event_cache() {
+            Some(caches) => match caches.room(room.room_id()).await {
+                Ok((cache, _drop)) => cache
+                    .find_event(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|e| e.timestamp())
+                    .map(|t| u64::from(t.get())),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        Ok(Some(ReadMarker {
+            event_id: id.to_string(),
+            ts,
+        }))
     }
 
     /// Tells the room this account is typing, or has stopped. The SDK
@@ -2062,6 +2150,101 @@ mod read_tests {
         assert_eq!(read().await.unwrap(), ReadMark::Unreachable);
         assert!(read().await.is_err());
         assert_eq!(read().await.unwrap(), ReadMark::Sent);
+    }
+
+    /// #250: the marker a chat asks for is where this device just put it,
+    /// before the server says so; and reading a chat with nothing new in it
+    /// leaves the marker to the server, so what arrives later is new.
+    #[tokio::test]
+    async fn fully_read_follows_a_mark_read_and_then_the_server() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = "!pottery:loom.test";
+        let message = |id: &str, ts: u64| {
+            json!({"type":"m.room.message", "sender":"@noor:loom.test", "event_id":id,
+                "origin_server_ts":ts, "content":{"msgtype":"m.text","body":"hi"}})
+        };
+        let marker =
+            |id: &str| json!({"events":[{"type":"m.fully_read","content":{"event_id":id}}]});
+        let sync = async |batch: &str, body: serde_json::Value| {
+            let mock = server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({"next_batch":batch, "rooms":{"join":{room:body}}}),
+                )
+                .mount_as_scoped()
+                .await;
+            client.sync_once(Default::default()).await.unwrap();
+            drop(mock);
+        };
+        Mock::given(method("POST"))
+            .and(path_regex("/read_markers$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(server.server())
+            .await;
+        let read = || loom.mark_read(room, false, None);
+        let at = async || loom.fully_read(room).await.unwrap().map(|m| m.event_id);
+        sync(
+            "s1",
+            json!({"timeline":{"events":[message("$one", 100), message("$two", 200)]},
+                "account_data":marker("$one")}),
+        )
+        .await;
+        assert_eq!(at().await.as_deref(), Some("$one"));
+
+        // Read to the end: the marker is there at once, and stays there
+        // when the server's echo comes.
+        assert_eq!(read().await.unwrap(), ReadMark::Sent);
+        assert_eq!(at().await.as_deref(), Some("$two"));
+        sync("s2", json!({"account_data":marker("$two")})).await;
+        assert_eq!(at().await.as_deref(), Some("$two"));
+
+        // Opened again with nothing new, then two messages arrive: they
+        // are after the marker, which is told as it is.
+        assert_eq!(read().await.unwrap(), ReadMark::Sent);
+        sync(
+            "s3",
+            json!({"timeline":{"events":[message("$three", 300), message("$four", 400)]}}),
+        )
+        .await;
+        assert_eq!(at().await.as_deref(), Some("$two"));
+
+        // Another device reads on before this one's echo: the server wins.
+        assert_eq!(read().await.unwrap(), ReadMark::Sent);
+        assert_eq!(at().await.as_deref(), Some("$four"));
+        sync("s4", json!({"account_data":marker("$three")})).await;
+        assert_eq!(at().await.as_deref(), Some("$three"));
+    }
+
+    #[tokio::test]
+    async fn fully_read_is_the_marker_the_server_holds() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch":"s1", "rooms":{"join":{
+                        "!read:loom.test":{"account_data":{"events":[{
+                            "type":"m.fully_read","content":{"event_id":"$seen:loom.test"}
+                        }]}},
+                        "!never:loom.test":{}
+                    }}
+                }),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let marker = loom.fully_read("!read:loom.test").await.unwrap().unwrap();
+        assert_eq!(marker.event_id, "$seen:loom.test");
+        // Its event was never on this device, and nothing is fetched for it.
+        assert_eq!(marker.ts, None);
+        assert_eq!(loom.fully_read("!never:loom.test").await.unwrap(), None);
+        assert!(loom.fully_read("!gone:loom.test").await.is_err());
     }
 
     #[tokio::test]

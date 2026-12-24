@@ -254,6 +254,13 @@ pub struct ReadReceipt {
     pub ts: Option<u64>,
 }
 
+/// The event an account has read up to in a room, and when it was sent
+/// (milliseconds), if this device holds the event (#250).
+pub struct ReadMarker {
+    pub event_id: String,
+    pub ts: Option<u64>,
+}
+
 /// `body` and `sender` are None until the SDK has fetched the replied-to event.
 pub struct ReplyQuote {
     pub event_id: String,
@@ -1037,6 +1044,19 @@ impl LoomSession {
                 loom_core::ReadMark::Nothing => ReadMark::Nothing,
                 loom_core::ReadMark::Unreachable => ReadMark::Unreachable,
             })
+    }
+
+    /// The room's `m.fully_read` marker as the server holds it: where the
+    /// account last read up to, on any device (#250).
+    pub async fn fully_read(&self, room_id: String) -> Result<Option<ReadMarker>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.fully_read(&room_id).await?.map(|m| ReadMarker {
+                event_id: m.event_id,
+                ts: m.ts,
+            }))
+        })
+        .await
     }
 
     /// Starts or stops this account's typing notice in the room (#249).

@@ -64,10 +64,14 @@ void main() {
       List<String> rooms,
     })
   >
-  open(WidgetTester t, {double width = 420}) async {
+  open(
+    WidgetTester t, {
+    double width = 420,
+    Map<String, ReadMarker> readUpTo = const {},
+  }) async {
     await t.binding.setSurfaceSize(Size(width, 1200));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    final session = _Session();
+    final session = _Session()..readUpTo.addAll(readUpTo);
     final Contact person = session.book.contacts.firstWhere(
       (p) => p.id == "ines",
     );
@@ -109,7 +113,7 @@ void main() {
         if (e.widget case final TimelineDivider d)
           (
             t.getCenter(find.byWidget(d)).dy,
-            "- ${[?d.start?.text, ?d.network?.label, ?d.day].join(" · ")}",
+            "- ${[if (d.fresh) "New", ?d.start?.text, ?d.network?.label, ?d.day].join(" · ")}",
           ),
       for (final b in bodies)
         for (final e in find.text(b).evaluate())
@@ -261,9 +265,295 @@ void main() {
       "!a",
       monday.add(const Duration(minutes: 1)),
     );
-    check(gapAbove(null, one, merged: false, start: conversationStart))
-        .equals((start: conversationStart, network: false, day: true));
+    check(gapAbove(null, one, merged: false, start: conversationStart)).equals((
+      start: conversationStart,
+      network: false,
+      day: true,
+      fresh: false,
+    ));
     check(gapAbove(one, two, merged: false, start: conversationStart)).isNull();
+  });
+
+  group("the New line", () {
+    // The line is placed, and cleared, on the frame after the snapshot that
+    // calls for it, and moves from there.
+    Future<void> placed(WidgetTester t) async {
+      await t.pump();
+      await t.pump();
+    }
+
+    Event at(int minute, {String room = "!a", bool mine = false}) => _event(
+      "m$minute",
+      room,
+      monday.add(Duration(minutes: minute)),
+      delivery: mine ? Delivery.sent : Delivery.received,
+    );
+    const ReadMarker read1 = (eventId: "m1", time: null);
+    // The room the chat under test opens on.
+    String firstRoom() => MockLoom().book.contacts
+        .firstWhere((p) => p.id == "ines")
+        .routes
+        .first
+        .roomId;
+
+    test("sits above the first message from someone else since", () {
+      final List<Event> list = [at(0), at(1), at(2, mine: true), at(3), at(4)];
+      check(newLineAbove(list, {"!a": read1})).equals((above: ("!a", "m3")));
+    });
+
+    test("is not drawn when everything is read", () {
+      check(newLineAbove([at(0), at(1)], {"!a": read1})).equals((above: null));
+      // Only this account wrote since.
+      check(newLineAbove([at(1), at(2, mine: true)], {"!a": read1}))
+          .equals((above: null));
+      // A chat the server holds no marker for.
+      check(newLineAbove([at(0), at(1)], const {})).equals((above: null));
+    });
+
+    test("waits for history to reach back to the marker", () {
+      check(newLineAbove([at(2), at(3)], {"!a": read1})).isNull();
+      check(newLineAbove(const [], {"!a": read1})).isNull();
+    });
+
+    test("a marker on an event no row shows is placed by its time", () {
+      // Read up to a reaction sent between the second and third messages.
+      final ReadMarker reaction = (
+        eventId: r"$reaction",
+        time: monday.add(const Duration(minutes: 1, seconds: 30)),
+      );
+      final List<Event> list = [at(0), at(1), at(2), at(3)];
+      check(newLineAbove(list, {"!a": reaction})).equals((above: ("!a", "m2")));
+      // History that starts after it can't say what came before.
+      check(newLineAbove(list.sublist(2), {"!a": reaction})).isNull();
+      // Without a time there is nothing to go by.
+      check(newLineAbove(list, {"!a": (eventId: r"$reaction", time: null)}))
+          .isNull();
+    });
+
+    test("each room of a merged chat goes by its own marker", () {
+      final List<Event> list = [
+        at(0),
+        at(1, room: "!b"),
+        at(2),
+        at(3, room: "!b"),
+        at(4),
+      ];
+      check(
+        newLineAbove(list, {
+          "!a": (eventId: "m2", time: null),
+          "!b": (eventId: "m1", time: null),
+        }),
+      ).equals((above: ("!b", "m3")));
+    });
+
+    test("is one divider with the day, and never the start", () {
+      final Event one = _event("one", "!a", monday);
+      final Event two = _event("two", "!a", tuesday);
+      check(gapAbove(one, two, merged: false, fresh: true))
+          .equals((start: null, network: false, day: true, fresh: true));
+      check(
+        gapAbove(
+          one,
+          _event("three", "!a", monday),
+          merged: false,
+          fresh: true,
+        ),
+      ).equals((start: null, network: false, day: false, fresh: true));
+      check(
+        gapAbove(
+          null,
+          one,
+          merged: false,
+          start: conversationStart,
+          fresh: true,
+        ),
+      ).equals((
+        start: conversationStart,
+        network: false,
+        day: true,
+        fresh: false,
+      ));
+    });
+
+    for (final reduced in [false, true]) {
+      testWidgets(
+        "follows the server's marker and clears on sending (reduced motion: $reduced)",
+        (t) async {
+          t.platformDispatcher.accessibilityFeaturesTestValue =
+              FakeAccessibilityFeatures(disableAnimations: reduced);
+          addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+          const bodies = {"one", "two", "three", "four", "mine"};
+          final String room = firstRoom();
+          final ({
+            ProviderContainer container,
+            Contact person,
+            List<String> rooms,
+            _Session session,
+          })
+          again = await open(t, readUpTo: {room: (eventId: "one", time: null)});
+          final List<Event> events = [
+            _event("one", room, monday),
+            _event("two", room, monday.add(const Duration(minutes: 1))),
+            _event("three", room, tuesday),
+            _event("four", room, tuesday.add(const Duration(minutes: 1))),
+          ];
+          again.container.read(_events.notifier).show(events);
+          await placed(t);
+          await t.pump(const Duration(seconds: 1));
+          check(read(t, bodies)).deepEquals([
+            "- Google Chat · Mar 3, 2025",
+            "one",
+            "- New",
+            "two",
+            // The day and the line are never two dividers.
+            "- Mar 4, 2025",
+            "three",
+            "four",
+          ]);
+          final TimelineDivider line = t.widget<TimelineDivider>(
+            find.byWidgetPredicate((w) => w is TimelineDivider && w.fresh),
+          );
+          check(line.day).isNull();
+
+          // Reading on does not move it; a later message does not either.
+          again.container.read(_events.notifier).show([
+            ...events,
+            _event("five", room, tuesday.add(const Duration(minutes: 2))),
+          ]);
+          await placed(t);
+          await t.pump(const Duration(seconds: 1));
+          check(read(t, bodies).where((r) => r.startsWith("- New")))
+              .deepEquals(["- New"]);
+
+          // Sending clears it. The line folds away over a few frames, and
+          // at once with reduced motion.
+          again.container.read(_events.notifier).show([
+            ...events,
+            _event("five", room, tuesday.add(const Duration(minutes: 2))),
+            _event(
+              "mine",
+              room,
+              tuesday.add(const Duration(minutes: 3)),
+              delivery: Delivery.sent,
+            ),
+          ]);
+          await placed(t);
+          await t.pump(const Duration(milliseconds: 100));
+          final Finder fold = find.byWidgetPredicate(
+            (w) => w is TimelineDivider && w.fresh,
+          );
+          if (reduced) {
+            check(fold).findsNothing();
+          } else {
+            // Part closed: the rows around it are moving with it.
+            final double height = t.getSize(find.byType(NewLineFold)).height;
+            check(height).isGreaterThan(0);
+            check(height).isLessThan(t.getSize(fold).height);
+          }
+          await t.pump(const Duration(seconds: 1));
+          check(read(t, bodies)).deepEquals([
+            "- Google Chat · Mar 3, 2025",
+            "one",
+            "two",
+            "- Mar 4, 2025",
+            "three",
+            "four",
+            "mine",
+          ]);
+        },
+      );
+    }
+
+    testWidgets("shares the divider of the day it falls on", (t) async {
+      final String room = firstRoom();
+      final ({
+        ProviderContainer container,
+        Contact person,
+        List<String> rooms,
+        _Session session,
+      })
+      again = await open(t, readUpTo: {room: (eventId: "one", time: null)});
+      again.container.read(_events.notifier).show([
+        _event("one", room, monday),
+        _event("two", room, tuesday),
+        _event("three", room, tuesday.add(const Duration(minutes: 1))),
+      ]);
+      await placed(t);
+      await t.pump(const Duration(seconds: 1));
+      const bodies = {"one", "two", "three"};
+      check(read(t, bodies)).deepEquals([
+        "- Google Chat · Mar 3, 2025",
+        "one",
+        "- New · Mar 4, 2025",
+        "two",
+        "three",
+      ]);
+      // Once cleared, the day is still said.
+      again.container
+          .read(timelineViewProvider(again.session, again.person.id).notifier)
+          .clearNew();
+      await placed(t);
+      await t.pump(const Duration(seconds: 1));
+      check(read(t, bodies)).deepEquals([
+        "- Google Chat · Mar 3, 2025",
+        "one",
+        "- Mar 4, 2025",
+        "two",
+        "three",
+      ]);
+    });
+
+    testWidgets("is in the accent colour and reads as new messages", (t) async {
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(child: TimelineDivider(fresh: true, day: "Today")),
+          ),
+        ),
+      );
+      final ColorScheme scheme = Theme.of(
+        t.element(find.byType(TimelineDivider)),
+      ).colorScheme;
+      check(t.widget<Text>(find.text("New · Today")).style?.color)
+          .equals(scheme.primary);
+      for (final Divider line in t.widgetList<Divider>(find.byType(Divider))) {
+        check(line.color).equals(scheme.primary);
+      }
+      final SemanticsHandle semantics = t.ensureSemantics();
+      check(find.bySemanticsLabel("New messages, Today")).findsOne();
+      semantics.dispose();
+    });
+  });
+
+  testWidgets("a New line on a row of its own closes without a jump", (
+    t,
+  ) async {
+    Widget at({required bool shown}) => MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            NewLineFold(
+              shown: shown,
+              line: const SizedBox(height: 60, child: Text("New")),
+              rest: const SizedBox(height: 44, child: Text("Wednesday")),
+            ),
+          ],
+        ),
+      ),
+    );
+    double height() => t.getSize(find.byType(NewLineFold)).height;
+    await t.pumpWidget(at(shown: true));
+    check(height()).equals(60);
+    await t.pumpWidget(at(shown: false));
+    double last = height();
+    while (t.binding.hasScheduledFrame) {
+      await t.pump(const Duration(milliseconds: 8));
+      check(last - height()).isLessOrEqual(8);
+      check(height()).isLessOrEqual(last);
+      last = height();
+    }
+    check(last).equals(44);
+    check(find.text("New")).findsNothing();
   });
 
   // Sizes are measured in the app's font.

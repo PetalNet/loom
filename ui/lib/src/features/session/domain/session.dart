@@ -748,6 +748,19 @@ abstract interface class AccountAlerts {
   Future<void> setMentionsOnly({required String roomId, required bool on});
 }
 
+/// The event an account has read up to in a room, and when it was sent, if
+/// this device holds it: the marker can sit on an event no chat draws (a
+/// reaction, an edit), which only its time can place.
+typedef ReadMarker = ({String eventId, DateTime? time});
+
+/// A session whose server keeps where each chat was read up to, so that
+/// follows the account to its other devices (#250).
+abstract interface class ReadMarkers {
+  /// The room's fully-read marker as the server holds it, or null when the
+  /// room has none.
+  Future<ReadMarker?> fullyRead({required String roomId});
+}
+
 abstract interface class EventAnnotations {
   DateTime? readTime(String room, String event);
 }

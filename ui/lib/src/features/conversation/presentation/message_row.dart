@@ -165,8 +165,7 @@ class _MessageRow extends ConsumerWidget {
     final TimelineRow r = row;
     final Event e = r.event;
     final Event? prev = r.prev;
-    final TimelineGap? gap = gapAbove(prev, e, merged: r.merged, start: start);
-    final _RowDivider? divider = gap == null ? null : _RowDivider(r, gap);
+    final Widget? divider = _dividerAbove(r, start);
     if (e.delivery == Delivery.system) return _Notice(e, divider);
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
@@ -462,6 +461,35 @@ class _MessageRow extends ConsumerWidget {
   }
 }
 
+/// The divider above [r], if it gets one (see [gapAbove]). The "New" line
+/// (#250) is that same divider, so it joins the day or the network changing
+/// at the same row and two dividers never touch (#371).
+Widget? _dividerAbove(TimelineRow r, HistoryStart? start) {
+  _RowDivider? divider({required bool fresh}) {
+    final TimelineGap? gap = gapAbove(
+      r.prev,
+      r.event,
+      merged: r.merged,
+      start: start,
+      fresh: fresh,
+    );
+    return gap == null ? null : _RowDivider(r, gap);
+  }
+
+  final _RowDivider? rest = divider(fresh: false);
+  final NewLine? line = r.newLine;
+  if (line == null) return rest;
+  final _RowDivider? fresh = divider(fresh: true);
+  // The top of all history is its start, never new.
+  if (fresh == null || !fresh.gap.fresh) return rest;
+  return NewLineFold(
+    shown: line.shown,
+    line: fresh,
+    rest: rest,
+    arrival: line.opens,
+  );
+}
+
 /// The divider above a row (see [gapAbove]).
 class _RowDivider extends StatelessWidget {
   const new(this.row, this.gap);
@@ -482,6 +510,7 @@ class _RowDivider extends StatelessWidget {
             )
           : null,
       day: gap.day ? dayLabel(row.event.time, DateTime.now()) : null,
+      fresh: gap.fresh,
     );
   }
 
