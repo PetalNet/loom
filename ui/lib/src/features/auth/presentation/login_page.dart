@@ -188,6 +188,23 @@ class LoginPage extends HookConsumerWidget {
     final bool offersBrowser = !beeper.value && (offered?.browser ?? false);
     // Without a password to take, the fields for one would do nothing.
     final bool asksPassword = !offersBrowser || offered!.password;
+    // The server that was typed. Its own discovery can name any other to
+    // take the sign-in, and then the page says which.
+    final String named = _hostOf(
+      typedServer.isNotEmpty
+          ? typedServer
+          : typed.substring(typed.indexOf(":") + 1),
+    );
+    // The lookup that stopped a sign-in to show which server takes it.
+    final ValueNotifier<String?> sendsTo = useState<String?>(null);
+    // Loom was closed while the last sign-in had the browser open.
+    final ValueNotifier<bool> cutOff = useState(false);
+    useEffect(() {
+      signIn.browserCutOff().then((it) {
+        if (it && c.mounted) cutOff.value = true;
+      }).ignore();
+      return null;
+    }, [signIn]);
     // The browser has the sign-in page open and has not come back.
     final ValueNotifier<bool> waiting = useState(false);
 
@@ -268,7 +285,9 @@ class LoginPage extends HookConsumerWidget {
           }
           if (typedServer.isNotEmpty) field = server;
           final String typedAt = server.text;
-          final SignInServer found = await discover(account);
+          // The server on screen, if one is: the lookup is not made again,
+          // so a second answer can't send the password anywhere else.
+          final SignInServer found = offered ?? await discover(account);
           // The fields stay open during the lookup. What is typed there since
           // is for another try, and never for the server just found.
           if (!c.mounted ||
@@ -283,6 +302,13 @@ class LoginPage extends HookConsumerWidget {
             throw const FormatException(
               "This server needs a different sign-in",
             );
+          }
+          // Pressed before the page could say that another server than the
+          // one typed takes the password. It does now; nothing is sent
+          // until the button is pressed again.
+          if (offered == null && _hostOf(found.homeserver) != named) {
+            sendsTo.value = lookedUp;
+            return;
           }
           field = password;
           await done(
@@ -365,13 +391,6 @@ class LoginPage extends HookConsumerWidget {
     final List<({String id, String name})> providers =
         drawn.value?.providers ?? const [];
     final bool alone = !(drawn.value?.password ?? true);
-    // Who really takes the sign-in, when that is not the server that was
-    // typed: a server's own discovery can name any other.
-    final String named = _hostOf(
-      typedServer.isNotEmpty
-          ? typedServer
-          : typed.substring(typed.indexOf(":") + 1),
-    );
     final String? page = drawn.value?.page;
     final String homeserver = _hostOf(offered?.homeserver ?? "");
     Widget elsewhere(String text) => Padding(
@@ -505,6 +524,18 @@ class LoginPage extends HookConsumerWidget {
                         : "Use your Matrix account.",
                     style: type(16, FontWeight.w400, c.muted),
                   ),
+                  Unfold(
+                    open: cutOff.value && !waiting.value,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 24),
+                      child: Text(
+                        "Your last sign-in did not finish. Loom was closed "
+                        "while your browser was open, so please start it "
+                        "again.",
+                        style: type(16),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 32),
                   if (!beeper.value) ...[
                     field(
@@ -563,7 +594,13 @@ class LoginPage extends HookConsumerWidget {
                             homeserver != named)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
-                            child: elsewhere("Signs in to $homeserver"),
+                            child: elsewhere(
+                              sendsTo.value == lookedUp
+                                  ? "Your account signs in to $homeserver. "
+                                        "Press Open inbox again to send your "
+                                        "password there."
+                                  : "Signs in to $homeserver",
+                            ),
                           ),
                         FilledButton(
                           onPressed: busy.value ? null : proceed,

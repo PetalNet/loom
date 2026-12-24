@@ -39,6 +39,9 @@ final class MockSignIn implements SignIn {
   void cancelBrowser() {}
 
   @override
+  Future<bool> browserCutOff() async => false;
+
+  @override
   Future<LoomSession> password({
     required String homeserver,
     required String user,

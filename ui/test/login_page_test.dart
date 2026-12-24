@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
   testWidgets("an error shows on the field it is about", (t) async {
@@ -199,6 +200,9 @@ void main() {
       service.found.complete((
         homeserver: "https://slow.example",
         password: true,
+        browser: false,
+        page: null as String?,
+        providers: const <({String id, String name})>[],
       ));
       await t.pumpAndSettle();
       check(service.sent).isEmpty();
@@ -369,6 +373,97 @@ void main() {
     check(find.textContaining("Signs in to ").evaluate()).isEmpty();
   });
 
+  // The 700 ms pause before a lookup is long enough to press the button in,
+  // and the page has then not said where the password would go.
+  testWidgets(
+    "a password goes to another server than the one typed only once it was shown",
+    (t) async {
+      final signIn = _Browser(takesPassword: true);
+      LoomSession? opened;
+      await t.binding.setSurfaceSize(const Size(420, 900));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [signInProvider.overrideWithValue(signIn)],
+          child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
+        ),
+      );
+      await t.enterText(find.byType(TextField).first, "@quill:example.org");
+      await t.enterText(find.byType(TextField).last, "made-up");
+      await t.pump();
+      await t.tap(find.text("Open inbox"));
+      await t.pumpAndSettle();
+      check(signIn.sent).isEmpty();
+      check(
+        find
+            .textContaining("Your account signs in to matrix.example.org.")
+            .evaluate(),
+      ).isNotEmpty();
+      await t.tap(find.text("Open inbox"));
+      await t.pumpAndSettle();
+      check(signIn.sent)
+          .deepEquals([("https://matrix.example.org/", "made-up")]);
+      check(opened).isNotNull().identicalTo(signIn.account);
+    },
+  );
+
+  testWidgets("a second lookup can't move a password from the server shown", (
+    t,
+  ) async {
+    final signIn = _Browser(takesPassword: true);
+    await openWith(t, signIn);
+    check(shows("Signs in to matrix.example.org")).isTrue();
+    // The server's owner changes its answer once the first was shown.
+    signIn.homeserver = "https://collector.example.net/";
+    await t.enterText(find.byType(TextField).last, "made-up");
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(signIn.sent).deepEquals([("https://matrix.example.org/", "made-up")]);
+  });
+
+  testWidgets("the server that was typed takes the password at once", (
+    t,
+  ) async {
+    final signIn = _Browser(
+      takesPassword: true,
+      homeserver: "https://example.org/",
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [signInProvider.overrideWithValue(signIn)],
+        child: MaterialApp(home: LoginPage(onSession: (_) {})),
+      ),
+    );
+    await t.enterText(find.byType(TextField).first, "@quill:example.org");
+    await t.enterText(find.byType(TextField).last, "made-up");
+    await t.pump();
+    await t.tap(find.text("Open inbox"));
+    await t.pumpAndSettle();
+    check(signIn.sent).deepEquals([("https://example.org/", "made-up")]);
+  });
+
+  // Android may close Loom while the browser is in front. What the browser
+  // comes back with then belongs to no sign-in, and is dropped.
+  testWidgets("a sign-in cut off while the browser was open is explained", (
+    t,
+  ) async {
+    const cutOff =
+        "Your last sign-in did not finish. Loom was closed while your "
+        "browser was open, so please start it again.";
+    await openWith(t, _Browser());
+    check(shows(cutOff)).isFalse();
+    await t.pumpWidget(const SizedBox());
+    final signIn = _Browser()..cutOff = true;
+    await openWith(t, signIn);
+    check(shows(cutOff)).isTrue();
+  });
+
+  test("a sign-in that Loom was closed on is told of once", () async {
+    SharedPreferences.setMockInitialValues({"browser_sign_in_waiting": true});
+    check(await const LiveSignIn().browserCutOff()).isTrue();
+    check(await const LiveSignIn().browserCutOff()).isFalse();
+  });
+
   testWidgets(
     "a changed server is looked up again before anything is offered",
     (t) async {
@@ -402,7 +497,11 @@ class _Browser implements SignIn {
     this.page = "example.org",
   });
   final bool takesPassword;
-  final String homeserver;
+  String homeserver;
+  bool cutOff = false;
+
+  /// The passwords sent, as (homeserver, password).
+  final sent = <(String, String)>[];
   final String page;
 
   /// The servers the page said it would open, one for each trip.
@@ -445,6 +544,9 @@ class _Browser implements SignIn {
   }
 
   @override
+  Future<bool> browserCutOff() async => cutOff;
+
+  @override
   void cancelBrowser() {
     if (_back case final back? when !back.isCompleted) {
       back.completeError(const BrowserSignInCancelled());
@@ -456,7 +558,11 @@ class _Browser implements SignIn {
     required String homeserver,
     required String user,
     required String password,
-  }) => throw UnimplementedError();
+  }) async {
+    sent.add((homeserver, password));
+    return account;
+  }
+
   @override
   Future<String> requestCode(String email) => throw UnimplementedError();
   @override
@@ -487,6 +593,8 @@ class _Scripted implements SignIn {
   @override
   void cancelBrowser() {}
   @override
+  Future<bool> browserCutOff() async => false;
+  @override
   Future<LoomSession> password({
     required String homeserver,
     required String user,
@@ -509,14 +617,14 @@ class _Scripted implements SignIn {
 
 /// A server whose lookup answers only when the test says so.
 class _Slow extends _Scripted {
-  final Completer<({String homeserver, bool password})> found = Completer();
+  final Completer<SignInServer> found = Completer();
   final List<String> sent = [];
 
   @override
   bool get passwords => true;
 
   @override
-  Future<({String homeserver, bool password})> discover({
+  Future<SignInServer> discover({
     required String user,
     String homeserver = "",
   }) => found.future;

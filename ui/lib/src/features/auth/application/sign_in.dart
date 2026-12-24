@@ -44,7 +44,12 @@ abstract interface class SignIn {
     String? provider,
   });
 
+  /// Gives up on [browser], at any point before it completes.
   void cancelBrowser();
+
+  /// Whether the last [browser] could not finish because the system closed
+  /// Loom while the browser was open. True once for each.
+  Future<bool> browserCutOff();
 
   Future<LoomSession> password({
     required String homeserver,
@@ -99,6 +104,9 @@ final class LiveSignIn implements SignIn {
 
   @override
   void cancelBrowser() => LiveSession.cancelBrowser();
+
+  @override
+  Future<bool> browserCutOff() => LiveSession.browserCutOff();
 
   @override
   Future<LoomSession> password({
