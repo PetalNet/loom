@@ -18,7 +18,6 @@ import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart" show accountProvider;
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
-import "../../settings/application/preferences.dart" show preferencesProvider;
 import "../application/alerts.dart";
 import "../application/contacts.dart";
 import "../application/network.dart";
@@ -520,7 +519,6 @@ class DirectPage extends HookConsumerWidget {
       session: session,
       person: person,
       initialRoom: id,
-      tick: ref.read(preferencesProvider.notifier).tick,
     );
   }
 

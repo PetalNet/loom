@@ -7,7 +7,6 @@ import "package:loom_ui_shell/src/features/conversation/presentation/expandable_
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
-import "package:loom_ui_shell/src/features/settings/application/preferences.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -36,7 +35,6 @@ void main() {
             builder: (_, ref, _) => Conversation(
               session: session,
               person: person,
-              tick: ref.read(preferencesProvider.notifier).tick,
             ),
           ),
         ),

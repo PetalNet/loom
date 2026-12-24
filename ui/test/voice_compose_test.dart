@@ -69,7 +69,6 @@ void main() {
             session: session,
             person: person,
             initialRoom: person.routes.first.roomId,
-            tick: () {},
           ),
         ),
       ),

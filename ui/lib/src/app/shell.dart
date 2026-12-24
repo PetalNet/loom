@@ -16,7 +16,6 @@ import "../features/openbubbles/application/network.dart"
 import "../features/people/application/people.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
-import "../features/settings/application/preferences.dart";
 import "theme.dart";
 
 /// Exposes which contact is open in the wide 2-panel detail pane so the
@@ -98,7 +97,6 @@ class Shell extends HookConsumerWidget {
             session: session,
             person: person,
             initialRoom: room ?? selected?.roomId,
-            tick: ref.read(preferencesProvider.notifier).tick,
           );
     if (!expanded) {
       return room != null && chat != null ? chat : Inbox(session: session);

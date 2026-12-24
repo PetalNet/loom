@@ -1,6 +1,6 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
-import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/chat_history.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {

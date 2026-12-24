@@ -161,7 +161,6 @@ class _Chat {
               session: session,
               person: person,
               initialRoom: room,
-              tick: () {},
             ),
           ),
         ),

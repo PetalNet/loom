@@ -1,0 +1,308 @@
+import "dart:async";
+
+import "package:flutter/gestures.dart" show kDoubleTapTimeout;
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/riverpod_annotation.dart";
+
+import "../../../app/screens.dart" as screens;
+import "../../../app/theme.dart";
+import "../../../components/avatar.dart";
+import "../../../components/confirm_dialog.dart";
+import "../../../components/photo.dart";
+import "../../networks/reaction_catalog.dart" show tapbacks;
+import "../../networks/registry.dart";
+import "../../people/application/ignored.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart";
+import "../../settings/presentation/chat_preferences.dart";
+import "../application/chat.dart";
+import "../application/composer.dart";
+import "../application/derived.dart";
+import "../application/message_actions.dart";
+import "../domain/sender_label.dart";
+import "chat_controls.dart";
+import "message_content.dart";
+import "message_menu.dart";
+import "reaction_people.dart";
+import "select_text.dart";
+import "sender_face.dart";
+
+part "message_dialogs.g.dart";
+
+/// What a message opens over the chat: its menu, the reaction picker, the
+/// lightbox. They belong to the page, not to the row, which may scroll away
+/// or be replaced by a newer one while they are up.
+@Riverpod(
+  dependencies: [
+    currentChat,
+    chatRoute,
+    chatControls,
+    shownTimeline,
+    Composer,
+    MessageActions,
+  ],
+)
+class MessageDialogs extends _$MessageDialogs {
+  @override
+  void build() => ref.onDispose(() => _tapTimeout?.cancel());
+
+  LoomSession get _session => ref.read(currentChatProvider).session;
+  Contact get _person => ref.read(currentChatProvider).person;
+  Composer get _composer => ref.read(composerProvider.notifier);
+  MessageActions get _actions => ref.read(messageActionsProvider.notifier);
+
+  /// The chat's page while it is open.
+  BuildContext? get _page =>
+      ref.mounted ? ref.read(chatControlsProvider).page.currentContext : null;
+
+  /// A double tap on [e]: your favorite reaction, or the picker where its
+  /// network can't take that one.
+  Future<void> _favorite(Event e) async {
+    if (!await _actions.favorite(e) && ref.mounted) openEmoji(e);
+  }
+
+  (String, String)? _tapTarget;
+  Timer? _tapTimeout;
+
+  /// A click on a bubble retries a failed send, and a second one in quick
+  /// succession sends your favorite reaction. One click alone changes
+  /// nothing on screen (#400): times come from a sideways swipe.
+  void tap(Event e) {
+    if (e.delivery == Delivery.failed && e.rejected == null) {
+      unawaited(_actions.retry(e));
+      return;
+    }
+    final key = (e.roomId, e.id);
+    // Only clicks which already won the tap gesture compete for a favorite.
+    // Keep the original single-tap behavior, link handling and desktop selection.
+    _tapTimeout?.cancel();
+    if (_tapTarget == key) {
+      _tapTarget = null;
+      unawaited(_favorite(e));
+    } else {
+      _tapTarget = key;
+      _tapTimeout = Timer(kDoubleTapTimeout, () => _tapTarget = null);
+    }
+  }
+
+  /// Opens the emoji picker to react to [e]: its network's own choices where
+  /// it has them, else every emoji, beside [at] on wide layouts.
+  void openEmoji(Event e, {Rect? at}) {
+    final context = _page;
+    if (context == null) return;
+
+    final choices = _actions
+        .chat(e.roomId)
+        .reactions(_actions.network(e.roomId));
+    if (choices != null) {
+      if (_actions.reacts(e)) unawaited(_reactionPicker(e, choices));
+      return;
+    }
+    _composer.openEmoji(e, popover: context.isWide, at: at);
+  }
+
+  Future<void> _reactionPicker(Event e, List<String> choices) async {
+    final context = _page;
+    if (context == null) return;
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (c) => Dialog(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(
+            children: [
+              for (final emoji in choices)
+                TextButton(
+                  onPressed: () => Navigator.pop(c, emoji),
+                  child: Text(
+                    emoji,
+                    style: const TextStyle(
+                      fontFamily: emojiFamily,
+                      fontSize: 24,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice != null && ref.mounted) await _actions.react(e, choice);
+  }
+
+  /// Long-press on a bubble: the locked menu (longpress3). A mouse gets a
+  /// context menu beside [at]. Delete asks first with the locked confirm
+  /// dialog (confirm2, L1). [from] is where the bubble is on screen.
+  Future<void> openMenu(Event e, {required Rect from, Rect? at}) async {
+    final context = _page;
+    if (context == null) return;
+
+    ref.read(preferencesProvider.notifier).tick();
+    final own = e.delivery != Delivery.received;
+    final adapter = _actions.chat(e.roomId);
+    final choices = adapter.reactions(_actions.network(e.roomId));
+    final quick = reactionsFor(
+      ref.read(controlProvider(_session)),
+      roomScope(e.roomId),
+    ).quick;
+    final picked = await showMessageMenu(
+      context,
+      event: e,
+      session: _session,
+      own: own,
+      from: from,
+      at: at,
+      reactions: _actions.reacts(e),
+      reply: _actions.replies(e),
+      // An edit would send its "* Name" line back as ordinary text.
+      edit:
+          e.kind != "emote" &&
+          adapter.canChange(e, unsend: false) &&
+          _actions.carries(e.roomId, (r) => r.edits),
+      delete:
+          adapter.canChange(e, unsend: true) &&
+          _actions.carries(e.roomId, (r) => r.deletes),
+      hide: !adapter.readOnly,
+      ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
+      save: isAudio(e),
+      moreReactions: choices == null,
+      shortcuts: choices == null
+          ? quick
+          : {...quick.where(choices.contains), ...choices}.toList(),
+    );
+    if (!context.mounted || !ref.mounted) return;
+    switch (picked) {
+      case null || MessageAction.copy:
+        return;
+      case MessageAction.reply:
+        _composer.startReply(e);
+      case MessageAction.hide:
+        await _actions.hide(e);
+      case MessageAction.ignore:
+        if (!await context.confirmIgnore(eventSenderLabel(e))) return;
+        if (ref.mounted) await _actions.ignore(e);
+      case MessageAction.save:
+        await _actions.download(e.media!);
+      case MessageAction.selectLong:
+        await context.openPage<void>(
+          SelectTextPage(
+            body: e.body,
+            sender: own ? "You" : _person.name,
+            time: e.written ?? e.time,
+          ),
+        );
+      case MessageAction.info:
+        await showMessageInfo(context, e);
+      case MessageAction.moreReactions:
+        openEmoji(e, at: from);
+      case MessageAction.edit:
+        _composer.edit(e);
+      case MessageAction.delete:
+        final net = _actions.network(e.roomId);
+        final ok = await context.confirm(
+          title: "Delete this message?",
+          action: "Delete",
+          icon: Symbols.delete_rounded,
+          subject: Align(
+            alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+            child: PlainBubble(
+              e.body,
+              own: own,
+              html: e.html,
+              session: _session,
+            ),
+          ),
+          network: net,
+          note: adapter.removalNotice(net),
+        );
+        if (!ok || !ref.mounted) return;
+        await _actions.remove(e);
+      case ReactWith(:final key):
+        await _actions.react(e, key);
+    }
+  }
+
+  /// Lightbox A over the chat's photos, oldest first (stock2, 8).
+  Future<void> openLightbox(Event at) async {
+    final context = _page;
+    if (context == null) return;
+    final session = _session;
+    final p = _person;
+    final route = ref.read(chatRouteProvider);
+    final photos = [
+      for (final e in ref.read(shownTimelineProvider).events)
+        if (e.kind != "sticker" && viewable(e.media)) e,
+    ];
+    // Groups name and show the actual sender, as their bubbles do.
+    final rooms = ref.read(unifiedRoomsProvider(session)).value?.unlock;
+    final group = p.routes.any(
+      (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
+    );
+    await screens.openLightbox(
+      context,
+      session: session,
+      items: photos.isEmpty ? [at] : photos,
+      at: at,
+      sender: (e) => e.delivery != Delivery.received
+          ? "You"
+          : group
+          ? eventSenderLabel(e)
+          : p.name,
+      // Your own photos show your account photo.
+      avatar: (e) => e.delivery == Delivery.received
+          ? group
+                ? SizedBox.square(
+                    dimension: 32,
+                    child: FittedBox(
+                      child: SenderFace(
+                        session: session,
+                        name: eventSenderLabel(e),
+                        avatar: e.senderAvatar,
+                      ),
+                    ),
+                  )
+                : Avatar(p, size: 32, badges: false)
+          : AccountPhoto(session: session, size: 32),
+      network: (e) => networkIn(p, route, e.roomId),
+      reacts: _actions.reacts,
+      replies: _actions.replies,
+      onReply: (e) {
+        if (!ref.mounted) return;
+        _composer.startReply(e);
+      },
+      onReact: (e) {
+        if (!ref.mounted) return;
+        openEmoji(e);
+      },
+    );
+  }
+
+  /// Who put the reaction [key] on [e], and the others on it.
+  Future<void> whoReacted(Event e, String key) async {
+    final context = _page;
+    if (context == null) return;
+
+    final ids = {for (final v in e.reactions.values) ...v};
+    final list = ref.read(
+      timelineListProvider(_session, _person.id),
+    );
+    await showReactionPeople(
+      context,
+      reactions: e.reactions,
+      labelOf: (k) => tapbacks[k] ?? k,
+      initialKey: key,
+      session: _session,
+      room: _actions.chat(e.roomId).members ? e.roomId : null,
+      known: {
+        for (final row in list)
+          if (row.roomId == e.roomId &&
+              ids.contains(row.sender) &&
+              row.senderName != null)
+            row.sender!: (name: row.senderName!, avatar: row.senderAvatar),
+      },
+    );
+  }
+}

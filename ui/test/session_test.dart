@@ -413,7 +413,6 @@ void main() {
               key: ValueKey(id),
               session: s,
               person: p,
-              tick: () {},
             ),
           ),
         ),
@@ -719,7 +718,6 @@ void main() {
               key: ValueKey(id),
               session: s,
               person: person,
-              tick: () {},
             ),
           ),
         ),
@@ -749,7 +747,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: dm, tick: () {}),
+          home: Conversation(session: s, person: dm),
         ),
       ),
     );
@@ -795,7 +793,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: dm, tick: () {}),
+          home: Conversation(session: s, person: dm),
         ),
       ),
     );
@@ -815,7 +813,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: studio, tick: () {}),
+          home: Conversation(session: s, person: studio),
         ),
       ),
     );
@@ -839,7 +837,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: dm, tick: () {}),
+          home: Conversation(session: s, person: dm),
         ),
       ),
     );
@@ -861,7 +859,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: dm, tick: () {}),
+          home: Conversation(session: s, person: dm),
         ),
       ),
     );
@@ -899,7 +897,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(s)],
         child: MaterialApp(
-          home: Conversation(session: s, person: dm, tick: () {}),
+          home: Conversation(session: s, person: dm),
         ),
       ),
     );
@@ -1062,7 +1060,6 @@ void main() {
                 session: session,
                 person: p,
                 initialRoom: room,
-                tick: () {},
               ),
             ),
           ),
@@ -1129,7 +1126,6 @@ void main() {
             session: session,
             person: p,
             initialRoom: room,
-            tick: () {},
           ),
         ),
       ),
@@ -1175,7 +1171,6 @@ void main() {
             session: session,
             person: person,
             initialRoom: person.routes.single.roomId,
-            tick: () {},
           ),
         ),
       ),
@@ -1215,7 +1210,6 @@ void main() {
             initialRoom: p.routes
                 .firstWhere((r) => r.network == Network.chat)
                 .roomId,
-            tick: () {},
           ),
         ),
       ),

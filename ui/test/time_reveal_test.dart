@@ -76,7 +76,6 @@ void main() {
             session: session,
             person: person,
             initialRoom: room,
-            tick: () {},
           ),
         ),
       ),

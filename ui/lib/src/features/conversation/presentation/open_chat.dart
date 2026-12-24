@@ -8,7 +8,6 @@ import "../../../app/shell.dart" show SelectedSidebarChat;
 import "../../../app/theme.dart";
 import "../../inbox/application/inbox_rows.dart";
 import "../../session/domain/session.dart";
-import "../../settings/application/preferences.dart";
 import "conversation_page.dart";
 
 /// What tells one person's screens from another's: a merged contact keeps its
@@ -69,7 +68,6 @@ void openChat(
         session: session,
         person: p,
         initialRoom: room,
-        tick: scope.read(preferencesProvider.notifier).tick,
       ),
       screen: Screen("chat", screenIds(p)),
     ),

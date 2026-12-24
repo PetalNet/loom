@@ -23,6 +23,11 @@ typedef ChatEntry = ({LoomSession session, Contact person, String? room});
 @Riverpod(dependencies: [])
 ChatEntry currentChat(Ref ref) => throw UnimplementedError();
 
+/// The search hits the chat was opened at, newest first, identified within
+/// their original room.
+@Riverpod(dependencies: [])
+IList<(String, String)> searchMatches(Ref ref) => const IListConst([]);
+
 /// The network picked to send on.
 @Riverpod(dependencies: [currentChat])
 class PickedRoute extends _$PickedRoute {
@@ -55,6 +60,11 @@ Endpoint chatRoute(Ref ref) {
       picked;
 }
 
+/// The network [room] is on: [person]'s, or [route]'s for a room they left.
+Network networkIn(Contact person, Endpoint route, String room) => person.routes
+    .firstWhere((r) => r.roomId == room, orElse: () => route)
+    .network;
+
 /// The one room the chat shows, or null when it shows all of the person's.
 @Riverpod(dependencies: [currentChat, chatRoute])
 String? shownRoom(Ref ref) {
@@ -63,6 +73,24 @@ String? shownRoom(Ref ref) {
           !ref.watch(controlProvider(session).select(combinedChat))
       ? ref.watch(chatRouteProvider).roomId
       : null;
+}
+
+/// What the chat shows, oldest first: `room`'s messages, or those of all of
+/// the person's rooms.
+typedef ShownTimeline = ({String? room, IList<Event> events});
+
+/// Everything that depends on which messages are on screen (the rows, unread
+/// boundaries, paging and automatic receipts) follows this one list.
+@Riverpod(dependencies: [currentChat, shownRoom])
+ShownTimeline shownTimeline(Ref ref) {
+  final (session, id) = ref.watch(
+    currentChatProvider.select((c) => (c.session, c.person.id)),
+  );
+  final room = ref.watch(shownRoomProvider);
+  return (
+    room: room,
+    events: ref.watch(timelineListProvider(session, id, room: room)),
+  );
 }
 
 /// Whether the network the chat sends on has lost its connection.

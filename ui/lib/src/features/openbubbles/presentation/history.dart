@@ -14,7 +14,6 @@ import "../../conversation/presentation/conversation_page.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
-import "../../settings/application/preferences.dart";
 import "../application/unified_rooms.dart";
 import "../data/backup.dart";
 
@@ -204,11 +203,6 @@ class BackupHistory extends HookConsumerWidget {
                                               for (final hit in hits)
                                                 (room, chat.messages[hit].id),
                                             ],
-                                            tick: ref
-                                                .read(
-                                                  preferencesProvider.notifier,
-                                                )
-                                                .tick,
                                           ),
                                         ),
                                       );

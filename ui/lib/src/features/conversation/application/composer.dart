@@ -129,6 +129,14 @@ class Composer extends _$Composer {
         fireImmediately: true,
         (_, next) => _route = next,
       );
+    // Opened again on another room, or the person's routes changed. Providers
+    // can't change while widgets build.
+    ref.listen(currentChatProvider, (was, next) {
+      final room = next.room == was?.room ? null : next.room;
+      scheduleMicrotask(() {
+        if (ref.mounted) _follow(room);
+      });
+    });
     _drafts = RoomDrafts(ref.read(deviceSettingsProvider), _session.userId());
     _persistMedia =
         _session.storesOnDevice &&
@@ -199,10 +207,7 @@ class Composer extends _$Composer {
   void _tick() => ref.read(preferencesProvider.notifier).tick();
 
   bool _carries(String room, bool Function(RoomSummary) feature) =>
-      switch (ref.read(roomMapProvider(_session))[room]) {
-        final r? => feature(r),
-        null => true,
-      };
+      ref.read(roomMapProvider(_session)).carries(room, feature);
 
   // Typing notices.
 
@@ -733,7 +738,7 @@ class Composer extends _$Composer {
   // The network, reply and edit.
 
   /// Follows the chat's routes, or the [room] it was opened on again with.
-  void follow(String? room) {
+  void _follow(String? room) {
     final routes = ref.read(currentChatProvider).person.routes;
     Endpoint? at(String? id) => routes.where((r) => r.roomId == id).firstOrNull;
     final next = at(room) ?? at(_route.roomId);

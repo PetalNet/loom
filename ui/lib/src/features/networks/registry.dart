@@ -138,3 +138,13 @@ final ProviderFamily<Map<String, RoomSummary>, LoomSession> roomMapProvider =
           room.id: room,
       }),
     );
+
+extension RoomFeatures on Map<String, RoomSummary> {
+  /// Whether [room]'s network carries a feature, as its bridge reports it
+  /// (#402). What it cannot carry is left out of the chat, not disabled.
+  bool carries(String room, bool Function(RoomSummary) feature) =>
+      switch (this[room]) {
+        final r? => feature(r),
+        null => true,
+      };
+}

@@ -1,0 +1,450 @@
+import "dart:async";
+import "dart:math" as math;
+
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/widgets.dart";
+import "package:freezed_annotation/freezed_annotation.dart";
+import "package:riverpod_annotation/riverpod_annotation.dart";
+
+import "../../../app/theme.dart";
+import "../../networks/registry.dart";
+import "../../session/domain/session.dart";
+import "../application/chat.dart";
+import "../application/receipts.dart";
+import "../application/timeline_view.dart";
+import "../domain/photo_stack.dart";
+import "chat_controls.dart";
+import "row_anchors.dart";
+
+part "chat_history.freezed.dart";
+part "chat_history.g.dart";
+
+/// How far back an open chat's messages go and which of them are on screen.
+@freezed
+abstract class ChatHistoryState with _$ChatHistoryState {
+  const factory({
+    /// v3 sync hands the timeline only what arrived live, so history comes
+    /// from back-pagination: on open, then whenever the top is near.
+    @Default(false) bool paging,
+    @Default(false) bool atStart,
+
+    /// Unread count across this person's rooms when the chat opened (the
+    /// SDK's count of others' messages); the pill shows until it is used or
+    /// the first unread has been on screen (#28).
+    @Default(0) int unread,
+
+    /// The first unread is built and below the view, so the pill points down.
+    @Default(false) bool unreadBelow,
+
+    /// Which search hit is shown.
+    @Default(0) int match,
+
+    /// Height of the controls under the timeline (composer, reply bar,
+    /// drafts, panels). History scrolls on under them and eases out above
+    /// them (#155, Beeper), so the list reaches past its own box by this
+    /// much.
+    @Default(0) double under,
+
+    /// How far the message bar's top is below the controls' top (a send label
+    /// or an error row can sit above it). Null where there is no bar.
+    double? barTop,
+  }) = _ChatHistoryState;
+
+  const new _();
+
+  /// Nothing sits between the timeline and the message bar, so history
+  /// fades through the bar itself (#392).
+  bool get barOnTop => barTop != null && barTop! < 1;
+}
+
+/// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
+/// and holding still what is being read.
+@Riverpod(
+  dependencies: [
+    currentChat,
+    searchMatches,
+    shownRoom,
+    shownTimeline,
+    chatControls,
+    Receipts,
+  ],
+)
+class ChatHistory extends _$ChatHistory {
+  late ChatControls _controls;
+  final anchors = RowAnchors();
+
+  /// The chat below its header, and the timeline's own box in it.
+  final GlobalKey body = GlobalKey();
+  final GlobalKey area = GlobalKey();
+
+  @override
+  ChatHistoryState build() {
+    _controls = ref.watch(chatControlsProvider);
+    _scroll.addListener(_onScroll);
+    ref
+      ..listen(shownTimelineProvider, _onTimeline)
+      ..onDispose(() {
+        _scroll.removeListener(_onScroll);
+        _flashTimer?.cancel();
+      });
+    final (:session, :person, room: _) = ref.read(currentChatProvider);
+    final (:room, :events) = ref.read(shownTimelineProvider);
+    final ids = {
+      for (final r in person.routes)
+        if (room == null || r.roomId == room) r.roomId,
+    };
+    var unread = 0;
+    for (final r
+        in ref.read(unifiedRoomsProvider(session)).value ??
+            const IListConst<RoomSummary>([])) {
+      if (ids.contains(r.id)) unread += r.unread.toInt();
+    }
+    anchors.index(events);
+    _seen = events.lastOrNull?.id;
+    // What is under the timeline is measured once laid out (before the
+    // unread check uses it), and again whenever its size changes.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!ref.mounted) return;
+      measure();
+      _checkUnread();
+      _openMatch();
+    });
+    // Nothing to show yet: a new room's create and join events are hidden,
+    // so page back until history shows or the start is reached (#330).
+    if (events.isEmpty) {
+      scheduleMicrotask(() {
+        if (ref.mounted) unawaited(_older());
+      });
+    }
+    return ChatHistoryState(unread: unread, paging: events.isEmpty);
+  }
+
+  ScrollController get _scroll => _controls.scroll;
+
+  /// The open time, the jump flash and what was hidden here (#291).
+  TimelineView get _view {
+    final (:session, :person, room: _) = ref.read(currentChatProvider);
+    return ref.read(timelineViewProvider(session, person.id).notifier);
+  }
+
+  /// Newest event seen; only a newer one (not older history) lights the dot.
+  String? _seen;
+
+  /// A new snapshot: eases in what arrived, counts what came in below while
+  /// scrolled up, and checks the unread pill once the rows are laid out.
+  void _onTimeline(ShownTimeline? prev, ShownTimeline next) {
+    final list = next.events.unlockView;
+    if (prev != null && prev.room != next.room) return _onRoom(list);
+    if (prev != null) anchors.arrive(prev.events.unlockView, list);
+    anchors.index(list);
+    _openMatch();
+    final newest = list.lastOrNull?.id;
+    if (newest != _seen) {
+      final from = _seen == null
+          ? null
+          : list.lastIndexWhere((e) => e.id == _seen);
+      if (from != null) {
+        _view.received(
+          from < 0
+              ? 1
+              : list
+                    .skip(from + 1)
+                    .where((e) => e.delivery == Delivery.received)
+                    .length,
+        );
+      }
+      _seen = newest;
+    }
+    if (state.unread > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkUnread());
+    }
+  }
+
+  /// Another room shows: a route pick, the combined-chat setting, or new
+  /// routes. What belonged to the one before goes.
+  void _onRoom(List<Event> list) {
+    _generation++;
+    _splitKey = null;
+    _splitIndex = -1;
+    anchors.index(list);
+    _seen = list.lastOrNull?.id;
+    state = state.copyWith(paging: false, atStart: false, unread: 0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!ref.mounted) return;
+      _view.clearCount();
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.minScrollExtent);
+      }
+      if (ref.read(shownTimelineProvider).events.isEmpty &&
+          !state.paging &&
+          !state.atStart) {
+        unawaited(_older());
+      }
+    });
+    _openMatch();
+  }
+
+  void _onScroll() {
+    final p = _scroll.hasClients ? _scroll.position : null;
+    if (p != null && p.extentAfter < 600 && !state.paging && !state.atStart) {
+      unawaited(_older());
+    }
+    _checkUnread();
+    _pinned = p == null || p.pixels <= p.minScrollExtent + 1;
+    ref.read(receiptsProvider.notifier).look(newest: _pinned);
+    _view.scroll(up: p != null && p.pixels - p.minScrollExtent > 240);
+  }
+
+  // Paging.
+
+  int _generation = 0;
+
+  Future<void> _older() async {
+    final version = _generation;
+    final (:session, :person, room: _) = ref.read(currentChatProvider);
+    final shown = ref.read(shownRoomProvider);
+    final registry = ref.read(networkRegistryProvider(session));
+    state = state.copyWith(paging: true);
+    var atStart = state.atStart;
+    try {
+      final done = await Future.wait([
+        for (final r in person.routes)
+          if (shown == null || shown == r.roomId)
+            registry.forRoom(r.roomId).chat.older(r.roomId),
+      ]);
+      atStart = done.every((d) => d);
+    } on Object {
+      // Offline or the room is gone; the header already says so.
+    }
+    if (ref.mounted && version == _generation) {
+      state = state.copyWith(paging: false, atStart: atStart);
+    }
+  }
+
+  // The unread pill.
+
+  /// The first unread row's key, worked out when asked rather than on
+  /// every build.
+  GlobalKey? get _firstUnread {
+    final list = ref.read(shownTimelineProvider).events.unlockView;
+    final i = firstUnreadIndex(list, state.unread);
+    return i == null ? null : anchors.rows[(list[i].roomId, list[i].id)];
+  }
+
+  /// Hides the pill once the first unread is on screen, and turns its arrow
+  /// to where that message is. A row not built yet is up in history.
+  void _checkUnread() {
+    if (!ref.mounted || state.unread == 0) return;
+    final row = _firstUnread?.currentContext?.findRenderObject() as RenderBox?;
+    final box = area.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    if (row == null || !row.attached || !row.hasSize) {
+      state = state.copyWith(unreadBelow: false);
+      return;
+    }
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height - state.under;
+    final rowTop = row.localToGlobal(Offset.zero).dy;
+    state = rowTop + row.size.height > top && rowTop < bottom
+        ? state.copyWith(unread: 0)
+        : state.copyWith(unreadBelow: rowTop >= bottom);
+  }
+
+  /// Measures the controls under the timeline.
+  void measure() {
+    if (!ref.mounted) return;
+    final page = body.currentContext?.findRenderObject() as RenderBox?;
+    final box = area.currentContext?.findRenderObject() as RenderBox?;
+    if (page == null || box == null || !page.hasSize || !box.hasSize) return;
+    final bottom = page
+        .globalToLocal(box.localToGlobal(Offset(0, box.size.height)))
+        .dy;
+    final under = page.size.height - bottom;
+    final bar = _controls.bar.currentContext?.findRenderObject() as RenderBox?;
+    final barTop = bar == null || !bar.hasSize
+        ? null
+        : page.globalToLocal(bar.localToGlobal(Offset.zero)).dy - bottom;
+    final was = state.barTop;
+    if ((under - state.under).abs() > .5 ||
+        (barTop == null) != (was == null) ||
+        ((barTop ?? 0) - (was ?? 0)).abs() > .5) {
+      state = state.copyWith(under: under, barTop: barTop);
+    }
+  }
+
+  // Jumps.
+
+  void jumpDown() {
+    _view.clearCount();
+    _controls.toBottom(const Duration(milliseconds: 250));
+  }
+
+  /// The list is lazy and reversed, so page up until the first unread is
+  /// built, then bring it into view.
+  Future<void> jumpToUnread() async {
+    for (var i = 0; i < 200 && _firstUnread?.currentContext == null; i++) {
+      if (!_scroll.hasClients) return;
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent) break;
+      _scroll.jumpTo(
+        math.min(p.pixels + p.viewportDimension, p.maxScrollExtent),
+      );
+      await WidgetsBinding.instance.endOfFrame;
+      if (!ref.mounted) return;
+    }
+    final target = _firstUnread?.currentContext;
+    if (target != null && target.mounted) {
+      await Scrollable.ensureVisible(
+        target,
+        alignment: .9,
+        duration: target.motion,
+      );
+    }
+    if (ref.mounted) state = state.copyWith(unread: 0);
+  }
+
+  bool _openedMatch = false;
+
+  /// Jumps to the first search hit once its row is there.
+  void _openMatch() {
+    if (_openedMatch) return;
+    final first = ref.read(searchMatchesProvider).firstOrNull;
+    if (first == null || !anchors.rows.containsKey(first)) return;
+    _openedMatch = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (ref.mounted) jumpToMatch(0);
+    });
+  }
+
+  void jumpToMatch(int index) {
+    final key = ref.read(searchMatchesProvider)[index];
+    final event = ref
+        .read(shownTimelineProvider)
+        .events
+        .where((e) => (e.roomId, e.id) == key)
+        .firstOrNull;
+    if (event == null || !anchors.rows.containsKey(key)) return;
+    final older = index >= state.match;
+    state = state.copyWith(match: index);
+    unawaited(jumpTo(event, older: older));
+  }
+
+  int _jumpSeq = 0;
+  Timer? _flashTimer;
+
+  /// The original may be on either side of the tapped row in a merged chat.
+  Future<void> jumpTo(Event e, {required bool older}) async {
+    if (!_scroll.hasClients) return;
+    _flashTimer?.cancel();
+    final seq = ++_jumpSeq;
+    final key = (e.roomId, e.id);
+    final row = anchors.rows[key]!;
+    final start = _scroll.offset;
+    _view.flash(null);
+    for (
+      var i = 0;
+      i < 200 && row.currentContext == null && anchors.rows.containsKey(key);
+      i++
+    ) {
+      final p = _scroll.position;
+      final step = older ? p.viewportDimension : -p.viewportDimension;
+      final next = (p.pixels + step).clamp(
+        p.minScrollExtent,
+        p.maxScrollExtent,
+      );
+      if (next == p.pixels) break;
+      _scroll.jumpTo(next);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!ref.mounted || seq != _jumpSeq || !_scroll.hasClients) return;
+    }
+    final target = row.currentContext;
+    if (target == null || !target.mounted) {
+      final p = _scroll.position;
+      _scroll.jumpTo(start.clamp(p.minScrollExtent, p.maxScrollExtent));
+      return;
+    }
+    await Scrollable.ensureVisible(
+      target,
+      alignment: .5,
+      duration: target.motion,
+    );
+    if (!ref.mounted || seq != _jumpSeq || !target.mounted) return;
+    _view.flash(key);
+    _flashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (ref.mounted && seq == _jumpSeq) _view.flash(null);
+    });
+  }
+
+  // Holding still.
+
+  /// The newest row of the center sliver, by key and by its last index, for
+  /// when that row is replaced.
+  (String, String)? _splitKey;
+  int _splitIndex = -1;
+
+  /// Where [list] splits into what is being read, which holds still, and
+  /// what came in since, which grows below it.
+  int splitAt(List<Event> list) {
+    if (list.isEmpty) return _splitIndex = -1;
+    var i = _splitKey == null
+        ? -1
+        : list.indexWhere((e) => (e.roomId, e.id) == _splitKey);
+    if (i < 0) {
+      i = _splitIndex < 0
+          ? list.length - 1
+          : math.min(_splitIndex, list.length - 1);
+    }
+    // A photo that joins the split row's stack takes that row's place
+    // (#399): the split goes with it, so the stack changes size above the
+    // anchor and what is on screen never waits a frame to be re-pinned.
+    while (i + 1 < list.length && stacksWith(list[i], list[i + 1])) {
+      i++;
+    }
+    _splitKey = (list[i].roomId, list[i].id);
+    return _splitIndex = i;
+  }
+
+  /// At the newest message: content added below follows into view.
+  bool _pinned = true;
+
+  /// A finger rests on the timeline before it has scrolled, or is swiping
+  /// the times in (#400): what it is on must not move under it.
+  bool _touching = false;
+
+  void holdBottom() {
+    if (!_pinned || !_scroll.hasClients) return;
+    final p = _scroll.position;
+    // A drag starts before bounce physics moves the first pixel. During
+    // that window _pinned is still true. Jumping to a new extent (a message
+    // or typing bubble) would cancel the gesture and move the page under it.
+    if (p.isScrollingNotifier.value || _touching) return;
+    if ((p.pixels - p.minScrollExtent).abs() > .5) {
+      _scroll.jumpTo(p.minScrollExtent);
+    }
+  }
+
+  void touch(bool held) {
+    _touching = held;
+    if (held) return;
+    // After this frame: a scroll that took the finger over has started by
+    // then, and keeps the page where it is.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (ref.mounted) holdBottom();
+      })
+      ..scheduleFrame();
+  }
+}
+
+/// The index in [list] (oldest first) of the first of the [unread] newest
+/// messages from others: the SDK counts only those, not your own messages
+/// or room events, so they are skipped when counting back. Null when there
+/// is none or the list doesn't reach back that far yet.
+int? firstUnreadIndex(List<Event> list, int unread) {
+  if (unread <= 0) return null;
+  var left = unread;
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (list[i].delivery == Delivery.received && --left == 0) return i;
+  }
+  return null;
+}

@@ -1,0 +1,353 @@
+import "dart:async";
+import "dart:math" as math;
+
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
+
+import "../../../components/ago.dart";
+import "../../../components/empty_state.dart";
+import "../../../components/knot_loader.dart";
+import "../../../components/network_mark.dart";
+import "../../../components/scroll_edge_fade.dart";
+import "../../session/domain/session.dart";
+import "../application/chat.dart";
+import "../application/composer.dart";
+import "../application/derived.dart";
+import "../application/message_actions.dart";
+import "../application/timeline.dart";
+import "../application/timeline_row.dart";
+import "bar_glass.dart";
+import "chat_controls.dart";
+import "chat_history.dart";
+import "jump_controls.dart";
+import "message_arrival.dart";
+import "message_dialogs.dart";
+import "message_row.dart";
+import "time_reveal.dart";
+import "timeline_divider.dart";
+import "typing.dart";
+
+/// The gap the newest message keeps above the controls.
+const _edge = 8.0;
+
+/// The open chat's messages, scrolling on under the controls below them.
+@Dependencies([
+  currentChat,
+  chatRooms,
+  shownRoom,
+  shownTimeline,
+  chatOffline,
+  chatControls,
+  ChatHistory,
+  Composer,
+  MessageActions,
+  MessageDialogs,
+])
+class ChatMessages extends HookConsumerWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:session, person: p, room: _) = ref.watch(currentChatProvider);
+    // Only whether the chat loaded: each new snapshot already rebuilds
+    // through the timeline below when it changes what shows.
+    final s = ref.watch(
+      mergedConversationProvider(
+        session,
+        p.id,
+      ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
+    );
+    final (room: shown, :events) = ref.watch(shownTimelineProvider);
+    final list = events.unlockView;
+    final chips = ref.watch(chipOrderProvider(session, p.id)).unlockView;
+    final (local, group) = ref.watch(
+      chatRoomsProvider.select((r) => (r.local, r.group)),
+    );
+    final history = ref.watch(chatHistoryProvider.notifier);
+    final ChatHistoryState(
+      :paging,
+      :atStart,
+      :unread,
+      :unreadBelow,
+      :under,
+      :barOnTop,
+    ) = ref.watch(
+      chatHistoryProvider,
+    );
+    final scroll = ref.watch(chatControlsProvider).scroll;
+    final center = useMemoized(UniqueKey.new);
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => history.measure(),
+        );
+        return true;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: UnfadedScrollbar(
+          controller: scroll,
+          overhang: under,
+          child: Stack(
+            key: history.area,
+            // History paints on under the controls, which paint after it.
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: -under,
+                child: Builder(
+                  builder: (c) {
+                    if (!s.hasValue || s.hasError) {
+                      // Errors are red, in the error colour (stock3, 11).
+                      return s.hasError
+                          ? const EmptyState(
+                              Symbols.error_rounded,
+                              "Can't load this chat",
+                              "Loom will retry when the connection is back.",
+                            )
+                          : const KnotLoader();
+                    }
+                    // Loaded back to the room's start with nothing to
+                    // show (#330, Eli 12-10).
+                    if (list.isEmpty && atStart && !paging) {
+                      // An on-device bridge keeps its messages on
+                      // the device that runs it (#146).
+                      if (local != null) {
+                        return EmptyState(
+                          Symbols.devices_rounded,
+                          onAnotherDevice(local),
+                          localBridgeLine,
+                          mark: Mark(networkOf(local), size: 48),
+                        );
+                      }
+                      return const EmptyState(
+                        Symbols.chat_bubble_rounded,
+                        "No messages yet",
+                        "Send a message to start the chat.",
+                      );
+                    }
+                    // J2 overlays history. Reserve only the normal inset
+                    // below the newest message, not a row for the button.
+                    // What you are reading holds still (Eli 12-05):
+                    // history up to the split row is the center sliver,
+                    // so older pages add above it, and newer rows and
+                    // the typing bubble sit below it, where growing
+                    // never moves what is on screen.
+                    final split = history.splitAt(list);
+                    final start = local != null
+                        ? (text: onAnotherDevice(local), short: null)
+                        : atStart
+                        ? conversationStart
+                        : null;
+                    // The oldest row's divider says where history
+                    // starts; only an empty chat says it alone.
+                    final alone = list.isEmpty ? start : null;
+                    @Dependencies([
+                      currentChat,
+                      shownRoom,
+                      chatOffline,
+                      ChatHistory,
+                      Composer,
+                      MessageActions,
+                      MessageDialogs,
+                    ])
+                    Widget row(int i) {
+                      final key = (list[i].roomId, list[i].id);
+                      return ProviderScope(
+                        key: ValueKey(key),
+                        overrides: [
+                          currentRowKeyProvider.overrideWithValue(key),
+                        ],
+                        child: MessageArrival(
+                          arrival: history.anchors.arrivals[key],
+                          child: const MessageRow(),
+                        ),
+                      );
+                    }
+
+                    const edge = EdgeInsets.symmetric(horizontal: 16);
+                    return RepaintBoundary(
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) {
+                          history.holdBottom();
+                          return false;
+                        },
+                        // Bubbles size to the pane, not the window.
+                        child: LayoutBuilder(
+                          builder: (_, box) {
+                            return TimelinePane(
+                              width: box.maxWidth,
+                              start: start,
+                              // Formatted on two lines to keep this change small beside others.
+                              child: TimeReveal(
+                                onHeld: history.touch,
+                                child: CustomScrollView(
+                                  controller: scroll,
+                                  scrollBehavior: UnfadedScrollbar.none(
+                                    c,
+                                  ),
+                                  reverse: true,
+                                  physics: const BouncingScrollPhysics(),
+                                  center: center,
+                                  slivers: [
+                                    // The newest message sits clear of the controls and
+                                    // of the eased edge above them.
+                                    SliverToBoxAdapter(
+                                      child: SizedBox(
+                                        height: under + _edge,
+                                      ),
+                                    ),
+                                    // Typing is watched here, so it
+                                    // rebuilds this sliver alone.
+                                    Consumer(
+                                      builder: (_, ref, _) {
+                                        final typers = watchTyping(
+                                          ref,
+                                          session,
+                                          p.routes,
+                                          chips,
+                                          shown,
+                                        ).typers;
+                                        return SliverPadding(
+                                          padding: edge,
+                                          sliver: SliverToBoxAdapter(
+                                            // It closes as the message
+                                            // it gave way to opens, one
+                                            // motion (#25).
+                                            child: ArrivalSlot(
+                                              child: typers.isEmpty
+                                                  ? null
+                                                  // Each typer's own face, even when
+                                                  // they sent the message above (Eli
+                                                  // 12-09: "I don't know who's typing").
+                                                  : TimeShift(
+                                                      child: TypingBubble(
+                                                        face: group
+                                                            ? TypingFaces(
+                                                                session:
+                                                                    session,
+                                                                typers: typers,
+                                                              )
+                                                            : null,
+                                                      ),
+                                                    ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    SliverPadding(
+                                      padding: edge,
+                                      sliver: SliverList.builder(
+                                        itemCount: list.length - split - 1,
+                                        itemBuilder: (c, k) =>
+                                            row(split + 1 + k),
+                                      ),
+                                    ),
+                                    SliverPadding(
+                                      key: center,
+                                      padding: edge,
+                                      // The oldest slot (top) shows history
+                                      // loading.
+                                      sliver: SliverList.builder(
+                                        itemCount:
+                                            split +
+                                            1 +
+                                            (paging || alone != null ? 1 : 0),
+                                        itemBuilder: (c, k) => k <= split
+                                            ? row(split - k)
+                                            : alone != null && !paging
+                                            ? TimelineDivider(
+                                                start: alone,
+                                              )
+                                            : const Padding(
+                                                padding: EdgeInsets.all(
+                                                  12,
+                                                ),
+                                                child: SizedBox.square(
+                                                  dimension: 32,
+                                                  child: FittedBox(
+                                                    child: KnotLoader(),
+                                                  ),
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                    const SliverToBoxAdapter(
+                                      child: SizedBox(height: 8),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (s.hasValue && !s.hasError) ...[
+                const ScrollEdgeFade(extent: 20),
+                // History fades through the message bar (#392): the
+                // ramp starts where messages meet the bar and ends
+                // partway down it, and the bar's own glass thins to
+                // match, so there is no line at the bar's edge. Only
+                // the bar is glass: with anything above it (the send
+                // label, an error, the @ menu), or with no bar,
+                // history is gone 12 px under the controls' top
+                // edge, before it could show behind their text. The
+                // ramp is there always, with no threshold to pop in
+                // at (#155), and at rest it never covers the newest
+                // message.
+                ScrollEdgeFade(
+                  extent: under + (barOnTop ? 0 : _edge),
+                  clearance: math.max(
+                    0,
+                    under - (barOnTop ? barFadeDepth : 12),
+                  ),
+                  overhang: under,
+                  bottom: true,
+                ),
+              ],
+              // Jump up (jumpdown2, P2): a tonal pill under the header that
+              // jumps to the first unread from when the chat was opened.
+              if (firstUnreadIndex(list, unread) case final i?)
+                Positioned(
+                  top: 8,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: JumpPill(
+                      "$unread unread since ${clock(list[i].time)}",
+                      down: unreadBelow,
+                      onTap: () => unawaited(history.jumpToUnread()),
+                    ),
+                  ),
+                ),
+              // Jump down (stock2b, 6): a small round button at the bottom right,
+              // floating over history only while scrolled up, with a
+              // count of what came in since (Eli 12-08 19:06). It fades
+              // in and out quickly, as Beeper's does, rather than
+              // popping.
+              Positioned(
+                right: 16,
+                bottom: 36,
+                child: JumpControls(
+                  session: session,
+                  personId: p.id,
+                  onTap: history.jumpDown,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

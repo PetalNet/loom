@@ -96,7 +96,6 @@ class _Chat {
             session: session,
             person: target,
             initialRoom: target.routes.first.roomId,
-            tick: () {},
           ),
         ),
       ),

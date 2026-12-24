@@ -61,7 +61,7 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
-          home: Conversation(session: session, person: person, tick: () {}),
+          home: Conversation(session: session, person: person),
         ),
       ),
     );

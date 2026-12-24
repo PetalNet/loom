@@ -10,7 +10,6 @@ import "../../conversation/application/derived.dart";
 import "../../conversation/presentation/conversation_page.dart";
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
-import "../../settings/application/preferences.dart";
 import "../data/mock_session.dart";
 import "openbubbles_reply_line.dart";
 
@@ -101,7 +100,6 @@ class ReplyLineLab extends ConsumerWidget {
                         : Conversation(
                             session: session,
                             person: person,
-                            tick: ref.read(preferencesProvider.notifier).tick,
                           ),
                   ),
                   panel(

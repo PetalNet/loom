@@ -376,7 +376,7 @@ void main() {
                   .firstOrNull;
               return person == null
                   ? const SizedBox()
-                  : Conversation(session: s, person: person, tick: () {});
+                  : Conversation(session: s, person: person);
             },
           ),
         ),
@@ -451,7 +451,7 @@ void main() {
                   .firstOrNull;
               return person == null
                   ? const SizedBox()
-                  : Conversation(session: s, person: person, tick: () {});
+                  : Conversation(session: s, person: person);
             },
           ),
         ),

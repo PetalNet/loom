@@ -184,19 +184,15 @@ List<String> decodeShortcuts(String value, {Network? service}) {
 }
 
 ({String favorite, List<String> quick}) reactionsFor(
-  WidgetRef ref,
-  LoomSession? session,
+  Control prefs,
   String? scope,
-) {
-  final prefs = session == null ? null : ref.read(controlProvider(session));
-  return (
-    favorite: prefs?.value<String>(_favorite, "❤️", scope: scope) ?? "❤️",
-    quick: decodeShortcuts(
-      prefs?.value<String>(_quick, "[]", scope: scope) ?? "[]",
-      service: prefs?.scopeNetwork(scope),
-    ),
-  );
-}
+) => (
+  favorite: prefs.value<String>(_favorite, "❤️", scope: scope),
+  quick: decodeShortcuts(
+    prefs.value<String>(_quick, "[]", scope: scope),
+    service: prefs.scopeNetwork(scope),
+  ),
+);
 
 class ReactionSettings extends ConsumerWidget {
   const new({required this.session, this.scope, super.key});
@@ -208,7 +204,7 @@ class ReactionSettings extends ConsumerWidget {
     final prefs = ref.watch(controlProvider(session));
     final service = prefs.scopeNetwork(scope);
     final choices = reactionCatalog(service);
-    final values = reactionsFor(ref, session, scope);
+    final values = reactionsFor(prefs, scope);
     final quick = values.quick;
     final favorite = values.favorite;
     Future<void> save(List<String> items) async {

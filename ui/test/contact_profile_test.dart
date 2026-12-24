@@ -664,7 +664,6 @@ void main() {
                   session: session,
                   person: card,
                   initialRoom: card.routes.first.roomId,
-                  tick: () {},
                 );
               },
             ),
@@ -867,7 +866,6 @@ void main() {
               session: session,
               person: person,
               initialRoom: person.routes.first.roomId,
-              tick: () {},
             ),
           ),
         ),

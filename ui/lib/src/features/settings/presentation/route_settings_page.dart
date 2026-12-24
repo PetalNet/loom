@@ -170,7 +170,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     );
     final attempt = prefs.attempts[id];
     final typingDefault = ref.watch(typingPreferenceProvider);
-    final reactions = reactionsFor(ref, session, scope);
+    final reactions = reactionsFor(prefs, scope);
     final values = <String, Object>{
       "typing": prefs.value("typing", typingDefault, scope: scope),
       "reaction.favorite": reactions.favorite,

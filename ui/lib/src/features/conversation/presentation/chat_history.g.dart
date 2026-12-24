@@ -1,0 +1,104 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+
+part of 'chat_history.dart';
+
+// **************************************************************************
+// RiverpodGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// ignore_for_file: type=lint, type=warning
+/// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
+/// and holding still what is being read.
+
+@ProviderFor(ChatHistory)
+final chatHistoryProvider = ChatHistoryProvider._();
+
+/// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
+/// and holding still what is being read.
+final class ChatHistoryProvider
+    extends $NotifierProvider<ChatHistory, ChatHistoryState> {
+  /// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
+  /// and holding still what is being read.
+  ChatHistoryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'chatHistoryProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          currentChatProvider,
+          searchMatchesProvider,
+          shownRoomProvider,
+          shownTimelineProvider,
+          chatControlsProvider,
+          receiptsProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ChatHistoryProvider.$allTransitiveDependencies0,
+          ChatHistoryProvider.$allTransitiveDependencies1,
+          ChatHistoryProvider.$allTransitiveDependencies2,
+          ChatHistoryProvider.$allTransitiveDependencies3,
+          ChatHistoryProvider.$allTransitiveDependencies4,
+          ChatHistoryProvider.$allTransitiveDependencies5,
+          ChatHistoryProvider.$allTransitiveDependencies6,
+          ChatHistoryProvider.$allTransitiveDependencies7,
+          ChatHistoryProvider.$allTransitiveDependencies8,
+          ChatHistoryProvider.$allTransitiveDependencies9,
+        },
+      );
+
+  static final $allTransitiveDependencies0 = currentChatProvider;
+  static final $allTransitiveDependencies1 = searchMatchesProvider;
+  static final $allTransitiveDependencies2 = shownRoomProvider;
+  static final $allTransitiveDependencies3 =
+      ShownRoomProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies4 =
+      ShownRoomProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies5 = shownTimelineProvider;
+  static final $allTransitiveDependencies6 = chatControlsProvider;
+  static final $allTransitiveDependencies7 =
+      ChatControlsProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies8 = receiptsProvider;
+  static final $allTransitiveDependencies9 =
+      ReceiptsProvider.$allTransitiveDependencies5;
+
+  @override
+  String debugGetCreateSourceHash() => _$chatHistoryHash();
+
+  @$internal
+  @override
+  ChatHistory create() => ChatHistory();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ChatHistoryState value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ChatHistoryState>(value),
+    );
+  }
+}
+
+String _$chatHistoryHash() => r'0591dacac6a728606a0211e5f78ab2605bb8b5e7';
+
+/// The open chat's timeline as it scrolls: paging, jumps, the unread pill,
+/// and holding still what is being read.
+
+abstract class _$ChatHistory extends $Notifier<ChatHistoryState> {
+  ChatHistoryState build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<ChatHistoryState, ChatHistoryState>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<ChatHistoryState, ChatHistoryState>,
+              ChatHistoryState,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

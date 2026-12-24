@@ -64,7 +64,6 @@ void main() {
         session: session,
         person: person,
         initialRoom: person.routes.first.roomId,
-        tick: () {},
       ),
     );
     final list = find.byWidgetPredicate(
@@ -119,7 +118,6 @@ void main() {
           session: session,
           person: person,
           initialRoom: person.routes.first.roomId,
-          tick: () {},
         ),
       );
       final list = find.byWidgetPredicate(
@@ -244,7 +242,6 @@ void main() {
           session: session,
           person: person,
           initialRoom: person.routes.first.roomId,
-          tick: () {},
         ),
       );
       final list = find.byWidgetPredicate(

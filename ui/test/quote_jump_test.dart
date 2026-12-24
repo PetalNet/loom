@@ -77,7 +77,6 @@ void main() {
             session: session,
             person: who ?? person,
             initialRoom: events.first.roomId,
-            tick: () {},
           ),
         ),
       ),

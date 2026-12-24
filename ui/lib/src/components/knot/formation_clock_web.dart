@@ -10,8 +10,7 @@ double formationEpochStart() => web.window.performance.timeOrigin;
 bool hasPageSplash() => web.document.getElementById("splash") != null;
 
 /// Whether the page splash covers the app, or is fading out.
-bool pageSplashUp() =>
-    web.document.querySelector("#splash:not(.down)") != null;
+bool pageSplashUp() => web.document.querySelector("#splash:not(.down)") != null;
 
 /// Brings the page splash back over the app, its formation playing on.
 void pageSplashShow() =>

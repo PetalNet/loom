@@ -60,6 +60,61 @@ final class CurrentChatProvider
 
 String _$currentChatHash() => r'694f18a08f69ccc36f8b36eb700bf8bd96619276';
 
+/// The search hits the chat was opened at, newest first, identified within
+/// their original room.
+
+@ProviderFor(searchMatches)
+final searchMatchesProvider = SearchMatchesProvider._();
+
+/// The search hits the chat was opened at, newest first, identified within
+/// their original room.
+
+final class SearchMatchesProvider
+    extends
+        $FunctionalProvider<
+          IList<(String, String)>,
+          IList<(String, String)>,
+          IList<(String, String)>
+        >
+    with $Provider<IList<(String, String)>> {
+  /// The search hits the chat was opened at, newest first, identified within
+  /// their original room.
+  SearchMatchesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'searchMatchesProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[],
+        $allTransitiveDependencies: <ProviderOrFamily>[],
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$searchMatchesHash();
+
+  @$internal
+  @override
+  $ProviderElement<IList<(String, String)>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  IList<(String, String)> create(Ref ref) {
+    return searchMatches(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(IList<(String, String)> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<IList<(String, String)>>(value),
+    );
+  }
+}
+
+String _$searchMatchesHash() => r'b6b7710b63465f2a365530733d9f0b2b1abed44a';
+
 /// The network picked to send on.
 
 @ProviderFor(PickedRoute)
@@ -234,6 +289,70 @@ final class ShownRoomProvider
 }
 
 String _$shownRoomHash() => r'b4e3d344add2af41bdc841415635430fda027053';
+
+/// Everything that depends on which messages are on screen (the rows, unread
+/// boundaries, paging and automatic receipts) follows this one list.
+
+@ProviderFor(shownTimeline)
+final shownTimelineProvider = ShownTimelineProvider._();
+
+/// Everything that depends on which messages are on screen (the rows, unread
+/// boundaries, paging and automatic receipts) follows this one list.
+
+final class ShownTimelineProvider
+    extends $FunctionalProvider<ShownTimeline, ShownTimeline, ShownTimeline>
+    with $Provider<ShownTimeline> {
+  /// Everything that depends on which messages are on screen (the rows, unread
+  /// boundaries, paging and automatic receipts) follows this one list.
+  ShownTimelineProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'shownTimelineProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          currentChatProvider,
+          shownRoomProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ShownTimelineProvider.$allTransitiveDependencies0,
+          ShownTimelineProvider.$allTransitiveDependencies1,
+          ShownTimelineProvider.$allTransitiveDependencies2,
+          ShownTimelineProvider.$allTransitiveDependencies3,
+        },
+      );
+
+  static final $allTransitiveDependencies0 = currentChatProvider;
+  static final $allTransitiveDependencies1 = shownRoomProvider;
+  static final $allTransitiveDependencies2 =
+      ShownRoomProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      ShownRoomProvider.$allTransitiveDependencies2;
+
+  @override
+  String debugGetCreateSourceHash() => _$shownTimelineHash();
+
+  @$internal
+  @override
+  $ProviderElement<ShownTimeline> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  ShownTimeline create(Ref ref) {
+    return shownTimeline(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ShownTimeline value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ShownTimeline>(value),
+    );
+  }
+}
+
+String _$shownTimelineHash() => r'08cf10c94dd1501d7e29be3f0a738ff332ebaea1';
 
 /// Whether the network the chat sends on has lost its connection.
 
