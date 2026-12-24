@@ -15,6 +15,7 @@ import "../../../app/theme.dart";
 import "../../../components/knot/knot.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "recovery_setup.dart";
 import "verify_sheet.dart";
@@ -22,8 +23,7 @@ import "verify_sheet.dart";
 /// Shows [child] once this device is verified or the user skipped; until
 /// then, the verify step.
 class VerifyGate extends HookConsumerWidget {
-  const new({required this.session, required this.child, super.key});
-  final LoomSession session;
+  const new({required this.child, super.key});
   final Widget child;
 
   static final _signedIn = Expando<E2eeStatus>();
@@ -43,7 +43,7 @@ class VerifyGate extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession s = session;
+    final LoomSession s = ref.watch(currentSessionProvider);
     final SharedPreferences? store = ref.watch(deviceSettingsProvider);
     final ValueNotifier<LoomSession?> dismissed = useState<LoomSession?>(null);
     final Future<E2eeStatus>? checked = useMemoized(
@@ -97,36 +97,26 @@ class VerifyGate extends HookConsumerWidget {
         (key != null && store?.getBool(key) == true);
     return IncomingVerification(
       key: ObjectKey(s),
-      session: s,
       onVerified: finish,
       child: skip
           ? child
           : !status.hasData
           ? const Splash()
           : _VerifyStep(
-              session: s,
               verification: verification,
               fresh: status.data?.hasIdentity == false,
               onDone: finish,
             ),
     );
   }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
-  }
 }
 
-class _VerifyStep extends HookWidget {
+class _VerifyStep extends HookConsumerWidget {
   const new({
-    required this.session,
     required this.verification,
     required this.fresh,
     required this.onDone,
   });
-  final LoomSession session;
   final DeviceVerification verification;
 
   /// Nobody has set encryption up for this account: there is no other
@@ -135,7 +125,8 @@ class _VerifyStep extends HookWidget {
   final Future<void> Function() onDone;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final ValueNotifier<bool> useKey = useState(false);
     // Another app made this account's recovery key: setup found its backup
@@ -211,7 +202,7 @@ class _VerifyStep extends HookWidget {
                         style: stadium,
                         onPressed: () async {
                           final RecoverySetupResult made = await c
-                              .showRecoverySetup(session);
+                              .showRecoverySetup();
                           if (!c.mounted) return;
                           if (made == RecoverySetupResult.done) await onDone();
                           if (made == RecoverySetupResult.hasKey) {
@@ -311,7 +302,6 @@ class _VerifyStep extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
       ..add(
         DiagnosticsProperty<DeviceVerification>("verification", verification),
       )

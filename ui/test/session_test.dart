@@ -165,6 +165,8 @@ class _DelayedSend extends MockLoom {
 }
 
 class _Device extends Fake implements LoomSession, DeviceVerification {
+  @override
+  bool get receivesPushes => false;
   final status = Completer<E2eeStatus>();
   @override
   DeviceVerification get verification => this;
@@ -459,15 +461,21 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues({});
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final first = _Device();
+    final container = ProviderContainer.test(
+      overrides: [
+        accountProvider.overrideWithBuild((_, _) => first),
+        deviceSettingsProvider.overrideWithValue(prefs),
+      ],
+    );
+    Widget gate() => UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: VerifyGate(child: Text("inbox"))),
+    );
+    await tester.pumpWidget(gate());
     Future<void> show(_Device session) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
-          child: MaterialApp(
-            home: VerifyGate(session: session, child: const Text("inbox")),
-          ),
-        ),
-      );
+      container.read(accountProvider.notifier).replace(session);
+      await tester.pump();
       await tester.pump();
     }
 
@@ -479,7 +487,8 @@ void main() {
       deviceVerified: verified,
       hasIdentity: true,
     );
-    await show(_Device()..status.complete(status("first", true)));
+    first.status.complete(status("first", true));
+    await tester.pump();
     check(find.text("inbox")).findsOne();
     final second = _Device();
     await show(second);
@@ -503,14 +512,9 @@ void main() {
     // gate's first frame is the unlock step, not a splash.
     final signedIn = _Device()..status.complete(status("third", false));
     await VerifyGate.prepare(signedIn);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          home: VerifyGate(session: signedIn, child: const Text("inbox")),
-        ),
-      ),
-    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    container.read(accountProvider.notifier).replace(signedIn);
+    await tester.pumpWidget(gate());
     check(find.text("Unlock your messages")).findsOne();
     await tester.pumpWidget(const SizedBox.shrink());
   });

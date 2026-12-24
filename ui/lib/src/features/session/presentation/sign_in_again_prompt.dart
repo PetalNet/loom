@@ -1,16 +1,16 @@
 import "dart:async";
 
-import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
+import "../application/account.dart";
 import "../application/sync.dart";
 import "../domain/session.dart";
 
-/// Asks to sign in again when [session]'s sync stops for good: on
+/// Asks to sign in again when the account's sync stops for good: on
 /// [staleKeys] (#333), or on [signedOut] (#255).
 ///
 /// Loom never clears a device's keys on its own. This only asks, once each
@@ -18,21 +18,25 @@ import "../domain/session.dart";
 /// that signs out, with its own review of what leaving discards. Declining
 /// leaves everything as it is, and that page keeps saying why sync stopped.
 class SignInAgainPrompt extends ConsumerWidget {
-  const new({required this.session, required this.child, super.key});
-  final LoomSession session;
+  const new({required this.child, super.key});
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     ref.listen(syncStatusProvider(session), (before, now) {
       final String? status = now.value;
       if (!syncEnded(status) || before?.value == status) return;
-      unawaited(_ask(context, status!));
+      unawaited(_ask(context, session, status!));
     });
     return child;
   }
 
-  Future<void> _ask(BuildContext context, String status) async {
+  Future<void> _ask(
+    BuildContext context,
+    LoomSession session,
+    String status,
+  ) async {
     if (!context.mounted) return;
     final bool review = await context.confirm(
       title: "Sign in again?",
@@ -53,11 +57,5 @@ class SignInAgainPrompt extends ConsumerWidget {
     await context.openPage<void>(
       settingsPage(session: session, initialPage: "account"),
     );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
   }
 }

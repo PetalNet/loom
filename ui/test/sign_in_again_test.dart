@@ -50,11 +50,8 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: SignInAgainPrompt(
-            session: session,
-            child: const Scaffold(body: Text("Chats")),
-          ),
+        child: const MaterialApp(
+          home: SignInAgainPrompt(child: Scaffold(body: Text("Chats"))),
         ),
       ),
     );
@@ -96,11 +93,8 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: SignInAgainPrompt(
-            session: session,
-            child: const Scaffold(body: Text("Chats")),
-          ),
+        child: const MaterialApp(
+          home: SignInAgainPrompt(child: Scaffold(body: Text("Chats"))),
         ),
       ),
     );

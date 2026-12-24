@@ -6,25 +6,27 @@ import "dart:async";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
 /// Shown only when it can say or do something: the person is verified, or
 /// they have keys and this device can verify them. Opens and closes with
 /// the content below it, so nothing jumps when the answer arrives.
-class VerifyPersonCard extends HookWidget {
-  const new({required this.session, required this.person, super.key});
-  final LoomSession session;
+class VerifyPersonCard extends HookConsumerWidget {
+  const new({required this.person, super.key});
 
   /// Null when the contact has no direct Matrix chat.
   final VerifyPerson? person;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final DeviceVerification? v = session.verification;
     final String? user = person?.userId;
@@ -146,8 +148,6 @@ class VerifyPersonCard extends HookWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(DiagnosticsProperty<VerifyPerson?>("person", person));
+    properties.add(DiagnosticsProperty<VerifyPerson?>("person", person));
   }
 }

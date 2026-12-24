@@ -393,7 +393,7 @@ class SettingsPage extends HookConsumerWidget {
       "bridges" => BridgeManager(session: session),
       "delivery" => BackgroundDeliveryPage(session: session),
       "notifications" => NotificationSettings(session: session),
-      "verification" => VerificationPage(session: session),
+      "verification" => const VerificationPage(),
       "ignored" => const IgnoredPeople(),
       "swipes" => SwipeSettings(session: session),
       "reactions" => ReactionSettings(session: session),

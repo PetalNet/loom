@@ -6,6 +6,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
@@ -33,9 +34,10 @@ void main() {
       (_Trusted(), "Device verified"),
     ]) {
       await t.pumpWidget(
-        MaterialApp(
+        ProviderScope(
           key: ObjectKey(session),
-          home: VerificationPage(session: session),
+          overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+          child: const MaterialApp(home: VerificationPage()),
         ),
       );
       await t.pumpAndSettle();

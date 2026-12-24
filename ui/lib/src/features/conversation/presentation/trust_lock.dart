@@ -433,9 +433,7 @@ class _TrustCard extends HookConsumerWidget {
                         Navigator.pop(c);
                         if (page.mounted) {
                           unawaited(
-                            page.openPage<void>(
-                              VerificationPage(session: session),
-                            ),
+                            page.openPage<void>(const VerificationPage()),
                           );
                         }
                       },

@@ -7,6 +7,7 @@ import "package:flutter/foundation.dart"
         ObjectFlagProperty,
         StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -14,6 +15,7 @@ import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../shared/debug.dart";
 import "../../../shared/shown_id.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 
 /// The round icon, title and one line every verification and recovery step
@@ -111,20 +113,14 @@ extension VerificationSheet on BuildContext {
 
 /// Asks the user about requests from their other devices, and from other
 /// people, while Loom is open; accepting opens the same dialog.
-class IncomingVerification extends HookWidget {
-  const new({
-    required this.session,
-    required this.onVerified,
-    required this.child,
-    super.key,
-  });
-  final LoomSession session;
+class IncomingVerification extends HookConsumerWidget {
+  const new({required this.onVerified, required this.child, super.key});
   final Future<void> Function() onVerified;
   final Widget child;
 
   @override
-  Widget build(BuildContext c) {
-    final LoomSession s = session;
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession s = ref.watch(currentSessionProvider);
     // The newest callback, without restarting the timer when it changes.
     final ObjectRef<Future<void> Function()> verified = useRef(onVerified)
       ..value = onVerified;
@@ -166,14 +162,9 @@ class IncomingVerification extends HookWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties
-      ..add(DiagnosticsProperty<LoomSession>("session", session))
-      ..add(
-        ObjectFlagProperty<Future<void> Function()>.has(
-          "onVerified",
-          onVerified,
-        ),
-      );
+    properties.add(
+      ObjectFlagProperty<Future<void> Function()>.has("onVerified", onVerified),
+    );
   }
 }
 

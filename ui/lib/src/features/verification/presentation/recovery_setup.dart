@@ -2,16 +2,16 @@
 // Loom makes the account's keys and a recovery key, and shows the key once.
 import "dart:async";
 
-import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../shared/debug.dart";
+import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "verify_sheet.dart";
 
@@ -23,24 +23,24 @@ extension RecoverySetupSheet on BuildContext {
   /// Sets up recovery in a dialog and shows the new key. It stays open
   /// while the key is made and until the person says they saved it: the
   /// key is shown this once.
-  Future<RecoverySetupResult> showRecoverySetup(LoomSession session) async =>
+  Future<RecoverySetupResult> showRecoverySetup() async =>
       await showLoomDialog<RecoverySetupResult>(
         context: this,
         barrierDismissible: false,
         useRootNavigator: true,
-        builder: (_) => _RecoverySetup(session: session),
+        builder: (_) => const _RecoverySetup(),
       ) ??
       RecoverySetupResult.none;
 }
 
 enum _Step { intro, password, key, exists, unsupported, failed }
 
-class _RecoverySetup extends HookWidget {
-  const new({required this.session});
-  final LoomSession session;
+class _RecoverySetup extends HookConsumerWidget {
+  const new();
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final ValueNotifier<_Step> step = useState(_Step.intro);
     final ValueNotifier<bool> busy = useState(false);
@@ -219,11 +219,5 @@ class _RecoverySetup extends HookWidget {
         ),
       ),
     );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<LoomSession>("session", session));
   }
 }

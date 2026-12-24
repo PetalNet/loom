@@ -350,9 +350,7 @@ class _Started extends HookConsumerWidget {
     // The unlock step goes first: recovery doesn't need the initial sync,
     // which keeps running behind it.
     return SignInAgainPrompt(
-      session: session,
       child: VerifyGate(
-        session: session,
         child: AnimatedSwitcher(
           duration: c.motion,
           child: shown.value

@@ -1189,7 +1189,6 @@ class _ProfileState extends ConsumerState<_Profile> {
 
                   VerifyPersonCard(
                     key: ValueKey(matrixUser),
-                    session: widget.session,
                     person: matrixUser == null
                         ? null
                         : (userId: matrixUser, name: p.name),

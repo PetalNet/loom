@@ -716,9 +716,7 @@ class _Devices extends ConsumerState<AccountDevices> {
                         ? "Checking…"
                         : "Key backup ${_trust!.backup} · Recovery ${_trust!.recovery}",
                     onTap: () async {
-                      await context.openPage<void>(
-                        VerificationPage(session: _session),
-                      );
+                      await context.openPage<void>(const VerificationPage());
                       if (mounted) await refresh();
                     },
                   ),

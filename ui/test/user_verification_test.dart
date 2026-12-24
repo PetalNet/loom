@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/verification/presentation/onboarding.dart";
 import "package:loom_ui_shell/src/features/verification/presentation/verification_page.dart";
@@ -171,7 +172,12 @@ void main() {
       },
     );
     final account = _Account(asksPassword: true);
-    await t.pumpWidget(MaterialApp(home: VerificationPage(session: account)));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(home: VerificationPage()),
+      ),
+    );
     await t.pumpAndSettle();
 
     // Nothing that needs another device or an existing key is offered.
@@ -214,7 +220,12 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     final gate = Completer<void>();
     final account = _Account(gate: gate);
-    await t.pumpWidget(MaterialApp(home: VerificationPage(session: account)));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(home: VerificationPage()),
+      ),
+    );
     await t.pumpAndSettle();
 
     // Before anything is made, back is "Not now".
@@ -253,17 +264,19 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final pages = <String, Widget>{
-      "Unlock": VerifyGate(
-        session: _Account(hasBackup: true),
-        child: const Text("inbox"),
-      ),
-      "Recover keys": VerificationPage(session: _Account(hasBackup: true)),
+      "Unlock": const VerifyGate(child: Text("inbox")),
+      "Recover keys": const VerificationPage(),
     };
     for (final MapEntry(key: unlock, value: page) in pages.entries) {
       await t.pumpWidget(
         ProviderScope(
           key: ValueKey(unlock),
-          overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
+          overrides: [
+            deviceSettingsProvider.overrideWithValue(prefs),
+            accountProvider.overrideWithBuild(
+              (_, _) => _Account(hasBackup: true),
+            ),
+          ],
           child: MaterialApp(home: page),
         ),
       );
@@ -293,10 +306,11 @@ void main() {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await t.pumpWidget(
       ProviderScope(
-        overrides: [deviceSettingsProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          home: VerifyGate(session: _Account(), child: const Text("inbox")),
-        ),
+        overrides: [
+          deviceSettingsProvider.overrideWithValue(prefs),
+          accountProvider.overrideWithBuild((_, _) => _Account()),
+        ],
+        child: const MaterialApp(home: VerifyGate(child: Text("inbox"))),
       ),
     );
     await t.pumpAndSettle();
@@ -319,20 +333,21 @@ void main() {
         canVerify: true,
       );
     await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Column(
-            children: [
-              VerifyPersonCard(
-                session: account,
-                person: (userId: "@mira:loom.test", name: "Mira Okafor"),
-              ),
-              // No keys to compare: nothing to show.
-              VerifyPersonCard(
-                session: account,
-                person: (userId: "@odo:loom.test", name: "Odo Vance"),
-              ),
-            ],
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                VerifyPersonCard(
+                  person: (userId: "@mira:loom.test", name: "Mira Okafor"),
+                ),
+                // No keys to compare: nothing to show.
+                VerifyPersonCard(
+                  person: (userId: "@odo:loom.test", name: "Odo Vance"),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -376,11 +391,13 @@ void main() {
       ..incoming = "flow"
       ..state = "incoming";
     await t.pumpWidget(
-      MaterialApp(
-        home: IncomingVerification(
-          session: account,
-          onVerified: () async => deviceVerified++,
-          child: const Scaffold(body: Text("inbox")),
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: MaterialApp(
+          home: IncomingVerification(
+            onVerified: () async => deviceVerified++,
+            child: const Scaffold(body: Text("inbox")),
+          ),
         ),
       ),
     );
@@ -418,11 +435,13 @@ void main() {
       )
       ..state = "confirming";
     await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: VerifyPersonCard(
-            session: account,
-            person: (userId: "@mira:loom.test", name: "Mira Okafor"),
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VerifyPersonCard(
+              person: (userId: "@mira:loom.test", name: "Mira Okafor"),
+            ),
           ),
         ),
       ),
@@ -458,11 +477,13 @@ void main() {
       ..state = "incoming"
       ..peerName = null;
     await t.pumpWidget(
-      MaterialApp(
-        home: IncomingVerification(
-          session: account,
-          onVerified: () async {},
-          child: const Scaffold(body: Text("inbox")),
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: MaterialApp(
+          home: IncomingVerification(
+            onVerified: () async {},
+            child: const Scaffold(body: Text("inbox")),
+          ),
         ),
       ),
     );
