@@ -183,7 +183,7 @@ class _ChannelsView extends HookConsumerWidget {
     ]..sort((a, b) => b.latest.time.compareTo(a.latest.time));
 
     Widget card(List<Widget> children) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: _gutter),
       child: Material(
         color: Theme.of(c).colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(22),
@@ -206,7 +206,7 @@ class _ChannelsView extends HookConsumerWidget {
           child: SingleChildScrollView(
             key: const ValueKey("channel servers"),
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            padding: const EdgeInsets.fromLTRB(_gutter, 8, _gutter, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -273,7 +273,9 @@ class _ChannelsView extends HookConsumerWidget {
             ),
           // Muted channels wait at the bottom, dimmed.
           if (groups[at].rows.any((r) => r.muted)) ...[
-            const SliverToBoxAdapter(child: Section("Muted")),
+            const SliverToBoxAdapter(
+              child: Section("Muted", inset: _gutter + 12),
+            ),
             SliverToBoxAdapter(
               child: Opacity(
                 opacity: .56,
@@ -291,7 +293,9 @@ class _ChannelsView extends HookConsumerWidget {
           // Never moved for you: the space's chats that are still in Chats,
           // to open from here or to send over together.
           if (groups[at].waiting.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: Section("Still in Chats")),
+            const SliverToBoxAdapter(
+              child: Section("Still in Chats", inset: _gutter + 12),
+            ),
             SliverToBoxAdapter(
               child: card([
                 const SizedBox(height: 6),
@@ -321,7 +325,7 @@ class _ChannelsView extends HookConsumerWidget {
               child: SingleChildScrollView(
                 key: const ValueKey("channel pins"),
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 0),
                 child: Row(
                   spacing: 8,
                   children: [
@@ -340,14 +344,19 @@ class _ChannelsView extends HookConsumerWidget {
               ),
             ),
           if (active.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: Section("Active now")),
-            SliverList.builder(
-              itemCount: active.length,
-              findChildIndexCallback: _rowIndex(active, prefix: "active "),
-              itemBuilder: (_, i) => row(
-                active[i],
-                prefix: "active ",
-                tag: rooms[active[i].latest.roomId]?.server,
+            const SliverToBoxAdapter(
+              child: Section("Active now", inset: _gutter + 12),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: _gutter),
+              sliver: SliverList.builder(
+                itemCount: active.length,
+                findChildIndexCallback: _rowIndex(active, prefix: "active "),
+                itemBuilder: (_, i) => row(
+                  active[i],
+                  prefix: "active ",
+                  tag: rooms[active[i].latest.roomId]?.server,
+                ),
               ),
             ),
           ],
@@ -361,7 +370,9 @@ class _ChannelsView extends HookConsumerWidget {
               ),
             )
           else
-            const SliverToBoxAdapter(child: Section("Servers & communities")),
+            const SliverToBoxAdapter(
+              child: Section("Servers & communities", inset: _gutter + 12),
+            ),
           SliverList.builder(
             itemCount: listed.length,
             itemBuilder: (c, at) {
@@ -597,7 +608,8 @@ class _StripTile extends StatelessWidget {
                     children: [
                       _ServerMark(
                         name: name,
-                        size: 52,
+                        // Leaves 12 dp on each side, as in a chat row.
+                        size: 60,
                         network: network,
                         selected: selected,
                       ),

@@ -4,12 +4,16 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 
 class Section extends StatelessWidget {
-  const new(this.label, {this.detail, super.key});
+  const new(this.label, {this.detail, this.inset = 20, super.key});
   final String label;
   final String? detail;
+
+  /// The space on each side, to line the label up with the rows below it.
+  final double inset;
+
   @override
   Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+    padding: EdgeInsets.fromLTRB(inset, 20, inset, 10),
     child: Row(
       children: [
         Text(label, style: type(13, FontWeight.w600, c.muted)),
@@ -31,6 +35,7 @@ class Section extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("label", label))
-      ..add(StringProperty("detail", detail));
+      ..add(StringProperty("detail", detail))
+      ..add(DoubleProperty("inset", inset));
   }
 }

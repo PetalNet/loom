@@ -147,29 +147,13 @@ class _ChatMenu extends StatelessWidget {
           first: first,
           last: last,
         );
-    // The card stands 8 dp inside the row on each side.
-    final card = Rect.fromLTRB(
-      from.left + 8,
-      from.top,
-      from.right - 8,
-      from.bottom,
-    );
     return HeldActions(
-      from: card,
+      from: from,
       item: Material(
         color: Theme.of(c).colorScheme.surfaceContainerHigh,
         elevation: 3,
         shape: menuShape,
-        child: SizedBox.fromSize(
-          size: card.size,
-          // As wide as the row, not the card, so the row's content stays
-          // where it was.
-          child: OverflowBox(
-            minWidth: from.width,
-            maxWidth: from.width,
-            child: lifted,
-          ),
-        ),
+        child: SizedBox.fromSize(size: from.size, child: lifted),
       ),
       entries: [for (final e in entries) row(e)],
       more: [for (final e in more) row(e)],

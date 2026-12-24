@@ -581,9 +581,9 @@ class Inbox extends HookConsumerWidget {
         from: row
             ? origin & box.size
             : Rect.fromLTWH(
-                0,
+                _gutter,
                 origin.dy,
-                math.min(384, MediaQuery.sizeOf(c).width),
+                math.min(384, MediaQuery.sizeOf(c).width) - 2 * _gutter,
                 72,
               ),
         canArchive: true,
@@ -609,7 +609,7 @@ class Inbox extends HookConsumerWidget {
 
     // A pin lifts as a full-width row, from a grid tile or a channel chip.
     Widget liftedPin(ThreadRow r, Contact person) => Padding(
-      padding: const EdgeInsets.only(left: 16, right: 24),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         spacing: 16,
         children: [
@@ -876,9 +876,9 @@ class Inbox extends HookConsumerWidget {
                                     if (pins.isNotEmpty && !channelsTab) ...[
                                       SliverPadding(
                                         padding: const EdgeInsets.fromLTRB(
-                                          12,
+                                          _gutter,
                                           16,
-                                          12,
+                                          _gutter,
                                           0,
                                         ),
                                         sliver: SliverGrid.builder(
@@ -1148,9 +1148,9 @@ class Inbox extends HookConsumerWidget {
                                         SliverToBoxAdapter(
                                           child: Padding(
                                             padding: const EdgeInsets.fromLTRB(
-                                              16,
+                                              _gutter + 12,
                                               12,
-                                              16,
+                                              _gutter + 12,
                                               0,
                                             ),
                                             child: Text(
@@ -1273,29 +1273,35 @@ class Inbox extends HookConsumerWidget {
                                             ),
                                       )
                                     else if (!channelsTab)
-                                      SliverList.builder(
-                                        itemCount: visible.length,
-                                        findChildIndexCallback: _rowIndex(
-                                          visible,
+                                      SliverPadding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: _gutter,
                                         ),
-                                        itemBuilder: (c, i) {
-                                          final r = visible[i];
-                                          // Search says which server a channel is in; elsewhere
-                                          // that is the room's own preference.
-                                          final tagged =
-                                              servers.contains(
-                                                r.latest.roomId,
-                                              ) ||
-                                              searching &&
-                                                  r.contact.kind ==
-                                                      Kind.channels;
-                                          return tile(
-                                            r,
-                                            tag: tagged
-                                                ? rooms[r.latest.roomId]?.server
-                                                : null,
-                                          );
-                                        },
+                                        sliver: SliverList.builder(
+                                          itemCount: visible.length,
+                                          findChildIndexCallback: _rowIndex(
+                                            visible,
+                                          ),
+                                          itemBuilder: (c, i) {
+                                            final r = visible[i];
+                                            // Search says which server a channel is in; elsewhere
+                                            // that is the room's own preference.
+                                            final tagged =
+                                                servers.contains(
+                                                  r.latest.roomId,
+                                                ) ||
+                                                searching &&
+                                                    r.contact.kind ==
+                                                        Kind.channels;
+                                            return tile(
+                                              r,
+                                              tag: tagged
+                                                  ? rooms[r.latest.roomId]
+                                                        ?.server
+                                                  : null,
+                                            );
+                                          },
+                                        ),
                                       ),
                                     // Every tab's rows scroll on under the toolbar.
                                     const SliverToBoxAdapter(
@@ -1389,6 +1395,10 @@ class Inbox extends HookConsumerWidget {
       ..add(DiagnosticsProperty<bool>("search", search));
   }
 }
+
+/// Between the inbox's edges and the fills inside it, so pins, chat
+/// rows and server cards line up.
+const _gutter = 12.0;
 
 /// A pinned chat's tile: 120 dp, plus what large text adds to its 13 sp name
 /// and 12 sp message.
@@ -1610,7 +1620,7 @@ class _InboxRow extends HookWidget {
     Widget content({required bool hero}) => Padding(
       padding: compact
           ? const EdgeInsets.fromLTRB(12, 8, 16, 8)
-          : const EdgeInsets.fromLTRB(16, 8, 24, 8),
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
         children: [
           if (compact && hashTile)
@@ -1683,8 +1693,8 @@ class _InboxRow extends HookWidget {
     return MouseRegion(
       onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
       onExit: (_) => hovered.value = false,
-      // M3 two-line list item, per the mocks: 72 dp, 40 dp avatar, 16/24
-      // insets; unread is a bold name, a primary time and a primary count
+      // M3 two-line list item: 72 dp, 40 dp avatar, 12 dp insets inside the
+      // gutter; unread is a bold name, a primary time and a primary count
       // badge.
       child: Semantics(
         selected: selected,
