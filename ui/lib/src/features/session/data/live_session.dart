@@ -7,6 +7,7 @@ import "package:http/http.dart" as http;
 import "package:loom_spike/loom_bridge.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:path_provider/path_provider.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../shared/console.dart";
 import "../../../shared/error_reports.dart";
@@ -16,6 +17,7 @@ import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
 import "../../settings/application/control.dart";
 import "../domain/session.dart";
+import "record_watch.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 import "sync_monitor.dart";
@@ -100,9 +102,10 @@ class LiveSession
         final rust.SubscriptionCancellation signal = stop =
             await rust.SubscriptionCancellation.create();
         if (stopped) return await signal.cancel();
-        unwatch = onSessionRecordSaved(
-          dir,
-          (record) => session.adoptSessionRecord(record: record).ignore(),
+        unwatch = followSavedRecord(
+          listen: (saved) => onSessionRecordSaved(dir, saved),
+          read: () => readSessionRecord(dir),
+          adopt: (record) => session.adoptSessionRecord(record: record),
         );
         await for (final String record in session.sessionRecords(
           cancellation: signal,
@@ -196,10 +199,22 @@ class LiveSession
   static Future<LiveSession> _open(rust.LoomSession session) async =>
       LiveSession(session, await session.userId());
 
-  /// Keeps the record a login returned, then opens the session.
-  static Future<LiveSession> _signedIn((rust.LoomSession, String) login) async {
-    await writeSessionRecord(await _dir, login.$2);
-    return await _open(login.$1);
+  /// Keeps the record a login returned, then opens the session. One that was
+  /// [givenUp] meanwhile, or whose record can't be kept, is ended instead:
+  /// nothing here would know of it at the next start.
+  static Future<LiveSession> _signedIn(
+    (rust.LoomSession, String) login, {
+    bool Function()? givenUp,
+  }) async {
+    final (rust.LoomSession session, String record) = login;
+    try {
+      if (givenUp?.call() ?? false) throw const BrowserSignInCancelled();
+      await writeSessionRecord(await _dir, record);
+    } on Object {
+      session.abandon().ignore();
+      rethrow;
+    }
+    return await _open(session);
   }
 
   static Future<String> requestCode(String email) async {
@@ -281,6 +296,7 @@ class LiveSession
       );
       // Given up on while the core was asking the server.
       if (trip.closed) throw const BrowserSignInCancelled();
+      await _waitsForBrowser(true);
       await trip.open(url);
       await for (final String callback in trip.callbacks) {
         try {
@@ -290,6 +306,7 @@ class LiveSession
               callback: callback,
               deviceName: _device,
             ),
+            givenUp: () => trip.closed,
           );
         } on Object catch (e) {
           // Someone else's callback, or a second copy: keep waiting.
@@ -297,8 +314,13 @@ class LiveSession
         }
       }
       throw const BrowserSignInCancelled();
+    } on Object {
+      // The core says so of a sign-in given up while it asked the server.
+      if (trip.closed) throw const BrowserSignInCancelled();
+      rethrow;
     } finally {
       trip.close();
+      await _waitsForBrowser(false);
       if (identical(_trip, trip)) {
         _trip = null;
         // Whatever comes back later is refused.
@@ -307,8 +329,41 @@ class LiveSession
     }
   }
 
-  /// Stops waiting for the browser.
-  static void cancelBrowser() => _trip?.close();
+  /// Stops waiting for the browser, or for the server to finish what the
+  /// browser came back with: a sign-in it completes after this is ended.
+  static void cancelBrowser() {
+    final BrowserTrip? trip = _trip;
+    if (trip == null || trip.closed) return;
+    trip.close();
+    rust.browserSignInCancel().ignore();
+  }
+
+  /// Set while the browser has a sign-in page open. Off the web the system may
+  /// close Loom meanwhile, and what the browser then comes back with belongs
+  /// to a sign-in that no longer exists.
+  static const _browserKey = "browser_sign_in_waiting";
+
+  static Future<void> _waitsForBrowser(bool waits) async {
+    if (kIsWeb) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      waits
+          ? await prefs.setBool(_browserKey, true)
+          : await prefs.remove(_browserKey);
+    } on Object {
+      // Only the explanation at the next start is lost.
+    }
+  }
+
+  /// Whether Loom was closed while the last sign-in had the browser open, so
+  /// that it could not finish. Says so once.
+  static Future<bool> browserCutOff() async {
+    if (kIsWeb || _trip != null) return false;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final bool waited = prefs.getBool(_browserKey) ?? false;
+    if (waited) await prefs.remove(_browserKey);
+    return waited;
+  }
 
   @override
   String userId() => _user;
@@ -323,7 +378,25 @@ class LiveSession
 
   Stream<String> _subscribe(rust.LoomSession handle) async* {
     await _applyPresence(handle);
-    yield* handle.startSync();
+    yield* kIsWeb
+        ? handle.startSync().asyncMap((status) async {
+            // Before the person is told to sign out, which would end the
+            // session for every tab.
+            if (status != signedOut || !await _goesOnElsewhere(handle)) {
+              return status;
+            }
+            openAgain();
+            return "running";
+          })
+        : handle.startSync();
+  }
+
+  Future<bool> _goesOnElsewhere(rust.LoomSession handle) async {
+    final String dir = await _dir;
+    return await goesOnElsewhere(
+      read: () => readSessionRecord(dir),
+      adopt: (record) => handle.adoptSessionRecord(record: record),
+    );
   }
 
   Future<void> _applyPresence(rust.LoomSession handle) async {

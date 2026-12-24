@@ -3,10 +3,8 @@ import "dart:io";
 
 import "package:path_provider/path_provider.dart";
 
-import "saved_identity.dart";
-
-/// Removes what [writeSessionRecord] and the core (`keep_record`) leave
-/// beside the record when they are cut off.
+/// Removes what the core (`keep_record`), and Loom before it, leave beside
+/// the record when they are cut off.
 Future<void> deleteUnfinishedRecords(Directory folder) async {
   await for (final FileSystemEntity file in folder.list()) {
     final String name = file.uri.pathSegments.last;
@@ -14,6 +12,19 @@ Future<void> deleteUnfinishedRecords(Directory folder) async {
         name.startsWith("session.json.") &&
         name.endsWith(".new")) {
       await file.delete();
+    }
+  }
+}
+
+/// Deletes every store in [folder], keys and all: the one the session used,
+/// and any that a sign-in which never finished, or an older version, left.
+/// The core gives them their names (`OpenStore`).
+Future<void> deleteStores(Directory folder) async {
+  final name = RegExp(r"^store(-[-0-9]*)?$");
+  await for (final FileSystemEntity entry in folder.list(followLinks: false)) {
+    final String last = entry.path.split(Platform.pathSeparator).last;
+    if (entry is Directory && name.hasMatch(last)) {
+      await entry.delete(recursive: true);
     }
   }
 }
@@ -29,9 +40,10 @@ Future<void> purgeStore(String user) async {
   }
   // A record being written when the app was killed: it holds the tokens too.
   final folder = Directory(dir);
-  if (folder.existsSync()) await deleteUnfinishedRecords(folder);
-  final directory = Directory("$dir/store");
-  if (directory.existsSync()) await directory.delete(recursive: true);
+  if (!folder.existsSync()) return;
+  await deleteUnfinishedRecords(folder);
+  // No record names a store any more.
+  await deleteStores(folder);
 }
 
 void finishLogout() {}

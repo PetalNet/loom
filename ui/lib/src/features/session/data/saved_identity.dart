@@ -1,30 +1,27 @@
 import "dart:convert";
 import "dart:io";
-import "dart:isolate";
+
+// The generated FRB binding lives in the sibling package, as in
+// live_session.dart.
+// ignore: implementation_imports
+import "package:loom_spike/src/rust/api/loom.dart" as rust;
 
 Future<bool> hasSavedSession(String dir) async =>
     File("$dir/session.json").existsSync();
 
-/// The record the core returned from a login, which [writeSessionRecord]
-/// saved; null when there is none.
+/// The record of the last sign-in, as the core keeps it; null when there is
+/// none.
 Future<String?> readSessionRecord(String dir) async {
   final file = File("$dir/session.json");
   return file.existsSync() ? await file.readAsString() : null;
 }
 
-var _writes = 0;
-
-/// Replaces the record whole: an OAuth session's is rewritten every few
-/// minutes (#255), and a half-written one would sign the account out.
-Future<void> writeSessionRecord(String dir, String record) async {
-  await Directory(dir).create(recursive: true);
-  // The app and a push callback can both be writing, each in its isolate.
-  final fresh = File(
-    "$dir/session.json.${Isolate.current.hashCode}-${_writes++}.new",
-  );
-  await fresh.writeAsString(record, flush: true);
-  await fresh.rename("$dir/session.json");
-}
+/// Keeps the record a login returned. The core writes it, as it does each
+/// time an OAuth session's tokens are renewed (#255): whole, and readable by
+/// this user only. Then it deletes the keys of the device this one replaces,
+/// and never before: until here the sign-in could still fail.
+Future<void> writeSessionRecord(String dir, String record) =>
+    rust.keepSignIn(dataDir: dir, record: record);
 
 /// Select a cache from the same app-private record Rust is about to restore.
 /// Never infer an account from whichever preferences were written most recently.
@@ -57,9 +54,12 @@ Future<({String user, String device})?> readSavedIdentity(String dir) async {
 
 void Function() onPageExit(void Function() save) => () {};
 
-/// Web only: another tab saved the session record. Here nothing else
-/// writes it.
+/// Web only: another tab saved the session record. Here there are no other
+/// tabs.
 void Function() onSessionRecordSaved(
   String dir,
   void Function(String record) saved,
 ) => () {};
+
+/// Web only: another tab goes on with this session. Here there is none.
+void openAgain() {}

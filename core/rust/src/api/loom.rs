@@ -527,6 +527,14 @@ fn session(data_dir: &str, c: LoomClient) -> LoomSession {
     LoomSession { inner }
 }
 
+/// `c` is over: nothing that asks for the current session gets it.
+fn forget(c: &Arc<Shared>) {
+    let mut slot = CURRENT.lock().unwrap();
+    if slot.as_ref().is_some_and(|(_, now)| Arc::ptr_eq(now, c)) {
+        *slot = None;
+    }
+}
+
 fn current(data_dir: &str) -> Option<LoomSession> {
     match &*CURRENT.lock().unwrap() {
         Some((dir, inner)) if dir == data_dir => Some(LoomSession {
@@ -641,6 +649,19 @@ pub async fn browser_sign_in_cancel() {
     loom_core::signin::cancel();
 }
 
+/// Off the web: saves the record a login returned, then deletes the stores it
+/// does not name. See `loom_core::keep_sign_in`. The web app seals and keeps
+/// its own.
+pub async fn keep_sign_in(data_dir: String, record: String) -> Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    return on_rt(async move { loom_core::keep_sign_in(data_dir.as_ref(), &record) }).await;
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (data_dir, record);
+        anyhow::bail!("the web app keeps its own session record")
+    }
+}
+
 /// Matrix password login (m.login.password) against any homeserver URL.
 /// Like `beeper_login`, returns the session record for the app to keep and
 /// pass back to `restore_session`.
@@ -727,13 +748,19 @@ impl LoomSession {
         let c = self.inner.clone();
         on_rt(async move {
             c.logout_here().await?;
-            let mut slot = CURRENT.lock().unwrap();
-            if slot
-                .as_ref()
-                .is_some_and(|(_, current)| Arc::ptr_eq(current, &c))
-            {
-                *slot = None;
-            }
+            forget(&c);
+            Ok(())
+        })
+        .await
+    }
+
+    /// For a login that succeeded but is not wanted after all, before its
+    /// record is saved. See `LoomClient::abandon`.
+    pub async fn abandon(&self) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            forget(&c);
+            c.abandon().await;
             Ok(())
         })
         .await
@@ -1484,8 +1511,9 @@ impl LoomSession {
         .await
     }
 
-    /// Web: the record another tab saved for this session.
-    pub async fn adopt_session_record(&self, record: String) -> Result<()> {
+    /// Web: the record another tab saved for this session. False if it holds
+    /// nothing this tab has not had.
+    pub async fn adopt_session_record(&self, record: String) -> Result<bool> {
         self.inner.adopt_session_record(&record)
     }
 

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <!-- Nothing but the script and style below, by their hashes: change either
        and tool/test_loom_sw.mjs says what to put here. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+wXSQPkIoS8Izid4sV9I0258RONzxgVGerYqF7P99ZM='; style-src 'sha256-EHpUcc76qHunDyNweRdrw4NyiYsTrC6D0QSchGRTD7s='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OP+v0H6deyfiV1TUnIZvN29P20bJjycWNBtef3al7ug='; style-src 'sha256-EHpUcc76qHunDyNweRdrw4NyiYsTrC6D0QSchGRTD7s='; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <script>
     // Where a sign-in on the homeserver's own page comes back to (#255). The
@@ -12,7 +12,8 @@
     // reach, and only takes an answer carrying the state it sent out.
     {
       const answer = location.search.slice(1);
-      // First of all: the code must not stay in this tab's address or history.
+      // First of all: take the code out of this tab's address. The host of
+      // this page, and the browser, may have noted the first one already.
       history.replaceState(null, '', location.pathname);
       if (answer) {
         const channel = new BroadcastChannel('loom-signin');

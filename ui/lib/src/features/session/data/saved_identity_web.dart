@@ -136,3 +136,6 @@ void Function() onPageExit(void Function() save) {
     web.document.removeEventListener("visibilitychange", visibility);
   };
 }
+
+/// Starts the page over, from the record saved now.
+void openAgain() => web.window.location.reload();

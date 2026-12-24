@@ -6,38 +6,50 @@ import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/session/data/purge.dart";
 import "package:loom_ui_shell/src/features/session/data/saved_identity.dart";
 
-// An OAuth session's record is rewritten each time its tokens are renewed
-// (#255). Each write replaces the file whole, so a reader never finds half
-// of one, and nothing is left beside it.
+// The core writes the record (`keep_sign_in` and `keep_record` in core/src,
+// tested there). The app reads it, and removes it with the keys.
 void main() {
-  test("a renewed record replaces the saved one whole", () async {
+  test(
+    "the app finds whose session is saved before the core opens it",
+    () async {
+      final Directory dir = Directory.systemTemp.createTempSync("loom-record");
+      addTearDown(() => dir.deleteSync(recursive: true));
+      check(await readSessionRecord(dir.path)).isNull();
+      final String record = jsonEncode({
+        "homeserver": "https://matrix.example.org/",
+        "user_id": "@quill:example.org",
+        "device_id": "QUILLDEVICE",
+        "access_token": "made-up",
+        "store": "store-1700000000000-0",
+      });
+      File("${dir.path}/session.json").writeAsStringSync(record);
+      check(await readSessionRecord(dir.path)).equals(record);
+      check(await readSavedIdentity(dir.path))
+          .equals((user: "@quill:example.org", device: "QUILLDEVICE"));
+    },
+  );
+
+  // Each sign-in has a store of its own. One that was given up as Loom was
+  // closed, or that an older version made, is named by no record.
+  test("signing out deletes every store, whoever left it", () async {
     final Directory dir = Directory.systemTemp.createTempSync("loom-record");
     addTearDown(() => dir.deleteSync(recursive: true));
-    String record(String access, String refresh) => jsonEncode({
-      "homeserver": "https://matrix.example.org/",
-      "user_id": "@quill:example.org",
-      "device_id": "QUILLDEVICE",
-      "access_token": access,
-      "refresh_token": refresh,
-      "client_id": "loom-client",
-      "store": "store",
-    });
-
-    check(await readSessionRecord(dir.path)).isNull();
-    await writeSessionRecord(dir.path, record("first-access", "first-refresh"));
-    await Future.wait([
-      for (var i = 0; i < 8; i++)
-        writeSessionRecord(dir.path, record("access-$i", "refresh-$i")),
-    ]);
-    final saved = jsonDecode((await readSessionRecord(dir.path))!) as Map;
-    check(saved["access_token"]).isA<String>().startsWith("access-");
-    check(saved["refresh_token"])
-        .equals("refresh-${(saved["access_token"] as String).split("-").last}");
-    check(dir.listSync().map((f) => f.uri.pathSegments.last))
-        .deepEquals(["session.json"]);
-    // The app still finds whose session it is before the core restores it.
-    check(await readSavedIdentity(dir.path))
-        .equals((user: "@quill:example.org", device: "QUILLDEVICE"));
+    for (final name in [
+      "store",
+      "store-1700000000000-0",
+      "store-1700000000001-12",
+      "store-notes",
+      "speech",
+    ]) {
+      Directory("${dir.path}/$name").createSync();
+      File("${dir.path}/$name/keys.db").writeAsStringSync("made-up");
+    }
+    File("${dir.path}/store.db").writeAsStringSync("made-up");
+    await deleteStores(dir);
+    final List<String> left = [
+      for (final f in dir.listSync()) f.path.split(Platform.pathSeparator).last,
+    ]..sort();
+    check(left).deepEquals(["speech", "store-notes", "store.db"]);
   });
 
   // A record cut off while it was written holds the tokens as well.

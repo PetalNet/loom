@@ -265,7 +265,11 @@ class _AccountHome extends HookConsumerWidget {
         : session == null
         ? LoginPage(
             initialError: account.hasError
-                ? "Couldn't open your saved session. Sign in to continue."
+                ? "Couldn't open your saved session. Close and reopen Loom to "
+                      "try again.\n\nSigning in here instead sets this up as "
+                      "a new device and discards the encryption keys of the "
+                      "old one. Encrypted messages whose keys are not in your "
+                      "key backup or on another device can't be read again."
                 : null,
             onSession: actions.replace,
             onPreview: kDebugMode

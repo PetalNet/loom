@@ -651,6 +651,10 @@ async fn sync_once(
 /// starts another.
 pub const SIGNED_OUT: &str = "signed-out";
 
+/// How long a server is asked to end a session that is left either way. The
+/// SDK would otherwise retry its errors for many minutes.
+pub(crate) const GOODBYE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// One /sync of the loop, starting after `since`, the loop's last response.
 ///
 /// Where tabs share the crypto store (`holder` is this tab's name for its
@@ -798,18 +802,23 @@ pub struct LoomClient {
     /// An OAuth session's record after its tokens were last renewed; None
     /// until then, and always for a session whose token never changes.
     pub(crate) tokens: signin::TokenKeeper,
+    /// Last, so that the client above is dropped before its store may go.
+    store: Option<disk::OpenStore>,
 }
 
 /// The SDK store. Native keeps it under the app's private directory; the
 /// browser keeps it in IndexedDB. The session record that names it belongs
-/// to the app: `login` returns it and `restore` takes it back.
+/// to the app: `login` returns it, [`keep_sign_in`] saves it, and `restore`
+/// takes it back.
 mod disk {
     use std::path::Path;
+    #[cfg(not(target_family = "wasm"))]
+    use std::path::PathBuf;
 
     /// Replaces the session record in `dir` whole, readable by this user
     /// only: an OAuth session's is rewritten every few minutes (#255), and
-    /// a half-written one would sign the account out. The app reads and
-    /// first writes the same file (`saved_identity.dart`).
+    /// a half-written one would sign the account out. The app reads the same
+    /// file (`saved_identity.dart`) and never writes it.
     #[cfg(not(target_family = "wasm"))]
     pub fn keep_record(dir: &Path, record: &str) -> std::io::Result<()> {
         use std::io::Write;
@@ -836,20 +845,152 @@ mod disk {
         written
     }
 
-    /// A new device must not reuse another device's crypto store. Native
-    /// deletes it; the browser gives each login its own IndexedDB name.
-    pub fn fresh_store(dir: &Path) -> String {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let _ = std::fs::remove_dir_all(dir.join("store"));
-            "store".to_owned()
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            let ms: u64 = matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0.into();
-            format!("{}-{ms}", dir.display())
+    /// Keeps a sign-in's record, then deletes every store it does not name:
+    /// the device it replaces, and what sign-ins that never finished left.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn keep_sign_in(dir: &Path, record: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        keep_record(dir, record)?;
+        sweep(dir);
+        Ok(())
+    }
+
+    /// The store the saved record names; None without a record. A record
+    /// that cannot be read is an error, never "none": what it names is then
+    /// not known, and nothing may be deleted.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn saved_store(dir: &Path) -> std::io::Result<Option<String>> {
+        match std::fs::read_to_string(dir.join("session.json")) {
+            Ok(record) => serde_json::from_str::<super::StoredSession>(&record)
+                .map(|s| Some(s.store))
+                .map_err(|_| std::io::ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
     }
+
+    /// The stores this process has open, once for each [`OpenStore`].
+    #[cfg(not(target_family = "wasm"))]
+    static OPEN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    /// Deletes the stores in `dir` that neither the saved record nor anything
+    /// in this process uses. Does nothing without a record it can read.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn sweep(dir: &Path) {
+        let Ok(Some(kept)) = saved_store(dir) else {
+            return;
+        };
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|n| is_store(n) && *n != kept) else {
+                continue;
+            };
+            let path = dir.join(name);
+            if !OPEN.lock().unwrap().contains(&path) {
+                let _ = std::fs::remove_dir_all(path);
+            }
+        }
+    }
+
+    /// Whether [`OpenStore::fresh`], or an older version of Loom, gave a
+    /// store this name. `purge.dart` goes by the same rule.
+    #[cfg(not(target_family = "wasm"))]
+    fn is_store(name: &str) -> bool {
+        name.strip_prefix("store")
+            .is_some_and(|n| n.is_empty() || n.starts_with('-'))
+            && name["store".len()..]
+                .bytes()
+                .all(|b| b == b'-' || b.is_ascii_digit())
+    }
+
+    /// A store in use. Every sign-in has its own: a new device must not
+    /// reuse another device's keys, and the keys of the device that is here
+    /// already are not deleted for a sign-in that may never succeed.
+    ///
+    /// Until [`Self::keep`], the store goes when this is dropped, unless the
+    /// saved record names it. Off the web, that is: a browser's stays until
+    /// the account is signed out (`purge_web.dart`).
+    pub struct OpenStore {
+        #[cfg(not(target_family = "wasm"))]
+        dir: PathBuf,
+        name: String,
+        kept: std::sync::atomic::AtomicBool,
+    }
+
+    impl OpenStore {
+        fn new(dir: &Path, name: String, kept: bool) -> Self {
+            #[cfg(not(target_family = "wasm"))]
+            OPEN.lock().unwrap().push(dir.join(&name));
+            #[cfg(target_family = "wasm")]
+            let _ = dir;
+            Self {
+                #[cfg(not(target_family = "wasm"))]
+                dir: dir.to_path_buf(),
+                name,
+                kept: kept.into(),
+            }
+        }
+
+        /// A new, empty one for a sign-in.
+        pub fn fresh(dir: &Path) -> Self {
+            let ms: u64 = matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0.into();
+            #[cfg(target_family = "wasm")]
+            let name = format!("{}-{ms}", dir.display());
+            #[cfg(not(target_family = "wasm"))]
+            let name = {
+                static BEGUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let n = BEGUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                format!("store-{ms}-{n}")
+            };
+            Self::new(dir, name, false)
+        }
+
+        /// The one a saved record names.
+        pub fn saved(dir: &Path, name: &str) -> Self {
+            Self::new(dir, name.to_owned(), true)
+        }
+
+        pub fn name(&self) -> &str {
+            &self.name
+        }
+
+        /// The sign-in succeeded: the app now has a record that names this.
+        pub fn keep(&self) {
+            self.kept.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        /// The sign-in is not wanted after all.
+        pub fn discard(&self) {
+            self.kept.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    impl Drop for OpenStore {
+        fn drop(&mut self) {
+            let path = self.dir.join(&self.name);
+            {
+                let mut open = OPEN.lock().unwrap();
+                if let Some(at) = open.iter().position(|p| *p == path) {
+                    open.swap_remove(at);
+                }
+            }
+            if !*self.kept.get_mut()
+                && saved_store(&self.dir).is_ok_and(|s| s.as_ref() != Some(&self.name))
+            {
+                let _ = std::fs::remove_dir_all(path);
+            }
+        }
+    }
+}
+
+/// Saves the record a login returned in `data_dir`, for `restore` at the next
+/// start, and only then deletes the store of the device it replaces, with
+/// any that unfinished sign-ins left. The web app seals and stores its own.
+#[cfg(not(target_family = "wasm"))]
+pub fn keep_sign_in(data_dir: &Path, record: &str) -> Result<()> {
+    disk::keep_sign_in(data_dir, record)
+        .map_err(|e| anyhow!("the session could not be saved: {}", e.kind()))
 }
 
 async fn build_client(
@@ -1211,6 +1352,7 @@ impl LoomClient {
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
             tokens: Default::default(),
+            store: None,
         };
         loom.spawn(loom.outbox.clone().run(loom.client.clone(), queue_updates));
         loom
@@ -1246,6 +1388,7 @@ impl LoomClient {
         let data_dir = data_dir.as_ref().to_path_buf();
         let s: StoredSession = serde_json::from_str(record)?;
         let start = Instant::now();
+        let store = disk::OpenStore::saved(&data_dir, &s.store);
         let (client, crypto_store) =
             build_client(&data_dir, &s.store, &s.homeserver, s.client_id.is_some()).await?;
         let opened = Instant::now();
@@ -1260,6 +1403,7 @@ impl LoomClient {
         let keeper = match &s.client_id {
             Some(id) => {
                 let keeper = signin::TokenKeeper::watch(&client, &s.store, &data_dir).await?;
+                keeper.has(&s.access_token);
                 signin::restore_oauth(&client, id, meta, tokens).await?;
                 keeper
             }
@@ -1276,8 +1420,15 @@ impl LoomClient {
             restore_crypto_ms = opened.elapsed().as_millis() as u64,
             "restored session"
         );
+        // What a sign-in left when Loom was closed before it finished.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let dir = data_dir.clone();
+            tokio::task::spawn_blocking(move || disk::sweep(&dir));
+        }
         let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
         loom.tokens = keeper;
+        loom.store = Some(store);
         Ok(loom)
     }
 
@@ -1329,10 +1480,25 @@ impl LoomClient {
         F: FnOnce(Client) -> Fut,
         Fut: Future<Output = Result<matrix_sdk::ruma::api::client::session::login::v3::Response>>,
     {
-        // A browser sign-in left waiting holds the store this one replaces.
+        // One sign-in at a time: a browser left waiting is given up.
         signin::cancel();
-        let store = disk::fresh_store(data_dir);
-        let (client, crypto_store) = build_client(data_dir, &store, homeserver, false).await?;
+        Self::login_anew(data_dir, homeserver, send).await
+    }
+
+    /// [`Self::login`], for the end of a sign-in in the browser as well.
+    async fn login_anew<F, Fut>(
+        data_dir: &Path,
+        homeserver: &str,
+        send: F,
+    ) -> Result<(Self, String)>
+    where
+        F: FnOnce(Client) -> Fut,
+        Fut: Future<Output = Result<matrix_sdk::ruma::api::client::session::login::v3::Response>>,
+    {
+        // Deleted again if this fails: it outlives the client below.
+        let store = disk::OpenStore::fresh(data_dir);
+        let (client, crypto_store) =
+            build_client(data_dir, store.name(), homeserver, false).await?;
         let resp = send(client.clone()).await?;
         let stored = StoredSession {
             homeserver: client.homeserver().to_string(),
@@ -1341,13 +1507,27 @@ impl LoomClient {
             access_token: resp.access_token.clone(),
             refresh_token: None,
             client_id: None,
-            store,
+            store: store.name().to_owned(),
         };
+        let record = serde_json::to_string(&stored)?;
         info!(user = %stored.user_id, device = %stored.device_id, "logged in");
-        Ok((
-            Self::with_crypto_store(client, data_dir.to_path_buf(), Some(crypto_store)),
-            serde_json::to_string(&stored)?,
-        ))
+        store.keep();
+        let mut loom = Self::with_crypto_store(client, data_dir.to_path_buf(), Some(crypto_store));
+        loom.store = Some(store);
+        Ok((loom, record))
+    }
+
+    /// For a login that succeeded but is not wanted, because it was given up
+    /// meanwhile or its record could not be saved. Ends the new device's
+    /// session on the server if that can be done soon, and deletes its store
+    /// once this client is dropped.
+    pub async fn abandon(&self) {
+        self.tokens.retire();
+        let _ = matrix_sdk_common::timeout::timeout(self.client.logout(), GOODBYE).await;
+        self.stop().await;
+        if let Some(store) = &self.store {
+            store.discard();
+        }
     }
 
     pub fn user_id(&self) -> String {

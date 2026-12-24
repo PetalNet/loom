@@ -310,10 +310,17 @@ impl LoomClient {
     pub async fn logout_here(&self) -> Result<()> {
         // A renewal that lands from here on must not put the record back.
         self.tokens.retire();
-        if let Err(e) = self.client.logout().await {
-            // A session the server has already ended (see
-            // [`crate::SIGNED_OUT`]) has nothing left to end there, and
-            // must still be removable here.
+        let ended = *self.sync_state.borrow() == crate::SIGNED_OUT;
+        if ended {
+            // The server has ended this session (sync stopped on that), so
+            // there is nothing left to end there, and the person was told to
+            // sign out. An OAuth server may by now refuse for reasons of its
+            // own, such as having forgotten this app: whatever it says, the
+            // account must be removable here.
+            let goodbye = self.client.logout();
+            let _ = matrix_sdk_common::timeout::timeout(goodbye, crate::GOODBYE).await;
+        } else if let Err(e) = self.client.logout().await {
+            // The same, learned only now.
             let ended = matches!(
                 e.client_api_error_kind(),
                 Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken { .. })
