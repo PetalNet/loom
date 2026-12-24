@@ -75,8 +75,8 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ),
     );
-    final typing = ref.watch(typingPreferenceProvider);
-    final ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
+    final bool typing = ref.watch(typingPreferenceProvider);
+    final int? ignored = ref.watch(ignoredUsersProvider(session)).value?.length;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
       for (final r

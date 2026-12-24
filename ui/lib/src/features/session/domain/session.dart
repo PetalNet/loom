@@ -556,9 +556,9 @@ enum MatrixApp {
 MatrixApp? matrixAppOf(RoomSummary r) {
   if (!r.isDirect || r.isBridgeBot) return null;
   if (networkOf(r.network) != Network.matrix) return null;
-  final user = r.directMember;
+  final String? user = r.directMember;
   if (user == null || !user.startsWith("@")) return null;
-  final colon = user.indexOf(":");
+  final int colon = user.indexOf(":");
   if (colon < 0) return null;
   return user.substring(colon + 1) == "beeper.com" ? MatrixApp.beeper : null;
 }

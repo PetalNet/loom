@@ -214,7 +214,7 @@ class Control extends ChangeNotifier {
     _services[room.id] = n;
     _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
     switch (matrixAppOf(room)) {
-      case final app?:
+      case final MatrixApp app?:
         _apps[room.id] = app;
       case null:
         _apps.remove(room.id);
@@ -304,10 +304,11 @@ class Control extends ChangeNotifier {
     final present = <String>{};
     for (final room in rooms) {
       present.add(room.id);
-      final previous = _rooms[room.id];
-      final service = _services[room.id];
-      final bridge = _bridges[room.id] ?? (name: null, icon: null);
-      final app = _apps[room.id];
+      final String? previous = _rooms[room.id];
+      final String? service = _services[room.id];
+      final ({String? icon, String? name}) bridge =
+          _bridges[room.id] ?? (name: null, icon: null);
+      final MatrixApp? app = _apps[room.id];
       observe(room);
       if (networkOf(room.network).generic && bridge != _bridges[room.id]) {
         redraw = true;
@@ -530,7 +531,7 @@ class Control extends ChangeNotifier {
       icon(id) ??
       _bridgeMark(id) ??
       switch (_apps[id]) {
-        final app? => "$appMark${app.name}",
+        final MatrixApp app? => "$appMark${app.name}",
         null => "",
       };
 

@@ -81,7 +81,8 @@ class AccountMark extends ConsumerWidget {
 Widget customMark(String data, Network network, double size) {
   final fallback = Mark(network, size: size);
   if (data.startsWith(appMark)) {
-    final app = MatrixApp.values.asNameMap()[data.substring(appMark.length)];
+    final MatrixApp? app = MatrixApp.values
+        .asNameMap()[data.substring(appMark.length)];
     return app == null ? fallback : Mark(network, size: size, app: app);
   }
   Widget? art;

@@ -201,19 +201,16 @@ class _MatchBar extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final opened = ref.watch(searchMatchesProvider);
-    final (:match, :found, :count) = ref.watch(
+    final IList<(String, String)> opened = ref.watch(searchMatchesProvider);
+    final (:int match, :ChatMatches? found, :int count) = ref.watch(
       chatHistoryProvider.select(
-        (s) => (
-          match: s.match,
-          found: s.found,
-          count: s.matches(opened).length,
-        ),
+        (s) =>
+            (match: s.match, found: s.found, count: s.matches(opened).length),
       ),
     );
-    final history = ref.watch(chatHistoryProvider.notifier);
+    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     // The bar as last built with hits, shown while it closes.
-    final last = useRef<Widget>(const SizedBox.shrink());
+    final ObjectRef<Widget> last = useRef<Widget>(const SizedBox.shrink());
     if (count > 0) {
       last.value = Row(
         mainAxisAlignment: MainAxisAlignment.center,

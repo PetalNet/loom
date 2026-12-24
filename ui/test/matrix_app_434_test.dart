@@ -56,9 +56,8 @@ void main() {
 
   group("who gets a Beeper badge", () {
     test("someone whose address is on beeper.com, in a Matrix direct chat", () {
-      check(
-        matrixAppOf(_room("!a:x", partner: "@wren:beeper.com")),
-      ).equals(MatrixApp.beeper);
+      check(matrixAppOf(_room("!a:x", partner: "@wren:beeper.com")))
+          .equals(MatrixApp.beeper);
     });
 
     test("only on the word of who is in the room, not who was listed", () {
@@ -90,7 +89,7 @@ void main() {
     });
 
     test("nobody on another server, however the address is dressed up", () {
-      for (final partner in [
+      for (final String? partner in [
         "@wren:example.org",
         "@beeper.com:example.org",
         "@wren:beeper.com.example.org",
@@ -113,13 +112,11 @@ void main() {
 
     test("only a person's own Matrix chat, never a bridge, bot or group", () {
       const partner = "@wren:beeper.com";
-      check(
-        matrixAppOf(_room("!a:x", network: "signal", partner: partner)),
-      ).isNull();
+      check(matrixAppOf(_room("!a:x", network: "signal", partner: partner)))
+          .isNull();
       check(matrixAppOf(_room("!a:x", partner: partner, bot: true))).isNull();
-      check(
-        matrixAppOf(_room("!a:x", partner: partner, direct: false)),
-      ).isNull();
+      check(matrixAppOf(_room("!a:x", partner: partner, direct: false)))
+          .isNull();
       // A name is not evidence.
       check(
         matrixAppOf(
@@ -130,12 +127,12 @@ void main() {
   });
 
   test("their Matrix chip says Beeper and wears Beeper's mark", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([
       _room("!beeper:x", partner: "@wren:beeper.com"),
       _room("!plain:x", partner: "@otto:example.org"),
     ]);
-    final matrix = Network.matrix.label;
+    final String matrix = Network.matrix.label;
     check(p.label("!beeper:x", matrix)).equals("Beeper");
     check(p.mark("!beeper:x")).equals("app:beeper");
     check(p.label("!plain:x", matrix)).equals("Matrix");
@@ -147,26 +144,29 @@ void main() {
 
   test("a notification names only an account the user named", () async {
     final session = MockLoom();
-    final p = await Control.load(session.userId());
-    final beeper = _room("!beeper:x", partner: "@wren:beeper.com");
-    final plain = _room("!plain:x", partner: "@otto:example.org");
+    final Control p = await Control.load(session.userId());
+    final RoomSummary beeper = _room("!beeper:x", partner: "@wren:beeper.com");
+    final RoomSummary plain = _room("!plain:x", partner: "@otto:example.org");
     p.updateRooms([beeper, plain]);
     // Beeper is the chat's badge, not the account's name.
     for (final room in [beeper, plain]) {
-      final notice = await NoticePolicy.load(session, room.id, snapshot: p);
+      final NoticePolicy notice = await NoticePolicy.load(
+        session,
+        room.id,
+        snapshot: p,
+      );
       check(because: room.id, notice.preview).equals(NoticePreview.full);
       check(because: room.id, notice.label).isNull();
     }
     await p.set("name", "Home", scope: p.account(beeper.id));
-    check(
-      (await NoticePolicy.load(session, beeper.id, snapshot: p)).label,
-    ).equals("Home");
+    check((await NoticePolicy.load(session, beeper.id, snapshot: p)).label)
+        .equals("Home");
   });
 
   test("a name and icon chosen for the Matrix account still win", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     p.updateRooms([_room("!beeper:x", partner: "@wren:beeper.com")]);
-    final account = p.account("!beeper:x")!;
+    final String account = p.account("!beeper:x")!;
     await p.set("name", "Home", scope: account);
     await p.set("iconData", "emoji:🌿", scope: account);
     check(p.label("!beeper:x", Network.matrix.label)).equals("Home");
@@ -174,7 +174,7 @@ void main() {
   });
 
   test("the badge follows the room list", () async {
-    final p = await Control.load("@me:test");
+    final Control p = await Control.load("@me:test");
     var redraws = 0;
     p
       ..addListener(() => redraws++)
@@ -218,7 +218,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final mark = find.byWidgetPredicate(
+    final Finder mark = find.byWidgetPredicate(
       (w) => w is Mark && w.app == MatrixApp.beeper,
     );
     check(mark).findsNothing();

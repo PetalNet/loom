@@ -94,7 +94,7 @@ class ChatHistory extends _$ChatHistory {
     _scroll.addListener(_onScroll);
     // A search on the contact page hands its hits to the open chat (#256).
     // One made before this chat opened is here already.
-    final handed = ref.read(foundInChatProvider.notifier);
+    final FoundInChat handed = ref.read(foundInChatProvider.notifier);
     _held = ref.read(searchMatchesProvider).isEmpty
         ? _mine(ref.read(foundInChatProvider))
         : null;
@@ -108,7 +108,7 @@ class ChatHistory extends _$ChatHistory {
         _flashTimer?.cancel();
         // Hits belong to the chat they were handed to. A provider cannot
         // change while another is being disposed, hence the microtask.
-        final held = _held;
+        final ChatMatches? held = _held;
         scheduleMicrotask(() => handed.done(held));
       });
     final (:LoomSession session, :Contact person, room: _) = ref.read(
@@ -373,7 +373,7 @@ class ChatHistory extends _$ChatHistory {
     state = state.copyWith(found: found, match: found?.first ?? 0);
     if (found == null) return;
     _openedMatch = false;
-    final key = found.keys[state.match];
+    final (String, String) key = found.keys[state.match];
     // A room moved to opens the hit once its timeline shows.
     if (_shows(key.$1)) {
       _openMatch();
@@ -385,7 +385,7 @@ class ChatHistory extends _$ChatHistory {
   /// Whether [room]'s messages are in the shown timeline: all of them in a
   /// combined chat, else those of the network picked.
   bool _shows(String room) {
-    final shown = ref.read(shownRoomProvider);
+    final String? shown = ref.read(shownRoomProvider);
     return shown == null || shown == room;
   }
 
@@ -393,7 +393,7 @@ class ChatHistory extends _$ChatHistory {
   /// cannot just now (an edit, upload or recording holds the chat where it
   /// is), so nothing goes looking for the hit in a room it is not in.
   bool _showMatchRoom((String, String) key) {
-    final next = ref
+    final Endpoint? next = ref
         .read(currentChatProvider)
         .person
         .routes
@@ -407,7 +407,7 @@ class ChatHistory extends _$ChatHistory {
   /// The loaded message a hit names. The server names a message by its
   /// event ID; a hit from the loaded timeline by its row.
   Event? _matchEvent((String, String) key) {
-    for (final e in ref.read(shownTimelineProvider).events) {
+    for (final Event e in ref.read(shownTimelineProvider).events) {
       if (e.roomId == key.$1 && (e.id == key.$2 || e.eventId == key.$2)) {
         return anchors.rows.containsKey((e.roomId, e.id)) ? e : null;
       }
@@ -418,14 +418,14 @@ class ChatHistory extends _$ChatHistory {
   /// Jumps to the search hit to show once its row is there, paging back for
   /// one older than what is loaded.
   void _openMatch() {
-    final matches = _matches;
-    final at = state.match;
+    final List<(String, String)> matches = _matches;
+    final int at = state.match;
     if (_openedMatch || at >= matches.length || !_shows(matches[at].$1)) {
       return;
     }
     if (_matchEvent(matches[at]) == null) return unawaited(_seekMatch());
     _openedMatch = true;
-    final moved = _roomMoved;
+    final bool moved = _roomMoved;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // A room just moved to is laid out from its newest message on the
       // frame after this one: the jump starts from there.
@@ -435,8 +435,8 @@ class ChatHistory extends _$ChatHistory {
   }
 
   void jumpToMatch(int index) {
-    final key = _matches[index];
-    final (match, opened) = (state.match, _openedMatch);
+    final (String, String) key = _matches[index];
+    final (int match, bool opened) = (state.match, _openedMatch);
     if (!_shows(key.$1)) {
       // A hit in another of the person's rooms: the chat moves there, and
       // that room's timeline opens the hit once it shows. Where the chat
@@ -449,7 +449,7 @@ class ChatHistory extends _$ChatHistory {
       }
       return;
     }
-    final event = _matchEvent(key);
+    final Event? event = _matchEvent(key);
     state = state.copyWith(match: index);
     _openedMatch = event != null;
     if (event == null) return unawaited(_seekMatch());
@@ -483,7 +483,7 @@ class ChatHistory extends _$ChatHistory {
           await Future<void>.delayed(const Duration(milliseconds: 50));
           continue;
         }
-        final before = ref.read(shownTimelineProvider).events.length;
+        final int before = ref.read(shownTimelineProvider).events.length;
         await _older();
         if (!ref.mounted) return;
         stalled = ref.read(shownTimelineProvider).events.length == before

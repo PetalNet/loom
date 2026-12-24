@@ -134,7 +134,7 @@ void main() {
     "Settings search uses feature aliases and services, never messages",
     (t) async {
       await _settings(t);
-      for (final entry in {
+      for (final MapEntry<String, String> entry in {
         "invisible": "Privacy",
         "read receipts": "Privacy",
         "Tapback": "Reactions",
@@ -480,7 +480,9 @@ void main() {
       await _tap(t, "Chats");
       check(find.text("Read behavior").evaluate()).isEmpty();
       // Every row on the page does something.
-      for (final row in t.widgetList<SettingsRow>(find.byType(SettingsRow))) {
+      for (final SettingsRow row in t.widgetList<SettingsRow>(
+        find.byType(SettingsRow),
+      )) {
         check(row.onTap != null || row.onChanged != null).isTrue();
       }
       await t.pageBack();

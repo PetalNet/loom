@@ -42,13 +42,13 @@ class _MarkState extends State<Mark> {
 
   @override
   Widget build(BuildContext c) {
-    final Mark(:net, :size, :app) = widget;
-    final dark = c.dark;
-    final asset =
+    final Mark(:Network net, :double size, :MatrixApp? app) = widget;
+    final bool dark = c.dark;
+    final String asset =
         app?.asset ??
         "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
-    final tile = app != null ? null : net.tile;
-    final inner = tile == null ? size : size * (1 - 2 * net.inset);
+    final int? tile = app != null ? null : net.tile;
+    final double inner = tile == null ? size : size * (1 - 2 * net.inset);
     Widget art = asset.endsWith(".png")
         ? Image.asset(asset, width: inner, height: inner)
         : SvgPicture.asset(asset, width: inner, height: inner);

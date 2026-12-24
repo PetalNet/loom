@@ -66,10 +66,10 @@ class _Searched extends MockLoom {
 void main() {
   final session = _Searched();
   // Someone with one chat, so each test has one way to search.
-  final person = session.book.contacts.firstWhere(
+  final Contact person = session.book.contacts.firstWhere(
     (p) => p.kind == Kind.chats && p.routes.length == 1,
   );
-  final room = person.routes.first.roomId;
+  final String room = person.routes.first.roomId;
 
   setUp(() {
     session
@@ -105,7 +105,7 @@ void main() {
     tapbacks: {},
   );
 
-  final loaded = [
+  final List<Event> loaded = [
     event("a", "The ferry leaves at nine", day: 2),
     event("b", "FERRY tickets are booked", day: 4, own: true),
     event("c", "Bring the kite", day: 3),
@@ -114,19 +114,17 @@ void main() {
   ];
 
   test("a device search reads only people's words, newest first", () {
-    final found = searchLoaded(loaded, " Ferry ");
+    final List<FoundMessage> found = searchLoaded(loaded, " Ferry ");
     check(found.map((m) => m.id)).deepEquals(["b", "a"]);
     check(found.first.sender).isNull();
     check(found.last.sender).equals("Ines");
     check(searchLoaded(loaded, "  ")).isEmpty();
-    check(
-      searchableCount(loaded),
-    ).equals((readable: 3, undecrypted: 1));
+    check(searchableCount(loaded)).equals((readable: 3, undecrypted: 1));
   });
 
   test("a message found by the server and on the device is listed once", () {
     // The server names a message by its event ID, the device by its row.
-    final server = serverFound(
+    final List<FoundMessage> server = serverFound(
       [
         MessageHit(
           roomId: room,
@@ -139,12 +137,15 @@ void main() {
       me: session.userId(),
       name: (_, _) => "Ines",
     );
-    final found = mergeFound(server, searchLoaded(loaded, "ferry"));
+    final List<FoundMessage> found = mergeFound(
+      server,
+      searchLoaded(loaded, "ferry"),
+    );
     check(found.map((m) => m.id)).deepEquals(["b", r"$a"]);
   });
 
   test("a date no calendar holds does not take the hits down", () {
-    final found = serverFound(
+    final List<FoundMessage> found = serverFound(
       [
         MessageHit(
           roomId: room,
@@ -275,7 +276,9 @@ void main() {
           home: Consumer(
             builder: (context, ref, _) {
               scope = ProviderScope.containerOf(context);
-              final rooms = ref.watch(roomMapProvider(session));
+              final Map<String, RoomSummary> rooms = ref.watch(
+                roomMapProvider(session),
+              );
               if (!rooms.containsKey(room)) return const SizedBox.shrink();
               return ContactSearchPage(session: session, person: person);
             },
@@ -300,9 +303,8 @@ void main() {
           "back to Mar 1, 2026.",
         ),
       ).findsOne();
-      check(
-        find.textContaining("1 message this device could not decrypt"),
-      ).findsOne();
+      check(find.textContaining("1 message this device could not decrypt"))
+          .findsOne();
 
       await t.enterText(find.byType(TextField), "ferry");
       await t.pump(const Duration(seconds: 1));
@@ -356,7 +358,7 @@ void main() {
         rooms: [room],
       ),
     ];
-    final scope = await show(t, encrypted: false);
+    final ProviderContainer scope = await show(t, encrypted: false);
     // Nothing is out of the server's reach, so there is nothing to warn of.
     check(find.textContaining("encrypted")).findsNothing();
     check(find.text("Load earlier messages")).findsNothing();
@@ -382,7 +384,7 @@ void main() {
     // A hit hands every hit to the chat, which opens on the one tapped.
     await t.tap(find.textContaining("Is the"));
     await t.pumpAndSettle();
-    final found = scope.read(foundInChatProvider);
+    final ChatMatches? found = scope.read(foundInChatProvider);
     check(found).isNotNull();
     check(found!.keys).deepEquals([(room, r"$old"), (room, r"$older")]);
     check(found.at).equals(1);
@@ -468,9 +470,8 @@ void main() {
     await t.pumpAndSettle();
     check(session.asked).length.equals(1);
     check(find.byType(ListTile)).findsExactly(2);
-    check(
-      find.textContaining("The server did not answer the search."),
-    ).findsOne();
+    check(find.textContaining("The server did not answer the search."))
+        .findsOne();
   });
 
   testWidgets(
@@ -502,9 +503,8 @@ void main() {
       session.down = true;
       await t.tap(find.text("Show earlier matches"));
       await t.pumpAndSettle();
-      check(
-        find.textContaining("The server did not answer the search."),
-      ).findsOne();
+      check(find.textContaining("The server did not answer the search."))
+          .findsOne();
       check(find.byType(ListTile)).findsExactly(2);
       check(find.textContaining("leaves at nine")).findsOne();
     },
@@ -578,7 +578,11 @@ void main() {
   testWidgets("the chat steps through hits handed to it, by event ID", (
     t,
   ) async {
-    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
+    final ProviderContainer scope = await chat(
+      t,
+      person,
+      ValueNotifier(loaded.toIList()),
+    );
     check(find.byTooltip("Older match")).findsNothing();
 
     // The server names a message by its event ID; the loaded timeline by
@@ -613,9 +617,11 @@ void main() {
   ];
 
   testWidgets("a hit older than what is loaded is paged back to", (t) async {
-    final history = ValueNotifier(screens(room, "kite").toIList());
+    final ValueNotifier<IList<Event>> history = ValueNotifier(
+      screens(room, "kite").toIList(),
+    );
     // Two pages back: the first brings something else, the second the hit.
-    final earlier = [
+    final List<Event> earlier = [
       event("filler", "Nothing about boats", day: 0),
       event("old", "Last ferry of the season", day: -1),
     ];
@@ -625,7 +631,7 @@ void main() {
       }
       return false;
     };
-    final scope = await chat(t, person, history);
+    final ProviderContainer scope = await chat(t, person, history);
     check(session.paged).equals(0);
     check(find.text("Last ferry of the season")).findsNothing();
 
@@ -643,7 +649,7 @@ void main() {
     t,
   ) async {
     session.onPage = (_) => true;
-    final scope = await chat(
+    final ProviderContainer scope = await chat(
       t,
       person,
       ValueNotifier(screens(room, "kite").toIList()),
@@ -660,20 +666,25 @@ void main() {
   testWidgets(
     "a hit in another of the person's chats moves the chat to that one",
     (t) async {
-      final both = session.book.contacts.firstWhere(
+      final Contact both = session.book.contacts.firstWhere(
         (p) => p.kind == Kind.chats && p.routes.length == 2,
       );
-      final first = both.routes.first.roomId;
-      final second = both.routes.last.roomId;
+      final String first = both.routes.first.roomId;
+      final String second = both.routes.last.roomId;
       // Neither chat has anything earlier, and says so each time it is
       // asked.
       session.onPage = (_) => false;
-      final history = ValueNotifier(
+      final ValueNotifier<IList<Event>> history = ValueNotifier(
         [...screens(first, "pier"), ...screens(second, "quay")].toIList(),
       );
-      final scope = await chat(t, both, history, initialRoom: first);
+      final ProviderContainer scope = await chat(
+        t,
+        both,
+        history,
+        initialRoom: first,
+      );
       // One network at a time.
-      final prefs = scope.read(controlProvider(session));
+      final Control prefs = scope.read(controlProvider(session));
       await prefs.set("combined", false);
       addTearDown(() => prefs.set("combined", null));
       await t.pumpAndSettle();
@@ -709,8 +720,12 @@ void main() {
   );
 
   testWidgets("the match bar opens and closes with the timeline", (t) async {
-    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
-    final bar = find.ancestor(
+    final ProviderContainer scope = await chat(
+      t,
+      person,
+      ValueNotifier(loaded.toIList()),
+    );
+    final Finder bar = find.ancestor(
       of: find.text("1 of 2"),
       matching: find.byType(Unfold),
     );
@@ -720,9 +735,9 @@ void main() {
         .show(rooms: {room}, keys: [(room, "b"), (room, "a")], at: 0);
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    final opening = t.getSize(bar).height;
+    final double opening = t.getSize(bar).height;
     await t.pumpAndSettle();
-    final open = t.getSize(bar).height;
+    final double open = t.getSize(bar).height;
     check(open).isGreaterThan(40);
     check(opening)
       ..isGreaterThan(0)
@@ -743,13 +758,17 @@ void main() {
     t.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    final scope = await chat(t, person, ValueNotifier(loaded.toIList()));
+    final ProviderContainer scope = await chat(
+      t,
+      person,
+      ValueNotifier(loaded.toIList()),
+    );
     scope
         .read(foundInChatProvider.notifier)
         .show(rooms: {room}, keys: [(room, "b"), (room, "a")], at: 0);
     await t.pump();
     await t.pump();
-    final bar = find.ancestor(
+    final Finder bar = find.ancestor(
       of: find.text("1 of 2"),
       matching: find.byType(Unfold),
     );

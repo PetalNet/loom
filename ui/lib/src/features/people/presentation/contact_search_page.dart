@@ -13,11 +13,13 @@ import "../../conversation/application/message_search.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/domain/sender_label.dart";
 import "../../conversation/presentation/open_chat.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart"
-    show networkRegistryProvider, roomMapProvider;
+    show NetworkRegistry, networkRegistryProvider, roomMapProvider;
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../application/address_book.dart";
+import "../domain/app_profile.dart";
 
 /// Search within one person's or group's messages, from their contact page
 /// (#256).
@@ -81,14 +83,15 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   bool _loadingEarlier = false;
 
   _Scope get _scope {
-    final rooms = ref.read(roomMapProvider(widget.session));
-    final registry = ref.read(networkRegistryProvider(widget.session));
-    final scope = (
-      open: <String>[],
-      encrypted: <String>[],
-      onDevice: <String>[],
+    final Map<String, RoomSummary> rooms = ref.read(
+      roomMapProvider(widget.session),
     );
-    for (final r in widget.person.routes) {
+    final NetworkRegistry registry = ref.read(
+      networkRegistryProvider(widget.session),
+    );
+    final ({List<String> encrypted, List<String> onDevice, List<String> open})
+    scope = (open: <String>[], encrypted: <String>[], onDevice: <String>[]);
+    for (final Endpoint r in widget.person.routes) {
       if (registry.forRoom(r.roomId).deviceOnly) {
         scope.onDevice.add(r.roomId);
       } else if (rooms[r.roomId]?.encrypted ?? true) {
@@ -108,7 +111,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   }
 
   void _changed(String value) {
-    final term = value.trim();
+    final String term = value.trim();
     if (term == _term) return;
     _debounce?.cancel();
     _search++;
@@ -129,12 +132,12 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   }
 
   Future<void> _ask() async {
-    final search = _search;
-    final rooms = _scope.open;
+    final int search = _search;
+    final List<String> rooms = _scope.open;
     if (_term.isEmpty || rooms.isEmpty) return;
     if (!_asking) setState(() => _asking = true);
     try {
-      final page = await widget.session.searchMessages(
+      final MessageSearchPage page = await widget.session.searchMessages(
         rooms: rooms,
         term: _term,
         nextBatch: _next,
@@ -142,13 +145,13 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
       if (!mounted || search != _search) return;
       setState(() {
         // Only about the rooms that were asked about, whatever comes back.
-        final answered = {
+        final Set<String> answered = {
           for (final id in page.rooms)
             if (rooms.contains(id)) id,
         };
         _answered = answered;
         _serverHits.addAll(page.hits.where((h) => answered.contains(h.roomId)));
-        final next = page.nextBatch;
+        final String? next = page.nextBatch;
         _next = next != null && _tokens.add(next) ? next : null;
         _asking = false;
       });
@@ -169,13 +172,15 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
   Future<void> _loadEarlier(List<String> rooms) async {
     if (_loadingEarlier) return;
     setState(() => _loadingEarlier = true);
-    final registry = ref.read(networkRegistryProvider(widget.session));
+    final NetworkRegistry registry = ref.read(
+      networkRegistryProvider(widget.session),
+    );
     try {
       await Future.wait([
         for (final room in rooms)
           if (!_atStart.contains(room))
             () async {
-              final chat = registry.forRoom(room).chat;
+              final ChatAdapter chat = registry.forRoom(room).chat;
               for (var i = 0; i < 5; i++) {
                 if (await chat.older(room)) {
                   _atStart.add(room);
@@ -200,46 +205,42 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
           keys: [for (final h in hits) (h.roomId, h.id)],
           at: index,
         );
-    openChat(
-      context,
-      widget.session,
-      widget.person,
-      room: hits[index].roomId,
-    );
+    openChat(context, widget.session, widget.person, room: hits[index].roomId);
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final p = widget.person;
-    final session = widget.session;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Contact p = widget.person;
+    final LoomSession session = widget.session;
     // Watched so a room turning out encrypted, or arriving, moves it.
     ref
       ..watch(roomMapProvider(session))
       ..watch(networkRegistryProvider(session));
-    final scope = _scope;
+    final ({List<String> encrypted, List<String> onDevice, List<String> open})
+    scope = _scope;
     // Open as far as the room list knows, but kept from the server.
-    final answered = _answered;
-    final unsure = [
+    final Set<String>? answered = _answered;
+    final List<String> unsure = [
       if (answered != null && !_serverFailed)
         for (final room in scope.open)
           if (!answered.contains(room)) room,
     ];
-    final paged = [
+    final List<String> paged = [
       ...scope.encrypted,
       if (_serverFailed) ...scope.open else ...unsure,
     ];
-    final loaded = [
+    final List<Event> loaded = [
       for (final room in [...paged, ...scope.onDevice])
         ...?ref.watch(timelineProvider(session, room)).value,
     ];
-    final limited = [
+    final List<Event> limited = [
       for (final e in loaded)
         if (paged.contains(e.roomId)) e,
     ];
-    final profiles = ref.watch(profilesProvider(session));
-    final rooms = ref.watch(roomMapProvider(session));
-    final labels = ref.watch(
+    final Profiles profiles = ref.watch(profilesProvider(session));
+    final Map<String, RoomSummary> rooms = ref.watch(roomMapProvider(session));
+    final Map<String, String> labels = ref.watch(
       controlProvider(session).select(
         (policy) => {
           for (final r in p.routes)
@@ -250,21 +251,21 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
     // The person's own name only for the one a direct chat is with: anyone
     // else whose message turns up in it is not passed off as them.
     String name(String roomId, String userId) {
-      final room = rooms[roomId];
+      final RoomSummary? room = rooms[roomId];
       return profiles[userId]?.name ??
           (room != null && room.isDirect && room.dmUser == userId
               ? p.name
               : senderLabel(null, userId));
     }
 
-    final hits = mergeFound(
+    final List<FoundMessage> hits = mergeFound(
       serverFound(_serverHits, me: session.userId(), name: name),
       searchLoaded(loaded, _term),
     );
-    final dates = MaterialLocalizations.of(context);
-    final counts = searchableCount(limited);
-    final complete = paged.every(_atStart.contains);
-    final limits = searchLimits(
+    final MaterialLocalizations dates = MaterialLocalizations.of(context);
+    final ({int readable, int undecrypted}) counts = searchableCount(limited);
+    final bool complete = paged.every(_atStart.contains);
+    final String? limits = searchLimits(
       encrypted: scope.encrypted.length,
       open: scope.open.length - unsure.length,
       unsure: unsure.length,
@@ -281,7 +282,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                   .toLocal(),
             ),
     );
-    final body = type(14, FontWeight.w400, cs.onSurfaceVariant);
+    final TextStyle body = type(14, FontWeight.w400, cs.onSurfaceVariant);
 
     return Scaffold(
       appBar: AppBar(title: const Text("Search messages")),
@@ -322,7 +323,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                     itemCount: hits.length + 1,
                     itemBuilder: (context, index) {
                       if (index < hits.length) {
-                        final hit = hits[index];
+                        final FoundMessage hit = hits[index];
                         return ListTile(
                           key: ValueKey((hit.roomId, hit.id)),
                           title: Row(
@@ -400,12 +401,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                             ),
                           if (limits != null)
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                16,
-                                20,
-                                0,
-                              ),
+                              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 spacing: 12,
@@ -429,12 +425,7 @@ class _ContactSearchState extends ConsumerState<ContactSearchPage> {
                           // Gone once there is nothing earlier to load.
                           if (limits != null && !complete)
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                50,
-                                8,
-                                20,
-                                0,
-                              ),
+                              padding: const EdgeInsets.fromLTRB(50, 8, 20, 0),
                               child: Align(
                                 alignment: Alignment.centerLeft,
                                 child: FilledButton.tonal(

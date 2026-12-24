@@ -33,9 +33,19 @@ bool _searchable(Event e) =>
 /// case. This is all an encrypted chat can be searched by: the server holds
 /// only ciphertext, so what is not loaded on this device is not looked at.
 List<FoundMessage> searchLoaded(Iterable<Event> loaded, String term) {
-  final needle = term.trim().toLowerCase();
+  final String needle = term.trim().toLowerCase();
   if (needle.isEmpty) return const [];
-  final found = [
+  final List<
+    ({
+      String body,
+      String? eventId,
+      String id,
+      String roomId,
+      String? sender,
+      DateTime time,
+    })
+  >
+  found = [
     for (final e in loaded)
       if (_searchable(e) && e.body.toLowerCase().contains(needle))
         (
@@ -125,9 +135,9 @@ String? searchLimits({
   int unsure = 0,
   String? since,
 }) {
-  final onDevice = encrypted + unsure + (serverFailed ? open : 0);
+  final int onDevice = encrypted + unsure + (serverFailed ? open : 0);
   if (onDevice == 0) return null;
-  final others = open + unsure;
+  final int others = open + unsure;
   final unread = encrypted == 0
       ? "The server did not answer the search."
       : others == 0
@@ -148,7 +158,7 @@ String? searchLimits({
             "it kept the search for it off the server."
       : "Loom could not confirm that $unsure of these chats are "
             "unencrypted, so it kept the search for them off the server.";
-  final why = [
+  final String why = [
     if (encrypted > 0 || serverFailed) unread,
     if (unsure > 0) kept,
   ].join(" ");
