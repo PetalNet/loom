@@ -323,6 +323,10 @@ void main() {
     late Set<String> holding;
     late String? code;
 
+    /// Whether the worker answers a change as soon as it is handed over, and
+    /// leaves its message pending until Apple confirms it.
+    late bool defers;
+
     Map<String, Object?> row(String id, {required bool mine}) => {
       "id": id,
       "mine": mine,
@@ -341,7 +345,12 @@ void main() {
       scope = "a" * 32;
       holding = {};
       code = null;
+      defers = false;
     });
+
+    /// Apple confirms what is pending on the first message.
+    void confirm([Wire change = const {}]) =>
+        rows.first = {...rows.first, ...change}..remove("pendingAction");
 
     Future<void> connect() async {
       // The queue of drafts is shared, and each test has a clock of its own.
@@ -370,6 +379,9 @@ void main() {
           final gate = Completer<void>();
           held.add(gate);
           await gate.future;
+        }
+        if (defers && cmd["targetId"] == "mine") {
+          rows.first = {...rows.first, "pendingAction": type};
         }
         if (type == "send" && code == null) {
           rows.add({...row(cmd["id"]! as String, mine: true), ...cmd});
@@ -506,6 +518,82 @@ void main() {
       held.single.complete();
       check(await tapback).isTrue();
       check(asked).isEmpty();
+    });
+
+    testWidgets("waits for the change before it to be confirmed", (t) async {
+      await connect();
+      defers = true;
+      final Future<bool> tapback = network.changeMessage(
+        route,
+        "mine",
+        "reaction",
+        reaction: "heart",
+      );
+      final Future<bool> edit = network.changeMessage(
+        route,
+        "mine",
+        "edit",
+        text: "Revised",
+      );
+      final Future<bool> reply = network.send(route, "Yes", replyTo: "mine");
+      check(await tapback).isTrue();
+      check(canRespond(network.chats[route]!["mine"])).isFalse();
+      // Polls that bring no news change nothing.
+      await t.pump(const Duration(seconds: 5));
+      check(asked).deepEquals(["reaction heart"]);
+      // Nor is one tapped now turned away.
+      final Future<bool> late = network.changeMessage(
+        route,
+        "mine",
+        "reaction",
+        reaction: "heart",
+      );
+      confirm({
+        "reactions": {route.sender: "heart"},
+      });
+      await t.pump(const Duration(seconds: 2));
+      check(await edit).isTrue();
+      check(asked).deepEquals(["reaction heart", "edit Revised"]);
+      confirm({"text": "Revised"});
+      await t.pump(const Duration(seconds: 2));
+      check(await reply).isTrue();
+      // It asked for what the first one did, so there was nothing to send.
+      check(await late).isTrue();
+      await t.pump(const Duration(seconds: 10));
+      check(asked).deepEquals(["reaction heart", "edit Revised", "send Yes"]);
+    });
+
+    testWidgets("is refused when the change before it stays uncertain", (
+      t,
+    ) async {
+      await connect();
+      defers = true;
+      final Future<List<bool>> both = Future.wait([
+        network.changeMessage(route, "mine", "reaction", reaction: "heart"),
+        network.changeMessage(route, "mine", "edit", text: "Revised"),
+      ]);
+      await t.pump();
+      confirm({"actionError": "send_uncertain", "actionable": false});
+      await t.pump(const Duration(seconds: 2));
+      check(await both).deepEquals([true, false]);
+      check(asked).deepEquals(["reaction heart"]);
+    });
+
+    testWidgets("holds nothing up for good behind one never confirmed", (
+      t,
+    ) async {
+      await connect();
+      defers = true;
+      final Future<List<bool>> all = Future.wait([
+        network.changeMessage(route, "mine", "reaction", reaction: "heart"),
+        network.changeMessage(route, "mine", "edit", text: "Revised"),
+        network.send(route, "Still there?"),
+      ]);
+      await t.pump(const Duration(seconds: 15));
+      check(asked).deepEquals(["reaction heart"]);
+      await t.pump(const Duration(seconds: 10));
+      check(await all).deepEquals([true, false, true]);
+      check(asked).deepEquals(["reaction heart", "send Still there?"]);
     });
 
     testWidgets("never reaches another account", (t) async {

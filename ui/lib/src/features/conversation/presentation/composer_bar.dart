@@ -339,10 +339,17 @@ class ComposerBar extends HookConsumerWidget {
                   c,
                   swipe: wideSwipe ? controls.swipe : null,
                   leave: () => !wideSwipe && controls.swipe.idle.value,
-                  button: ValueListenableBuilder(
-                    valueListenable: text.input,
-                    builder: (c, input, _) {
-                      final bool typed = input.$1;
+                  button: ListenableBuilder(
+                    // While an edit is on its way, Send is for other words
+                    // than those.
+                    listenable: state.savingEdit == null
+                        ? text.input
+                        : Listenable.merge([text.input, text.draft]),
+                    builder: (c, _) {
+                      final bool typed = text.input.value.$1;
+                      final bool saving =
+                          state.savingEdit != null &&
+                          text.draft.text.trim() == state.savingEdit;
                       final (
                         String tip,
                         IconData icon,
@@ -363,7 +370,7 @@ class ComposerBar extends HookConsumerWidget {
                           ? (
                               "Send message",
                               Symbols.arrow_upward_rounded,
-                              sending
+                              sending || saving
                                   ? null
                                   : state.picks.isNotEmpty
                                   ? sendMedia
@@ -394,7 +401,11 @@ class ComposerBar extends HookConsumerWidget {
                           onReview: state.uploading ? null : review,
                         ),
                       if (state.editing ?? state.reply case final r?)
-                        _ReplyBar(r, editing: state.editing != null),
+                        _ReplyBar(
+                          r,
+                          editing: state.editing != null,
+                          saving: state.savingEdit != null,
+                        ),
                       Focus(
                         canRequestFocus: false,
                         skipTraversal: true,
@@ -843,9 +854,12 @@ class _MentionPicker extends ConsumerWidget {
 /// it goes to that message.
 @Dependencies([currentChat, chatRooms, Composer, ChatHistory])
 class _ReplyBar extends ConsumerWidget {
-  const new(this.r, {required this.editing});
+  const new(this.r, {required this.editing, required this.saving});
   final Event r;
   final bool editing;
+
+  /// The edit was sent and is waiting for its answer.
+  final bool saving;
 
   /// Its event ID; a message still being sent has only its row's.
   String get _id => r.eventId ?? r.id;
@@ -898,9 +912,13 @@ class _ReplyBar extends ConsumerWidget {
                               color: c.muted,
                             )
                           : Icon(
-                              editing
+                              key: ValueKey(saving),
+                              saving
+                                  ? Symbols.schedule_rounded
+                                  : editing
                                   ? Symbols.edit_rounded
                                   : Symbols.reply_rounded,
+                              semanticLabel: saving ? "Saving edit" : null,
                               size: 16,
                               color: c.muted,
                             ),
@@ -980,7 +998,8 @@ class _ReplyBar extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Event>("r", r))
-      ..add(FlagProperty("editing", value: editing, ifTrue: "editing"));
+      ..add(FlagProperty("editing", value: editing, ifTrue: "editing"))
+      ..add(FlagProperty("saving", value: saving, ifTrue: "saving"));
   }
 }
 

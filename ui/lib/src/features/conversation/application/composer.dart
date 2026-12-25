@@ -80,6 +80,10 @@ abstract class ComposerState with _$ComposerState {
     /// Edit happens in the composer: the bar above the field says what is
     /// being edited, the draft holds its text, and send saves it.
     Event? editing,
+
+    /// The words last submitted for [editing], while their answer is still
+    /// to come. Sending those again does nothing; others go out after them.
+    String? savingEdit,
   }) = _ComposerState;
 
   const new _();
@@ -851,10 +855,10 @@ class Composer extends _$Composer {
 
   (TextEditingValue, Event?)? _beforeEdit;
 
-  /// The edit open in the bar, to tell it from one opened later, and the one
-  /// last submitted while its answer is still to come (#447).
+  /// The edit open in the bar, to tell it from one opened later, and the last
+  /// time one was submitted (#447).
   Object? _edit;
-  Object? _savingEdit;
+  Object? _submitted;
 
   /// What the message being edited says, with the edits submitted so far.
   String? _editedTo;
@@ -886,6 +890,7 @@ class Composer extends _$Composer {
     _set(
       _now.copyWith(
         editing: e,
+        savingEdit: null,
         panel: false,
         attaching: false,
         picks: const IListConst([]),
@@ -902,7 +907,7 @@ class Composer extends _$Composer {
 
   void cancelEdit() {
     _edit = _editedTo = null;
-    _set(_now.copyWith(editing: null));
+    _set(_now.copyWith(editing: null, savingEdit: null));
     _draft.value = _beforeEdit?.$1 ?? TextEditingValue.empty;
     _setReply(_beforeEdit?.$2);
     _beforeEdit = null;
@@ -910,21 +915,27 @@ class Composer extends _$Composer {
 
   // Sending.
 
-  /// Submits the edit of [e] once, however often Send is tapped while it
-  /// waits. Its answer closes only the edit it is about.
+  /// Submits the edit of [e]. The words can be changed and submitted again
+  /// while it waits, and go out after it. An answer closes only the edit it is
+  /// about, and only the last one submitted speaks for it.
   Future<void> _saveEdit(Event e, String raw, String text) async {
     final Object? edit = _edit;
-    _savingEdit = edit;
+    final Object turn = _submitted = Object();
+    _set(_now.copyWith(savingEdit: raw));
     var saved = false;
     try {
       saved = await _chat(e.roomId).edit(ref, e, raw, text);
     } finally {
-      if (identical(_savingEdit, edit)) _savingEdit = null;
+      if (ref.mounted && identical(_edit, edit) && identical(_submitted, turn)) {
+        _set(_now.copyWith(savingEdit: null));
+      }
     }
     if (!ref.mounted) return;
     if (!identical(_edit, edit)) {
       // Another edit's bar is no place to report on this one.
       if (!saved && _now.editing == null) report("Edit not confirmed.");
+    } else if (!identical(_submitted, turn)) {
+      if (saved) _editedTo = raw;
     } else if (!saved) {
       report("Edit not confirmed.");
     } else if (_draft.text.trim() == raw) {
@@ -939,14 +950,17 @@ class Composer extends _$Composer {
     if (_readOnly || _now.busy) return;
     final String raw = _draft.text.trim();
     if (raw.isEmpty) return;
-    if (_savingEdit != null && identical(_savingEdit, _edit)) return;
+    // Already on its way, as the bar shows.
+    if (raw == _now.savingEdit) return;
     _tick();
     report(null);
     final Endpoint target = _route;
     final Event? quoted = _now.reply;
     final String text = _controls.text.draft.toMarkdown(raw);
     if (_now.editing case final e?) {
-      if (raw == (_editedTo ?? _words(e))) return cancelEdit();
+      if (_now.savingEdit == null && raw == (_editedTo ?? _words(e))) {
+        return cancelEdit();
+      }
       return await _saveEdit(e, raw, text);
     }
     if (quoted != null && quoted.roomId != target.roomId) {

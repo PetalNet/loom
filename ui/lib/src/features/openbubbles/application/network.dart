@@ -602,9 +602,12 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// hand the text back.
   Future<bool> send(Direct route, String text, {String? replyTo}) async {
     final bool Function() still = _stillFor(route);
-    bool ready() =>
-        still() && (replyTo == null || canRespond(chats[route]?[replyTo]));
-    if (text.trim().isEmpty || text.length > 16384 || !ready()) return false;
+    bool ready({bool soon = false}) =>
+        still() &&
+        (replyTo == null || canRespond(_target(route, replyTo, soon: soon)));
+    if (text.trim().isEmpty || text.length > 16384 || !ready(soon: true)) {
+      return false;
+    }
     final String id = _uuid();
     return await _show(
       route,
@@ -615,14 +618,54 @@ class OpenBubblesNetwork extends ChangeNotifier {
         time: DateTime.now().millisecondsSinceEpoch,
         reply: replyTo,
       ),
-      (room) => _requestWhenFree("send", ready: ready, waiting: room, {
-        "id": id,
-        "sender": route.sender,
-        "recipient": route.peer,
-        "text": text,
-        "replyTo": ?replyTo,
-      }),
+      (room) async {
+        if (replyTo != null) await _untilSettled(route, replyTo, still);
+        return await _requestWhenFree("send", ready: ready, waiting: room, {
+          "id": id,
+          "sender": route.sender,
+          "recipient": route.peer,
+          "text": text,
+          "replyTo": ?replyTo,
+        });
+      },
     );
+  }
+
+  /// The message a reply or change is for. [soon] gives it as it will be
+  /// once the change still pending on it is confirmed.
+  Wire? _target(Direct route, String id, {required bool soon}) {
+    final Wire? row = chats[route]?[id];
+    if (!soon || row?["pendingAction"] == null) return row;
+    return {...row!}..remove("pendingAction");
+  }
+
+  /// How long a change waits for the one before it on the same message.
+  static const _settling = Duration(seconds: 20);
+
+  /// Waits for Apple to confirm a change to [target] that the worker has only
+  /// handed over, as it takes one at a time (#447). The polls bring the
+  /// answer. Past [_settling] the row is left pending, and whoever waited is
+  /// turned away.
+  Future<void> _untilSettled(
+    Direct route,
+    String target,
+    bool Function() still,
+  ) async {
+    while (busy && !_closed) {
+      await _answer();
+    }
+    bool pending() =>
+        still() && chats[route]?[target]?["pendingAction"] != null;
+    if (!pending()) return;
+    var late = false;
+    final limit = Timer(_settling, () {
+      late = true;
+      _wake();
+    });
+    while (!late && pending()) {
+      await _answer();
+    }
+    limit.cancel();
   }
 
   /// Puts [message] in the chat as still sending, and keeps a [saved] copy
@@ -702,6 +745,12 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// Completes with the answer the worker is [busy] on.
   Future<void> _answer() => (_idle ??= Completer<void>()).future;
 
+  /// Has everything waiting for an [_answer] look again at what it waits for.
+  void _wake() {
+    _idle?.complete();
+    _idle = null;
+  }
+
   /// Runs a send or a change once every earlier one has had its answer, so
   /// what is tapped right behind another goes in order (#447).
   Future<bool> _inTurn(Future<bool> Function() send) {
@@ -744,9 +793,9 @@ class OpenBubblesNetwork extends ChangeNotifier {
     String? reaction,
   }) async {
     final bool Function() still = _stillFor(route);
-    bool ready() {
+    bool ready({bool soon = false}) {
       if (!still()) return false;
-      final Wire? row = chats[route]?[targetId];
+      final Wire? row = _target(route, targetId, soon: soon);
       if (row == null || !canRespond(row)) return false;
       return switch (action) {
         "reaction" => tapbacks.containsKey(reaction),
@@ -760,7 +809,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       };
     }
 
-    if (!ready()) return false;
+    if (!ready(soon: true)) return false;
     bool on() =>
         (chats[route]?[targetId]?["reactions"] as Wire?)?[route.sender] ==
         reaction;
@@ -775,9 +824,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (action == "edit") "text": text,
     };
     return await _inTurn(() async {
-      while (busy && !_closed) {
-        await _answer();
-      }
+      await _untilSettled(route, targetId, still);
       // Already as asked, as after a second tap: there is nothing to send.
       if (enable != null && ready() && on() == enable) return true;
       return await _requestWhenFree(action, fields, ready: ready);
@@ -959,8 +1006,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return false;
     } finally {
       busy = false;
-      _idle?.complete();
-      _idle = null;
+      _wake();
       if (!_closed && publish) notifyListeners();
       _drainResume();
     }
@@ -1001,6 +1047,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     _pendingResume = false;
     _reconnect?.cancel();
     _poll?.cancel();
+    _wake();
     notifyListeners();
     try {
       try {
@@ -1045,6 +1092,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     _closed = true;
     _reconnect?.cancel();
     _poll?.cancel();
+    _wake();
     super.dispose();
   }
 }
