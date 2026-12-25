@@ -577,6 +577,67 @@ struct Stale {
     rooms: std::collections::HashSet<OwnedRoomId>,
 }
 
+/// Where a /sync response goes once the SDK has it: to whoever watches the
+/// account data Loom keeps itself, and the rows to summarize again. The sync
+/// loop and a push's short sync both end in [`SyncNews::apply`]. Each sees
+/// responses the other never will, so neither takes anything from one by
+/// itself (#453).
+///
+/// To signal one more kind, add its sender here and its arm there. A room's
+/// own account data is in `response.rooms.joined[..].account_data`.
+#[derive(Clone)]
+struct SyncNews {
+    changes: tokio::sync::broadcast::Sender<Stale>,
+    hidden: tokio::sync::watch::Sender<Hidden>,
+    ignored: tokio::sync::watch::Sender<Muted>,
+    contacts_updates: tokio::sync::watch::Sender<u64>,
+}
+
+impl SyncNews {
+    fn apply(&self, response: &matrix_sdk::sync::SyncResponse) {
+        let rooms = &response.rooms;
+        let stale = Stale {
+            // Global account data (m.direct, pin order, bridge state) can
+            // change any row.
+            all: !response.account_data.is_empty(),
+            rooms: rooms
+                .joined
+                .keys()
+                .chain(rooms.left.keys())
+                .chain(rooms.invited.keys())
+                .chain(rooms.knocked.keys())
+                .cloned()
+                .collect(),
+        };
+        if stale.all || !stale.rooms.is_empty() {
+            let _ = self.changes.send(stale);
+        }
+        let mut contacts_touched = false;
+        for event in &response.account_data {
+            let kind = event.get_field::<String>("type").ok().flatten();
+            let content = || event.get_field::<serde_json::Value>("content").ok()?;
+            match kind.as_deref() {
+                Some(LoomClient::IGNORED) => {
+                    if let Some(content) = content() {
+                        LoomClient::replace_ignored(&self.ignored, &content);
+                    }
+                }
+                Some(LoomClient::HIDDEN) => {
+                    if let Some(content) = content() {
+                        LoomClient::merge_hidden(&self.hidden, &content);
+                    }
+                }
+                Some(contacts::BOOK) => contacts_touched = true,
+                _ => {}
+            }
+        }
+        if contacts_touched {
+            self.contacts_updates
+                .send_modify(|v| *v = v.wrapping_add(1));
+        }
+    }
+}
+
 /// How often the room list summarizes every room even when nothing marked
 /// them, for rules that depend on the clock.
 const FULL_REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
@@ -2070,10 +2131,7 @@ impl LoomClient {
         self.check_keys_once_synced();
         let wake = self.sync_wake.clone();
         let client = self.client.clone();
-        let changes = self.changes.clone();
-        let hidden = self.hidden.clone();
-        let ignored = self.ignored.clone();
-        let contacts_updates = self.contacts_updates.clone();
+        let news = self.sync_news();
         let mut queue_errors = client.send_queue().subscribe_errors();
         let mut check_queues = true;
         let outbox = self.outbox.clone();
@@ -2164,40 +2222,7 @@ impl LoomClient {
                 match res {
                     Ok(res) => {
                         since = Some(res.next_batch.clone());
-                        {
-                            let mut s = Stale::default();
-                            let r = &res.rooms;
-                            s.rooms.extend(
-                                r.joined
-                                    .keys()
-                                    .chain(r.left.keys())
-                                    .chain(r.invited.keys())
-                                    .chain(r.knocked.keys())
-                                    .cloned(),
-                            );
-                            // Global account data (m.direct, pin order,
-                            // bridge state) can change any row.
-                            s.all = !res.account_data.is_empty();
-                            if s.all || !s.rooms.is_empty() {
-                                let _ = changes.send(s);
-                            }
-                        }
-                        Self::sync_ignored(&ignored, &res);
-                        let mut contacts_touched = false;
-                        for event in &res.account_data {
-                            let event_type = event.get_field::<String>("type").ok().flatten();
-                            if event_type.as_deref() == Some(Self::HIDDEN)
-                                && let Ok(Some(content)) =
-                                    event.get_field::<serde_json::Value>("content")
-                            {
-                                Self::merge_hidden(&hidden, &content);
-                            } else if event_type.as_deref() == Some(contacts::BOOK) {
-                                contacts_touched = true;
-                            }
-                        }
-                        if contacts_touched {
-                            contacts_updates.send_modify(|v| *v = v.wrapping_add(1));
-                        }
+                        news.apply(&res);
                         // Recover pre-existing failures on start, then scan only
                         // after a recoverable failure or missed notifications.
                         loop {
@@ -2264,9 +2289,18 @@ impl LoomClient {
         .context("push sync timed out")?
         .sdk()?;
         // The loop never sees this response, and the next sync starts after
-        // it: an ignore list another device changed is taken here or missed.
-        Self::sync_ignored(&self.ignored, &response);
+        // it: what it says is taken here or missed.
+        self.sync_news().apply(&response);
         Ok(())
+    }
+
+    fn sync_news(&self) -> SyncNews {
+        SyncNews {
+            changes: self.changes.clone(),
+            hidden: self.hidden.clone(),
+            ignored: self.ignored.clone(),
+            contacts_updates: self.contacts_updates.clone(),
+        }
     }
 
     fn spawn(&self, fut: impl Future<Output = ()> + SendOutsideWasm + 'static) {

@@ -298,21 +298,6 @@ impl LoomClient {
         }
     }
 
-    /// Takes the `m.ignored_user_list` a /sync response carries, so every
-    /// sync, the loop's or a push's, keeps the list another device changed.
-    pub(crate) fn sync_ignored(
-        ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
-        response: &matrix_sdk::sync::SyncResponse,
-    ) {
-        for event in &response.account_data {
-            if event.get_field::<String>("type").ok().flatten().as_deref() == Some(Self::IGNORED)
-                && let Ok(Some(content)) = event.get_field::<serde_json::Value>("content")
-            {
-                Self::replace_ignored(ignored, &content);
-            }
-        }
-    }
-
     /// Takes the server's `m.ignored_user_list` content as the whole list.
     pub(crate) fn replace_ignored(
         ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
@@ -1260,6 +1245,83 @@ mod tests {
             .await;
         loom.catch_up().await.unwrap();
         assert_eq!(loom.ignored_users().await, ["@pest:loom.test"]);
+    }
+
+    /// A push's short sync on a client whose sync loop never runs. It is the
+    /// only one to see its response.
+    async fn push(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        loom: &LoomClient,
+        body: serde_json::Value,
+    ) {
+        let _sync = server
+            .mock_sync()
+            .respond_with_code_and_json(200, body)
+            .mount_as_scoped()
+            .await;
+        loom.catch_up().await.unwrap();
+    }
+
+    fn global(batch: &str, kind: &str, content: serde_json::Value) -> serde_json::Value {
+        json!({"next_batch": batch,
+            "account_data": {"events": [{"type": kind, "content": content}]}})
+    }
+
+    /// Messages deleted for this account on another device go at once, not
+    /// when the store is next read, which nothing here does (#453).
+    #[tokio::test]
+    async fn a_push_sync_takes_the_messages_another_device_deleted_for_me() {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let mut hidden = loom.hidden.subscribe();
+        let list = json!({"events": ["$gone"]});
+        push(&server, &loom, global("one", LoomClient::HIDDEN, list)).await;
+        assert!(hidden.has_changed().unwrap());
+        assert!(hidden.borrow_and_update().contains("$gone"));
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_push_sync_has_a_changed_address_book_read_again() {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let (tx, mut books) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_contacts_until(Default::default(), move |v| tx.send(v).is_ok())
+            .await
+            .unwrap();
+        let book = json!({"encrypted": {}});
+        push(&server, &loom, global("one", crate::contacts::BOOK, book)).await;
+        let told = tokio::time::timeout(std::time::Duration::from_secs(5), books.recv()).await;
+        assert!(told.expect("the contacts are read again").is_some());
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_push_sync_has_the_rows_it_changed_summarized_again() {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let mut changes = loom.changes.subscribe();
+        // Which chats are direct can change any row.
+        let direct = json!({"@friend:loom.test": ["!lounge:loom.test"]});
+        push(&server, &loom, global("one", "m.direct", direct)).await;
+        assert!(changes.try_recv().expect("told of the change").all);
+        // A message changes its own room's.
+        let message = json!({"type":"m.room.message","sender":"@friend:loom.test",
+            "event_id":"$a","origin_server_ts":10,
+            "content":{"msgtype":"m.text","body":"lunch?"}});
+        let joined = json!({"!lounge:loom.test": {"timeline": {"events": [message]}}});
+        let body = json!({"next_batch": "two", "rooms": {"join": joined}});
+        push(&server, &loom, body).await;
+        let stale = changes.try_recv().unwrap();
+        assert!(!stale.all);
+        assert!(stale.rooms.iter().eq(["!lounge:loom.test"]));
+        // Nothing new, nothing to say.
+        push(&server, &loom, json!({"next_batch": "three"})).await;
+        assert!(changes.try_recv().is_err());
+        loom.stop().await;
     }
 
     #[tokio::test]
