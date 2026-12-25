@@ -1415,6 +1415,286 @@ mod tests {
         until("lunch?").await;
     }
 
+    /// The unread counts the room list shows, as each room's name in its ID.
+    type Counts = std::collections::BTreeMap<String, u64>;
+
+    /// Follows the room list, for its unread counts.
+    async fn unread_counts(loom: &LoomClient) -> tokio::sync::mpsc::UnboundedReceiver<Counts> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rows| {
+            let name = |id: &str| id[1..id.find(':').unwrap()].to_owned();
+            let _ = tx.send(rows.iter().map(|r| (name(&r.id), r.unread)).collect());
+        })
+        .await
+        .unwrap();
+        rx
+    }
+
+    /// Waits until the room list shows exactly these unread counts.
+    async fn shows(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Counts>, want: &[(&str, u64)]) {
+        let want: Counts = want.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect();
+        let mut last = None;
+        let found = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                last = rx.recv().await;
+                if last.as_ref() == Some(&want) {
+                    break;
+                }
+            }
+        });
+        let found = found.await.is_ok();
+        assert!(found, "never showed {want:?}, last {last:?}");
+    }
+
+    fn text_event(id: &str, sender: &str, ts: u64) -> serde_json::Value {
+        json!({"type":"m.room.message","sender":sender,"event_id":id,
+            "origin_server_ts":ts,"content":{"msgtype":"m.text","body":"hi"}})
+    }
+
+    const PEST: &str = "@pest:loom.test";
+
+    /// "pesky" has two unread messages, both from the pest; "mixed" has one
+    /// of theirs between two of a friend's.
+    async fn two_unread_rooms(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        loom: &LoomClient,
+    ) {
+        let friend = "@friend:loom.test";
+        let body = json!({"next_batch": "one", "rooms": {"join": {
+            "!pesky:loom.test": {"timeline": {"events": [
+                text_event("$p1", PEST, 10), text_event("$p2", PEST, 20),
+            ]}},
+            "!mixed:loom.test": {"timeline": {"events": [
+                text_event("$m1", friend, 11), text_event("$m2", PEST, 12),
+                text_event("$m3", friend, 13),
+            ]}},
+        }}});
+        push(server, loom, body).await;
+    }
+
+    fn ignore_list(users: &[&str]) -> serde_json::Value {
+        let users: serde_json::Map<_, _> =
+            users.iter().map(|u| ((*u).to_owned(), json!({}))).collect();
+        json!({ "ignored_users": users })
+    }
+
+    /// What someone wrote stops counting as unread the moment they are
+    /// ignored, with no further message, and counts again if they are taken
+    /// off the list (#252).
+    #[tokio::test]
+    async fn an_ignored_persons_messages_are_not_unread() {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        two_unread_rooms(&server, &loom).await;
+        let mut rows = unread_counts(&loom).await;
+        shows(&mut rows, &[("pesky", 2), ("mixed", 3)]).await;
+        LoomClient::replace_ignored(&loom.ignored, &ignore_list(&[PEST]));
+        shows(&mut rows, &[("pesky", 0), ("mixed", 2)]).await;
+        LoomClient::replace_ignored(&loom.ignored, &ignore_list(&[]));
+        shows(&mut rows, &[("pesky", 2), ("mixed", 3)]).await;
+        loom.stop().await;
+    }
+
+    /// Once the server has the list, the SDK forgets every room's messages
+    /// but not how many were unread. What is left must not count the ignored
+    /// person again, whichever device made the change (#252).
+    #[tokio::test]
+    async fn an_ignored_persons_messages_stay_read_once_the_server_has_the_list() {
+        for here in [true, false] {
+            let server = crate::tests::own_server().await;
+            let client = server.client_builder().build().await;
+            let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+            two_unread_rooms(&server, &loom).await;
+            let mut rows = unread_counts(&loom).await;
+            shows(&mut rows, &[("pesky", 2), ("mixed", 3)]).await;
+            if here {
+                LoomClient::replace_ignored(&loom.ignored, &ignore_list(&[PEST]));
+                shows(&mut rows, &[("pesky", 0), ("mixed", 2)]).await;
+            }
+            let list = async |batch: &str, users: &[&str]| {
+                let event = json!({"type": LoomClient::IGNORED, "content": ignore_list(users)});
+                let body = json!({"next_batch": batch, "account_data": {"events": [event]}});
+                push(&server, &loom, body).await;
+                let id = matrix_sdk::ruma::room_id!("!mixed:loom.test");
+                let (cache, _keep) = client.event_cache().unwrap().room(id).await.unwrap();
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while !cache.events().await.unwrap().is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("the SDK forgets the messages");
+                let _ = loom.changes.send(crate::Stale {
+                    all: true,
+                    ..Default::default()
+                });
+            };
+            list("two", &[PEST]).await;
+            // The passes that follow all say so, not only the first.
+            for _ in 0..2 {
+                shows(&mut rows, &[("pesky", 0), ("mixed", 2)]).await;
+                let _ = loom.changes.send(crate::Stale {
+                    all: true,
+                    ..Default::default()
+                });
+            }
+            while rows.try_recv().is_ok() {}
+            let _ = loom.changes.send(crate::Stale {
+                all: true,
+                ..Default::default()
+            });
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), rows.recv());
+            let next = next.await.unwrap().unwrap();
+            assert_eq!((next["pesky"], next["mixed"]), (0, 2));
+            // Off the list again before anything was read or written.
+            list("three", &[]).await;
+            shows(&mut rows, &[("pesky", 2), ("mixed", 3)]).await;
+            // A new message has the SDK count what it knows, which is that.
+            let body = json!({"next_batch": "four", "rooms": {"join": {
+                "!pesky:loom.test": {"timeline": {"events": [text_event("$p3", PEST, 30)]}},
+            }}});
+            push(&server, &loom, body).await;
+            shows(&mut rows, &[("pesky", 1), ("mixed", 3)]).await;
+            loom.stop().await;
+        }
+    }
+
+    /// Loom counts an ignored person's unread messages by the SDK's own
+    /// rules, or taking them off the SDK's number would leave some or take
+    /// other people's.
+    #[tokio::test]
+    async fn an_ignored_persons_messages_are_counted_as_the_sdk_counts_them() {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let friend = "@friend:loom.test";
+        let event = |id: &str, kind: &str, content: serde_json::Value| {
+            json!({"type": kind, "sender": PEST, "event_id": id,
+                "origin_server_ts": 5, "content": content})
+        };
+        let edit = json!({"msgtype": "m.text", "body": "* hi", "m.new_content":
+            {"msgtype": "m.text", "body": "hi"},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$k1"}});
+        let reaction =
+            json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$k1", "key": "+1"}});
+        let mut deleted = event("$k6", "m.room.message", json!({}));
+        deleted["unsigned"] = json!({"redacted_because": event("$k7", "m.room.redaction",
+            json!({"redacts": "$k6"}))});
+        let mut topic = event("$k9", "m.room.topic", json!({"topic": "coins"}));
+        topic["state_key"] = json!("");
+        let poll = json!({"org.matrix.msc3381.poll.start": {
+            "question": {"org.matrix.msc1767.text": "Coins?"},
+            "answers": [{"id": "y", "org.matrix.msc1767.text": "Yes"}]}});
+        let sticker = json!({"body": "coin", "info": {}, "url": "mxc://loom.test/coin"});
+        let secret = json!({"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "coin",
+            "session_id": "coin", "sender_key": "coin", "device_id": "COIN"});
+        let receipt = json!({"type": "m.receipt", "content": {
+            "$s2": {"m.read": {me.as_str(): {"ts": 7}}}}});
+        let body = json!({"next_batch": "one", "rooms": {"join": {
+            "!kinds:loom.test": {"timeline": {"events": [
+                text_event("$k1", PEST, 1),
+                event("$k2", "m.sticker", sticker),
+                event("$k3", "org.matrix.msc3381.poll.start", poll),
+                event("$k4", "m.room.encrypted", secret),
+                event("$k5", "m.room.message", edit),
+                deleted,
+                event("$k8", "m.reaction", reaction),
+                topic,
+            ]}},
+            // Read up to what this account wrote itself.
+            "!own:loom.test": {"timeline": {"events": [
+                text_event("$o1", PEST, 1), text_event("$o2", &me, 2),
+                text_event("$o3", PEST, 3), text_event("$o4", friend, 4),
+            ]}},
+            // Read up to a message by someone else.
+            "!seen:loom.test": {"ephemeral": {"events": [receipt]}, "timeline": {"events": [
+                text_event("$s1", PEST, 1), text_event("$s2", friend, 2),
+                text_event("$s3", friend, 3), text_event("$s4", PEST, 4),
+            ]}},
+        }}});
+        push(&server, &loom, body).await;
+        let mut rows = unread_counts(&loom).await;
+        shows(&mut rows, &[("kinds", 4), ("own", 2), ("seen", 2)]).await;
+        for room in client.joined_rooms() {
+            let sdk = room.num_unread_messages();
+            assert_eq!(
+                sdk,
+                if room.room_id() == "!kinds:loom.test" {
+                    4
+                } else {
+                    2
+                }
+            );
+        }
+        LoomClient::replace_ignored(&loom.ignored, &ignore_list(&[PEST]));
+        shows(&mut rows, &[("kinds", 0), ("own", 1), ("seen", 1)]).await;
+        loom.stop().await;
+    }
+
+    /// A push brought the list another device changed while no room list was
+    /// open, so nothing here knows whose the unread messages were. The fill
+    /// asks for the newest ones, which the server gives without the ignored
+    /// person's, and the SDK counts again.
+    #[tokio::test]
+    async fn an_unread_count_nothing_explains_is_counted_again() {
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        two_unread_rooms(&server, &loom).await;
+        let (cache, _keep) = client
+            .event_cache()
+            .unwrap()
+            .room(matrix_sdk::ruma::room_id!("!mixed:loom.test"))
+            .await
+            .unwrap();
+        let mixed = loom.room("!mixed:loom.test").unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        tokio::time::timeout(wait, async {
+            while mixed.num_unread_messages() != 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let event = json!({"type": LoomClient::IGNORED, "content": ignore_list(&[PEST])});
+        let body = json!({"next_batch": "two", "account_data": {"events": [event]}});
+        push(&server, &loom, body).await;
+        tokio::time::timeout(wait, async {
+            while !cache.events().await.unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        for (room, chunk) in [
+            ("pesky", json!([])),
+            (
+                "mixed",
+                json!([
+                    text_event("$m3", "@friend:loom.test", 13),
+                    text_event("$m1", "@friend:loom.test", 11)
+                ]),
+            ),
+        ] {
+            Mock::given(path_regex(format!("{room}.*/messages$")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"start": "a", "chunk": chunk})),
+                )
+                .expect(1)
+                .mount(server.server())
+                .await;
+        }
+        let mut rows = unread_counts(&loom).await;
+        loom.fill_previews().await;
+        shows(&mut rows, &[("pesky", 0), ("mixed", 2)]).await;
+        // It is known now: nothing is asked for again.
+        loom.fill_previews().await;
+        loom.stop().await;
+    }
+
     #[tokio::test]
     /// Other people's events carry what an ignored person said and did: the
     /// message a reply quotes, and reactions (#252). Neither shows while

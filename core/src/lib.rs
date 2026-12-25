@@ -1126,6 +1126,8 @@ pub struct LoomClient {
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,
     fill: Arc<Mutex<FillState>>,
+    /// See [`unread_heard`].
+    unread: UnreadRooms,
     /// An OAuth session's record after its tokens were last renewed; None
     /// until then, and always for a session whose token never changes.
     pub(crate) tokens: signin::TokenKeeper,
@@ -1729,6 +1731,7 @@ impl LoomClient {
             contacts_updates,
             history: Default::default(),
             fill: Default::default(),
+            unread: Default::default(),
             resent: Default::default(),
             started_chats: Default::default(),
             tasks: Mutex::new(Vec::new()),
@@ -2354,6 +2357,7 @@ impl LoomClient {
         self.load_hidden().await;
         let mut hidden_changes = self.hidden.subscribe();
         let fill = self.fill.clone();
+        let unread = self.unread.clone();
         let sync_from = self.sync_from.clone();
         self.spawn_subscription(stop, async move {
             use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
@@ -2421,7 +2425,7 @@ impl LoomClient {
                     let listening = cached.as_ref().is_some_and(|(_, active)| *active);
                     let cached = cached.filter(|_| !all && !touched.contains(&id));
                     let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
-                    let spaces = &spaces;
+                    let (spaces, unread) = (&spaces, &unread);
                     async move {
                         let listening = listening
                             || match latest {
@@ -2432,7 +2436,9 @@ impl LoomClient {
                             };
                         let row = match cached {
                             Some((row, _)) => row,
-                            None => summarize_in(&room, accounts, spaces, muted, hidden).await,
+                            None => {
+                                summarize_in(&room, accounts, spaces, muted, hidden, unread).await
+                            }
                         };
                         (id, row, listening)
                     }
@@ -2561,7 +2567,8 @@ impl LoomClient {
         Ok(())
     }
 
-    /// For a room with no previewable latest event, fetches its newest
+    /// For a room with no previewable latest event, or whose unread count
+    /// nothing here explains (see [`unread_is_old`]), fetches its newest
     /// events once so the room list gets a preview and time without the
     /// room being opened. Gives up after [`FILL_TIMEOUT`]: the room then
     /// keeps an empty preview and counts as done, so one stuck room never
@@ -2584,7 +2591,9 @@ impl LoomClient {
         // no text.
         let muted = self.ignored.borrow().clone();
         let hidden = self.hidden.borrow().clone();
-        if local_bridge(room.room_id()).is_some() || has_preview(&room, &muted, &hidden).await {
+        if local_bridge(room.room_id()).is_some()
+            || has_preview(&room, &muted, &hidden).await && !unread_is_old(&room, &muted).await
+        {
             return Ok(());
         }
         {
@@ -2698,7 +2707,8 @@ impl LoomClient {
                 if !room.is_space()
                     && self.fill.lock().unwrap().can_fetch(room.room_id())
                     && (local_bridge(room.room_id()).is_none()
-                        && !has_preview(&room, &muted, &hidden).await
+                        && (!has_preview(&room, &muted, &hidden).await
+                            || unread_is_old(&room, &muted).await)
                         || is_alone(&room) && !room.are_members_synced())
                 {
                     todo.push(room.room_id().to_string());
@@ -5775,6 +5785,125 @@ fn is_poll_start(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool 
     matches!(kind, Some("org.matrix.msc3381.poll.start" | "m.poll.start"))
 }
 
+/// Who wrote a room's unread messages, from when the SDK last had them all.
+///
+/// It forgets every room's messages once the server has a changed ignore
+/// list, and keeps the number it had counted until the room has something
+/// new. By then only this says how many of them were an ignored person's.
+struct UnreadBy {
+    count: u64,
+    /// The message this account had read up to.
+    read: Option<matrix_sdk::ruma::OwnedEventId>,
+    by: HashMap<String, u64>,
+}
+
+type UnreadRooms = Arc<Mutex<HashMap<OwnedRoomId, UnreadBy>>>;
+
+impl UnreadBy {
+    fn count_by(&self, people: &Muted) -> u64 {
+        people.iter().filter_map(|user| self.by.get(user)).sum()
+    }
+}
+
+/// Who wrote this, if the SDK counts it as an unread message. Its own rule
+/// (`marks_as_unread`) is private; the tests hold the two together.
+fn unread_from(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<String> {
+    use matrix_sdk::ruma::events::{MessageLikeEventType as T, relation::RelationType};
+    use matrix_sdk_common::serde_helpers::extract_relation;
+    let raw = e.raw();
+    let kind = raw.get_field::<T>("type").ok().flatten()?;
+    let message = matches!(
+        kind,
+        T::Message
+            | T::PollStart
+            | T::UnstablePollStart
+            | T::PollEnd
+            | T::UnstablePollEnd
+            | T::RoomEncrypted
+            | T::RoomMessage
+            | T::Sticker
+    );
+    let edit = matches!(extract_relation(raw), Some((RelationType::Replacement, _)));
+    let unsigned = raw
+        .get_field::<serde_json::Value>("unsigned")
+        .ok()
+        .flatten();
+    let deleted = unsigned.is_some_and(|u| u["redacted_because"].is_object());
+    if !message || edit || deleted {
+        return None;
+    }
+    e.sender().map(|user| user.to_string())
+}
+
+/// The room's messages this account has not read, without those of anyone on
+/// its ignore list, whom the SDK counts too (#252).
+async fn unread_heard(room: &matrix_sdk::Room, muted: &Muted, unread: &UnreadRooms) -> u64 {
+    let count = room.num_unread_messages();
+    if count == 0 {
+        return 0;
+    }
+    let mut now = UnreadBy {
+        count: 0,
+        read: room.read_receipts().latest_active.map(|r| r.event_id),
+        by: HashMap::new(),
+    };
+    if let Some(ec) = room.client().event_cache()
+        && let Ok((cache, _keep)) = ec.room(room.room_id()).await
+    {
+        let me = room.own_user_id();
+        // Newest first, back to where the SDK stops: what was read last, or
+        // anything this account sent.
+        let read = |e: &matrix_sdk::deserialized_responses::TimelineEvent| {
+            let id = e.event_id();
+            let mine = e.sender().as_deref() == Some(me);
+            (id.is_some() && (mine || id == now.read.as_deref())).then_some(())
+        };
+        let (mut total, mut by) = (0, HashMap::new());
+        let _ = cache
+            .rfind_map_event_in_memory_by(|e| {
+                let end = read(e);
+                if end.is_none()
+                    && let Some(from) = unread_from(e)
+                {
+                    total += 1;
+                    *by.entry(from).or_default() += 1;
+                }
+                end
+            })
+            .await;
+        (now.count, now.by) = (total, by);
+    }
+    let mut unread = unread.lock().unwrap();
+    // The SDK has yet to count what just arrived.
+    if now.count >= count {
+        let heard = (now.count - now.count_by(muted)).min(count);
+        unread.insert(room.room_id().to_owned(), now);
+        return heard;
+    }
+    // It no longer has them all here.
+    let known = unread
+        .get(room.room_id())
+        .filter(|known| known.count == count && known.read == now.read)
+        .unwrap_or(&now);
+    count.saturating_sub(known.count_by(muted))
+}
+
+/// Whether the SDK's unread count of this room may be of messages by people
+/// ignored since, with none of them left here to tell. Fetching the newest
+/// ones has it count again.
+async fn unread_is_old(room: &matrix_sdk::Room, muted: &Muted) -> bool {
+    if muted.is_empty() || room.num_unread_messages() == 0 {
+        return false;
+    }
+    if let Some(ec) = room.client().event_cache()
+        && let Ok((cache, _keep)) = ec.room(room.room_id()).await
+    {
+        let any = cache.rfind_map_event_in_memory_by(|_| Some(())).await;
+        return matches!(any, Ok(None));
+    }
+    false
+}
+
 /// Preview of a cached event. Callers scan newest first.
 fn fallback(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Fallback> {
     let v = e.raw().deserialize_as::<serde_json::Value>().ok()?;
@@ -6216,19 +6345,21 @@ async fn summarize_without(
     hidden: &Hidden,
 ) -> RoomSummary {
     let spaces = Spaces::read(&room.client()).await;
-    summarize_in(room, accounts, &spaces, muted, hidden).await
+    summarize_in(room, accounts, &spaces, muted, hidden, &Default::default()).await
 }
 
 /// A room's row. `muted` is the account's ignore list: the preview, its
 /// sender and its time come from the newest event by anyone else, since the
 /// SDK's latest event still names an ignored person's message (#252). They
-/// pass over the `hidden` events the same way.
+/// pass over the `hidden` events the same way. `unread` is what
+/// [`unread_heard`] knows from one call to the next.
 async fn summarize_in(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
     spaces: &Spaces,
     muted: &Muted,
     hidden: &Hidden,
+    unread_rooms: &UnreadRooms,
 ) -> RoomSummary {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
@@ -6422,7 +6553,7 @@ async fn summarize_in(
         last_ts,
         last_read,
         order,
-        unread: room.num_unread_messages(),
+        unread: unread_heard(room, muted, unread_rooms).await,
         encrypted: room.encryption_state().is_encrypted(),
         network,
         // An on-device bridge that only made the room sent no event of its
