@@ -18,9 +18,11 @@ Arrival arrivalOf(Event e, Network network, Iterable<RoomSummary>? rooms) {
     return (through: network.label, how: "without a bridge");
   }
   final RoomSummary? room = rooms?.where((r) => r.id == e.roomId).firstOrNull;
-  // A network Loom doesn't know has the name its bridge gives it. Anyone in
-  // the room may have written that.
-  final String own = network == Network.bridge
+  // A network Loom doesn't know has the name its bridge gives it, if the core
+  // vouches for that bridge. In any other room a member may have written the
+  // name, so it is not repeated here, as in the chat's lock.
+  final String own =
+      network == Network.bridge && hostLabel(room?.bridgeHost) != null
       ? plainName(room?.bridgeName ?? "", max: 40)
       : "";
   return (

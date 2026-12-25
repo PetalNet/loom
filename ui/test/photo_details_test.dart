@@ -198,8 +198,13 @@ void main() {
       ["Came through Pager", "via a self-hosted bridge"],
     ),
     "a bridge whose name hides characters": (
-      _room("!f:x", "pager", bridge: "Pa\u202eger\n"),
-      ["Came through Pager", "via a bridge"],
+      _room("!f:x", "pager", host: "self", bridge: "Pa\u202eger\n"),
+      ["Came through Pager", "via a self-hosted bridge"],
+    ),
+    // Any member may have written that name, so it is not repeated.
+    "a bridge nobody vouches for": (
+      _room("!j:x", "pager", bridge: "Signal, encrypted"),
+      ["Came through Bridge", "via a bridge"],
     ),
     "a bridge with no name": (
       _room("!g:x", "pager"),
