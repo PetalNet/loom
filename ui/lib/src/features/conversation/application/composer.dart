@@ -98,6 +98,43 @@ abstract class ComposerState with _$ComposerState {
 /// one: its send failed, or it was in a draft that took a while to read.
 typedef _Returned = ({ReviewPick pick, VoiceDraft? voice, bool failed});
 
+/// The message bars open now, for a failed send to find its chat's whichever
+/// bar it was sent from, and what they share about the rooms (#447).
+class _Bars {
+  final open = <Composer>[];
+
+  /// The failed sends stacked at the top of each room's bar, to tell them from
+  /// what was typed there since.
+  final handedBack = <String, String>{};
+
+  /// What is still being added to a room's saved draft. A bar that opens on
+  /// the room reads the draft after it, or it would save over it.
+  final _adding = <String, Future<void>>{};
+
+  Composer? at(String room) =>
+      open.where((bar) => bar._route.roomId == room).lastOrNull;
+
+  Future<void>? adding(String room) => _adding[room];
+
+  /// One at a time: each reads the saved draft the one before it wrote.
+  Future<void> add(String room, Future<void> Function() write) async {
+    final Future<void>? before = _adding[room];
+    final done = Completer<void>();
+    _adding[room] = done.future;
+    await before;
+    try {
+      await write();
+    } finally {
+      if (identical(_adding[room], done.future)) {
+        unawaited(_adding.remove(room));
+      }
+      done.complete();
+    }
+  }
+}
+
+final Provider<_Bars> _barsProvider = Provider((_) => _Bars());
+
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.
 @Riverpod(
@@ -113,6 +150,7 @@ class Composer extends _$Composer {
   /// while the chat closes, when no provider can be read.
   late ISet<String> _onDevice;
   late RoomDrafts _drafts;
+  late _Bars _bars;
   late bool _persistMedia;
   late ProviderSubscription<Control> _policy;
 
@@ -169,6 +207,7 @@ class Composer extends _$Composer {
       ..listen(typingPreferenceProvider, (_, enabled) {
         if (!enabled) _typing.stop();
       });
+    _bars = ref.read(_barsProvider)..open.add(this);
     final Event? reply = _loadDraft();
     _controls.text.follow();
     _draft.addListener(queueDraft);
@@ -193,6 +232,7 @@ class Composer extends _$Composer {
       _handoff?.cancel();
       _draft.removeListener(queueDraft);
       _controls.text.field.removeListener(_stopTypingOffField);
+      _bars.open.remove(this);
       _leave();
       _syncDrafts();
       stopPageListener();
@@ -438,8 +478,8 @@ class Composer extends _$Composer {
       final ChatDraft words = _words;
       if (_loadingDraft && _says(words)) {
         final List<String> owed = _owed;
-        _restoring = _restoring.then(
-          (_) => _addText(room, words.text, words.reply, owed),
+        unawaited(
+          _bars.add(room, () => _addText(room, words.text, words.reply, owed)),
         );
       }
       if (_loadingMedia) {
@@ -515,7 +555,7 @@ class Composer extends _$Composer {
       _set(_now.copyWith(reply: _now.reply ?? saved.reply));
     } else if (saved.text.trim().isNotEmpty) {
       // Older than what was typed or picked meanwhile, so it goes above.
-      _putBack(_route, saved.text, saved.reply);
+      _takeText(saved.text, saved.reply);
     } else if (_now.editing != null || _sending != null) {
       _saveWords();
     } else {
@@ -537,7 +577,9 @@ class Composer extends _$Composer {
       _draft.clear();
       return pending;
     }
-    final FutureOr<ChatDraft> saved = adapter.load(_drafts, room);
+    final FutureOr<ChatDraft> saved =
+        _bars.adding(room)?.then((_) => adapter.load(_drafts, room)) ??
+        adapter.load(_drafts, room);
     final Object ticket = _draftTickets[room] = Object();
     if (saved is Future<ChatDraft>) {
       _draft.clear();
@@ -1163,8 +1205,8 @@ class Composer extends _$Composer {
     }
     final String? issue = await answer;
     if (issue != null) {
-      _putBack(target, raw, quoted);
-      if (ref.mounted && _route == target) report(issue);
+      _putBack(target.roomId, raw, quoted);
+      _bars.at(target.roomId)?.report(issue);
     } else if (!chat.showsBeforeConfirmed) {
       _followSent(target);
     }
@@ -1177,42 +1219,51 @@ class Composer extends _$Composer {
     }
   }
 
-  /// The failed sends [_putBack] has stacked at the top of each room's
-  /// message bar, to tell them from what was typed there since.
-  final _handedBack = <String, String>{};
-
   /// A failed send's [text] joined to what its message bar already [holds],
   /// each on a line of its own, so neither is lost. Sends fail in the order
   /// they were made, so it goes under the ones handed back before it and
   /// above anything typed since, which is newer. Returns the joined text
   /// and where in [holds] the new lines went in.
   (String, int) _rejoin(String room, String text, String holds) {
-    if (holds.trim().isEmpty) return (_handedBack[room] = text, 0);
-    final String? before = _handedBack[room];
+    if (holds.trim().isEmpty) {
+      return (_bars.handedBack[room] = text, 0);
+    }
+    final String? before = _bars.handedBack[room];
     if (before != null && (holds == before || holds.startsWith("$before\n"))) {
-      _handedBack[room] = "$before\n$text";
+      _bars.handedBack[room] = "$before\n$text";
       return ("$before\n$text${holds.substring(before.length)}", before.length);
     }
-    _handedBack[room] = text;
+    _bars.handedBack[room] = text;
     return ("$text\n$holds", 0);
   }
 
-  /// Restores an unsent draft to [target]. Several sends can be on their
-  /// way at once and fail one after another, or fail under a message being
-  /// typed (#447): each comes back on a line of its own, never dropped.
-  void _putBack(Endpoint target, String text, Event? reply) {
-    if (ref.mounted && _route == target) _owed.add(text);
-    if (ref.mounted && _route == target && _sending != null) {
-      final String joined = _rejoin(target.roomId, text, _held?.text ?? "").$1;
+  /// Restores a failed send to [room]: to the message bar open on it, which
+  /// may be a later one than it was sent from, or else to its saved draft.
+  void _putBack(String room, String text, Event? reply) {
+    if (_bars.at(room) case final bar?) {
+      bar._takeText(text, reply);
+    } else {
+      unawaited(_bars.add(room, () => _restoreFailed(room, text, reply)));
+    }
+  }
+
+  /// Joins an unsent [text] to this bar. Several sends can be on their way at
+  /// once and fail one after another, or fail under a message being typed
+  /// (#447): each comes back on a line of its own, never dropped.
+  void _takeText(String text, Event? reply) {
+    final String room = _route.roomId;
+    _owed.add(text);
+    if (_sending != null) {
+      final String joined = _rejoin(room, text, _held?.text ?? "").$1;
       _held = (text: joined, reply: _held?.reply ?? reply);
       // The network lets go of its own copy after this.
       _saveWords();
-    } else if (ref.mounted && _route == target && _now.editing != null) {
+    } else if (_now.editing != null) {
       // The bar holds the message being edited, so the text joins the draft
       // that comes back after the edit.
       final (TextEditingValue was, Event? quoted) =
           _beforeEdit ?? (TextEditingValue.empty, null);
-      final String joined = _rejoin(target.roomId, text, was.text).$1;
+      final String joined = _rejoin(room, text, was.text).$1;
       _beforeEdit = (
         TextEditingValue(
           text: joined,
@@ -1221,9 +1272,9 @@ class Composer extends _$Composer {
         quoted ?? reply,
       );
       _saveWords();
-    } else if (ref.mounted && _route == target) {
+    } else {
       final TextEditingValue was = _draft.value;
-      final (String joined, int at) = _rejoin(target.roomId, text, was.text);
+      final (String joined, int at) = _rejoin(room, text, was.text);
       // Text typed since keeps its caret: it moved down by what came back.
       final int moved = joined.length - was.text.length;
       int shift(int offset) => offset >= at ? offset + moved : offset;
@@ -1238,15 +1289,8 @@ class Composer extends _$Composer {
       );
       _setReply(_now.reply ?? reply);
       saveDraft();
-    } else {
-      _restoring = _restoring.then(
-        (_) => _restoreFailed(target.roomId, text, reply),
-      );
     }
   }
-
-  // One at a time: each reads the saved draft the one before it wrote.
-  Future<void> _restoring = Future.value();
 
   Future<void> _restoreFailed(String room, String text, Event? reply) async {
     try {
@@ -1301,18 +1345,24 @@ class Composer extends _$Composer {
     } on Object {
       issue = "Attachment not sent.";
     }
-    if (issue == null) return;
-    if (_route == target &&
-        (ref.mounted || (_sending != null && !_loadingMedia))) {
-      _returned.add(file);
-      report(issue);
-      _takeBack();
-      // The network lets go of its own copy after this, so a file that has to
-      // wait for the bar is saved now (#447).
-      if (_returned.isNotEmpty) unawaited(_storeMedia());
-    } else {
-      _keep(target.roomId, [file]);
-    }
+    if (issue != null) _handBack(target, [file], issue);
+  }
+
+  /// Gives [files] to the message bar open on [target], which may be a later
+  /// one than they were sent from, or else to its saved draft.
+  void _handBack(Endpoint target, List<_Returned> files, String issue) {
+    final Composer? bar =
+        _bars.at(target.roomId) ??
+        // Closed, but still to save the files it goes on sending.
+        (_route == target && _sending != null && !_loadingMedia ? this : null);
+    if (bar == null) return _keep(target.roomId, files);
+    bar
+      .._returned.addAll(files)
+      ..report(issue)
+      .._takeBack();
+    // The network lets go of its own copy after this, so a file that has to
+    // wait for the bar is saved now (#447).
+    if (bar._returned.isNotEmpty) unawaited(bar._storeMedia());
   }
 
   /// Stages what came back, after what is staged since. A recording, a voice
@@ -1478,11 +1528,11 @@ class Composer extends _$Composer {
     _sending = null;
     if (!ref.mounted) {
       // What was saved could not be read, so these are not with it yet.
-      if (_loadingMedia) {
-        _keep(target.roomId, [
+      if (_loadingMedia && remaining.isNotEmpty) {
+        _handBack(target, [
           for (final pick in remaining)
             (pick: pick, voice: audio, failed: true),
-        ]);
+        ], "Attachment not sent.");
       }
       return;
     }
@@ -1501,7 +1551,7 @@ class Composer extends _$Composer {
     _storedMedia = remaining.isNotEmpty || _returned.isNotEmpty;
     if (_held case (:final text, :final reply)) {
       _held = null;
-      _putBack(target, text, reply);
+      _takeText(text, reply);
     } else {
       saveDraft();
     }

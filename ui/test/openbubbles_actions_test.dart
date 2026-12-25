@@ -1073,6 +1073,99 @@ void main() {
       await run(t);
       check(names()).deepEquals(["c.pdf"]);
     });
+
+    /// Leaves the chat, does [meanwhile], and opens it again in the same run.
+    Future<void> reopen(WidgetTester t, [void Function()? meanwhile]) async {
+      final Conversation page = t.widget(find.byType(Conversation));
+      final NavigatorState navigator = t.state(find.byType(Navigator).first);
+      // The inbox stays under the chat, and goes on following the rooms.
+      final ProviderContainer app = ProviderScope.containerOf(
+        navigator.context,
+      );
+      final ProviderSubscription<Object?> inbox = app.listen(
+        unifiedRoomsProvider(app.read(currentSessionProvider)),
+        (_, _) {},
+      );
+      navigator.pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+      );
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(find.byType(Conversation)).findsNothing();
+      meanwhile?.call();
+      navigator.pushReplacement(MaterialPageRoute<void>(builder: (_) => page));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      inbox.close();
+    }
+
+    testWidgets("reaches the chat opened again since it was sent", (t) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await write(t, "Second thought");
+      await reopen(t);
+      check(bar(t)).equals("");
+      await t.enterText(find.byType(EditableText), "Still typing");
+      await t.pump(const Duration(seconds: 1));
+      chat.code = "offline";
+      gate.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      const all = "First thought\nSecond thought\nStill typing";
+      check(bar(t)).equals(all);
+      check(copies()).isEmpty();
+      await reopen(t);
+      check(bar(t)).equals(all);
+      await run(t);
+      check(bar(t)).equals(all);
+      check(sent(chat)).deepEquals(["First thought", "Second thought"]);
+    });
+
+    testWidgets("is not saved over by a chat opened as it comes back", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await reopen(t, () {
+        chat.code = "offline";
+        reading = Completer();
+        gate.complete();
+        Timer(const Duration(milliseconds: 500), () => reading!.complete());
+      });
+      check(bar(t)).equals("First thought");
+      await reopen(t);
+      check(bar(t)).equals("First thought");
+      await run(t);
+      check(bar(t)).equals("First thought");
+    });
+
+    testWidgets("with a file reaches the chat opened again since", (t) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await attach(t, ["a.pdf"], "The lease");
+      await reopen(t);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.enterText(find.byType(EditableText), "The keys");
+      await t.pump(const Duration(seconds: 1));
+      chat.code = "offline";
+      gate.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      final both = [("b.pdf", "The keys"), ("a.pdf", "The lease")];
+      @Dependencies([Composer])
+      List<(String, String)> staged() => [
+        for (final f in composer(t).staged()) (f.file.name, f.caption),
+      ];
+      check(staged()).deepEquals(both);
+      await reopen(t);
+      check(staged()).deepEquals(both);
+      check(sent(chat)).deepEquals(["a.pdf"]);
+    });
   });
 
   testWidgets("restored history is never presented as an uncertain send", (
