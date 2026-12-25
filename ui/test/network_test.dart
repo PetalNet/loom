@@ -70,6 +70,7 @@ void main() {
       "rcs": ("Google Messages", "google-messages.svg"),
       "sms": ("Google Messages", "google-messages.svg"),
       "androidsms": ("Google Messages", "google-messages.svg"),
+      "android-sms": ("Google Messages", "google-messages.svg"),
       "gvoice": ("Google Voice", "google-voice.svg"),
       "googlevoice": ("Google Voice", "google-voice.svg"),
       "googlechat": ("Google Chat", "google-chat.svg"),
@@ -92,6 +93,10 @@ void main() {
       "imessagego": ("iMessage", "imessage.png"),
       "imessagecloud": ("iMessage", "imessage.png"),
       "imsgbus": ("iMessage", "imessage.png"),
+      // mautrix-imessage says which of its ways to iMessage it uses.
+      "imessage-ios": ("iMessage", "imessage.png"),
+      "imessage-nosip": ("iMessage", "imessage.png"),
+      "imessage-sms": ("iMessage", "imessage.png"),
       "irc": ("IRC", "irc.svg"),
       "heisenbridge": ("IRC", "irc.svg"),
       // Beeper's own bridge repos.

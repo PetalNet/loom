@@ -1169,6 +1169,39 @@ void main() {
     }
   });
 
+  // #102: two of mautrix-imessage's protocol IDs are for bridges that send
+  // SMS, whatever network Loom files them under.
+  test("a bridge that sends SMS is never called end-to-end encrypted", () {
+    for (final network in ["imessage-sms", "android-sms", "iMessage-SMS"]) {
+      final NetworkPrivacy privacy = bridgedPrivacy(network);
+      check(because: network, privacy.seal).equals(NetworkSeal.never);
+      check(because: network, privacy.fact)
+        ..contains("SMS")
+        ..contains("not end-to-end encrypted");
+      final ChatTrust trust = chatTrust(
+        _room(network, host: "self"),
+        me: _me,
+        trust: _bridge,
+      );
+      check(because: network, trust.level).equals(TrustLevel.thirdParty);
+      // Carriers read a text, not the app the bridge is named for.
+      check(
+        because: network,
+        trust.title,
+      ).equals("Carriers can read this chat");
+      check(
+        because: network,
+        trust.summary,
+      ).contains("they are SMS, which is not end-to-end encrypted");
+    }
+    for (final network in ["imessage-ios", "imessage-nosip"]) {
+      check(
+        because: network,
+        bridgedPrivacy(network),
+      ).equals(bridgedPrivacy("imessage"));
+    }
+  });
+
   testWidgets("a first check that fails says so", (t) async {
     final session = _Session(null);
     await _pump(t, session, _room("matrix"));

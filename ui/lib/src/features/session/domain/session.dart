@@ -668,7 +668,8 @@ Network? _network(String id) => switch (id) {
   "googlemessages" ||
   "rcs" ||
   "sms" ||
-  "androidsms" => Network.messages,
+  "androidsms" ||
+  "android-sms" => Network.messages,
   "instagram" || "instagramgo" => Network.instagram,
   "discord" || "discordgo" => Network.discord,
   "facebook" || "facebookgo" || "meta" || "messenger" => Network.messenger,
@@ -684,7 +685,10 @@ Network? _network(String id) => switch (id) {
   "imessagecloud" ||
   "imsgbus" ||
   "bluebubbles" ||
-  "openbubbles" => Network.imessage,
+  "openbubbles" ||
+  "imessage-ios" ||
+  "imessage-nosip" ||
+  "imessage-sms" => Network.imessage,
   "snapchat" || "snapchatgo" || "snap" => Network.snapchat,
   "irc" || "heisenbridge" => Network.irc,
   "msteams" || "teams" || "teamswork" => Network.teams,

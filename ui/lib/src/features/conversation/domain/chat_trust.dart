@@ -238,11 +238,25 @@ NetworkPrivacy networkPrivacy(Network n) => switch (n) {
   ),
 };
 
+/// Whether the bridge to [network], the core's ID for it, sends SMS and
+/// nothing else, whatever its network's own app can do: mautrix-imessage
+/// gives such a bridge an ID of its own (#102).
+bool _onlyTexts(String network) {
+  final String id = network.toLowerCase();
+  return id.contains("imessage-sms") || id.contains("android-sms");
+}
+
 /// The facts about the far side of a bridge to [network], the core's ID for
 /// it. A bridged chat can take a way that the network's own app would mark:
-/// iMessage bridges fall back to SMS, and WhatsApp's Cloud API ends at a
-/// service Meta runs.
+/// some bridges only send SMS, iMessage bridges fall back to it, and
+/// WhatsApp's Cloud API ends at a service Meta runs.
 NetworkPrivacy bridgedPrivacy(String network) => switch (networkOf(network)) {
+  _ when _onlyTexts(network) => (
+    seal: NetworkSeal.never,
+    fact:
+        "This bridge sends SMS. Texts are not end-to-end encrypted, and "
+        "carriers can read them.",
+  ),
   Network.imessage => (
     seal: NetworkSeal.sometimes,
     fact:
@@ -619,6 +633,11 @@ ChatTrust chatTrust(
       "Readable by $home",
       "You run the bridge to $label, but this chat's Matrix room is not "
           "encrypted, so $home can read it on the way to your bridge.",
+    ),
+    "self" || "local" when _onlyTexts(room.network) => (
+      "Carriers can read this chat",
+      "Messages are encrypted from this device to a bridge you run. Past "
+          "the bridge they are SMS, which is not end-to-end encrypted.",
     ),
     "self" || "local" => (
       privacy.seal == NetworkSeal.sometimes
