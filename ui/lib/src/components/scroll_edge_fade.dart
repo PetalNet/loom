@@ -76,6 +76,11 @@ class ScrollEdgeFade extends StatelessWidget {
 
   static const _steps = 8;
 
+  /// How far the solid end runs past the scroll view's edge. An edge between
+  /// two device pixels only partly covers the pixel it crosses, while the
+  /// scroll view's clip fills it, so content would show there as a line.
+  static const _bleed = 1.0;
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
@@ -90,13 +95,14 @@ class ScrollEdgeFade extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color surface = Theme.of(context).scaffoldBackgroundColor;
     final bool bottom = this.bottom || clearance > 0 || overhang > 0;
-    final double solid = extent <= 0 ? 0.0 : clearance / extent;
+    final double height = extent + _bleed;
+    final double solid = (clearance + _bleed) / height;
     return Positioned(
-      top: bottom ? null : 0,
-      bottom: bottom ? -overhang : null,
+      top: bottom ? null : -_bleed,
+      bottom: bottom ? -overhang - _bleed : null,
       left: 0,
       right: 0,
-      height: extent,
+      height: height,
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(

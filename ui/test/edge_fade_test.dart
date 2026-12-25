@@ -1,5 +1,9 @@
+import "dart:typed_data";
+import "dart:ui" as ui;
+
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart";
+import "package:flutter/rendering.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -44,8 +48,8 @@ void main() {
     final session = MockLoom();
     await show(t, session, const Inbox());
     final Rect viewport = t.getRect(find.byType(CustomScrollView));
-    check(t.getRect(top).top).equals(viewport.top);
-    check(t.getRect(bottom).bottom).equals(viewport.bottom);
+    check(t.getRect(top).top).isLessThan(viewport.top);
+    check(t.getRect(bottom).bottom).isGreaterThan(viewport.bottom);
     await t.tap(find.byTooltip("Search"));
     await t.pumpAndSettle();
     check(find.byType(ScrollEdgeFade)).findsNothing();
@@ -66,14 +70,14 @@ void main() {
     final Finder list = find.byWidgetPredicate(
       (w) => w is CustomScrollView && w.reverse,
     );
-    check(t.getRect(top).top).equals(t.getRect(list).top);
+    check(t.getRect(top).top).isLessThan(t.getRect(list).top);
 
     // History runs on under the composer (Eli 12-05, #155), and the fade is
     // there at rest, not only once scrolled up: nothing pops in.
     final Rect composer = t.getRect(find.byType(TextField));
     check(t.getRect(list).bottom).isGreaterThan(composer.bottom);
     final Rect rest = t.getRect(bottom);
-    check(rest.bottom).equals(t.getRect(list).bottom);
+    check(rest.bottom).isGreaterThan(t.getRect(list).bottom);
     // At rest the newest message sits clear of the fade.
     final double newest = find
         .descendant(of: list, matching: find.byType(RichText))
@@ -166,7 +170,7 @@ void main() {
         );
         check(gone).isLessOrEqual(text.top + 6);
       }
-      check(ramp.bottom).equals(t.getRect(list).bottom);
+      check(ramp.bottom).isGreaterThan(t.getRect(list).bottom);
 
       // The bar is glass over that stretch: blurred, thinned at the top
       // edge but never transparent, and solid where the ramp ends.
@@ -196,6 +200,71 @@ void main() {
       await t.pumpAndSettle();
       check(scroll.offset).equals(before);
       if (id == "ines") check(before).equals(120);
+    });
+  }
+
+  // A fade's edge rarely lands on a whole device pixel. The list's clip fills
+  // the pixel it lands in, so a fade that only partly covers it leaves a line
+  // that comes and goes as messages scroll under it.
+  for (final bottom in [false, true]) {
+    testWidgets("no line shows at a fractional ${bottom ? "bottom" : "top"} "
+        "edge", (t) async {
+      const edge = 40.3;
+      final GlobalKey boundary = GlobalKey();
+      await t.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(scaffoldBackgroundColor: Colors.black),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ColoredBox(
+              color: Colors.black,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: bottom ? 0 : edge,
+                  bottom: bottom ? edge : 0,
+                ),
+                child: Stack(
+                  children: [
+                    ListView(
+                      children: const [
+                        ColoredBox(
+                          color: Colors.white,
+                          child: SizedBox(height: 2000),
+                        ),
+                      ],
+                    ),
+                    ScrollEdgeFade(extent: 20, bottom: bottom),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final (ByteData pixels, int width, int height) = (await t.runAsync(
+        () async {
+          final ui.Image image =
+              await (boundary.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary)
+                  .toImage();
+          final ByteData data = (await image.toByteData())!;
+          final (ByteData, int, int) result = (data, image.width, image.height);
+          image.dispose();
+          return result;
+        },
+      ))!;
+      // From well outside the edge inward, the content only ever brightens.
+      final List<int> rows = [
+        for (var i = 36; i < 62; i++)
+          pixels.getUint8(
+            ((bottom ? height - 1 - i : i) * width + width ~/ 2) * 4,
+          ),
+      ];
+      check(rows.first).equals(0);
+      check(rows.last).equals(255);
+      for (var i = 1; i < rows.length; i++) {
+        check(because: "$rows", rows[i]).isGreaterOrEqual(rows[i - 1]);
+      }
     });
   }
 
