@@ -27,11 +27,16 @@ class WeavePainter extends CustomPainter {
     this.breeze = 0,
     this.breezeStrength = 0,
     this.detail = 1,
+    this.tubeRadius = LoomKnot.tubeRadius,
   }) : assert(detail >= 1 && detail <= 3);
   final double progress;
 
   /// Offline export tessellation; ordinary app drawing retains its default.
   final int detail;
+
+  /// Half the thread's thickness, as a share of the knot's extent. Still
+  /// marks smaller than the splash draw it heavier (knot_weight.dart).
+  final double tubeRadius;
   final double circulation;
   final double breeze, breezeStrength;
   final Color ground;
@@ -60,7 +65,7 @@ class WeavePainter extends CustomPainter {
     if (colors.isEmpty) return;
     final _ThreadGuide guide = _guide(size);
     final mesh = ThreadMesh(radialSegments: 6 * detail);
-    final double radius = guide.extent * LoomKnot.tubeRadius;
+    final double radius = guide.extent * tubeRadius;
     final double shift = guide.entry * travel;
     final double gap = (radius + 5) * (1 - joined);
     final pieces = joined < 1 ? 5 : 1;
@@ -116,6 +121,7 @@ class WeavePainter extends CustomPainter {
   @override
   bool shouldRepaint(WeavePainter old) =>
       old.detail != detail ||
+      old.tubeRadius != tubeRadius ||
       old.progress != progress ||
       old.circulation != circulation ||
       old.breeze != breeze ||

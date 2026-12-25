@@ -3,20 +3,25 @@
 //
 //   LOOM_ICONS=. flutter test tool/render_icons.dart
 //
-// LOOM_ICONS is the ui/ directory to write into. The launcher, PWA and touch
-// icons draw the knot as the app does (WeavePainter). The favicons draw it as
-// a flat, thicker thread, so it still reads at 16 px. The Android silhouette
-// (notifications, themed icons) is one colour, so the strand below is cut
-// where another passes over it.
+// LOOM_ICONS is the ui/ directory to write into. The launcher, launch
+// screen, PWA and touch icons draw the knot as the app does (WeavePainter).
+// The favicons draw it as a flat thread, so it still reads at 16 px. The
+// Android silhouettes (notifications, themed icons) are one colour, so the
+// strand below is cut where another passes over it.
+//
+// Every one takes its thread's width from knotThread, for the size the knot
+// has on screen: in dp, so all densities of an icon share one drawing.
 import "dart:io";
 import "dart:math" as math;
 import "dart:typed_data";
 import "dart:ui" as ui;
 
+import "package:checks/checks.dart";
 import "package:flutter/painting.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/components/knot/knot_mesh.dart";
 import "package:loom_ui_shell/src/components/knot/knot_model.dart";
+import "package:loom_ui_shell/src/components/knot/knot_weight.dart";
 import "package:loom_ui_shell/src/components/knot/network_palette.dart";
 import "package:loom_ui_shell/src/components/knot/weave_painter.dart";
 
@@ -50,13 +55,15 @@ void fit(Canvas canvas, double size, double fill, Rect knot) {
     ..translate(-knot.center.dx, -knot.center.dy);
 }
 
-/// The knot as the app paints it.
-void paintKnot(Canvas canvas, double size, double fill) {
+/// The knot as the app paints it, for a canvas that is [dp] across on screen
+/// however many pixels it is rendered at.
+void paintKnot(Canvas canvas, double size, double fill, {required double dp}) {
   // WeavePainter's guide in a 1000 square: an extent of 660, centred 5 above
   // the middle.
   const square = 1000.0;
   const extent = 660.0;
-  final ui.Rect knot = bounds(LoomKnot.tubeRadius);
+  final double tubeRadius = knotThread(fill * dp) / 2;
+  final ui.Rect knot = bounds(tubeRadius);
   canvas.save();
   fit(canvas, size, fill, knot);
   canvas
@@ -67,17 +74,52 @@ void paintKnot(Canvas canvas, double size, double fill) {
     white,
     colors: loomThreadPalette,
     detail: 3,
+    tubeRadius: tubeRadius,
   ).paint(canvas, const Size.square(square));
   canvas.restore();
 }
 
-/// The width of the flat thread in the favicons, in knot units.
-const flatWidth = .09;
+/// How far the thread reaches from the middle of the knot, over the knot's
+/// longer side, for a knot [size] dp across.
+double reach(double size) {
+  final double radius = knotThread(size) / 2;
+  final ui.Rect knot = bounds(radius);
+  final double farthest = centreline
+      .map((p) => (p.xy - knot.center).distance)
+      .reduce(math.max);
+  return (farthest + radius) / math.max(knot.width, knot.height);
+}
 
-/// The width of the silhouette's thread, and the clearance either side of a
-/// strand where it passes over another, in knot units.
-const silhouetteWidth = .055;
-const silhouetteClearance = .018;
+/// The width of the flat thread in the favicons, in knot units. A tab shows
+/// every one of them 16 dp across; the 32 and 48 px files and the SVG are the
+/// same icon for denser screens, so they do not get a lighter thread.
+final double flatWidth = knotThread(16);
+
+/// The notification icon: 24 dp, the knot 22 of them. A cut is its
+/// `clearance` wide either side of the strand on top.
+///
+/// The thread is about 1.5 dp, lighter than knotThread's .085 for this size:
+/// the cuts take their room from the openings, and at 24 px a wider thread
+/// fills the small ones in.
+const double notificationFill = 22 / 24;
+const ({double clearance, double width}) silhouetteNotification = (
+  width: .07,
+  clearance: .026,
+);
+
+/// The launcher icon's canvas: 108 units, of which a 48 dp icon shows the
+/// middle 72, so the whole canvas is 72 dp across.
+const launcherFill = .56;
+const launcherDp = 72.0;
+
+/// The knot's share of the launch screen's icon.
+const launchFill = .56;
+
+/// The themed icon: the colour launcher knot's size, place and thread.
+final ({double clearance, double width}) silhouetteThemed = (
+  width: knotThread(launcherDp * launcherFill),
+  clearance: .022,
+);
 
 /// A band [width] wide along [centreline] from index [from] to [to].
 Path ribbon(int from, int to, double width) {
@@ -95,13 +137,12 @@ Path ribbon(int from, int to, double width) {
   return Path()..addPolygon([...left, ...right.reversed], true);
 }
 
-/// The knot as one colour: the thread [silhouetteWidth] wide, the strand
-/// below cut where another passes over it, along edges parallel to the
-/// strand on top.
-Path silhouette() {
+/// The knot as one colour: the thread [width] wide, the strand below cut
+/// [clearance] either side of another that passes over it, along edges
+/// parallel to the strand on top.
+Path silhouette({required double width, required double clearance}) {
   final int n = centreline.length - 1;
   Offset xy(int i) => centreline[i % n].xy;
-  const double width = silhouetteWidth;
   // Per crossing: the lower strand's index, how far along it the cut
   // reaches, in indices, and the band around the top strand to cut away.
   final cuts = <(int, int, Path)>[];
@@ -122,9 +163,12 @@ Path silhouette() {
       final double zj =
           centreline[j].z + (centreline[j + 1].z - centreline[j].z) * u;
       final (top, under) = zi > zj ? (i, j) : (j, i);
-      // Far enough along each strand to clear the other at this angle.
+      // How far along each strand the other covers it at this angle, and a
+      // little more for the curve. Any further would bite into a neighbour.
       final double sine = denominator.abs() / (r.distance * s.distance);
-      final double reach = 1.5 * (width + silhouetteClearance) / sine;
+      final double cosine = math.sqrt(math.max(0, 1 - sine * sine));
+      final double reach =
+          1.15 * (width / 2 + (width / 2 + clearance) * cosine) / sine;
       int span(int k) {
         var m = 1;
         while ((xy(k + m) - xy(k - m)).distance < 2 * reach) {
@@ -137,7 +181,7 @@ Path silhouette() {
       cuts.add((
         under,
         span(under),
-        ribbon(top - m, top + m, width + 2 * silhouetteClearance),
+        ribbon(top - m, top + m, width + 2 * clearance),
       ));
     }
   }
@@ -295,6 +339,33 @@ Uint8List ico(List<(int, Uint8List)> frames) {
       .takeBytes();
 }
 
+/// An Android vector [dp] across of the knot as a white silhouette.
+String vector(
+  String comment,
+  double dp,
+  double fill,
+  ({double width, double clearance}) thread,
+) {
+  final String size = number(dp);
+  final List<List<Offset>> parts = polygons(
+    silhouette(width: thread.width, clearance: thread.clearance),
+    .004,
+  );
+  return """
+<?xml version="1.0" encoding="utf-8"?>
+<!-- $comment
+     Rendered by tool/render_icons.dart. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="${size}dp" android:height="${size}dp"
+    android:viewportWidth="$size" android:viewportHeight="$size">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="${pathData(dp, fill, thread.width, parts, closed: true)}" />
+</vector>
+""";
+}
+
 void main() {
   final String? out = Platform.environment["LOOM_ICONS"];
 
@@ -306,11 +377,15 @@ void main() {
       void tile(Canvas c, double size, Color color) =>
           c.drawRect(Rect.fromLTWH(0, 0, size, size), Paint()..color = color);
 
-      // Android: the adaptive foreground, also the splash icon, and the
-      // legacy icon (a rounded white tile), per density. The knot reaches
-      // 0.53 of its longer side from its centre, so at 56% of the 108 dp
-      // canvas it stays inside the 66 dp safe circle (and ic_launcher_monochrome's
-      // inset matches it).
+      // Android, per density: the adaptive foreground, inside the 66 dp safe
+      // circle of its 108 dp canvas; the legacy icon, a rounded white tile;
+      // and the launch screens. From Android 12 the system draws that one
+      // 288 dp across and shows a circle of 192 dp; before, launch_background
+      // draws it at 144 dp. Both are clear behind, on splash_background,
+      // which has a light and a dark value.
+      check(108 * launcherFill * reach(launcherDp * launcherFill))
+          .isLessThan(66 / 2);
+      check(288 * launchFill * reach(288 * launchFill)).isLessThan(192 / 2);
       for (final (density, scale) in [
         ("mdpi", 1.0),
         ("hdpi", 1.5),
@@ -318,10 +393,14 @@ void main() {
         ("xxhdpi", 3.0),
         ("xxxhdpi", 4.0),
       ]) {
-        final res = "android/app/src/main/res/mipmap-$density";
+        const main = "android/app/src/main/res";
+        final res = "$main/mipmap-$density";
         write(
           "$res/ic_launcher_foreground.png",
-          await png((108 * scale).round(), (c, s) => paintKnot(c, s, .56)),
+          await png(
+            (108 * scale).round(),
+            (c, s) => paintKnot(c, s, launcherFill, dp: launcherDp),
+          ),
         );
         write(
           "$res/ic_launcher.png",
@@ -333,18 +412,33 @@ void main() {
               ),
               Paint()..color = white,
             );
-            paintKnot(c, s, .78);
+            paintKnot(c, s, .78, dp: 48);
           }),
         );
+        for (final (name, dp) in [
+          ("launch_knot", 288.0),
+          ("launch_knot_legacy", 144.0),
+        ]) {
+          write(
+            "$main/drawable-$density/$name.png",
+            await png(
+              (dp * scale).round(),
+              (c, s) => paintKnot(c, s, launchFill, dp: dp),
+            ),
+          );
+        }
       }
 
       // Web: the PWA icons, the maskable ones inside the safe zone (a circle
-      // 80% across), and the touch icon. Those two have a dark tile, and a
+      // 80% across), and the touch icon. A home screen shows the first 48 dp
+      // across whatever the file's size, the middle 48 of a maskable one's
+      // 60, and the touch icon at 60. Those two have a dark tile, and a
       // white one for browsers that prefer light (web/index.html).
+      check(.72 * reach(60 * .72)).isLessThan(.8 / 2);
       for (final size in [192, 512]) {
         write(
           "web/icons/Icon-$size.png",
-          await png(size, (c, s) => paintKnot(c, s, .92)),
+          await png(size, (c, s) => paintKnot(c, s, .92, dp: 48)),
         );
       }
       for (final (suffix, color) in [("", white), ("-dark", dark)]) {
@@ -353,7 +447,7 @@ void main() {
             "web/icons/Icon-maskable$suffix-$size.png",
             await png(size, (c, s) {
               tile(c, s, color);
-              paintKnot(c, s, .72);
+              paintKnot(c, s, .72, dp: 60);
             }),
           );
         }
@@ -361,7 +455,7 @@ void main() {
           "web/icons/apple-touch-icon$suffix.png",
           await png(180, (c, s) {
             tile(c, s, color);
-            paintKnot(c, s, .8);
+            paintKnot(c, s, .8, dp: 60);
           }),
         );
       }
@@ -394,24 +488,25 @@ ${strokes.join("\n")}
             .codeUnits,
       );
 
-      // Android: the white silhouette for notifications and, inset, themed
-      // icons.
+      // Android: the white silhouettes for notifications and themed icons.
       write(
         "android/app/src/main/res/drawable/loom_icon.xml",
-        """
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The Loom knot as a white silhouette, for notifications. Rendered by
-     tool/render_icons.dart. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="${pathData(24, 22 / 24, silhouetteWidth, polygons(silhouette(), .004), closed: true)}" />
-</vector>
-"""
-            .codeUnits,
+        vector(
+          "The Loom knot as a white silhouette, for notifications.",
+          24,
+          notificationFill,
+          silhouetteNotification,
+        ).codeUnits,
+      );
+      write(
+        "android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+        vector(
+          "The launcher's knot as a silhouette, for Android 13 themed icons: "
+          "the\n     colour knot's size, place and thread.",
+          108,
+          launcherFill,
+          silhouetteThemed,
+        ).codeUnits,
       );
     });
   });

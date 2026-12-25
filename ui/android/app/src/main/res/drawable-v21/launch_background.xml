@@ -6,5 +6,5 @@
         android:width="144dp"
         android:height="144dp"
         android:gravity="center"
-        android:drawable="@mipmap/ic_launcher_foreground" />
+        android:drawable="@drawable/launch_knot_legacy" />
 </layer-list>
