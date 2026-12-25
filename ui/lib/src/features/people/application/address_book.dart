@@ -906,8 +906,40 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> link(Contact main, Contact child) async {
-    store.link(main.id, child.id);
+    join(main.id, child.id);
     await commit();
+  }
+
+  /// Stages [child] as part of [main]; [commit] saves it. A contact edited by
+  /// hand shows only its own numbers and emails, so its list takes in the
+  /// other's. [child] keeps its own for when the two are separated.
+  void join(String main, String child) {
+    final String into = store.root(main);
+    final String from = store.root(child);
+    if (into == from) return;
+    if (store.get("edited/$into") != null ||
+        store.get("edited/$from") != null) {
+      final reach = <String, String>{};
+      for (final String handle in [...handles(into), ...handles(from)]) {
+        if (!handle.startsWith("tel:") && !handle.startsWith("mailto:")) {
+          continue;
+        }
+        reach.putIfAbsent(
+          mergeKey(handle) ?? handle.toLowerCase(),
+          () => handle.substring(handle.indexOf(":") + 1),
+        );
+      }
+      final Map<String, String> labels = {
+        ...handleLabels(from),
+        ...handleLabels(into),
+      };
+      store
+        ..put("edited/$into", reach.values.join("\n"))
+        ..put("labels/$into", labels.isEmpty ? null : jsonEncode(labels));
+    }
+    store.link(into, from);
+    // [handles] reads these, for the next one staged before the commit.
+    (members[into] ??= [into]).addAll(members.remove(from) ?? [from]);
   }
 
   /// Stages [userId], someone met only in group chats, as one of [main]'s

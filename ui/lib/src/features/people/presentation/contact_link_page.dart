@@ -194,7 +194,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
           .where((c) => _selectedCandidates.contains(c.id))
           .toList();
       for (final other in toAdd) {
-        book.store.link(id, other.id);
+        book.join(id, other.id);
       }
       for (final String roomId in _unlinkedRooms) {
         final String? source = book.sources[roomId];

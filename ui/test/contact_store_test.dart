@@ -224,6 +224,48 @@ void main() {
       }
     },
   );
+  test("combining an edited contact keeps both people's numbers", () async {
+    for (final String? edited in [null, "main", "one", "two"]) {
+      final book = AddressBook(MockLoom(), null, noLinks);
+      addTearDown(book.dispose);
+      book.store
+        ..phone("main", "Maya", ["tel:+15550001"])
+        ..phone("one", "Maya H", ["tel:+15550002"])
+        ..phone("two", "Maya L", ["mailto:maya@example.org"]);
+      if (edited != null) {
+        book.store
+          ..put("edited/$edited", "+15550009")
+          ..put("labels/$edited", '{"tel:+15550009":"work"}');
+      }
+      book
+        ..update([])
+        ..join("main", "one")
+        ..join("main", "two");
+      await book.commit();
+      final own = {
+        "main": "tel:+15550001",
+        "one": "tel:+15550002",
+        "two": "mailto:maya@example.org",
+      };
+      if (edited != null) own[edited] = "tel:+15550009";
+      check(
+        because: "$edited edited",
+        book.handles("main").toSet(),
+      ).deepEquals(own.values.toSet());
+      if (edited != null) {
+        check(book.handleLabels("main")).deepEquals({"tel:+15550009": "work"});
+      }
+      // Separated, each still has its own.
+      await book.split(book.cards.singleWhere((c) => c.id == "main"));
+      for (final id in ["one", "two"]) {
+        check(
+          because: "$edited edited",
+          book.handles(id),
+        ).deepEquals([own[id]]);
+      }
+      check(book.handles("main")).contains(own["main"]!);
+    }
+  });
   test(
     "shared numbers and matching display names do not merge phone contacts",
     () {
