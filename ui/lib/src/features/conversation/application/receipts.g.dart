@@ -40,6 +40,7 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
           ReceiptsProvider.$allTransitiveDependencies4,
           ReceiptsProvider.$allTransitiveDependencies5,
           ReceiptsProvider.$allTransitiveDependencies6,
+          ReceiptsProvider.$allTransitiveDependencies7,
         },
       );
 
@@ -52,7 +53,9 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   static final $allTransitiveDependencies4 =
       ShownTimelineProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 = chatFailingProvider;
-  static final $allTransitiveDependencies6 = newMessagesProvider;
+  static final $allTransitiveDependencies6 =
+      ChatFailingProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies7 = newMessagesProvider;
 
   @override
   String debugGetCreateSourceHash() => _$receiptsHash();

@@ -94,7 +94,8 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
         .read(networkRegistryProvider(_session))
         .adapters
         .firstWhere((a) => !a.deviceOnly);
-    final VoidCallback stop = matrix.chat.listenConnection(ref, (connected) {
+    final VoidCallback stop = matrix.chat.listenConnection(ref, (link) {
+      final connected = link == .connected;
       final bool before = _connected;
       _connected = connected;
       if (connected) _flushIn(const Duration(seconds: 1));

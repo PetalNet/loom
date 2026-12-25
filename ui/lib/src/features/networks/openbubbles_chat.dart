@@ -40,13 +40,18 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   apple.Wire? _row(Event event) =>
       network.chats[_direct(event.roomId)]?[event.id];
   @override
-  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report) {
+  VoidCallback listenConnection(Ref ref, ValueChanged<Link> report) {
     if (readOnly) return () {};
-    bool? previous;
+    Link? previous;
     void changed() {
-      if (previous == network.connected) return;
-      previous = network.connected;
-      report(network.connected);
+      final Link link = network.connected
+          ? .connected
+          : network.state["lifecycle"] == "connecting"
+          ? .reconnecting
+          : .offline;
+      if (previous == link) return;
+      previous = link;
+      report(link);
     }
 
     network.addListener(changed);

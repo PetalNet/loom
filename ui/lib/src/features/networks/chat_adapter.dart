@@ -29,6 +29,10 @@ final Provider<Map<String, Event>> pendingRepliesProvider = Provider(
   (ref) => {},
 );
 
+/// A network's connection. It is [reconnecting] only while a try to get it
+/// back is under way, and [offline] while waiting for the next one.
+enum Link { connected, offline, reconnecting }
+
 /// All actions resolve against the event's room or the selected composer
 /// destination. Unsupported operations must never fall through to a second
 /// transport.
@@ -43,7 +47,7 @@ abstract class ChatAdapter {
   String removalNotice(Network service);
   String get draftOwner;
   Widget? visibility(String room);
-  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report);
+  VoidCallback listenConnection(Ref ref, ValueChanged<Link> report);
   Future<bool> older(String room);
   FutureOr<ChatDraft> load(RoomDrafts cache, String room);
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);

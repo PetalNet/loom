@@ -41,7 +41,7 @@ Stream<String> monitorSync({
     final old = stream;
     stream = null;
     unawaited(old?.cancel().catchError((Object _) {}));
-    output.add("error: reconnecting");
+    output.add("error: lost the sync status");
     retry = Timer(Duration(seconds: delay), connect);
     delay = (delay * 2).clamp(1, 30);
   }

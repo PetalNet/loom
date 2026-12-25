@@ -40,7 +40,7 @@ void main() {
       check(statuses.last).equals("synced");
       sources.last.addError(StateError("private error details"));
       await t.pump();
-      check(statuses.last).equals("error: reconnecting");
+      check(statuses.last).equals("error: lost the sync status");
       await t.pump(const Duration(seconds: 1));
       check(sources).length.equals(9);
       unawaited(sub.cancel());

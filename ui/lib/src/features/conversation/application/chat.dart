@@ -94,21 +94,26 @@ ShownTimeline shownTimeline(Ref ref) {
   );
 }
 
-/// Whether the network the chat sends on has lost its connection.
+/// The connection of the network the chat sends on.
 @Riverpod(dependencies: [chatRoute])
-bool chatOffline(Ref ref) {
+NetworkConnection chatConnection(Ref ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
-  return ref.watch(connectionProvider(session, room).select((c) => c.offline));
+  final NetworkAdapter adapter = ref
+      .watch(networkRegistryProvider(session))
+      .forRoom(room);
+  return ref.watch(connectionProvider(session, adapter));
 }
 
+/// Whether that network has lost its connection.
+@Riverpod(dependencies: [chatConnection])
+bool chatOffline(Ref ref) =>
+    ref.watch(chatConnectionProvider.select((c) => c.offline));
+
 /// Whether that network's last status was a failure, lasting or not.
-@Riverpod(dependencies: [chatRoute])
-bool chatFailing(Ref ref) {
-  final LoomSession session = ref.watch(currentSessionProvider);
-  final String room = ref.watch(chatRouteProvider.select((r) => r.roomId));
-  return ref.watch(connectionProvider(session, room).select((c) => c.failing));
-}
+@Riverpod(dependencies: [chatConnection])
+bool chatFailing(Ref ref) =>
+    ref.watch(chatConnectionProvider.select((c) => c.failing));
 
 /// What the chat reads from its own rooms.
 typedef ChatRooms = ({

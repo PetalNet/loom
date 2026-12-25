@@ -8,15 +8,21 @@ part of 'offline.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
+/// One per network for as long as the session is open, so every chat opens
+/// knowing whether it is offline.
 
 @ProviderFor(Connection)
 final connectionProvider = ConnectionFamily._();
 
+/// One per network for as long as the session is open, so every chat opens
+/// knowing whether it is offline.
 final class ConnectionProvider
-    extends $NotifierProvider<Connection, RoomConnection> {
+    extends $NotifierProvider<Connection, NetworkConnection> {
+  /// One per network for as long as the session is open, so every chat opens
+  /// knowing whether it is offline.
   ConnectionProvider._({
     required ConnectionFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, NetworkAdapter) super.argument,
   }) : super(
          retry: null,
          name: r'connectionProvider',
@@ -40,10 +46,10 @@ final class ConnectionProvider
   Connection create() => Connection();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(RoomConnection value) {
+  Override overrideWithValue(NetworkConnection value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<RoomConnection>(value),
+      providerOverride: $SyncValueProvider<NetworkConnection>(value),
     );
   }
 
@@ -58,16 +64,19 @@ final class ConnectionProvider
   }
 }
 
-String _$connectionHash() => r'7693bf6d26d712b17a7360693c1ffc0635392e85';
+String _$connectionHash() => r'cdd78c4b04f62cea79c9cd5905a883528c147859';
+
+/// One per network for as long as the session is open, so every chat opens
+/// knowing whether it is offline.
 
 final class ConnectionFamily extends $Family
     with
         $ClassFamilyOverride<
           Connection,
-          RoomConnection,
-          RoomConnection,
-          RoomConnection,
-          (LoomSession, String)
+          NetworkConnection,
+          NetworkConnection,
+          NetworkConnection,
+          (LoomSession, NetworkAdapter)
         > {
   ConnectionFamily._()
     : super(
@@ -78,28 +87,34 @@ final class ConnectionFamily extends $Family
         isAutoDispose: true,
       );
 
-  ConnectionProvider call(LoomSession session, String roomId) =>
-      ConnectionProvider._(argument: (session, roomId), from: this);
+  /// One per network for as long as the session is open, so every chat opens
+  /// knowing whether it is offline.
+
+  ConnectionProvider call(LoomSession session, NetworkAdapter adapter) =>
+      ConnectionProvider._(argument: (session, adapter), from: this);
 
   @override
   String toString() => r'connectionProvider';
 }
 
-abstract class _$Connection extends $Notifier<RoomConnection> {
-  late final _$args = ref.$arg as (LoomSession, String);
-  LoomSession get session => _$args.$1;
-  String get roomId => _$args.$2;
+/// One per network for as long as the session is open, so every chat opens
+/// knowing whether it is offline.
 
-  RoomConnection build(LoomSession session, String roomId);
+abstract class _$Connection extends $Notifier<NetworkConnection> {
+  late final _$args = ref.$arg as (LoomSession, NetworkAdapter);
+  LoomSession get session => _$args.$1;
+  NetworkAdapter get adapter => _$args.$2;
+
+  NetworkConnection build(LoomSession session, NetworkAdapter adapter);
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<RoomConnection, RoomConnection>;
+    final ref = this.ref as $Ref<NetworkConnection, NetworkConnection>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<RoomConnection, RoomConnection>,
-              RoomConnection,
+              AnyNotifier<NetworkConnection, NetworkConnection>,
+              NetworkConnection,
               Object?,
               Object?
             >;

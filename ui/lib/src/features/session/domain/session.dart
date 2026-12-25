@@ -117,6 +117,11 @@ const staleKeys = "stale-keys";
 /// has stopped here too.
 const signedOut = "signed-out";
 
+/// The sync status while the core asks the server again after a failed sync.
+/// Between such tries the status is the failure, which also starts with
+/// "error": there is no connection in either.
+const reconnecting = "error: reconnecting";
+
 /// Whether sync stopped with [status] for good, until someone signs in again.
 bool syncEnded(String? status) => status == staleKeys || status == signedOut;
 

@@ -354,28 +354,34 @@ final class ShownTimelineProvider
 
 String _$shownTimelineHash() => r'167c9e993fcab6ad2566498b9ff71c6a396fc5f6';
 
-/// Whether the network the chat sends on has lost its connection.
+/// The connection of the network the chat sends on.
 
-@ProviderFor(chatOffline)
-final chatOfflineProvider = ChatOfflineProvider._();
+@ProviderFor(chatConnection)
+final chatConnectionProvider = ChatConnectionProvider._();
 
-/// Whether the network the chat sends on has lost its connection.
+/// The connection of the network the chat sends on.
 
-final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
-    with $Provider<bool> {
-  /// Whether the network the chat sends on has lost its connection.
-  ChatOfflineProvider._()
+final class ChatConnectionProvider
+    extends
+        $FunctionalProvider<
+          NetworkConnection,
+          NetworkConnection,
+          NetworkConnection
+        >
+    with $Provider<NetworkConnection> {
+  /// The connection of the network the chat sends on.
+  ChatConnectionProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'chatOfflineProvider',
+        name: r'chatConnectionProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[chatRouteProvider],
         $allTransitiveDependencies: <ProviderOrFamily>[
-          ChatOfflineProvider.$allTransitiveDependencies0,
-          ChatOfflineProvider.$allTransitiveDependencies1,
-          ChatOfflineProvider.$allTransitiveDependencies2,
+          ChatConnectionProvider.$allTransitiveDependencies0,
+          ChatConnectionProvider.$allTransitiveDependencies1,
+          ChatConnectionProvider.$allTransitiveDependencies2,
         ],
       );
 
@@ -384,6 +390,65 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
       ChatRouteProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       ChatRouteProvider.$allTransitiveDependencies1;
+
+  @override
+  String debugGetCreateSourceHash() => _$chatConnectionHash();
+
+  @$internal
+  @override
+  $ProviderElement<NetworkConnection> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  NetworkConnection create(Ref ref) {
+    return chatConnection(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(NetworkConnection value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<NetworkConnection>(value),
+    );
+  }
+}
+
+String _$chatConnectionHash() => r'278b1ac9cea84f88ec779b69e6274f12347d3b9c';
+
+/// Whether that network has lost its connection.
+
+@ProviderFor(chatOffline)
+final chatOfflineProvider = ChatOfflineProvider._();
+
+/// Whether that network has lost its connection.
+
+final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether that network has lost its connection.
+  ChatOfflineProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'chatOfflineProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[chatConnectionProvider],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ChatOfflineProvider.$allTransitiveDependencies0,
+          ChatOfflineProvider.$allTransitiveDependencies1,
+          ChatOfflineProvider.$allTransitiveDependencies2,
+          ChatOfflineProvider.$allTransitiveDependencies3,
+        },
+      );
+
+  static final $allTransitiveDependencies0 = chatConnectionProvider;
+  static final $allTransitiveDependencies1 =
+      ChatConnectionProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 =
+      ChatConnectionProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      ChatConnectionProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$chatOfflineHash();
@@ -407,7 +472,7 @@ final class ChatOfflineProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatOfflineHash() => r'8898d155d5d062baadffed6c6cd7e687619e8f30';
+String _$chatOfflineHash() => r'0e51b9beea9e5d1f89baf9affe696a20d25a3077';
 
 /// Whether that network's last status was a failure, lasting or not.
 
@@ -426,19 +491,22 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
         retry: null,
         name: r'chatFailingProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[chatRouteProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        dependencies: <ProviderOrFamily>[chatConnectionProvider],
+        $allTransitiveDependencies: <ProviderOrFamily>{
           ChatFailingProvider.$allTransitiveDependencies0,
           ChatFailingProvider.$allTransitiveDependencies1,
           ChatFailingProvider.$allTransitiveDependencies2,
-        ],
+          ChatFailingProvider.$allTransitiveDependencies3,
+        },
       );
 
-  static final $allTransitiveDependencies0 = chatRouteProvider;
+  static final $allTransitiveDependencies0 = chatConnectionProvider;
   static final $allTransitiveDependencies1 =
-      ChatRouteProvider.$allTransitiveDependencies0;
+      ChatConnectionProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
-      ChatRouteProvider.$allTransitiveDependencies1;
+      ChatConnectionProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      ChatConnectionProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$chatFailingHash();
@@ -462,7 +530,7 @@ final class ChatFailingProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$chatFailingHash() => r'8681298aa28528ff59d217ab0bab36f6c0f57313';
+String _$chatFailingHash() => r'd91385519f5f8c5c799404b26c8f73f0d5601c95';
 
 /// Another room's update (a message elsewhere, its unread count) leaves this
 /// as it was.

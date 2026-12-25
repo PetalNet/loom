@@ -30,6 +30,7 @@ import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
+import "../application/offline.dart";
 import "../application/presence.dart";
 import "trust_lock.dart";
 import "typing.dart";
@@ -41,7 +42,7 @@ import "typing.dart";
   chatRoute,
   shownRoom,
   chatRooms,
-  chatOffline,
+  chatConnection,
   networkNames,
   heard,
 ])
@@ -232,7 +233,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
   chatRoute,
   shownRoom,
   chatRooms,
-  chatOffline,
+  chatConnection,
   networkNames,
   heard,
 ])
@@ -276,7 +277,8 @@ class _HeaderStatus extends ConsumerWidget {
     final TextStyle style = type(12, FontWeight.w400, c.muted);
     // Connection trouble lives in the header, in the error colour (stock1,
     // 2), once it has lasted.
-    if (ref.watch(chatOfflineProvider)) {
+    final NetworkConnection connection = ref.watch(chatConnectionProvider);
+    if (connection.offline) {
       return Row(
         spacing: 4,
         children: [
@@ -286,7 +288,7 @@ class _HeaderStatus extends ConsumerWidget {
             color: Theme.of(c).colorScheme.error,
           ),
           Text(
-            "Offline · reconnecting",
+            connection.reconnecting ? "Reconnecting…" : "Offline",
             style: type(12, FontWeight.w400, Theme.of(c).colorScheme.error),
           ),
         ],

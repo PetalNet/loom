@@ -142,7 +142,7 @@ final class TimelineProvider
   }
 }
 
-String _$timelineHash() => r'bdb9085f8c01eb720bd0b8bd90f39e025a671fe6';
+String _$timelineHash() => r'03e81be73e9b7b086ec19ad079697c86e85af945';
 
 /// One room's timeline; the newest 60 events are cached for offline opening.
 

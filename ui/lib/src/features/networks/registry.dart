@@ -11,6 +11,7 @@ import "../inbox/data/room_list.dart";
 import "../openbubbles/application/contacts.dart";
 import "../openbubbles/application/network.dart";
 import "../openbubbles/application/unified_rooms.dart";
+import "../session/application/account.dart";
 import "../session/application/sync.dart";
 import "../session/domain/session.dart";
 import "../settings/application/control.dart";
@@ -118,6 +119,7 @@ class NetworkRegistry {
 /// local adapters own their state independently of the login's sync cache.
 final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
     Provider.autoDispose.family<NetworkRegistry, LoomSession>((ref, session) {
+      ref.retainSession(session);
       final Control prefs = ref.watch(
         controlProvider(session).select((p) => p),
       );

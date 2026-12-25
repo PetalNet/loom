@@ -652,6 +652,11 @@ async fn sync_once(
 /// starts another.
 pub const SIGNED_OUT: &str = "signed-out";
 
+/// The sync state while a /sync is on its way after one that failed. Between
+/// such tries the state is the last failure, which starts with "error" too:
+/// there is no connection in either.
+pub const RECONNECTING: &str = "error: reconnecting";
+
 /// How long a server is asked to end a session that is left either way. The
 /// SDK would otherwise retry its errors for many minutes.
 pub(crate) const GOODBYE: std::time::Duration = std::time::Duration::from_secs(15);
@@ -1732,6 +1737,7 @@ impl LoomClient {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
 
             let mut backoff = 1;
+            let mut reconnecting = false;
             let mut since: Option<String> = None;
             let mut refused = 0;
             let refusals = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1743,16 +1749,24 @@ impl LoomClient {
                     let sent = now_ms();
                     // Drop the expired request before releasing the lock.
                     // The SDK retains its last committed sync token.
+                    // After a failure the server is asked to answer at once:
+                    // a long poll would hide for 30 seconds that it is back.
+                    let (after, settings) = if reconnecting {
+                        let now = std::time::Duration::ZERO;
+                        (None, settings.clone().timeout(now))
+                    } else {
+                        (since.as_deref(), settings.clone())
+                    };
                     let res = matrix_sdk_common::timeout::timeout(
                         stale_keys::counting(
                             &refusals,
                             guarded_sync(
                                 &client,
                                 holder.as_deref(),
-                                since.as_deref(),
+                                after,
                                 &sync_from,
                                 &members,
-                                settings.clone(),
+                                settings,
                             ),
                         ),
                         SYNC_DEADLINE,
@@ -1849,6 +1863,7 @@ impl LoomClient {
                         let rooms = std::mem::take(&mut check_queues);
                         outbox.resume(&client, rooms).await;
                         backoff = 1;
+                        reconnecting = false;
                         note_synced(&status, &synced_at, sent);
                     }
                     Err(e) => {
@@ -1859,6 +1874,8 @@ impl LoomClient {
                             _ = wake.notified() => {},
                         }
                         backoff = (backoff * 2).min(30);
+                        reconnecting = true;
+                        status.send_replace(RECONNECTING.to_owned());
                     }
                 }
             }
@@ -6659,6 +6676,8 @@ mod tests {
             .unwrap();
         assert_eq!(second.recv().await.unwrap(), failed);
         tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(original.recv().await.unwrap(), crate::RECONNECTING);
+            assert_eq!(second.recv().await.unwrap(), crate::RECONNECTING);
             for _ in 0..2 {
                 assert_eq!(original.recv().await.unwrap(), "synced");
                 assert_eq!(second.recv().await.unwrap(), "synced");
@@ -6670,6 +6689,14 @@ mod tests {
             room_updates.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)
         ));
+        // Only the try after the failure asks for an answer at once.
+        let waits: Vec<_> = syncs_seen(&server)
+            .await
+            .into_iter()
+            .map(|(_, timeout)| timeout.unwrap())
+            .take(3)
+            .collect();
+        assert_eq!(waits, ["30000", "0", "30000"]);
         // The outbox, one worker and two observers, all owned by this account.
         assert_eq!(loom.tasks.lock().unwrap().len(), 4);
         loom.stop().await;

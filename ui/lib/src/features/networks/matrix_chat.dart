@@ -48,16 +48,18 @@ final class MatrixChatAdapter extends ChatAdapter {
   @override
   Widget? visibility(String room) => null;
   @override
-  VoidCallback listenConnection(Ref ref, ValueChanged<bool> report) {
+  VoidCallback listenConnection(Ref ref, ValueChanged<Link> report) {
     final ProviderSubscription<AsyncValue<String>> sub = ref.listen(
       syncStatusProvider(session),
       (_, sync) {
-        if (sync.hasError ||
+        if (sync.value == reconnecting) {
+          report(.reconnecting);
+        } else if (sync.hasError ||
             sync.value == "terminated" ||
             (sync.value?.startsWith("error") ?? false)) {
-          report(false);
+          report(.offline);
         } else if (!sync.isLoading) {
-          report(true);
+          report(.connected);
         }
       },
       fireImmediately: true,

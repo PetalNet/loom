@@ -155,6 +155,7 @@ class Conversation extends HookConsumerWidget {
   shownTimeline,
   chatRooms,
   chatOffline,
+  chatConnection,
   networkNames,
   chatAdapter,
   chatControls,

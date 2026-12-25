@@ -74,9 +74,9 @@ class Timeline extends _$Timeline {
     // A chat that failed to load is read again once its network is back.
     var built = false;
     ref.onDispose(
-      adapter.chat.listenConnection(ref, (connected) {
+      adapter.chat.listenConnection(ref, (link) {
         // The current status is reported before build returns.
-        if (built && connected && state.hasError) ref.invalidateSelf();
+        if (built && link == .connected && state.hasError) ref.invalidateSelf();
       }),
     );
     built = true;

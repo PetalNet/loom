@@ -23,8 +23,13 @@ import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
 import "../features/conversation/application/codes.dart";
+import "../features/conversation/application/offline.dart";
 import "../features/networks/registry.dart"
-    show roomMapProvider, unifiedRoomsProvider;
+    show
+        NetworkAdapter,
+        networkRegistryProvider,
+        roomMapProvider,
+        unifiedRoomsProvider;
 import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
@@ -316,6 +321,11 @@ class _Started extends HookConsumerWidget {
       unifiedRoomsProvider(session),
     );
     final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
+    // Followed from the start, so a chat opened offline knows that it is.
+    for (final NetworkAdapter adapter
+        in ref.watch(networkRegistryProvider(session)).adapters) {
+      ref.listen(connectionProvider(session, adapter), (_, _) {});
+    }
     final bool missing =
         room != null &&
         !room!.startsWith("local:") &&
