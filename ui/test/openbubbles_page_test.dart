@@ -393,6 +393,45 @@ void main() {
       check(row).findsNothing();
     });
 
+    testWidgets("can finish once transcripts could not be deleted", (t) async {
+      final FakeSpeech speech =
+          await FakeSpeech.create(saved: {"a" * 64: "saved"})
+            ..stuck = true;
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await confirm(t);
+      await t.pumpAndSettle();
+      // The page is left and opened again.
+      await t.pumpWidget(const SizedBox());
+      await page(t, transcripts: speech.transcripts);
+      check(row).findsOne();
+      check(find.textContaining("transcripts are still on this phone"))
+          .findsOne();
+      speech.stuck = false;
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(speech.saved).isEmpty();
+      check(row).findsNothing();
+    });
+
+    testWidgets("asks again about a transcript made meanwhile", (t) async {
+      final FakeSpeech speech = await FakeSpeech.create();
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      speech.saved["a" * 64] = "saved";
+      await t.tap(find.text("Sign out"));
+      await t.pumpAndSettle();
+      check(calls).isEmpty();
+      check(speech.saved).isNotEmpty();
+      check(find.textContaining("transcripts are removed too")).findsOne();
+      await t.tap(find.text("Sign out"));
+      await t.pumpAndSettle();
+      check(speech.saved).isEmpty();
+      check(calls).deepEquals(["signOut"]);
+    });
+
     testWidgets("slides its messages in and out", (t) async {
       erases = false;
       await page(t);

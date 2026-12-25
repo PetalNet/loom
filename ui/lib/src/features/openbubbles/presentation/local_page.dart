@@ -234,12 +234,15 @@ class _EngineSetupState extends State<_EngineSetup> {
 /// it stands apart from both.
 class _SignOut extends HookConsumerWidget {
   const new();
+  static const _transcripts = "Voice note transcripts are";
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
     final ValueNotifier<bool> saved = useState(false);
-    final ValueNotifier<String?> failed = useState(null);
+    final ValueNotifier<String?> failed = useState(
+      ref.read(transcriptsProvider)?.leftover ?? false ? _transcripts : null,
+    );
     final ValueNotifier<bool> leaving = useState(false);
     // What is in memory for certain. Setup can be under way with nothing
     // signed in yet, and after a restart there may be a login nothing here
@@ -260,22 +263,25 @@ class _SignOut extends HookConsumerWidget {
     final bool here =
         known || saved.value || failed.value != null || n.signingOut;
 
+    /// Asks first, also about the transcripts if there are [any].
+    Future<bool> confirmed({required bool any}) => c.confirm(
+      title: "Sign out of iMessage?",
+      action: "Sign out",
+      icon: Symbols.logout_rounded,
+      network: Network.imessage,
+      note:
+          "Your Apple sign-in, registration, saved messages, imported history and iMessage drafts are removed from this phone. Your Matrix account stays signed in.${any ? " Voice note transcripts are removed too, including those of your Matrix chats." : ""}",
+    );
+
     Future<void> signOut() async {
       final Transcripts? transcripts = ref.read(transcriptsProvider);
       // Saved under hashes, so iMessage's can't be told from the others.
-      final words = await transcripts?.any() ?? false
-          ? " Voice note transcripts are removed too, including those of your Matrix chats."
-          : "";
-      if (!c.mounted) return;
-      if (!await c.confirm(
-        title: "Sign out of iMessage?",
-        action: "Sign out",
-        icon: Symbols.logout_rounded,
-        network: Network.imessage,
-        note:
-            "Your Apple sign-in, registration, saved messages, imported history and iMessage drafts are removed from this phone. Your Matrix account stays signed in.$words",
-      )) {
-        return;
+      bool any = await transcripts?.any() ?? false;
+      if (!c.mounted || !await confirmed(any: any)) return;
+      // One may have been made while the question was open.
+      if (!any && (await transcripts?.any() ?? false)) {
+        any = true;
+        if (!c.mounted || !await confirmed(any: any)) return;
       }
       if (c.mounted) {
         failed.value = null;
@@ -286,8 +292,8 @@ class _SignOut extends HookConsumerWidget {
         await n.signOut();
         if (c.mounted) saved.value = false;
         // Only now, so that a failed sign-out costs no Matrix chat anything.
-        left = "Voice note transcripts are";
-        await transcripts?.clear();
+        left = _transcripts;
+        if (any || (transcripts?.leftover ?? false)) await transcripts?.clear();
       } on Object {
         if (c.mounted) failed.value = left;
       } finally {

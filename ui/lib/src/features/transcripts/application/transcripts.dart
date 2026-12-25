@@ -95,12 +95,15 @@ class Transcripts extends ChangeNotifier {
       },
     );
     if (_on) unawaited(_checkModel());
+    // The last run was asked to, and couldn't.
+    if (leftover) clear().ignore();
   }
 
   static const _onKey = "transcripts.on";
   static const _autoKey = "transcripts.auto";
   static const _hintKey = "transcripts.hintDismissed";
   static const _riskKey = "transcripts.unfinished";
+  static const _leftKey = "transcripts.leftover";
 
   /// Longer notes wait to be asked for.
   static const int _autoLimitMs = 15 * 60 * 1000;
@@ -236,8 +239,13 @@ class Transcripts extends ChangeNotifier {
     }
   }
 
+  /// Whether [clear] was asked for and has yet to work. The next start tries
+  /// it again.
+  bool get leftover => _prefs?.getBool(_leftKey) ?? false;
+
   /// Forgets every transcript, as on sign-out.
   Future<void> clear() async {
+    await _prefs?.setBool(_leftKey, true);
     _stop();
     await _idle;
     for (final NoteTranscript note in _notes.values) {
@@ -249,6 +257,7 @@ class Transcripts extends ChangeNotifier {
     }
     await _prefs?.remove(_riskKey);
     await _platform.store.clear();
+    await _prefs?.remove(_leftKey);
   }
 
   /// Call [leave] when the note goes off screen.
