@@ -304,6 +304,11 @@ pub struct RoomSummary {
     pub locations: bool,
     /// A message can have a thread under it (#236).
     pub threads: bool,
+    /// Polls can be started (#237), ended before their time, and keep their
+    /// results until they end.
+    pub polls: bool,
+    pub poll_ends: bool,
+    pub hidden_polls: bool,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -321,6 +326,10 @@ pub struct RoomFeatures {
     pub deletes: bool,
     pub locations: bool,
     pub threads: bool,
+    pub polls: bool,
+    /// Ending a poll, and one that keeps its results until then.
+    pub poll_ends: bool,
+    pub hidden_polls: bool,
 }
 
 impl RoomFeatures {
@@ -332,6 +341,9 @@ impl RoomFeatures {
         deletes: true,
         locations: true,
         threads: true,
+        polls: true,
+        poll_ends: true,
+        hidden_polls: true,
     };
 
     /// From the content of each `com.beeper.room_features` state event.
@@ -353,6 +365,9 @@ impl RoomFeatures {
             deletes: has(&c["delete"]),
             locations: has(&c["location_message"]),
             threads: has(&c["thread"]),
+            polls: has(&c["poll"]),
+            poll_ends: has(&c["poll_end"]),
+            hidden_polls: has(&c["poll_hidden_votes"]),
         }
     }
 }
@@ -3065,6 +3080,30 @@ impl LoomClient {
         Ok(())
     }
 
+    /// Starts a poll (#237): `answers` in order, of which a person may choose
+    /// up to `max_selections`. One that is not `disclosed` keeps its results
+    /// until it ends.
+    pub async fn send_poll(
+        &self,
+        view: impl Into<ChatView<'_>>,
+        question: &str,
+        answers: &[String],
+        max_selections: u32,
+        disclosed: bool,
+    ) -> Result<()> {
+        use matrix_sdk::ruma::events::room::message::RelationWithoutReplacement;
+        let mut poll = polls::new_poll(question, answers, max_selections, disclosed)?;
+        let view = view.into();
+        poll.relates_to = match self.relation_in(view).await? {
+            Some(Relation::Thread(thread)) => Some(RelationWithoutReplacement::Thread(thread)),
+            _ => None,
+        };
+        let content =
+            matrix_sdk::ruma::events::AnyMessageLikeEventContent::UnstablePollStart(poll.into());
+        self.timeline(view.room).await?.send(content).await.sdk()?;
+        Ok(())
+    }
+
     /// Unlocks secret storage with the recovery key: imports cross-signing
     /// keys and the key backup, so history from other devices decrypts.
     pub async fn recover(&self, recovery_key: &str) -> Result<()> {
@@ -4051,8 +4090,8 @@ pub(crate) async fn polls_of(
     })
 }
 
-/// The most answers of a poll that are drawn: the limit MSC3381 sets.
-const POLL_ANSWERS: usize = 20;
+/// The most answers a poll has: the limit MSC3381 sets.
+pub(crate) const POLL_ANSWERS: usize = 20;
 /// The most characters of a poll's question and of one of its answers that
 /// are drawn. An event holds far more than a bubble should.
 const POLL_QUESTION: usize = 500;
@@ -6198,6 +6237,9 @@ async fn summarize_in(
         deletes: features.deletes,
         locations: features.locations,
         threads: features.threads,
+        polls: features.polls,
+        poll_ends: features.poll_ends,
+        hidden_polls: features.hidden_polls,
     };
     if !row.invite {
         return row;
@@ -12298,15 +12340,25 @@ mod tests {
                 deletes: false,
                 locations: false,
                 threads: false,
+                polls: false,
+                poll_ends: false,
+                hidden_polls: false,
             }
         );
         let rich = json!({"formatting": {"bold": 2, "italic": 1, "header": -1},
-            "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1, "thread": 2});
+            "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1, "thread": 2,
+            "poll": 2, "poll_end": 1, "poll_hidden_votes": 2});
         assert_eq!(RoomFeatures::of([&rich]), RoomFeatures::MATRIX);
         // Threads (#236), at each of mautrix's levels.
         for (level, threads) in [(-2, false), (-1, false), (0, false), (1, true), (2, true)] {
             let features = RoomFeatures::of([&json!({"reply": 2, "thread": level})]);
             assert_eq!(features.threads, threads, "level {level}");
+        }
+        // Polls (#237), whose end and hidden results a network may lack.
+        for (level, polls) in [(-2, false), (-1, false), (0, false), (1, true), (2, true)] {
+            let features = RoomFeatures::of([&json!({"poll": level, "poll_max_options": 12})]);
+            assert_eq!(features.polls, polls, "level {level}");
+            assert!(!features.poll_ends && !features.hidden_polls);
         }
         // Dropped or rejected is not support, for a format or an action.
         let dropped = json!({"formatting": {"bold": -1, "italic": 0},
@@ -12321,6 +12373,9 @@ mod tests {
                 deletes: false,
                 locations: false,
                 threads: false,
+                polls: false,
+                poll_ends: false,
+                hidden_polls: false,
             }
         );
     }

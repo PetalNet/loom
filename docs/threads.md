@@ -79,8 +79,9 @@ Three limits:
   nothing tells the device that they exist. Opened from its original in the
   chat, a thread has them all.
 
-Left out for now: following threads, the Unread Threads list, Also send to
-chat, and starting a poll in a thread.
+Left out for now: following threads, the Unread Threads list and Also send to
+chat. `send_poll` starts a poll in a thread when it is given one, which no
+screen does yet.
 
 ## For the thread view
 

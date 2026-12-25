@@ -116,6 +116,9 @@ pub enum ItemAction {
     /// Votes in a poll for these answer IDs, replacing this account's
     /// earlier vote; none takes the vote back.
     Vote(Vec<String>),
+    /// Ends a poll this account started or, as someone who may delete other
+    /// people's messages, anyone's.
+    EndPoll,
     Read {
         private: bool,
     },
@@ -289,6 +292,26 @@ impl LoomClient {
                     .sdk()?;
                 Ok(true)
             }
+            ItemAction::EndPoll => {
+                use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent as End;
+                let room = self.room(room_id)?;
+                let polls = crate::polls_of(&room, &self.held_events(view).await?).await;
+                let me = self.client.user_id();
+                let (_, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
+                ensure!(!tally.ended, "this poll has ended");
+                ensure!(
+                    event.is_own() || self.room_powers(room_id).await?.can_delete_others,
+                    "only whoever started this poll or a moderator can end it"
+                );
+                // Not queued: a queued end has no row to say that it failed,
+                // and the poll would go on without anyone knowing.
+                let poll = event.event_id().context("not sent yet")?;
+                room.send(End::new("The poll has ended", poll.to_owned()))
+                    .with_request_config(matrix_sdk::config::RequestConfig::short_retry())
+                    .await
+                    .sdk()?;
+                Ok(true)
+            }
             ItemAction::Read { private } => Ok(view_tl
                 .send_single_receipt(
                     if private {
@@ -309,14 +332,16 @@ impl LoomClient {
                     return Ok(true);
                 }
                 let target = remote()?;
+                let content = event.content();
                 ensure!(
-                    event.content().as_message().is_some(),
+                    content.as_message().is_some() || content.is_poll(),
                     "only messages can be re-sent"
                 );
                 // The copy keeps the original content (reply relation,
                 // mentions, media) and carries mautrix's retry marker, so
                 // every device and every restart sees it was re-sent.
                 let raw = event.original_json().context("no original event")?;
+                let kind: String = raw.get_field("type")?.context("no type")?;
                 let mut content: serde_json::Value =
                     raw.get_field("content")?.context("no content")?;
                 content[crate::bridged::RETRY] =
@@ -327,7 +352,7 @@ impl LoomClient {
                     .send_queue()
                     .send_raw(
                         matrix_sdk::ruma::serde::Raw::new(&content)?.cast_unchecked(),
-                        "m.room.message".to_owned(),
+                        kind,
                     )
                     .await
                     .sdk()?;

@@ -77,7 +77,7 @@ fn dated(
     created_at: u64,
 ) -> Result<Option<Raw<AnyMessageLikeEventContent>>> {
     let (raw, event_type) = content.raw();
-    if event_type != "m.room.message" {
+    if !["m.room.message", "org.matrix.msc3381.poll.start"].contains(&event_type) {
         return Ok(None);
     }
     let mut content: Value = serde_json::from_str(raw.json().get())?;
@@ -1128,6 +1128,31 @@ mod tests {
             assert!(entry.ts > written);
         }
         assert_eq!(entry(&loom, "after").await.written, None);
+        loom.stop().await;
+    }
+
+    /// A poll waits its turn and is dated like any other message (#237).
+    #[tokio::test]
+    async fn a_poll_held_offline_keeps_its_place_and_when_it_was_written() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        loom.send_text(ROOM, "before").await.unwrap();
+        let answers = ["Noodles", "Soup"].map(String::from);
+        let poll = loom.send_poll(ROOM, "Lunch?", &answers, 1, true);
+        poll.await.unwrap();
+        loom.send_text(ROOM, "after").await.unwrap();
+        let held = entry(&loom, "Lunch?").await;
+        assert_eq!(held.kind, "poll");
+        let loom = home.reopen(loom).await;
+        home.reconnect(&loom).await;
+        let sent = home.accepted(3).await;
+        assert_eq!(
+            (&sent[0]["body"], &sent[2]["body"]),
+            (&json!("before"), &json!("after"))
+        );
+        let question = &sent[1]["org.matrix.msc3381.poll.start"]["question"];
+        assert_eq!(question["org.matrix.msc1767.text"], "Lunch?");
+        assert_eq!(sent[1][WRITTEN], held.ts);
         loom.stop().await;
     }
 

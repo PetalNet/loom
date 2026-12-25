@@ -125,6 +125,14 @@ pub struct RoomSummary {
     /// A message can have a thread under it (#236).
     #[frb(default = true)]
     pub threads: bool,
+    /// Polls can be started (#237), ended, and keep their results until
+    /// they end.
+    #[frb(default = true)]
+    pub polls: bool,
+    #[frb(default = true)]
+    pub poll_ends: bool,
+    #[frb(default = true)]
+    pub hidden_polls: bool,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -911,6 +919,9 @@ impl LoomSession {
                             deletes: r.deletes,
                             locations: r.locations,
                             threads: r.threads,
+                            polls: r.polls,
+                            poll_ends: r.poll_ends,
+                            hidden_polls: r.hidden_polls,
                         })
                         .collect(),
                 })
@@ -1337,6 +1348,32 @@ impl LoomSession {
         .await
     }
 
+    /// Starts a poll (#237). A person may choose up to `max_selections` of
+    /// the `answers`, of which there are 20 at most and the empty ones are
+    /// left out. One that is not `disclosed` keeps its results until it ends.
+    pub async fn send_poll(
+        &self,
+        room_id: String,
+        question: String,
+        answers: Vec<String>,
+        max_selections: u32,
+        disclosed: bool,
+        thread: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.send_poll(
+                view(&room_id, &thread),
+                &question,
+                &answers,
+                max_selections,
+                disclosed,
+            )
+            .await
+        })
+        .await
+    }
+
     /// Use `TimelineEntry.id` from this view's snapshot. For a reaction the result
     /// means added vs removed; receipt and retry return whether any work was needed.
     pub async fn timeline_action(
@@ -1352,6 +1389,7 @@ impl LoomSession {
             TimelineAction::Reply { body } => A::Reply(body),
             TimelineAction::Reaction { key } => A::React(key),
             TimelineAction::Vote { answers } => A::Vote(answers),
+            TimelineAction::EndPoll => A::EndPoll,
             TimelineAction::Read { private } => A::Read { private },
             TimelineAction::Retry => A::Retry,
             TimelineAction::Cancel => A::Cancel,
@@ -2080,6 +2118,9 @@ pub enum TimelineAction {
     Vote {
         answers: Vec<String>,
     },
+    /// Ends a poll this account started or, as someone who may delete other
+    /// people's messages, anyone's.
+    EndPoll,
     Read {
         private: bool,
     },

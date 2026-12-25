@@ -397,6 +397,18 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? thread,
   });
 
+  /// Starts a poll (#237). A person may choose up to `max_selections` of
+  /// the `answers`, of which there are 20 at most and the empty ones are
+  /// left out. One that is not `disclosed` keeps its results until it ends.
+  Future<void> sendPoll({
+    required String roomId,
+    required String question,
+    required List<String> answers,
+    required int maxSelections,
+    required bool disclosed,
+    String? thread,
+  });
+
   Future<void> sendText({
     required String roomId,
     required String body,
@@ -1659,6 +1671,12 @@ class RoomSummary {
   /// A message can have a thread under it (#236).
   final bool threads;
 
+  /// Polls can be started (#237), ended, and keep their results until
+  /// they end.
+  final bool polls;
+  final bool pollEnds;
+  final bool hiddenPolls;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -1701,6 +1719,9 @@ class RoomSummary {
     this.deletes = true,
     this.locations = true,
     this.threads = true,
+    this.polls = true,
+    this.pollEnds = true,
+    this.hiddenPolls = true,
   });
 
   @override
@@ -1745,7 +1766,10 @@ class RoomSummary {
       edits.hashCode ^
       deletes.hashCode ^
       locations.hashCode ^
-      threads.hashCode;
+      threads.hashCode ^
+      polls.hashCode ^
+      pollEnds.hashCode ^
+      hiddenPolls.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1792,7 +1816,10 @@ class RoomSummary {
           edits == other.edits &&
           deletes == other.deletes &&
           locations == other.locations &&
-          threads == other.threads;
+          threads == other.threads &&
+          polls == other.polls &&
+          pollEnds == other.pollEnds &&
+          hiddenPolls == other.hiddenPolls;
 }
 
 class RoomTrust {
@@ -2050,6 +2077,10 @@ sealed class TimelineAction with _$TimelineAction {
   /// earlier vote; none takes the vote back.
   const factory TimelineAction.vote({required List<String> answers}) =
       TimelineAction_Vote;
+
+  /// Ends a poll this account started or, as someone who may delete other
+  /// people's messages, anyone's.
+  const factory TimelineAction.endPoll() = TimelineAction_EndPoll;
   const factory TimelineAction.read({required bool private}) =
       TimelineAction_Read;
 

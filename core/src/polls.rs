@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use anyhow::{Result, ensure};
 use matrix_sdk::{
     deserialized_responses::{
         TimelineEvent, TimelineEventKind, VerificationLevel, VerificationState,
@@ -31,6 +32,7 @@ use matrix_sdk::{
             poll::{
                 start::PollKind,
                 unstable_start::{
+                    NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
                     UnstablePollStartContentBlock, UnstablePollStartEventContent as Start,
                 },
             },
@@ -40,6 +42,53 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::PollResult;
+
+/// A new poll. Text is trimmed and an answer with none is left out; what is
+/// left must be a poll someone can vote in.
+pub(crate) fn new_poll(
+    question: &str,
+    answers: &[String],
+    max_selections: u32,
+    disclosed: bool,
+) -> Result<NewUnstablePollStartEventContent> {
+    let question = question.trim();
+    ensure!(!question.is_empty(), "a poll needs a question");
+    let answers: Vec<_> = answers
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .collect();
+    ensure!(!answers.is_empty(), "a poll needs an answer");
+    ensure!(
+        answers.len() <= crate::POLL_ANSWERS,
+        "a poll has {} answers at most",
+        crate::POLL_ANSWERS
+    );
+    ensure!(
+        (1..=answers.len()).contains(&(max_selections as usize)),
+        "nobody can choose {max_selections} of {} answers",
+        answers.len()
+    );
+    // What a client that has no polls shows, as MSC3381 writes it.
+    let mut text = question.to_owned();
+    for (n, answer) in answers.iter().enumerate() {
+        text.push_str(&format!("\n{}. {answer}", n + 1));
+    }
+    let answers: Vec<_> = answers
+        .iter()
+        .enumerate()
+        .map(|(n, a)| UnstablePollAnswer::new((n + 1).to_string(), *a))
+        .collect();
+    let mut poll =
+        UnstablePollStartContentBlock::new(question, UnstablePollAnswers::try_from(answers)?);
+    poll.max_selections = max_selections.into();
+    poll.kind = if disclosed {
+        PollKind::Disclosed
+    } else {
+        PollKind::Undisclosed
+    };
+    Ok(NewUnstablePollStartEventContent::plain_text(text, poll))
+}
 
 /// How sure it is that an event is from its sender, least first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -489,6 +538,32 @@ mod tests {
     const TEXT: &str = "org.matrix.msc1767.text";
 
     const POLL: &str = "$poll";
+
+    #[test]
+    fn a_new_poll_can_be_voted_in() {
+        let new = |question: &str, answers: &[&str], max| {
+            let answers: Vec<_> = answers.iter().map(ToString::to_string).collect();
+            new_poll(question, &answers, max, true)
+        };
+        let poll = new("  Lunch? ", &[" Soup", "", "Tacos ", "  "], 2).unwrap();
+        assert_eq!(poll.poll_start.question.text, "Lunch?");
+        let answers: Vec<_> = poll.poll_start.answers.iter().map(|a| &a.text).collect();
+        assert_eq!(answers, ["Soup", "Tacos"]);
+        assert_eq!(poll.text.as_deref(), Some("Lunch?\n1. Soup\n2. Tacos"));
+        // The same words twice are still two answers.
+        let twice = new("Lunch?", &["Soup"; crate::POLL_ANSWERS], 1).unwrap();
+        let ids: BTreeSet<_> = twice.poll_start.answers.iter().map(|a| &a.id).collect();
+        assert_eq!(ids.len(), crate::POLL_ANSWERS);
+
+        assert!(new(" ", &["Soup"], 1).is_err());
+        assert!(new("Lunch?", &[], 1).is_err());
+        assert!(new("Lunch?", &["", " "], 1).is_err());
+        assert!(new("Lunch?", &["Soup"; crate::POLL_ANSWERS + 1], 1).is_err());
+        assert!(new("Lunch?", &["Soup", "Tacos"], 0).is_err());
+        assert!(new("Lunch?", &["Soup", "Tacos"], 3).is_err());
+        // The one left out is not there to choose.
+        assert!(new("Lunch?", &["Soup", " "], 2).is_err());
+    }
 
     fn ev(kind: &str, sender: &str, ts: u64, content: Value) -> TimelineEvent {
         let v = json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "sender": sender,
@@ -1136,5 +1211,374 @@ mod tests {
             count(&Polls::new(&events), &sending).0,
             rows(["Noodles: me", "Tacos: ", "Soup: "])
         );
+    }
+}
+
+/// Polls as this account sends and ends them, against a mock server.
+#[cfg(test)]
+mod sending {
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicU32, Ordering},
+        },
+        time::Duration,
+    };
+
+    use matrix_sdk::{Client, test_utils::mocks::MatrixMockServer};
+    use serde_json::{Value, json};
+    use tokio::sync::mpsc::UnboundedReceiver;
+    use wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    use crate::{ChatView, LoomClient, Poll, TimelineEntry, actions::ItemAction};
+
+    const ROOM: &str = "!lunch:loom.test";
+    const ME: &str = "@example:localhost";
+    const HOST: &str = "@host:loom.test";
+    const DANA: &str = "@dana:loom.test";
+    const START: &str = "org.matrix.msc3381.poll.start";
+    const RESPONSE: &str = "org.matrix.msc3381.poll.response";
+    const END: &str = "org.matrix.msc3381.poll.end";
+    const TEXT: &str = "org.matrix.msc1767.text";
+
+    fn event(kind: &str, id: &str, sender: &str, ts: u64, content: Value) -> Value {
+        json!({"type": kind, "event_id": id, "sender": sender, "origin_server_ts": ts,
+            "content": content})
+    }
+
+    fn state(kind: &str, ts: u64, content: Value) -> Value {
+        let mut state = event(kind, &format!("${kind}{ts}"), HOST, ts, content);
+        state["state_key"] = json!("");
+        state
+    }
+
+    /// A poll between noodles and soup.
+    fn poll(id: &str, sender: &str, ts: u64, disclosed: bool) -> Value {
+        let kind = if disclosed {
+            "disclosed"
+        } else {
+            "undisclosed"
+        };
+        let answer = |id: &str| json!({"id": id, TEXT: id});
+        let block = json!({"question": {TEXT: "Lunch?"}, "max_selections": 1,
+            "kind": format!("org.matrix.msc3381.poll.{kind}"),
+            "answers": [answer("noodles"), answer("soup")]});
+        event(START, id, sender, ts, json!({TEXT: "Lunch?", START: block}))
+    }
+
+    fn vote(id: &str, sender: &str, ts: u64, poll: &str, answer: &str) -> Value {
+        let content = json!({"m.relates_to": {"rel_type": "m.reference", "event_id": poll},
+            RESPONSE: {"answers": [answer]}});
+        event(RESPONSE, id, sender, ts, content)
+    }
+
+    fn end(id: &str, sender: &str, ts: u64, poll: &str) -> Value {
+        let content = json!({"m.relates_to": {"rel_type": "m.reference", "event_id": poll},
+            TEXT: "over", END: {}});
+        event(END, id, sender, ts, content)
+    }
+
+    /// A group where this account's power is `level`, with what it sent.
+    struct Group {
+        server: MatrixMockServer,
+        client: Client,
+        loom: LoomClient,
+        /// The type and content of every event the server took.
+        sent: Arc<Mutex<Vec<(String, Value)>>>,
+        /// The server turns down whatever is sent.
+        refuse: Arc<AtomicBool>,
+        batch: AtomicU32,
+    }
+
+    impl Group {
+        async fn new(level: i64) -> Self {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+            let refuse = Arc::new(AtomicBool::new(false));
+            let (log, no) = (sent.clone(), refuse.clone());
+            Mock::given(method("PUT"))
+                .and(path_regex(r"/rooms/.*/send/"))
+                .respond_with(move |request: &Request| {
+                    if no.load(Ordering::SeqCst) {
+                        return ResponseTemplate::new(403)
+                            .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"}));
+                    }
+                    let kind = request.url.path().rsplit('/').nth(1).unwrap().to_owned();
+                    let mut log = log.lock().unwrap();
+                    log.push((kind, request.body_json().unwrap()));
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
+                })
+                .mount(server.server())
+                .await;
+            let client = server.client_builder().build().await;
+            let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+            let group = Self {
+                server,
+                client,
+                loom,
+                sent,
+                refuse,
+                batch: AtomicU32::new(0),
+            };
+            let levels = json!({"users": {HOST: 100, ME: level}, "redact": 50});
+            group
+                .receive(vec![
+                    state("m.room.create", 0, json!({"room_version": "11"})),
+                    state("m.room.power_levels", 1, levels),
+                ])
+                .await;
+            group
+        }
+
+        async fn receive(&self, events: Vec<Value>) {
+            let batch = self.batch.fetch_add(1, Ordering::SeqCst);
+            let _sync = self
+                .server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({"next_batch": format!("s{batch}"), "rooms": {"join": {ROOM:
+                        {"timeline": {"events": events}}}}}),
+                )
+                .mount_as_scoped()
+                .await;
+            self.client.sync_once(Default::default()).await.unwrap();
+        }
+
+        async fn open(&self) -> Chat {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            self.loom
+                .subscribe_timeline(ROOM, move |items| {
+                    let _ = tx.send(items);
+                })
+                .await
+                .unwrap();
+            Chat(rx)
+        }
+
+        async fn act(&self, item: &TimelineEntry, action: ItemAction) -> anyhow::Result<bool> {
+            self.loom.item_action(ROOM, &item.id, action).await
+        }
+
+        /// What the server took, once there are `count`.
+        async fn sent(&self, count: usize) -> Vec<(String, Value)> {
+            for _ in 0..200 {
+                if self.sent.lock().unwrap().len() >= count {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            let sent = self.sent.lock().unwrap().clone();
+            assert_eq!(sent.len(), count, "{sent:#?}");
+            sent
+        }
+    }
+
+    struct Chat(UnboundedReceiver<Vec<TimelineEntry>>);
+
+    impl Chat {
+        /// The first poll of the chat once it is as wanted.
+        async fn poll(
+            &mut self,
+            what: &str,
+            fits: impl Fn(&TimelineEntry) -> bool,
+        ) -> TimelineEntry {
+            let mut last = None;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let items = self.0.recv().await.expect("the timeline stopped");
+                    last = items.into_iter().find(|i| i.kind == "poll");
+                    if let Some(item) = last.as_ref().filter(|i| fits(i)) {
+                        return item.clone();
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{what}: last {last:#?}"))
+        }
+    }
+
+    fn of(item: &TimelineEntry) -> &Poll {
+        item.poll.as_ref().unwrap()
+    }
+
+    /// Who chose each answer.
+    fn votes(item: &TimelineEntry) -> Vec<Vec<&str>> {
+        let answers = of(item).answers.iter();
+        answers
+            .map(|a| a.voters.iter().map(String::as_str).collect())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_new_poll_shows_at_once_and_goes_out_whole() {
+        let group = Group::new(0).await;
+        let mut chat = group.open().await;
+        let answers = ["Noodles", " ", "Soup "].map(String::from);
+        let send = async |view: ChatView<'_>, max, disclosed| {
+            let sent = group
+                .loom
+                .send_poll(view, "Lunch? ", &answers, max, disclosed);
+            sent.await
+        };
+        assert!(send(ROOM.into(), 3, true).await.is_err());
+        send(ROOM.into(), 2, true).await.unwrap();
+        let echo = chat.poll("echo", |_| true).await;
+        assert_eq!((echo.body.as_str(), echo.is_own), ("Lunch?", true));
+        assert_eq!(of(&echo).question, "Lunch?");
+        let texts: Vec<_> = of(&echo).answers.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(texts, ["Noodles", "Soup"]);
+        assert!(of(&echo).revealed && !of(&echo).ended && of(&echo).max_selections == 2);
+
+        let body = |kind: &str, max: u32| {
+            json!({
+                TEXT: "Lunch?\n1. Noodles\n2. Soup",
+                START: {
+                    "question": {TEXT: "Lunch?"},
+                    "kind": format!("org.matrix.msc3381.poll.{kind}"),
+                    "max_selections": max,
+                    "answers": [{"id": "1", TEXT: "Noodles"}, {"id": "2", TEXT: "Soup"}],
+                }
+            })
+        };
+        let sent = group.sent(1).await;
+        assert_eq!(sent[0], (START.to_owned(), body("disclosed", 2)));
+        send(ROOM.into(), 1, false).await.unwrap();
+        assert_eq!(group.sent(2).await[1].1, body("undisclosed", 1));
+
+        // One started in a thread stays in it.
+        group
+            .receive(vec![event(
+                "m.room.message",
+                "$root",
+                DANA,
+                10,
+                json!({"msgtype": "m.text", "body": "hungry"}),
+            )])
+            .await;
+        let thread = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        send(thread, 1, true).await.unwrap();
+        let content = &group.sent(3).await[2].1;
+        assert_eq!(content["m.relates_to"]["rel_type"], "m.thread");
+        assert_eq!(content["m.relates_to"]["event_id"], "$root");
+        assert_eq!(content[START]["question"][TEXT], "Lunch?");
+        group.loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_poll_that_was_not_sent_goes_out_on_a_retry() {
+        let group = Group::new(0).await;
+        let mut chat = group.open().await;
+        group.refuse.store(true, Ordering::SeqCst);
+        let answers = ["Noodles", "Soup"].map(String::from);
+        let send = group.loom.send_poll(ROOM, "Lunch?", &answers, 1, true);
+        send.await.unwrap();
+        let failed = |e: &TimelineEntry| e.delivery.as_deref() == Some("failed");
+        let echo = chat.poll("refused", failed).await;
+        group.refuse.store(false, Ordering::SeqCst);
+        assert!(group.act(&echo, ItemAction::Retry).await.unwrap());
+        let sent = group.sent(1).await;
+        assert_eq!(sent[0].0, START);
+        assert_eq!(sent[0].1[START]["question"][TEXT], "Lunch?");
+        group.loom.stop().await;
+    }
+
+    /// The homeserver took the poll and the bridge did not.
+    #[tokio::test]
+    async fn a_poll_the_bridge_turned_down_is_sent_again_as_a_poll() {
+        let group = Group::new(0).await;
+        let bot = "@bot:loom.test";
+        let status = json!({"m.relates_to": {"rel_type": "m.reference", "event_id": "$mine"},
+            "status": "FAIL_RETRIABLE"});
+        group
+            .receive(vec![
+                state(
+                    "m.bridge",
+                    5,
+                    json!({"bridgebot": bot, "protocol": {"id": "whatsapp"}}),
+                ),
+                poll("$mine", ME, 10, true),
+                event("com.beeper.message_send_status", "$status", bot, 11, status),
+            ])
+            .await;
+        let mut chat = group.open().await;
+        let failed = |e: &TimelineEntry| e.delivery.as_deref() == Some("failed");
+        let mine = chat.poll("turned down", failed).await;
+        assert!(group.act(&mine, ItemAction::Retry).await.unwrap());
+        let (kind, content) = group.sent(1).await.remove(0);
+        assert_eq!(kind, START);
+        assert_eq!(content[START]["answers"][1]["id"], "soup");
+        assert_eq!(content[crate::bridged::RETRY]["original_event_id"], "$mine");
+        // Once only.
+        assert!(group.act(&mine, ItemAction::Retry).await.is_err());
+        group.loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn whoever_started_a_poll_ends_it() {
+        let group = Group::new(0).await;
+        group
+            .receive(vec![
+                poll("$mine", ME, 10, false),
+                vote("$v1", DANA, 11, "$mine", "soup"),
+                // Not Dana's to end.
+                end("$forged", DANA, 12, "$mine"),
+            ])
+            .await;
+        let mut chat = group.open().await;
+        let open = chat.poll("open", |_| true).await;
+        assert!(!of(&open).ended && !of(&open).revealed);
+        // An end the server turns down is an error, and ends nothing.
+        group.refuse.store(true, Ordering::SeqCst);
+        assert!(group.act(&open, ItemAction::EndPoll).await.is_err());
+        group.refuse.store(false, Ordering::SeqCst);
+
+        assert!(group.act(&open, ItemAction::EndPoll).await.unwrap());
+        let sent = group.sent(1).await;
+        let content = json!({
+            "m.relates_to": {"rel_type": "m.reference", "event_id": "$mine"},
+            TEXT: "The poll has ended",
+            END: {}
+        });
+        assert_eq!(sent[0], (END.to_owned(), content.clone()));
+
+        // Back from the server it closes the poll and tells its results.
+        group
+            .receive(vec![event(END, "$end", ME, 20, content)])
+            .await;
+        let closed = chat.poll("ended", |e| of(e).ended).await;
+        assert!(of(&closed).revealed);
+        assert_eq!(votes(&closed), [vec![], vec![DANA]]);
+        assert!(group.act(&closed, ItemAction::EndPoll).await.is_err());
+        let vote = ItemAction::Vote(vec!["soup".into()]);
+        assert!(group.act(&closed, vote).await.is_err());
+        group.sent(1).await;
+        group.loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn someone_elses_poll_is_a_moderators_to_end() {
+        for (level, may) in [(0, false), (49, false), (50, true)] {
+            let group = Group::new(level).await;
+            group.receive(vec![poll("$theirs", HOST, 10, true)]).await;
+            let mut chat = group.open().await;
+            let theirs = chat.poll("open", |_| true).await;
+            let ended = group.act(&theirs, ItemAction::EndPoll).await;
+            assert_eq!(ended.is_ok(), may, "level {level}: {ended:?}");
+            let sent = group.sent(may.into()).await;
+            if let Some((kind, content)) = sent.first() {
+                assert_eq!(kind, END);
+                assert_eq!(content["m.relates_to"]["event_id"], "$theirs");
+            }
+            group.loom.stop().await;
+        }
     }
 }
