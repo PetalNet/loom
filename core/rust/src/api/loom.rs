@@ -277,6 +277,9 @@ pub struct RoomPerson {
     pub can_accept: bool,
     /// They ask to join, and this account may turn them down.
     pub can_decline: bool,
+    /// The membership event this was read from: someone who asks again asks
+    /// with another one.
+    pub event_id: Option<String>,
     /// This account itself.
     pub me: bool,
     /// On this account's own entry: nobody else is at its level or above,
@@ -1317,6 +1320,7 @@ impl LoomSession {
                     can_unban: p.can_unban,
                     can_accept: p.can_accept,
                     can_decline: p.can_decline,
+                    event_id: p.event_id,
                     me: p.me,
                     only_admin: p.only_admin,
                 })
@@ -1362,21 +1366,21 @@ impl LoomSession {
         on_rt(async move { c.set_role(&room_id, &user_id, &role).await }).await
     }
 
-    /// Lets in someone who asks to join, by inviting them. Fails, and sends
-    /// nothing, when the server says they no longer ask.
-    pub async fn accept_knock(&self, room_id: String, user_id: String) -> Result<()> {
+    /// Lets in someone who asks to join, by inviting them. False, with
+    /// nothing sent, when the server says they no longer ask.
+    pub async fn accept_knock(&self, room_id: String, user_id: String) -> Result<bool> {
         let c = self.inner.clone();
         on_rt(async move { c.accept_knock(&room_id, &user_id).await }).await
     }
 
-    /// Turns down someone who asks to join; they may ask again. Fails, and
-    /// sends nothing, when the server says they no longer ask.
+    /// Turns down someone who asks to join; they may ask again. False, with
+    /// nothing sent, when the server says they no longer ask.
     pub async fn decline_knock(
         &self,
         room_id: String,
         user_id: String,
         reason: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let c = self.inner.clone();
         on_rt(async move { c.decline_knock(&room_id, &user_id, reason.as_deref()).await }).await
     }
@@ -1851,10 +1855,17 @@ impl LoomSession {
     }
 
     /// Sets the room's topic for everyone in it, or takes it away with an
-    /// empty one.
-    pub async fn set_room_topic(&self, room_id: String, topic: String) -> Result<()> {
+    /// empty one. `was` is the topic it was typed over: when the server has
+    /// another by now, nothing is sent and that one is returned, empty when
+    /// it was taken away.
+    pub async fn set_room_topic(
+        &self,
+        room_id: String,
+        topic: String,
+        was: String,
+    ) -> Result<Option<String>> {
         let c = self.inner.clone();
-        on_rt(async move { c.set_room_topic(&room_id, &topic).await }).await
+        on_rt(async move { c.set_room_topic(&room_id, &topic, &was).await }).await
     }
 
     /// Turns on end-to-end encryption in the room, for everyone and for
@@ -1864,10 +1875,17 @@ impl LoomSession {
         on_rt(async move { c.enable_encryption(&room_id).await }).await
     }
 
-    /// Renames the room for everyone in it.
-    pub async fn set_room_name(&self, room_id: String, name: String) -> Result<()> {
+    /// Renames the room for everyone in it. `was` is the name it was typed
+    /// over: when the server has another by now, nothing is sent and that one
+    /// is returned.
+    pub async fn set_room_name(
+        &self,
+        room_id: String,
+        name: String,
+        was: String,
+    ) -> Result<Option<String>> {
         let c = self.inner.clone();
-        on_rt(async move { c.set_room_name(&room_id, &name).await }).await
+        on_rt(async move { c.set_room_name(&room_id, &name, &was).await }).await
     }
 
     /// Sets the room's photo for everyone in it from a PNG or JPEG.

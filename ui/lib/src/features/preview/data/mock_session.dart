@@ -1562,12 +1562,14 @@ echo "$sheets sheets written to $out"''';
   Stream<void> roomChanges({required String roomId}) => _watch(() {});
 
   @override
-  Future<void> setRoomTopic({
+  Future<String?> setRoomTopic({
     required String roomId,
     required String topic,
+    required String was,
   }) async {
     _topics[roomId] = topic;
     _updates.add(null);
+    return null;
   }
 
   @override
@@ -1575,9 +1577,10 @@ echo "$sheets sheets written to $out"''';
       throw UnsupportedError("The preview's chats are encrypted already");
 
   @override
-  Future<void> setRoomName({
+  Future<String?> setRoomName({
     required String roomId,
     required String name,
+    required String was,
   }) async {
     final int i = _people.indexWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
@@ -1585,6 +1588,7 @@ echo "$sheets sheets written to $out"''';
     final Contact p = _people[i];
     _people[i] = p.copyWith(name: name.trim());
     _updates.add(null);
+    return null;
   }
 
   @override

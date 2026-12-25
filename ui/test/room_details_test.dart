@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/room_details.dart";
@@ -74,6 +75,25 @@ class _Account extends MockLoom implements RoomTrustSource {
   bool refuse = false;
   final renamed = <String>[];
 
+  /// What another admin just called the room, or made its topic, that this
+  /// device has not heard of.
+  String? theirs;
+
+  /// Nobody else is in the room.
+  bool alone = false;
+
+  @override
+  Future<List<Typer>> mentionCandidates({required String roomId}) async =>
+      alone ? const [] : await super.mentionCandidates(roomId: roomId);
+
+  /// The core's answer to a text typed over [was]: whether it goes no
+  /// further, and what the room has instead.
+  ({bool stop, String? now}) _compare(String text, String was) {
+    final String now = theirs ?? was;
+    if (text == now) return (stop: true, now: null);
+    return (stop: now != was, now: now == was ? null : now);
+  }
+
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
     final RoomDetails own = await super.roomDetails(roomId: roomId);
@@ -91,25 +111,31 @@ class _Account extends MockLoom implements RoomTrustSource {
   }
 
   @override
-  Future<void> setRoomName({
+  Future<String?> setRoomName({
     required String roomId,
     required String name,
+    required String was,
   }) async {
     if (refuse) throw StateError("refused");
+    final (:bool stop, :String? now) = _compare(name, was);
+    if (stop) return now;
     renamed.add(name);
-    await super.setRoomName(roomId: roomId, name: name);
+    return await super.setRoomName(roomId: roomId, name: name, was: was);
   }
 
   @override
-  Future<void> setRoomTopic({
+  Future<String?> setRoomTopic({
     required String roomId,
     required String topic,
+    required String was,
   }) async {
     if (refuse) throw StateError("refused");
+    final (:bool stop, :String? now) = _compare(topic, was);
+    if (stop) return now;
     sentTopics.add(topic);
     this.topic = null;
     cutTopic = null;
-    await super.setRoomTopic(roomId: roomId, topic: topic);
+    return await super.setRoomTopic(roomId: roomId, topic: topic, was: was);
   }
 
   @override
@@ -122,7 +148,9 @@ class _Account extends MockLoom implements RoomTrustSource {
   void encrypted(String roomId) {
     plain.remove(roomId);
     // Moves the row, as any sync does.
-    unawaited(super.setRoomTopic(roomId: "!none:example.org", topic: ""));
+    unawaited(
+      super.setRoomTopic(roomId: "!none:example.org", topic: "", was: ""),
+    );
   }
 
   @override
@@ -182,11 +210,14 @@ Future<void> _open(
   _Account session,
   String room, {
   bool? native,
+  List<RoomPerson>? people,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         ...previewOverrides(session),
+        if (people != null)
+          moderatedPeopleProvider.overrideWith((ref, key) async => people.lock),
         if (native != null)
           roomPowersProvider.overrideWith(
             (ref, key) async => RoomPowers(
@@ -574,8 +605,7 @@ void main() {
     await tester.pumpAndSettle();
     check(_count("Turn on encryption?")).equals(1);
     check(find.textContaining("can't be undone").evaluate()).length.equals(1);
-    check(find.textContaining("bridge to another network").evaluate())
-        .length
+    check(find.textContaining("bridge to another network").evaluate()).length
         .equals(1);
     await tester.tap(find.text("Cancel"));
     await tester.pumpAndSettle();
@@ -658,6 +688,90 @@ void main() {
     await tester.pumpAndSettle();
     check(session.renamed).deepEquals(["Sunday walks"]);
     check(find.byType(TextField).evaluate()).isEmpty();
+  });
+
+  testWidgets("a topic or name another admin just set is not replaced unseen, "
+      "and what was typed stays", (tester) async {
+    for (final (open, save, typed, theirs) in [
+      ("Edit topic", "Save", "My loops", "Their \u202eloops\nand more"),
+      ("Rename chat", "Rename", "My walks", "Their walks"),
+    ]) {
+      final session = _Account()..theirs = theirs;
+      await _open(tester, session, _walks);
+      if (open == "Edit topic") {
+        await tester.tap(find.byTooltip(open));
+      } else {
+        await _menu(tester);
+        await tester.tap(find.text(open));
+      }
+      await tester.pumpAndSettle();
+      final Finder field = find.byType(TextField);
+      List<String> sent() => [...session.sentTopics, ...session.renamed];
+
+      await tester.enterText(field, typed);
+      await tester.tap(find.widgetWithText(FilledButton, save));
+      await tester.pumpAndSettle();
+      check(sent()).isEmpty();
+      check(tester.widget<TextField>(field).controller!.text).equals(typed);
+      final String shown = theirs
+          .replaceAll("\u202e", "")
+          .split("\n")
+          .join(" ");
+      check(
+        find.textContaining("Someone just changed it to “$shown”").evaluate(),
+      ).length.equals(1);
+
+      // Said again, now that it has been seen, it is meant.
+      await tester.tap(find.widgetWithText(FilledButton, save));
+      await tester.pumpAndSettle();
+      check(sent()).deepEquals([typed]);
+      check(field.evaluate()).isEmpty();
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets("saving a topic unchanged does not pass for having it when "
+      "someone took it away", (tester) async {
+    final session = _Account()..theirs = "";
+    await _open(tester, session, _walks);
+    await tester.tap(find.byTooltip("Edit topic"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(session.sentTopics).isEmpty();
+    check(find.byType(TextField).evaluate()).length.equals(1);
+    check(find.textContaining("Someone just removed it").evaluate()).length
+        .equals(1);
+  });
+
+  testWidgets("a request left over in an otherwise empty, invite-only room "
+      "can still be reached", (tester) async {
+    RoomPerson fern(String membership) => RoomPerson(
+      userId: "@fern:far.example",
+      name: "Fern",
+      membership: membership,
+      role: "member",
+      roles: const [],
+      canKick: false,
+      canBan: false,
+      canUnban: false,
+      canAccept: true,
+      canDecline: true,
+      me: false,
+      onlyAdmin: false,
+    );
+    for (final (membership, listed) in [("knock", 1), ("ban", 0)]) {
+      await _open(
+        tester,
+        _Account()..alone = true,
+        _walks,
+        native: true,
+        people: [fern(membership)],
+      );
+      await _menu(tester);
+      check(because: membership, _count("People")).equals(listed);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets("inviting takes a Matrix ID and nothing else, and shows it "

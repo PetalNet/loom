@@ -733,11 +733,11 @@ class LiveSession
       ready.then((h) => h.setRole(roomId: roomId, userId: userId, role: role));
 
   @override
-  Future<void> acceptKnock({required String roomId, required String userId}) =>
+  Future<bool> acceptKnock({required String roomId, required String userId}) =>
       ready.then((h) => h.acceptKnock(roomId: roomId, userId: userId));
 
   @override
-  Future<void> declineKnock({
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,
@@ -990,8 +990,11 @@ class LiveSession
       ready.then((h) => h.roomDetails(roomId: roomId));
 
   @override
-  Future<void> setRoomName({required String roomId, required String name}) =>
-      ready.then((h) => h.setRoomName(roomId: roomId, name: name));
+  Future<String?> setRoomName({
+    required String roomId,
+    required String name,
+    required String was,
+  }) => ready.then((h) => h.setRoomName(roomId: roomId, name: name, was: was));
 
   @override
   Future<void> setRoomAvatar({
@@ -1012,8 +1015,12 @@ class LiveSession
   }
 
   @override
-  Future<void> setRoomTopic({required String roomId, required String topic}) =>
-      ready.then((h) => h.setRoomTopic(roomId: roomId, topic: topic));
+  Future<String?> setRoomTopic({
+    required String roomId,
+    required String topic,
+    required String was,
+  }) =>
+      ready.then((h) => h.setRoomTopic(roomId: roomId, topic: topic, was: was));
 
   @override
   Future<void> enableEncryption({required String roomId}) =>

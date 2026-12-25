@@ -126,16 +126,24 @@ class _Runs extends MockLoom implements RoomModerator {
     required String role,
   }) async => _did("role $userId $role");
   @override
-  Future<void> acceptKnock({
+  Future<bool> acceptKnock({
     required String roomId,
     required String userId,
-  }) async => _did("accept $userId");
+  }) async {
+    _did("accept $userId");
+    return true;
+  }
+
   @override
-  Future<void> declineKnock({
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,
-  }) async => _did("decline $userId $reason");
+  }) async {
+    _did("decline $userId $reason");
+    return true;
+  }
+
   @override
   Future<void> kick({
     required String roomId,

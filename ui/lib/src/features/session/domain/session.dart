@@ -63,8 +63,14 @@ abstract interface class RoomControl {
   /// changes below this account's power level allows.
   Future<RoomDetails> roomDetails({required String roomId});
 
-  /// Renames the room for everyone in it.
-  Future<void> setRoomName({required String roomId, required String name});
+  /// Renames the room for everyone in it. [was] is the name it was typed
+  /// over: when the server has another by now, nothing is sent and that one
+  /// is returned.
+  Future<String?> setRoomName({
+    required String roomId,
+    required String name,
+    required String was,
+  });
 
   /// Sets the room's photo for everyone in it; [bytes] is a PNG or JPEG.
   Future<void> setRoomAvatar({
@@ -79,8 +85,14 @@ abstract interface class RoomControl {
   Stream<void> roomChanges({required String roomId});
 
   /// Sets the room's topic for everyone in it, or takes it away with an
-  /// empty one.
-  Future<void> setRoomTopic({required String roomId, required String topic});
+  /// empty one. [was] is the topic it was typed over: when the server has
+  /// another by now, nothing is sent and that one is returned, empty when it
+  /// was taken away.
+  Future<String?> setRoomTopic({
+    required String roomId,
+    required String topic,
+    required String was,
+  });
 
   /// Turns on end-to-end encryption in the room, for everyone and for good:
   /// only ever for the user's own yes. The room is encrypted once its row
@@ -224,13 +236,13 @@ abstract interface class RoomModerator {
     required String role,
   });
 
-  /// Lets in someone who asks to join, by inviting them. Fails, and sends
-  /// nothing, when they no longer ask.
-  Future<void> acceptKnock({required String roomId, required String userId});
+  /// Lets in someone who asks to join, by inviting them. False, with
+  /// nothing sent, when they no longer ask.
+  Future<bool> acceptKnock({required String roomId, required String userId});
 
-  /// Turns down someone who asks to join; they may ask again. Fails, and
-  /// sends nothing, when they no longer ask.
-  Future<void> declineKnock({
+  /// Turns down someone who asks to join; they may ask again. False, with
+  /// nothing sent, when they no longer ask.
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,

@@ -88,7 +88,7 @@ abstract class RustLibApi extends BaseApi {
     required String roomId,
   });
 
-  Future<void> crateApiLoomLoomSessionAcceptKnock({
+  Future<bool> crateApiLoomLoomSessionAcceptKnock({
     required LoomSession that,
     required String roomId,
     required String userId,
@@ -150,7 +150,7 @@ abstract class RustLibApi extends BaseApi {
     required String roomId,
   });
 
-  Future<void> crateApiLoomLoomSessionDeclineKnock({
+  Future<bool> crateApiLoomLoomSessionDeclineKnock({
     required LoomSession that,
     required String roomId,
     required String userId,
@@ -555,16 +555,18 @@ abstract class RustLibApi extends BaseApi {
     required List<int> bytes,
   });
 
-  Future<void> crateApiLoomLoomSessionSetRoomName({
+  Future<String?> crateApiLoomLoomSessionSetRoomName({
     required LoomSession that,
     required String roomId,
     required String name,
+    required String was,
   });
 
-  Future<void> crateApiLoomLoomSessionSetRoomTopic({
+  Future<String?> crateApiLoomLoomSessionSetRoomTopic({
     required LoomSession that,
     required String roomId,
     required String topic,
+    required String was,
   });
 
   Future<void> crateApiLoomLoomSessionSetThreadRepliesHidden({
@@ -830,7 +832,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiLoomLoomSessionAcceptKnock({
+  Future<bool> crateApiLoomLoomSessionAcceptKnock({
     required LoomSession that,
     required String roomId,
     required String userId,
@@ -853,7 +855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLoomLoomSessionAcceptKnockConstMeta,
@@ -1297,7 +1299,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiLoomLoomSessionDeclineKnock({
+  Future<bool> crateApiLoomLoomSessionDeclineKnock({
     required LoomSession that,
     required String roomId,
     required String userId,
@@ -1322,7 +1324,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLoomLoomSessionDeclineKnockConstMeta,
@@ -4228,10 +4230,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiLoomLoomSessionSetRoomName({
+  Future<String?> crateApiLoomLoomSessionSetRoomName({
     required LoomSession that,
     required String roomId,
     required String name,
+    required String was,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4243,6 +4246,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(roomId, serializer);
           sse_encode_String(name, serializer);
+          sse_encode_String(was, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4251,11 +4255,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_opt_String,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLoomLoomSessionSetRoomNameConstMeta,
-        argValues: [that, roomId, name],
+        argValues: [that, roomId, name, was],
         apiImpl: this,
       ),
     );
@@ -4264,14 +4268,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiLoomLoomSessionSetRoomNameConstMeta =>
       const TaskConstMeta(
         debugName: "LoomSession_set_room_name",
-        argNames: ["that", "roomId", "name"],
+        argNames: ["that", "roomId", "name", "was"],
       );
 
   @override
-  Future<void> crateApiLoomLoomSessionSetRoomTopic({
+  Future<String?> crateApiLoomLoomSessionSetRoomTopic({
     required LoomSession that,
     required String roomId,
     required String topic,
+    required String was,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4283,6 +4288,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(roomId, serializer);
           sse_encode_String(topic, serializer);
+          sse_encode_String(was, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4291,11 +4297,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_opt_String,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLoomLoomSessionSetRoomTopicConstMeta,
-        argValues: [that, roomId, topic],
+        argValues: [that, roomId, topic, was],
         apiImpl: this,
       ),
     );
@@ -4304,7 +4310,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiLoomLoomSessionSetRoomTopicConstMeta =>
       const TaskConstMeta(
         debugName: "LoomSession_set_room_topic",
-        argNames: ["that", "roomId", "topic"],
+        argNames: ["that", "roomId", "topic", "was"],
       );
 
   @override
@@ -6598,8 +6604,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomPerson dco_decode_room_person(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return RoomPerson(
       userId: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -6613,8 +6619,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canUnban: dco_decode_bool(arr[9]),
       canAccept: dco_decode_bool(arr[10]),
       canDecline: dco_decode_bool(arr[11]),
-      me: dco_decode_bool(arr[12]),
-      onlyAdmin: dco_decode_bool(arr[13]),
+      eventId: dco_decode_opt_String(arr[12]),
+      me: dco_decode_bool(arr[13]),
+      onlyAdmin: dco_decode_bool(arr[14]),
     );
   }
 
@@ -8308,6 +8315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_canUnban = sse_decode_bool(deserializer);
     var var_canAccept = sse_decode_bool(deserializer);
     var var_canDecline = sse_decode_bool(deserializer);
+    var var_eventId = sse_decode_opt_String(deserializer);
     var var_me = sse_decode_bool(deserializer);
     var var_onlyAdmin = sse_decode_bool(deserializer);
     return RoomPerson(
@@ -8323,6 +8331,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canUnban: var_canUnban,
       canAccept: var_canAccept,
       canDecline: var_canDecline,
+      eventId: var_eventId,
       me: var_me,
       onlyAdmin: var_onlyAdmin,
     );
@@ -10126,6 +10135,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.canUnban, serializer);
     sse_encode_bool(self.canAccept, serializer);
     sse_encode_bool(self.canDecline, serializer);
+    sse_encode_opt_String(self.eventId, serializer);
     sse_encode_bool(self.me, serializer);
     sse_encode_bool(self.onlyAdmin, serializer);
   }
@@ -10476,9 +10486,9 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   Future<void> acceptInvite({required String roomId}) => RustLib.instance.api
       .crateApiLoomLoomSessionAcceptInvite(that: this, roomId: roomId);
 
-  /// Lets in someone who asks to join, by inviting them. Fails, and sends
-  /// nothing, when the server says they no longer ask.
-  Future<void> acceptKnock({required String roomId, required String userId}) =>
+  /// Lets in someone who asks to join, by inviting them. False, with
+  /// nothing sent, when the server says they no longer ask.
+  Future<bool> acceptKnock({required String roomId, required String userId}) =>
       RustLib.instance.api.crateApiLoomLoomSessionAcceptKnock(
         that: this,
         roomId: roomId,
@@ -10557,9 +10567,9 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   Future<void> declineInvite({required String roomId}) => RustLib.instance.api
       .crateApiLoomLoomSessionDeclineInvite(that: this, roomId: roomId);
 
-  /// Turns down someone who asks to join; they may ask again. Fails, and
-  /// sends nothing, when the server says they no longer ask.
-  Future<void> declineKnock({
+  /// Turns down someone who asks to join; they may ask again. False, with
+  /// nothing sent, when the server says they no longer ask.
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,
@@ -11176,22 +11186,34 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     bytes: bytes,
   );
 
-  /// Renames the room for everyone in it.
-  Future<void> setRoomName({required String roomId, required String name}) =>
-      RustLib.instance.api.crateApiLoomLoomSessionSetRoomName(
-        that: this,
-        roomId: roomId,
-        name: name,
-      );
+  /// Renames the room for everyone in it. `was` is the name it was typed
+  /// over: when the server has another by now, nothing is sent and that one
+  /// is returned.
+  Future<String?> setRoomName({
+    required String roomId,
+    required String name,
+    required String was,
+  }) => RustLib.instance.api.crateApiLoomLoomSessionSetRoomName(
+    that: this,
+    roomId: roomId,
+    name: name,
+    was: was,
+  );
 
   /// Sets the room's topic for everyone in it, or takes it away with an
-  /// empty one.
-  Future<void> setRoomTopic({required String roomId, required String topic}) =>
-      RustLib.instance.api.crateApiLoomLoomSessionSetRoomTopic(
-        that: this,
-        roomId: roomId,
-        topic: topic,
-      );
+  /// empty one. `was` is the topic it was typed over: when the server has
+  /// another by now, nothing is sent and that one is returned, empty when
+  /// it was taken away.
+  Future<String?> setRoomTopic({
+    required String roomId,
+    required String topic,
+    required String was,
+  }) => RustLib.instance.api.crateApiLoomLoomSessionSetRoomTopic(
+    that: this,
+    roomId: roomId,
+    topic: topic,
+    was: was,
+  );
 
   /// Leaves the replies in threads out of the chats they are in (#236), or
   /// puts them back; open chats follow. Off until this is called: only an

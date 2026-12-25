@@ -24,6 +24,7 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/pick_photo.dart";
 import "../../../components/unfold.dart";
+import "../../../shared/untrusted_text.dart";
 import "../../conversation/application/room_details.dart";
 import "../../conversation/domain/chat_trust.dart";
 import "../../conversation/presentation/trust_lock.dart";
@@ -482,26 +483,46 @@ Future<void> showEditTopic(
   required RoomControl control,
   required String roomId,
   required String current,
-}) => showLoomDialog<void>(
-  context: context,
-  builder: (_) => _EntryDialog(
-    title: current.isEmpty ? "Add a topic" : "Edit topic",
-    label: "Topic",
-    initial: current,
-    lines: 6,
-    action: "Save",
-    note: current.isEmpty
-        ? "Everyone in the chat sees it."
-        : "Everyone in the chat sees it. Leave it empty to remove it.",
-    failed: "Could not change the topic. Try again.",
-    check: (topic) =>
-        utf8.encode(topic).length > _topicMax ? "That topic is too long" : null,
-    submit: (topic) async {
-      if (topic == current.trim()) return;
-      await control.setRoomTopic(roomId: roomId, topic: topic);
-    },
-  ),
-);
+}) {
+  // What the topic is being typed over.
+  var was = current;
+  return showLoomDialog<void>(
+    context: context,
+    builder: (_) => _EntryDialog(
+      title: current.isEmpty ? "Add a topic" : "Edit topic",
+      label: "Topic",
+      initial: current,
+      lines: 6,
+      action: "Save",
+      note: current.isEmpty
+          ? "Everyone in the chat sees it."
+          : "Everyone in the chat sees it. Leave it empty to remove it.",
+      failed: "Could not change the topic. Try again.",
+      check: (topic) => utf8.encode(topic).length > _topicMax
+          ? "That topic is too long"
+          : null,
+      submit: (topic) async {
+        final String? now = await control.setRoomTopic(
+          roomId: roomId,
+          topic: topic,
+          was: was,
+        );
+        if (now == null) return null;
+        was = now;
+        return _changedMeanwhile(now, "Save");
+      },
+    ),
+  );
+}
+
+/// What to say when someone else changed a text to [now] while it was being
+/// edited here: [action] once more replaces that.
+String _changedMeanwhile(String now, String action) {
+  final String shown = plainName(now, max: 120);
+  return shown.isEmpty
+      ? "Someone just removed it. $action again to use yours."
+      : "Someone just changed it to “$shown”. $action again to replace that.";
+}
 
 /// Asks for the room's new name and renames it. The dialog stays open until
 /// the server has taken the name, and says so when it has not.
@@ -510,26 +531,36 @@ Future<void> showRenameRoom(
   required RoomControl control,
   required String roomId,
   required String current,
-}) => showLoomDialog<void>(
-  context: context,
-  builder: (_) => _EntryDialog(
-    title: "Rename chat",
-    label: "Name",
-    initial: current,
-    action: "Rename",
-    note: "Everyone in the chat sees the new name.",
-    failed: "Could not rename the chat. Try again.",
-    check: (name) => name.isEmpty
-        ? "Enter a name"
-        : name.characters.length > 255
-        ? "That name is too long"
-        : null,
-    submit: (name) async {
-      if (name == current.trim()) return;
-      await control.setRoomName(roomId: roomId, name: name);
-    },
-  ),
-);
+}) {
+  // What the name is being typed over.
+  var was = current;
+  return showLoomDialog<void>(
+    context: context,
+    builder: (_) => _EntryDialog(
+      title: "Rename chat",
+      label: "Name",
+      initial: current,
+      action: "Rename",
+      note: "Everyone in the chat sees the new name.",
+      failed: "Could not rename the chat. Try again.",
+      check: (name) => name.isEmpty
+          ? "Enter a name"
+          : name.characters.length > 255
+          ? "That name is too long"
+          : null,
+      submit: (name) async {
+        final String? now = await control.setRoomName(
+          roomId: roomId,
+          name: name,
+          was: was,
+        );
+        if (now == null) return null;
+        was = now;
+        return _changedMeanwhile(now, "Rename");
+      },
+    ),
+  );
+}
 
 /// Asks for a Matrix ID, shows the whole of it for a yes, and invites that
 /// account to the room. An invite to an [encrypted] room also hands over
@@ -571,7 +602,10 @@ Future<void> showInviteToRoom(
           : "They can read what is sent from now on, and earlier messages "
                 "too if this chat shares its history.",
     ),
-    submit: (id) => control.inviteToRoom(roomId: roomId, userId: id),
+    submit: (id) async {
+      await control.inviteToRoom(roomId: roomId, userId: id);
+      return null;
+    },
   ),
 );
 
@@ -633,7 +667,10 @@ class _EntryDialog extends StatefulWidget {
   /// Asked before [submit], when it takes a second yes. A no leaves the
   /// dialog as it was.
   final Future<bool> Function(BuildContext context, String text)? sure;
-  final Future<void> Function(String text) submit;
+
+  /// Does it. What it returns is said under the field, which stays as it was
+  /// typed; null is done.
+  final Future<String?> Function(String text) submit;
 
   @override
   State<_EntryDialog> createState() => _EntryDialogState();
@@ -688,8 +725,13 @@ class _EntryDialogState extends State<_EntryDialog> {
       _error = null;
     });
     try {
-      await widget.submit(text);
-      if (mounted) Navigator.pop(context);
+      final String? note = await widget.submit(text);
+      if (!mounted) return;
+      if (note == null) return Navigator.pop(context);
+      setState(() {
+        _busy = false;
+        _error = note;
+      });
     } on Object {
       if (mounted) {
         setState(() {
@@ -738,7 +780,7 @@ class _EntryDialogState extends State<_EntryDialog> {
                     labelText: widget.label,
                     hintText: widget.hint,
                     errorText: _error,
-                    errorMaxLines: 2,
+                    errorMaxLines: 6,
                     border: const OutlineInputBorder(),
                   ),
                 ),

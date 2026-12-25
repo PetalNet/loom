@@ -77,6 +77,10 @@ bool takesRequests(RoomPowers? powers) =>
     powers.native &&
     (powers.joinRule == "knock" || powers.joinRule == "knock_restricted");
 
+/// Whether someone in [moderatedPeopleProvider]'s list asks to join the room
+/// rather than being in it.
+bool asksToJoin(RoomPerson person) => person.membership == "knock";
+
 /// A role's name as shown, or null for an ordinary member.
 String? roleLabel(String role) => switch (role) {
   "owner" => "Owner",

@@ -127,9 +127,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Joins a room this account was invited to. Loom never joins unasked.
   Future<void> acceptInvite({required String roomId});
 
-  /// Lets in someone who asks to join, by inviting them. Fails, and sends
-  /// nothing, when the server says they no longer ask.
-  Future<void> acceptKnock({required String roomId, required String userId});
+  /// Lets in someone who asks to join, by inviting them. False, with
+  /// nothing sent, when the server says they no longer ask.
+  Future<bool> acceptKnock({required String roomId, required String userId});
 
   /// Where the server signs each of the devices `ids` out, by ID, on an
   /// account that signed in with OAuth: null when it names no page. Fails
@@ -176,9 +176,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Declines an invite: leaves the room and forgets it.
   Future<void> declineInvite({required String roomId});
 
-  /// Turns down someone who asks to join; they may ask again. Fails, and
-  /// sends nothing, when the server says they no longer ask.
-  Future<void> declineKnock({
+  /// Turns down someone who asks to join; they may ask again. False, with
+  /// nothing sent, when the server says they no longer ask.
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,
@@ -543,12 +543,24 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<int> bytes,
   });
 
-  /// Renames the room for everyone in it.
-  Future<void> setRoomName({required String roomId, required String name});
+  /// Renames the room for everyone in it. `was` is the name it was typed
+  /// over: when the server has another by now, nothing is sent and that one
+  /// is returned.
+  Future<String?> setRoomName({
+    required String roomId,
+    required String name,
+    required String was,
+  });
 
   /// Sets the room's topic for everyone in it, or takes it away with an
-  /// empty one.
-  Future<void> setRoomTopic({required String roomId, required String topic});
+  /// empty one. `was` is the topic it was typed over: when the server has
+  /// another by now, nothing is sent and that one is returned, empty when
+  /// it was taken away.
+  Future<String?> setRoomTopic({
+    required String roomId,
+    required String topic,
+    required String was,
+  });
 
   /// Leaves the replies in threads out of the chats they are in (#236), or
   /// puts them back; open chats follow. Off until this is called: only an
@@ -1467,6 +1479,10 @@ class RoomPerson {
   /// They ask to join, and this account may turn them down.
   final bool canDecline;
 
+  /// The membership event this was read from: someone who asks again asks
+  /// with another one.
+  final String? eventId;
+
   /// This account itself.
   final bool me;
 
@@ -1487,6 +1503,7 @@ class RoomPerson {
     required this.canUnban,
     required this.canAccept,
     required this.canDecline,
+    this.eventId,
     required this.me,
     required this.onlyAdmin,
   });
@@ -1505,6 +1522,7 @@ class RoomPerson {
       canUnban.hashCode ^
       canAccept.hashCode ^
       canDecline.hashCode ^
+      eventId.hashCode ^
       me.hashCode ^
       onlyAdmin.hashCode;
 
@@ -1525,6 +1543,7 @@ class RoomPerson {
           canUnban == other.canUnban &&
           canAccept == other.canAccept &&
           canDecline == other.canDecline &&
+          eventId == other.eventId &&
           me == other.me &&
           onlyAdmin == other.onlyAdmin;
 }

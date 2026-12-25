@@ -58,6 +58,7 @@ RoomPerson _asks(
   String? reason,
   bool accept = true,
   bool decline = true,
+  int time = 1,
 }) => RoomPerson(
   userId: id,
   name: name,
@@ -70,6 +71,7 @@ RoomPerson _asks(
   canUnban: false,
   canAccept: accept,
   canDecline: decline,
+  eventId: "\$asks$time$id",
   me: false,
   onlyAdmin: false,
 );
@@ -81,6 +83,9 @@ class _Door extends MockLoom implements RoomModerator {
   List<RoomPerson> asking;
   final answers = <String>[];
   bool refuse = false;
+
+  /// Whether the server says that nobody asks any more.
+  bool over = false;
 
   /// How often the list of people was read.
   int reads = 0;
@@ -95,10 +100,12 @@ class _Door extends MockLoom implements RoomModerator {
   /// Held until completed, for an answer still on its way.
   Completer<void>? held;
 
-  Future<void> _answer(String said) async {
+  Future<bool> _answer(String said) async {
     await held?.future;
     if (refuse) throw StateError("refused");
+    if (over) return false;
     answers.add(said);
+    return true;
   }
 
   @override
@@ -137,10 +144,10 @@ class _Door extends MockLoom implements RoomModerator {
   }
 
   @override
-  Future<void> acceptKnock({required String roomId, required String userId}) =>
+  Future<bool> acceptKnock({required String roomId, required String userId}) =>
       _answer("accept $userId");
   @override
-  Future<void> declineKnock({
+  Future<bool> declineKnock({
     required String roomId,
     required String userId,
     String? reason,
@@ -481,6 +488,48 @@ void main() {
     await t.tap(find.text("Let in"));
     await t.pumpAndSettle();
     check(find.text("$_fern\nInvited")).findsOne();
+  });
+
+  testWidgets("a request that is over is said to be, not blamed on the "
+      "connection", (t) async {
+    for (final tip in ["Let in", "Decline"]) {
+      final session = _Door([_asks(_fern, "Fern")])..over = true;
+      await _openPeople(t, session);
+      await t.tap(find.text("Requests 1"));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip(tip));
+      await t.pumpAndSettle();
+      await t.tap(find.text(tip));
+      await t.pumpAndSettle();
+      check(find.text("$_fern\nNo longer asking")).findsOne();
+      check(find.textContaining("connection")).findsNothing();
+      check(find.text("$_fern\nInvited")).findsNothing();
+      // Nothing is left to answer.
+      check(find.byTooltip(tip)).findsNothing();
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets("someone who asks again at once can be answered again", (
+    t,
+  ) async {
+    final session = _Door([_asks(_fern, "Fern")]);
+    await _openPeople(t, session);
+    await t.tap(find.text("Requests 1"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Decline"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Decline"));
+    await t.pumpAndSettle();
+    check(find.text("$_fern\nDeclined")).findsOne();
+    check(find.byTooltip("Let in")).findsNothing();
+
+    // The list never showed them gone: one sync had both.
+    session.becomes([_asks(_fern, "Fern", reason: "Please", time: 2)]);
+    await t.pumpAndSettle();
+    check(find.text("$_fern\nReason: Please")).findsOne();
+    check(find.byTooltip("Let in")).findsOne();
+    check(find.byTooltip("Decline")).findsOne();
   });
 
   testWidgets("a second tap while an answer is sent does nothing, and the "

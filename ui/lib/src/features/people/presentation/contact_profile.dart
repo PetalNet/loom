@@ -774,6 +774,24 @@ class _ProfileState extends ConsumerState<_Profile> {
               ?.length
         : null;
 
+    // With nobody else here, people can still be asking to join, or have
+    // asked before the room stopped taking requests.
+    final bool listsPeople =
+        (groupMemberCount ?? 0) > 0 ||
+        takesRequests(powers) ||
+        (!person &&
+            newestRoute != null &&
+            (ref
+                    .watch(
+                      moderatedPeopleProvider((
+                        session,
+                        newestRoute.route.roomId,
+                      )),
+                    )
+                    .value
+                    ?.any(asksToJoin) ??
+                false));
+
     // The Matrix room behind this page (#244): a group's own room, or a
     // person's direct Matrix chat. Only a room on Matrix itself says
     // whether it is encrypted and can be renamed, invited to or left from
@@ -1424,10 +1442,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                             banner,
                             _TopAction.editBanner,
                           ),
-                          // With nobody else here yet, people can still
-                          // be asking to join.
-                          if ((groupMemberCount ?? 0) > 0 ||
-                              takesRequests(powers))
+                          if (listsPeople)
                             (
                               Symbols.group_rounded,
                               "People",

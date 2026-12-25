@@ -92,6 +92,9 @@ Future<void> showRoomPeople(
   builder: (c) => _RoomPeople(room: room, matrix: matrix),
 );
 
+/// One request to join: who asks, and the event they asked with.
+typedef _Request = ({String user, String? event});
+
 class _RoomPeople extends ConsumerStatefulWidget {
   const new({required this.room, required this.matrix});
 
@@ -120,14 +123,14 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
   ({String user, String note})? _refused;
 
   /// How each request to join was answered, until the room's own list has
-  /// caught up: whoever asks again after that can be answered again.
-  final _answered = <String, String>{};
+  /// caught up, and the last answer that failed. Both are of the request
+  /// itself: whoever asks again can be answered again, even when the list
+  /// never showed them gone.
+  final _answered = <_Request, String>{};
+  ({_Request request, String note})? _unanswered;
 
-  /// Who in a room's list asks to join it.
-  static Set<String> _asking(IList<RoomPerson>? people) => {
-    for (final p in people ?? const IListConst(<RoomPerson>[]))
-      if (p.membership == "knock") p.userId,
-  };
+  static _Request _requestOf(RoomPerson p) =>
+      (user: p.userId, event: p.eventId);
 
   Future<void> _answer(
     RoomPerson person,
@@ -139,7 +142,8 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     final String user = person.userId;
     if (moderator == null || _busy.contains(user)) return;
     final Moderation action = (kind: kind, role: null);
-    setState(() => _refused = null);
+    final _Request request = _requestOf(person);
+    setState(() => _unanswered = null);
     try {
       final String? done = await moderate(
         context,
@@ -153,11 +157,12 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
         },
       );
       if (done == null) return;
-      if (mounted) setState(() => _answered[user] = done);
+      if (mounted) setState(() => _answered[request] = done);
     } on Object {
       if (mounted) {
         setState(
-          () => _refused = (user: user, note: moderationFailure(action)),
+          () =>
+              _unanswered = (request: request, note: moderationFailure(action)),
         );
       }
     } finally {
@@ -241,16 +246,16 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
         roomChangesProvider(key),
         (_, _) => ref.invalidate(roomMembersProvider(session, widget.room)),
       )
-      ..listen(moderatedPeopleProvider(key), (was, now) {
+      ..listen(moderatedPeopleProvider(key), (_, now) {
         if (!now.hasValue || now.isLoading) return;
         // What was said of a request goes with it.
-        final Set<String> asking = _asking(now.value);
-        final Set<String> over = {..._asking(was?.value), ..._answered.keys}
-          ..removeAll(asking);
-        if (over.isEmpty) return;
+        final Set<_Request> asking = {
+          for (final p in now.requireValue)
+            if (asksToJoin(p)) _requestOf(p),
+        };
         setState(() {
-          _answered.removeWhere((id, _) => over.contains(id));
-          if (over.contains(_refused?.user)) _refused = null;
+          _answered.removeWhere((request, _) => !asking.contains(request));
+          if (!asking.contains(_unanswered?.request)) _unanswered = null;
         });
       });
     final ({bool on, String user})? failed = _failed;
@@ -267,15 +272,16 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     };
     final Map<String, RoomPerson> asking = {
       for (final p in roles.values)
-        if (p.membership == "knock") p.userId: p,
+        if (asksToJoin(p)) p.userId: p,
     };
+    final ({String note, _Request request})? unanswered = _unanswered;
     // Whoever asks is a stranger, and their name and reason are whatever
     // they typed: the full Matrix ID always comes first, on its own line.
     String request(RoomPerson p) => [
       shownId(p.userId),
-      if (refused?.user == p.userId)
-        refused!.note
-      else if (_answered[p.userId] case final answer?)
+      if (unanswered?.request == _requestOf(p))
+        unanswered!.note
+      else if (_answered[_requestOf(p)] case final answer?)
         answer
       else if (plainName(p.reason ?? "", max: 200) case final why
           when why.isNotEmpty)
@@ -328,12 +334,12 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
           p.userId: (name: p.name, avatar: p.avatar),
       },
       room: widget.room,
-      failed: {?failed?.user, ?refused?.user},
+      failed: {?failed?.user, ?refused?.user, ?unanswered?.request.user},
       // Ignoring only once the account's list is known: the row says which
       // way the change goes. Someone just acted on keeps no stale choices.
       trailing: (c, id, name) {
         if (asking[id] case final person?) {
-          return _answered.containsKey(id) ||
+          return _answered.containsKey(_requestOf(person)) ||
                   !(person.canAccept || person.canDecline)
               ? null
               : _RequestAnswers(

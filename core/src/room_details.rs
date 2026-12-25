@@ -270,7 +270,16 @@ impl LoomClient {
     /// Sets the room's topic for everyone in it (`m.room.topic`), or takes
     /// it away with an empty one. It is sent as plain text, cleaned as a
     /// topic is shown. Only in a Matrix room, with the power as it is now.
-    pub async fn set_room_topic(&self, room_id: &str, topic: &str) -> Result<()> {
+    ///
+    /// `was` is the topic it was typed over. When the server has another by
+    /// now, nothing is sent and that one is returned (empty when it was taken
+    /// away), so nobody's change is lost unseen.
+    pub async fn set_room_topic(
+        &self,
+        room_id: &str,
+        topic: &str,
+        was: &str,
+    ) -> Result<Option<String>> {
         let (room, levels) = self.moderated(room_id).await?;
         ensure!(
             levels.user_can_send_state(room.own_user_id(), StateEventType::RoomTopic),
@@ -283,8 +292,18 @@ impl LoomClient {
             "There is nothing to see in that topic"
         );
         ensure!(clean.len() <= TOPIC_MAX, "That topic is too long");
+        let now = self
+            .server_state(&room, StateEventType::RoomTopic, "")
+            .await?;
+        let now = clean_text(now["topic"].as_str().unwrap_or(""), usize::MAX).unwrap_or_default();
+        if now == clean {
+            return Ok(None);
+        }
+        if now != clean_text(was, usize::MAX).unwrap_or_default() {
+            return Ok(Some(now));
+        }
         room.set_room_topic(&clean).await.sdk()?;
-        Ok(())
+        Ok(None)
     }
 
     /// Turns on end-to-end encryption in a Matrix room, for everyone and
@@ -316,14 +335,42 @@ impl LoomClient {
         room.enable_encryption().await.sdk()
     }
 
-    /// Renames the room for everyone in it (`m.room.name`).
-    pub async fn set_room_name(&self, room_id: &str, name: &str) -> Result<()> {
+    /// Renames the room for everyone in it (`m.room.name`). `was` is the name
+    /// it was typed over, as shown: when the server has another by now, nothing
+    /// is sent and that one is returned. A room without a name is shown by who
+    /// is in it, and has none to lose.
+    pub async fn set_room_name(
+        &self,
+        room_id: &str,
+        name: &str,
+        was: &str,
+    ) -> Result<Option<String>> {
         // Too long is refused below rather than cut.
         let name = crate::pins::clean_line(name, usize::MAX);
         ensure!(!name.is_empty(), "Empty chat name");
         ensure!(name.chars().count() <= NAME_LIMIT, "That name is too long");
-        self.room(room_id)?.set_name(name).await.sdk()?;
-        Ok(())
+        let room = self.room(room_id)?;
+        let now = self
+            .server_state(&room, StateEventType::RoomName, "")
+            .await?;
+        let now = crate::pins::clean_line(now["name"].as_str().unwrap_or(""), NAME_LIMIT);
+        if now == name {
+            return Ok(None);
+        }
+        let was = crate::pins::clean_line(was, NAME_LIMIT);
+        if now != was {
+            // This device still has a name that is gone from the server.
+            if !now.is_empty() || room.name().is_some_and(|n| !n.trim().is_empty()) {
+                return Ok(Some(now));
+            }
+            // Never a name: what was shown says who is here, and nobody
+            // typed it.
+            if name == was {
+                return Ok(None);
+            }
+        }
+        room.set_name(name).await.sdk()?;
+        Ok(None)
     }
 
     /// Uploads a PNG or JPEG and makes it the room's photo for everyone
@@ -635,6 +682,15 @@ pub(crate) mod tests {
         sent
     }
 
+    /// The server's own `m.room.<kind>` of the room.
+    async fn server_has(server: &MatrixMockServer, kind: &str, content: Value) {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r".*/state/m\.room\.{kind}.*")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(content))
+            .mount(server.server())
+            .await;
+    }
+
     /// [`known_plain`], from a server that says so.
     async fn known_plain_from(server: &MatrixMockServer, client: &matrix_sdk::Client) {
         Mock::given(method("GET"))
@@ -679,17 +735,14 @@ pub(crate) mod tests {
     async fn a_topic_is_set_as_plain_text_and_taken_away_with_an_empty_one() {
         let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
         let sent = state_sent(&server, r"m\.room\.topic").await;
-        loom.set_room_topic(ROOM, "  Saturday\u{202e} loops\n\n\nBring water ")
-            .await
-            .unwrap();
-        loom.set_room_topic(ROOM, " \n ").await.unwrap();
+        server_has(&server, "topic", json!({"topic": "Old"})).await;
+        let typed = "  Saturday\u{202e} loops\n\n\nBring water ";
+        let set = async |topic: &str| loom.set_room_topic(ROOM, topic, "Old").await;
+        assert_eq!(set(typed).await.unwrap(), None);
+        assert_eq!(set(" \n ").await.unwrap(), None);
         // Something that shows nothing is not a wish for no topic.
-        assert!(loom.set_room_topic(ROOM, "\u{200b}").await.is_err());
-        assert!(
-            loom.set_room_topic(ROOM, &"t".repeat(super::TOPIC_MAX + 1))
-                .await
-                .is_err()
-        );
+        assert!(set("\u{200b}").await.is_err());
+        assert!(set(&"t".repeat(super::TOPIC_MAX + 1)).await.is_err());
         let sent = sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert_eq!(sent[0]["topic"], "Saturday loops\n\nBring water");
@@ -790,7 +843,7 @@ pub(crate) mod tests {
             let encryptions = state_sent(&server, r"m\.room\.encryption").await;
             let details = loom.room_details(ROOM).await.unwrap();
             assert!(!details.can_set_topic && !details.can_encrypt);
-            assert!(loom.set_room_topic(ROOM, "Mine now").await.is_err());
+            assert!(loom.set_room_topic(ROOM, "Mine now", "").await.is_err());
             assert!(loom.enable_encryption(ROOM).await.is_err());
             assert!(topics.lock().unwrap().is_empty());
             assert!(encryptions.lock().unwrap().is_empty());
@@ -918,11 +971,87 @@ pub(crate) mod tests {
             .expect(1)
             .mount(server.server())
             .await;
-        assert!(loom.set_room_name(ROOM, "  \n ").await.is_err());
-        assert!(loom.set_room_name(ROOM, &"n".repeat(300)).await.is_err());
-        loom.set_room_name(ROOM, "  Weekend\u{0}\u{202e} walks\n")
-            .await
-            .unwrap();
+        assert!(loom.set_room_name(ROOM, "  \n ", "").await.is_err());
+        assert!(
+            loom.set_room_name(ROOM, &"n".repeat(300), "")
+                .await
+                .is_err()
+        );
+        // Without a name the room is shown by who is in it: nothing is lost.
+        server_has(&server, "name", json!({})).await;
+        let name = "  Weekend\u{0}\u{202e} walks\n";
+        let was = "Noor and Fern";
+        assert_eq!(loom.set_room_name(ROOM, name, was).await.unwrap(), None);
+        // Who is in it, left as it was, is not made its name.
+        assert_eq!(loom.set_room_name(ROOM, was, was).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_name_someone_else_just_took_away_is_said_to_be_gone() {
+        let named = json!({"type": "m.room.name", "state_key": "",
+            "content": {"name": "Walks"}});
+        let (server, _client, loom) = joined(vec![named]).await;
+        let sent = state_sent(&server, r"m\.room\.name").await;
+        server_has(&server, "name", json!({})).await;
+        let set = async |was: &str| loom.set_room_name(ROOM, "Walks", was).await.unwrap();
+        assert_eq!(set("Walks").await.as_deref(), Some(""));
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(set("").await, None);
+        assert_eq!(*sent.lock().unwrap(), [json!({"name": "Walks"})]);
+    }
+
+    #[tokio::test]
+    async fn a_name_someone_else_just_gave_is_not_replaced_unseen() {
+        let (server, _client, loom) = joined(vec![]).await;
+        let sent = state_sent(&server, r"m\.room\.name").await;
+        server_has(&server, "name", json!({"name": "Night\u{202e} walks"})).await;
+        let set = async |name: &str, was: &str| loom.set_room_name(ROOM, name, was).await;
+        let now = Some("Night walks".to_owned());
+        assert_eq!(set("Day walks", "Walks").await.unwrap(), now);
+        // Nor does leaving it as it was pass for having it.
+        assert_eq!(set("Walks", "Walks").await.unwrap(), now);
+        assert_eq!(sent.lock().unwrap().len(), 0);
+        assert_eq!(set("Day walks", "Night walks").await.unwrap(), None);
+        // The one it has already is not sent again.
+        assert_eq!(set("Night walks", "Night walks").await.unwrap(), None);
+        assert_eq!(*sent.lock().unwrap(), [json!({"name": "Day walks"})]);
+    }
+
+    #[tokio::test]
+    async fn a_topic_someone_else_just_set_is_not_replaced_unseen() {
+        for (theirs, now) in [("New\u{202e} loops", "New loops"), ("", "")] {
+            let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
+            let sent = state_sent(&server, r"m\.room\.topic").await;
+            server_has(&server, "topic", json!({"topic": theirs})).await;
+            let set = async |topic: &str, was: &str| loom.set_room_topic(ROOM, topic, was).await;
+            // Nothing changed here is no reason to say it was saved.
+            for mine in ["Mine", "Old"] {
+                assert_eq!(set(mine, "Old").await.unwrap().as_deref(), Some(now));
+            }
+            assert_eq!(sent.lock().unwrap().len(), 0);
+            // Said over the one it has now, it is meant.
+            assert_eq!(set("Mine", now).await.unwrap(), None);
+            assert_eq!(set(now, now).await.unwrap(), None);
+            let sent = sent.lock().unwrap().clone();
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0]["topic"], "Mine");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_topic_that_cannot_be_compared_is_not_sent() {
+        let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
+        let sent = state_sent(&server, r"m\.room\.topic").await;
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/state/m\.room\.topic.*"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+            )
+            .mount(server.server())
+            .await;
+        assert!(loom.set_room_topic(ROOM, "Mine", "Old").await.is_err());
+        assert!(sent.lock().unwrap().is_empty());
     }
 
     /// Someone in the room, as their own member event has them.

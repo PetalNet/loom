@@ -5460,6 +5460,7 @@ fn wire__crate__api__loom__LoomSession_set_room_name_impl(
             >>::sse_decode(&mut deserializer);
             let api_room_id = <String>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
+            let api_was = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -5485,6 +5486,7 @@ fn wire__crate__api__loom__LoomSession_set_room_name_impl(
                             &*api_that_guard,
                             api_room_id,
                             api_name,
+                            api_was,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -5522,6 +5524,7 @@ fn wire__crate__api__loom__LoomSession_set_room_topic_impl(
             >>::sse_decode(&mut deserializer);
             let api_room_id = <String>::sse_decode(&mut deserializer);
             let api_topic = <String>::sse_decode(&mut deserializer);
+            let api_was = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -5547,6 +5550,7 @@ fn wire__crate__api__loom__LoomSession_set_room_topic_impl(
                             &*api_that_guard,
                             api_room_id,
                             api_topic,
+                            api_was,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -8571,6 +8575,7 @@ impl SseDecode for crate::api::loom::RoomPerson {
         let mut var_canUnban = <bool>::sse_decode(deserializer);
         let mut var_canAccept = <bool>::sse_decode(deserializer);
         let mut var_canDecline = <bool>::sse_decode(deserializer);
+        let mut var_eventId = <Option<String>>::sse_decode(deserializer);
         let mut var_me = <bool>::sse_decode(deserializer);
         let mut var_onlyAdmin = <bool>::sse_decode(deserializer);
         return crate::api::loom::RoomPerson {
@@ -8586,6 +8591,7 @@ impl SseDecode for crate::api::loom::RoomPerson {
             can_unban: var_canUnban,
             can_accept: var_canAccept,
             can_decline: var_canDecline,
+            event_id: var_eventId,
             me: var_me,
             only_admin: var_onlyAdmin,
         };
@@ -10260,6 +10266,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomPerson {
             self.can_unban.into_into_dart().into_dart(),
             self.can_accept.into_into_dart().into_dart(),
             self.can_decline.into_into_dart().into_dart(),
+            self.event_id.into_into_dart().into_dart(),
             self.me.into_into_dart().into_dart(),
             self.only_admin.into_into_dart().into_dart(),
         ]
@@ -11766,6 +11773,7 @@ impl SseEncode for crate::api::loom::RoomPerson {
         <bool>::sse_encode(self.can_unban, serializer);
         <bool>::sse_encode(self.can_accept, serializer);
         <bool>::sse_encode(self.can_decline, serializer);
+        <Option<String>>::sse_encode(self.event_id, serializer);
         <bool>::sse_encode(self.me, serializer);
         <bool>::sse_encode(self.only_admin, serializer);
     }

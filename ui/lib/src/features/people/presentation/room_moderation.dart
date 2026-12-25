@@ -85,6 +85,10 @@ String moderationFailure(Moderation action) => switch (action.kind) {
   ModerationKind.decline => "Not declined. Check your connection.",
 };
 
+/// Said of a request to join that was taken back, or answered elsewhere,
+/// before this answer to it: nothing was sent.
+const _over = "No longer asking";
+
 /// Asks, naming the person's full Matrix ID (the membership's own, never
 /// only a name), then does [action] to [person]. Returns what to say on
 /// their row, or null when cancelled. The core checks the room's power
@@ -224,15 +228,17 @@ Future<String?> moderate(
       );
       return "Banned";
     case ModerationKind.accept:
-      await moderator.acceptKnock(roomId: room, userId: id);
-      return "Invited";
+      return await moderator.acceptKnock(roomId: room, userId: id)
+          ? "Invited"
+          : _over;
     case ModerationKind.decline:
-      await moderator.declineKnock(
-        roomId: room,
-        userId: id,
-        reason: why.isEmpty ? null : why,
-      );
-      return "Declined";
+      return await moderator.declineKnock(
+            roomId: room,
+            userId: id,
+            reason: why.isEmpty ? null : why,
+          )
+          ? "Declined"
+          : _over;
     case ModerationKind.unban:
       await moderator.unban(roomId: room, userId: id);
       return "Ban lifted";
