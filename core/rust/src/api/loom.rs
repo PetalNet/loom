@@ -133,6 +133,14 @@ pub struct RoomSummary {
     pub poll_ends: bool,
     #[frb(default = true)]
     pub hidden_polls: bool,
+    /// The most answers a poll may have, the most characters in each, and
+    /// whether two may read the same.
+    #[frb(default = 20)]
+    pub poll_max_answers: u32,
+    #[frb(default = 200)]
+    pub poll_answer_length: u32,
+    #[frb(default = true)]
+    pub poll_repeats: bool,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -922,6 +930,9 @@ impl LoomSession {
                             polls: r.polls,
                             poll_ends: r.poll_ends,
                             hidden_polls: r.hidden_polls,
+                            poll_max_answers: r.poll_max_answers,
+                            poll_answer_length: r.poll_answer_length,
+                            poll_repeats: r.poll_repeats,
                         })
                         .collect(),
                 })

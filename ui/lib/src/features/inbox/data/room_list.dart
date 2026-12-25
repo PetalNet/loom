@@ -111,6 +111,9 @@ Map<String, Object?> _room(RoomSummary r) => {
   "poll": r.polls,
   "pollEnd": r.pollEnds,
   "pollHide": r.hiddenPolls,
+  "pollMax": r.pollMaxAnswers,
+  "pollLen": r.pollAnswerLength,
+  "pollRep": r.pollRepeats,
   "av": r.avatar,
   "faces": [
     for (final f in r.faces) {"u": f.userId, "n": f.name, "a": f.avatar},
@@ -171,6 +174,9 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   polls: m["poll"] as bool? ?? _plain(m),
   pollEnds: m["pollEnd"] as bool? ?? _plain(m),
   hiddenPolls: m["pollHide"] as bool? ?? _plain(m),
+  pollMaxAnswers: m["pollMax"] as int? ?? 20,
+  pollAnswerLength: m["pollLen"] as int? ?? 200,
+  pollRepeats: m["pollRep"] as bool? ?? _plain(m),
   avatar: m["av"] as String?,
   faces: [
     for (final f

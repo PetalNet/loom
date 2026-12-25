@@ -309,6 +309,11 @@ pub struct RoomSummary {
     pub polls: bool,
     pub poll_ends: bool,
     pub hidden_polls: bool,
+    /// The most answers one may have, the most characters in each, and
+    /// whether two may read the same.
+    pub poll_max_answers: u32,
+    pub poll_answer_length: u32,
+    pub poll_repeats: bool,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -330,6 +335,12 @@ pub struct RoomFeatures {
     /// Ending a poll, and one that keeps its results until then.
     pub poll_ends: bool,
     pub hidden_polls: bool,
+    /// The most answers a poll may have, the most characters (code points)
+    /// in each, and whether two may read the same. Never more than a poll
+    /// on plain Matrix has.
+    pub poll_max_answers: u32,
+    pub poll_answer_length: u32,
+    pub poll_repeats: bool,
 }
 
 impl RoomFeatures {
@@ -344,6 +355,9 @@ impl RoomFeatures {
         polls: true,
         poll_ends: true,
         hidden_polls: true,
+        poll_max_answers: POLL_ANSWERS as u32,
+        poll_answer_length: POLL_ANSWER as u32,
+        poll_repeats: true,
     };
 
     /// From the content of each `com.beeper.room_features` state event.
@@ -355,6 +369,11 @@ impl RoomFeatures {
             return Self::MATRIX;
         };
         let has = |v: &serde_json::Value| v.as_i64().unwrap_or(0) >= 1;
+        // Zero or omitted is no limit of the network's own.
+        let most = |v: &serde_json::Value, matrix: u32| match v.as_u64() {
+            None | Some(0) => matrix,
+            Some(n) => n.min(matrix.into()) as u32,
+        };
         Self {
             reactions: has(&c["reaction"]),
             formatting: c["formatting"]
@@ -368,6 +387,12 @@ impl RoomFeatures {
             polls: has(&c["poll"]),
             poll_ends: has(&c["poll_end"]),
             hidden_polls: has(&c["poll_hidden_votes"]),
+            poll_max_answers: most(&c["poll_max_options"], Self::MATRIX.poll_max_answers),
+            poll_answer_length: most(
+                &c["poll_option_max_length"],
+                Self::MATRIX.poll_answer_length,
+            ),
+            poll_repeats: has(&c["poll_duplicate_options"]),
         }
     }
 }
@@ -3082,7 +3107,7 @@ impl LoomClient {
 
     /// Starts a poll (#237): `answers` in order, of which a person may choose
     /// up to `max_selections`. One that is not `disclosed` keeps its results
-    /// until it ends.
+    /// until it ends. One the chat's network would refuse is not sent.
     pub async fn send_poll(
         &self,
         view: impl Into<ChatView<'_>>,
@@ -3092,8 +3117,10 @@ impl LoomClient {
         disclosed: bool,
     ) -> Result<()> {
         use matrix_sdk::ruma::events::room::message::RelationWithoutReplacement;
-        let mut poll = polls::new_poll(question, answers, max_selections, disclosed)?;
         let view = view.into();
+        // A bridge says that it refused one only once it is sent.
+        let limits = features(&self.room(view.room)?).await;
+        let mut poll = polls::new_poll(question, answers, max_selections, disclosed, &limits)?;
         poll.relates_to = match self.relation_in(view).await? {
             Some(Relation::Thread(thread)) => Some(RelationWithoutReplacement::Thread(thread)),
             _ => None,
@@ -6315,6 +6342,9 @@ async fn summarize_in(
         polls: features.polls,
         poll_ends: features.poll_ends,
         hidden_polls: features.hidden_polls,
+        poll_max_answers: features.poll_max_answers,
+        poll_answer_length: features.poll_answer_length,
+        poll_repeats: features.poll_repeats,
     };
     if !row.invite {
         return row;
@@ -12418,11 +12448,14 @@ mod tests {
                 polls: false,
                 poll_ends: false,
                 hidden_polls: false,
+                poll_max_answers: 20,
+                poll_answer_length: 200,
+                poll_repeats: false,
             }
         );
         let rich = json!({"formatting": {"bold": 2, "italic": 1, "header": -1},
             "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1, "thread": 2,
-            "poll": 2, "poll_end": 1, "poll_hidden_votes": 2});
+            "poll": 2, "poll_end": 1, "poll_hidden_votes": 2, "poll_duplicate_options": 1});
         assert_eq!(RoomFeatures::of([&rich]), RoomFeatures::MATRIX);
         // Threads (#236), at each of mautrix's levels.
         for (level, threads) in [(-2, false), (-1, false), (0, false), (1, true), (2, true)] {
@@ -12434,6 +12467,17 @@ mod tests {
             let features = RoomFeatures::of([&json!({"poll": level, "poll_max_options": 12})]);
             assert_eq!(features.polls, polls, "level {level}");
             assert!(!features.poll_ends && !features.hidden_polls);
+            assert_eq!(features.poll_max_answers, 12);
+            assert_eq!(features.poll_answer_length, 200);
+            assert!(!features.poll_repeats);
+        }
+        // Zero is no limit, and none is wider than a poll's own.
+        for (said, answers, length) in [(0, 20, 200), (-1, 20, 200), (7, 7, 7), (900, 20, 200)] {
+            let features = RoomFeatures::of([&json!({"poll": 2, "poll_max_options": said,
+                "poll_option_max_length": said, "poll_duplicate_options": 2})]);
+            assert_eq!(features.poll_max_answers, answers, "{said}");
+            assert_eq!(features.poll_answer_length, length, "{said}");
+            assert!(features.poll_repeats);
         }
         // Dropped or rejected is not support, for a format or an action.
         let dropped = json!({"formatting": {"bold": -1, "italic": 0},
@@ -12451,6 +12495,9 @@ mod tests {
                 polls: false,
                 poll_ends: false,
                 hidden_polls: false,
+                poll_max_answers: 20,
+                poll_answer_length: 200,
+                poll_repeats: false,
             }
         );
     }

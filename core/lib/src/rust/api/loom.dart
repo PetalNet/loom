@@ -1677,6 +1677,12 @@ class RoomSummary {
   final bool pollEnds;
   final bool hiddenPolls;
 
+  /// The most answers a poll may have, the most characters in each, and
+  /// whether two may read the same.
+  final int pollMaxAnswers;
+  final int pollAnswerLength;
+  final bool pollRepeats;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -1722,6 +1728,9 @@ class RoomSummary {
     this.polls = true,
     this.pollEnds = true,
     this.hiddenPolls = true,
+    this.pollMaxAnswers = 20,
+    this.pollAnswerLength = 200,
+    this.pollRepeats = true,
   });
 
   @override
@@ -1769,7 +1778,10 @@ class RoomSummary {
       threads.hashCode ^
       polls.hashCode ^
       pollEnds.hashCode ^
-      hiddenPolls.hashCode;
+      hiddenPolls.hashCode ^
+      pollMaxAnswers.hashCode ^
+      pollAnswerLength.hashCode ^
+      pollRepeats.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1819,7 +1831,10 @@ class RoomSummary {
           threads == other.threads &&
           polls == other.polls &&
           pollEnds == other.pollEnds &&
-          hiddenPolls == other.hiddenPolls;
+          hiddenPolls == other.hiddenPolls &&
+          pollMaxAnswers == other.pollMaxAnswers &&
+          pollAnswerLength == other.pollAnswerLength &&
+          pollRepeats == other.pollRepeats;
 }
 
 class RoomTrust {

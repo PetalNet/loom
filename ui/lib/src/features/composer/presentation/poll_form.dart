@@ -1,7 +1,11 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, FlagProperty, ObjectFlagProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        ObjectFlagProperty;
 import "package:flutter/services.dart" show LengthLimitingTextInputFormatter;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -10,24 +14,45 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/loom_dialog.dart";
 import "../../session/domain/session.dart";
 
-/// The most answers a poll may have (MSC3381).
-const pollAnswers = 20;
+/// What a chat's network takes of a poll: how many `answers`, how many
+/// characters in each, and whether two may `repeat` the same words. `network`
+/// is what its reasons call it, null where there is no name to give.
+typedef PollLimits = ({int answers, int length, bool repeat, String? network});
+
+PollLimits pollLimits(RoomSummary? room) => (
+  answers: room?.pollMaxAnswers ?? 20,
+  length: room?.pollAnswerLength ?? 200,
+  repeat: room?.pollRepeats ?? true,
+  network: switch (networkOf(room?.network ?? "matrix")) {
+    Network.matrix || Network.bridge => null,
+    final Network network => network.label,
+  },
+);
 
 /// Writes a poll (#237) and hands it to [onSend], which says whether it was
 /// taken: until it is, the form stays open with everything typed in it.
-/// [canHide] offers keeping the results back until the poll ends.
+/// [canHide] offers keeping the results back until the poll ends. What is
+/// past [limits] is said under its answer and cannot be sent: a bridge would
+/// refuse the poll only once this form is gone.
 Future<void> showPollForm(
   BuildContext context, {
   required bool canHide,
+  required PollLimits limits,
   required Future<bool> Function(PollDraft poll) onSend,
 }) => showLoomDialog<void>(
   context: context,
-  builder: (_) => PollForm(canHide: canHide, onSend: onSend),
+  builder: (_) => PollForm(canHide: canHide, limits: limits, onSend: onSend),
 );
 
 class PollForm extends StatefulWidget {
-  const new({required this.canHide, required this.onSend, super.key});
+  const new({
+    required this.canHide,
+    required this.limits,
+    required this.onSend,
+    super.key,
+  });
   final bool canHide;
+  final PollLimits limits;
   final Future<bool> Function(PollDraft poll) onSend;
 
   @override
@@ -38,6 +63,7 @@ class PollForm extends StatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(FlagProperty("canHide", value: canHide, ifTrue: "can hide results"))
+      ..add(DiagnosticsProperty<PollLimits>("limits", limits))
       ..add(ObjectFlagProperty.has("onSend", onSend));
   }
 }
@@ -92,8 +118,31 @@ class _PollFormState extends State<PollForm> {
       _question.text.trim().isEmpty &&
       _answers.every((a) => a.text.text.trim().isEmpty);
 
+  /// Where the limits are, in the words of the reasons below.
+  String get _where => switch (widget.limits.network) {
+    final String network? => "on $network",
+    null => "here",
+  };
+
+  /// Why the network would refuse [answer], or null. Characters are counted
+  /// as the core does: by code point, without the space around
+  /// them.
+  String? _wrong(_Answer answer) {
+    final String text = answer.text.text.trim();
+    if (text.isEmpty) return null;
+    if (text.runes.length > widget.limits.length) {
+      return "At most ${widget.limits.length} characters $_where.";
+    }
+    final bool repeats = _answers
+        .takeWhile((a) => a != answer)
+        .any((a) => a.text.text.trim() == text);
+    return repeats && !widget.limits.repeat
+        ? "Each answer must be different $_where."
+        : null;
+  }
+
   /// What is written, without its empty answers, or null while it lacks a
-  /// question or any answer.
+  /// question or any answer, or has one the network would refuse.
   PollDraft? get _draft {
     final String question = _question.text.trim();
     final List<String> answers = [
@@ -101,6 +150,7 @@ class _PollFormState extends State<PollForm> {
         if (a.text.text.trim() case final text when text.isNotEmpty) text,
     ];
     if (question.isEmpty || answers.isEmpty) return null;
+    if (_answers.any((a) => _wrong(a) != null)) return null;
     return (
       question: question,
       answers: answers,
@@ -174,9 +224,10 @@ class _PollFormState extends State<PollForm> {
                       focusNode: answer.field,
                       textCapitalization: TextCapitalization.sentences,
                       textInputAction: TextInputAction.next,
-                      inputFormatters: [LengthLimitingTextInputFormatter(200)],
                       decoration: InputDecoration(
                         labelText: "Answer ${i + 1}",
+                        errorText: _wrong(answer),
+                        errorMaxLines: 3,
                         suffixIcon: _answers.length == 1
                             ? null
                             : IconButton(
@@ -186,13 +237,21 @@ class _PollFormState extends State<PollForm> {
                               ),
                       ),
                     ),
-                  if (_answers.length < pollAnswers)
+                  if (_answers.length < widget.limits.answers)
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton.icon(
                         onPressed: _add,
                         icon: const Icon(Symbols.add_rounded),
                         label: const Text("Add answer"),
+                      ),
+                    )
+                  else
+                    Text(
+                      "Polls $_where have up to "
+                      "${widget.limits.answers} answers.",
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   SwitchListTile(

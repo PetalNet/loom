@@ -6270,8 +6270,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 44)
-      throw Exception('unexpected arr length: expect 44 but see ${arr.length}');
+    if (arr.length != 47)
+      throw Exception('unexpected arr length: expect 47 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -6317,6 +6317,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       polls: dco_decode_bool(arr[41]),
       pollEnds: dco_decode_bool(arr[42]),
       hiddenPolls: dco_decode_bool(arr[43]),
+      pollMaxAnswers: dco_decode_u_32(arr[44]),
+      pollAnswerLength: dco_decode_u_32(arr[45]),
+      pollRepeats: dco_decode_bool(arr[46]),
     );
   }
 
@@ -7981,6 +7984,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_polls = sse_decode_bool(deserializer);
     var var_pollEnds = sse_decode_bool(deserializer);
     var var_hiddenPolls = sse_decode_bool(deserializer);
+    var var_pollMaxAnswers = sse_decode_u_32(deserializer);
+    var var_pollAnswerLength = sse_decode_u_32(deserializer);
+    var var_pollRepeats = sse_decode_bool(deserializer);
     return RoomSummary(
       id: var_id,
       name: var_name,
@@ -8026,6 +8032,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       polls: var_polls,
       pollEnds: var_pollEnds,
       hiddenPolls: var_hiddenPolls,
+      pollMaxAnswers: var_pollMaxAnswers,
+      pollAnswerLength: var_pollAnswerLength,
+      pollRepeats: var_pollRepeats,
     );
   }
 
@@ -9722,6 +9731,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.polls, serializer);
     sse_encode_bool(self.pollEnds, serializer);
     sse_encode_bool(self.hiddenPolls, serializer);
+    sse_encode_u_32(self.pollMaxAnswers, serializer);
+    sse_encode_u_32(self.pollAnswerLength, serializer);
+    sse_encode_bool(self.pollRepeats, serializer);
   }
 
   @protected

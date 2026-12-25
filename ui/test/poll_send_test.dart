@@ -32,6 +32,10 @@ RoomSummary _room({
   bool ends = true,
   bool hides = true,
   bool onDevice = false,
+  String network = "matrix",
+  int answers = 20,
+  int length = 200,
+  bool repeats = true,
 }) => RoomSummary(
   faces: const [],
   reactions: true,
@@ -41,7 +45,7 @@ RoomSummary _room({
   unread: BigInt.zero,
   previewSettled: true,
   encrypted: false,
-  network: "matrix",
+  network: network,
   dmIdentifiers: const [],
   isDirect: false,
   markedUnread: false,
@@ -57,6 +61,9 @@ RoomSummary _room({
   polls: polls,
   pollEnds: ends,
   hiddenPolls: hides,
+  pollMaxAnswers: answers,
+  pollAnswerLength: length,
+  pollRepeats: repeats,
 );
 
 /// The preview with [row] as its chat with Ines, counting ended polls.
@@ -195,11 +202,17 @@ bool _enabled(WidgetTester t, String label) =>
 Widget _form({
   required Future<bool> Function(PollDraft) onSend,
   bool canHide = true,
+  RoomSummary? room,
 }) => MaterialApp(
   home: Builder(
     builder: (c) => Scaffold(
       body: TextButton(
-        onPressed: () => showPollForm(c, canHide: canHide, onSend: onSend),
+        onPressed: () => showPollForm(
+          c,
+          canHide: canHide,
+          limits: pollLimits(room),
+          onSend: onSend,
+        ),
         child: const Text("Open"),
       ),
     ),
@@ -262,6 +275,9 @@ void main() {
           "poll": true,
           "pollEnd": true,
           "pollHide": false,
+          "pollMax": 10,
+          "pollLen": 100,
+          "pollRep": true,
         },
       ]),
       offlineCache,
@@ -279,12 +295,30 @@ void main() {
     await pumpEventQueue();
     check([
       for (final r in rooms.read().requireValue)
-        (r.id, r.polls, r.pollEnds, r.hiddenPolls),
+        (r.id, r.polls, r.pollEnds, r.hiddenPolls, pollLimits(r)),
     ]).deepEquals([
-      ("!plain", true, true, true),
+      (
+        "!plain",
+        true,
+        true,
+        true,
+        (answers: 20, length: 200, repeat: true, network: null),
+      ),
       // Offered once the live list says the bridge has them.
-      ("!bridged", false, false, false),
-      ("!told", true, true, false),
+      (
+        "!bridged",
+        false,
+        false,
+        false,
+        (answers: 20, length: 200, repeat: false, network: "Signal"),
+      ),
+      (
+        "!told",
+        true,
+        true,
+        false,
+        (answers: 10, length: 100, repeat: true, network: "Signal"),
+      ),
     ]);
   });
 
@@ -416,7 +450,7 @@ void main() {
     await t.tap(find.byTooltip("Remove answer 1"));
     await t.pumpAndSettle();
     check(find.byTooltip("Remove answer 1")).findsNothing();
-    for (var i = 1; i < pollAnswers; i++) {
+    for (var i = 1; i < 20; i++) {
       await t.ensureVisible(find.text("Add answer"));
       await t.pumpAndSettle();
       await t.tap(find.text("Add answer"));
@@ -424,6 +458,68 @@ void main() {
     }
     check(_field("Answer 20")).findsOne();
     check(find.text("Add answer")).findsNothing();
+    check(find.text("Polls here have up to 20 answers.")).findsOne();
+  });
+
+  testWidgets("a poll keeps to what the chat's network takes", (t) async {
+    final sent = <PollDraft>[];
+    await t.pumpWidget(
+      _form(
+        room: _room(
+          network: "whatsapp",
+          answers: 3,
+          length: 10,
+          repeats: false,
+        ),
+        onSend: (poll) async {
+          sent.add(poll);
+          return true;
+        },
+      ),
+    );
+    await t.tap(find.text("Open"));
+    await t.pumpAndSettle();
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Yes");
+    await t.enterText(_field("Answer 2"), " Yes ");
+    await t.pumpAndSettle();
+    const same = "Each answer must be different on WhatsApp.";
+    check(find.text(same)).findsOne();
+    check(_enabled(t, "Send")).isFalse();
+
+    // Characters, not the UTF-16 units each takes.
+    await t.enterText(_field("Answer 2"), "🍜" * 11);
+    await t.pumpAndSettle();
+    const long = "At most 10 characters on WhatsApp.";
+    check(find.text(same)).findsNothing();
+    check(find.text(long)).findsOne();
+    check(_enabled(t, "Send")).isFalse();
+    await t.enterText(_field("Answer 2"), "🍜" * 10);
+    await t.pumpAndSettle();
+    check(find.text(long)).findsNothing();
+
+    await t.tap(find.text("Add answer"));
+    await t.pumpAndSettle();
+    check(find.text("Add answer")).findsNothing();
+    check(find.text("Polls on WhatsApp have up to 3 answers.")).findsOne();
+    await t.enterText(_field("Answer 3"), "yes");
+    await t.pumpAndSettle();
+    await t.tap(_button("Send"));
+    await t.pumpAndSettle();
+    check(sent.single.answers).deepEquals(["Yes", "🍜" * 10, "yes"]);
+  });
+
+  testWidgets("two answers may read the same where the network lets them", (
+    t,
+  ) async {
+    await t.pumpWidget(_form(onSend: (_) async => true));
+    await t.tap(find.text("Open"));
+    await t.pumpAndSettle();
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Yes");
+    await t.enterText(_field("Answer 2"), "Yes");
+    await t.pumpAndSettle();
+    check(_enabled(t, "Send")).isTrue();
   });
 
   testWidgets("a poll that was not taken stays written, and leaving asks", (
@@ -459,6 +555,16 @@ void main() {
     await t.tap(find.byTooltip("Close"));
     await t.pumpAndSettle();
     check(find.byType(PollForm)).findsNothing();
+  });
+
+  testWidgets("the form a chat opens has that chat's limits", (t) async {
+    final session = _Polling(
+      ({id = ""}) => _room(id: id, network: "whatsapp", answers: 2),
+    );
+    await _open(t, session);
+    await _openForm(t);
+    check(find.text("Add answer")).findsNothing();
+    check(find.text("Polls on WhatsApp have up to 2 answers.")).findsOne();
   });
 
   testWidgets("a sent poll shows at once in its chat", (t) async {

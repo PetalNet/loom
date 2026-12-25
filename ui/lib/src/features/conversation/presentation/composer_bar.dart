@@ -638,11 +638,13 @@ class ComposerBar extends HookConsumerWidget {
       case "Poll":
         // The chat it is for: the route can change while it is written.
         final String room = ref.read(chatRouteProvider).roomId;
+        final RoomSummary? chat = ref
+            .read(roomMapProvider(session))
+            .value?[room];
         await showPollForm(
           c,
-          canHide:
-              ref.read(roomMapProvider(session)).value?[room]?.hiddenPolls ??
-              false,
+          canHide: chat?.hiddenPolls ?? false,
+          limits: pollLimits(chat),
           onSend: (poll) => composer.sendPoll(room, poll),
         );
       case "Contact":

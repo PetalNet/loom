@@ -56,12 +56,14 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::PollResult;
 
 /// A new poll. Text is trimmed and an answer with none is left out; what is
-/// left must be a poll someone can vote in.
+/// left must be a poll someone can vote in, and one that the chat's network
+/// takes (`limits`).
 pub(crate) fn new_poll(
     question: &str,
     answers: &[String],
     max_selections: u32,
     disclosed: bool,
+    limits: &crate::RoomFeatures,
 ) -> Result<NewUnstablePollStartEventContent> {
     let question = question.trim();
     ensure!(!question.is_empty(), "a poll needs a question");
@@ -72,9 +74,21 @@ pub(crate) fn new_poll(
         .collect();
     ensure!(!answers.is_empty(), "a poll needs an answer");
     ensure!(
-        answers.len() <= crate::POLL_ANSWERS,
-        "a poll has {} answers at most",
-        crate::POLL_ANSWERS
+        answers.len() <= limits.poll_max_answers as usize,
+        "a poll has {} answers at most here",
+        limits.poll_max_answers
+    );
+    // As mautrix has it: "in characters", which no bridge counts itself.
+    ensure!(
+        answers
+            .iter()
+            .all(|a| a.chars().count() <= limits.poll_answer_length as usize),
+        "an answer has {} characters at most here",
+        limits.poll_answer_length
+    );
+    ensure!(
+        limits.poll_repeats || answers.iter().collect::<BTreeSet<_>>().len() == answers.len(),
+        "each answer must be different here"
     );
     ensure!(
         (1..=answers.len()).contains(&(max_selections as usize)),
@@ -684,7 +698,7 @@ mod tests {
     fn a_new_poll_can_be_voted_in() {
         let new = |question: &str, answers: &[&str], max| {
             let answers: Vec<_> = answers.iter().map(ToString::to_string).collect();
-            new_poll(question, &answers, max, true)
+            new_poll(question, &answers, max, true, &crate::RoomFeatures::MATRIX)
         };
         let poll = new("  Lunch? ", &[" Soup", "", "Tacos ", "  "], 2).unwrap();
         assert_eq!(poll.poll_start.question.text, "Lunch?");
@@ -2033,6 +2047,42 @@ mod sending {
         };
         chat.until("deleted", gone).await;
         assert_eq!(named().await.as_deref(), Some("on my way"));
+        group.loom.stop().await;
+    }
+
+    /// A bridge refuses a poll past its network's limits only once it has
+    /// it, and a retry would send the same one (#237).
+    #[tokio::test]
+    async fn a_poll_keeps_to_what_the_bridge_takes() {
+        let group = Group::new(0).await;
+        let send = async |answers: &[String]| {
+            let sent = group.loom.send_poll(ROOM, "Lunch?", answers, 1, true);
+            sent.await
+        };
+        let some = |n: usize| (0..n).map(|n| format!("Dish {n}")).collect::<Vec<_>>();
+        let twice = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
+        // Plain Matrix has MSC3381's limit alone.
+        send(&some(20)).await.unwrap();
+        send(&twice("Yes", "Yes")).await.unwrap();
+        group.sent(2).await;
+
+        let features = |ts: u64, duplicates: i64| {
+            let content = json!({"poll": 2, "poll_max_options": 12,
+                "poll_option_max_length": 100, "poll_duplicate_options": duplicates});
+            state("com.beeper.room_features", ts, content)
+        };
+        group.receive(vec![features(5, -2)]).await;
+        assert!(send(&some(13)).await.is_err());
+        assert!(send(&twice("Yes", " Yes ")).await.is_err());
+        assert!(send(&["é".repeat(101)]).await.is_err());
+        // Characters, however many bytes or UTF-16 units each takes.
+        send(&["🍜".repeat(100)]).await.unwrap();
+        send(&some(12)).await.unwrap();
+        send(&twice("Yes", "yes")).await.unwrap();
+        group.sent(5).await;
+        group.receive(vec![features(6, 2)]).await;
+        send(&twice("Yes", "Yes")).await.unwrap();
+        group.sent(6).await;
         group.loom.stop().await;
     }
 }

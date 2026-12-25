@@ -8145,6 +8145,9 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_polls = <bool>::sse_decode(deserializer);
         let mut var_pollEnds = <bool>::sse_decode(deserializer);
         let mut var_hiddenPolls = <bool>::sse_decode(deserializer);
+        let mut var_pollMaxAnswers = <u32>::sse_decode(deserializer);
+        let mut var_pollAnswerLength = <u32>::sse_decode(deserializer);
+        let mut var_pollRepeats = <bool>::sse_decode(deserializer);
         return crate::api::loom::RoomSummary {
             id: var_id,
             name: var_name,
@@ -8190,6 +8193,9 @@ impl SseDecode for crate::api::loom::RoomSummary {
             polls: var_polls,
             poll_ends: var_pollEnds,
             hidden_polls: var_hiddenPolls,
+            poll_max_answers: var_pollMaxAnswers,
+            poll_answer_length: var_pollAnswerLength,
+            poll_repeats: var_pollRepeats,
         };
     }
 }
@@ -9785,6 +9791,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.polls.into_into_dart().into_dart(),
             self.poll_ends.into_into_dart().into_dart(),
             self.hidden_polls.into_into_dart().into_dart(),
+            self.poll_max_answers.into_into_dart().into_dart(),
+            self.poll_answer_length.into_into_dart().into_dart(),
+            self.poll_repeats.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11226,6 +11235,9 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <bool>::sse_encode(self.polls, serializer);
         <bool>::sse_encode(self.poll_ends, serializer);
         <bool>::sse_encode(self.hidden_polls, serializer);
+        <u32>::sse_encode(self.poll_max_answers, serializer);
+        <u32>::sse_encode(self.poll_answer_length, serializer);
+        <bool>::sse_encode(self.poll_repeats, serializer);
     }
 }
 
