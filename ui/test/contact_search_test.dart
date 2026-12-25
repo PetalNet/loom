@@ -651,6 +651,7 @@ void main() {
     await t.pumpAndSettle();
     check(find.byTooltip("Older match")).findsNothing();
     check(scope.read(foundInChatProvider)).isNull();
+    check(lit(scope, person)).isNull();
   });
 
   /// More messages than a screen holds, so the chat is not at its top and

@@ -21,9 +21,9 @@ mixin _$ChatHistoryState {
 /// SDK's count of others' messages); the pill shows until it is used or
 /// the first unread has been on screen (#28).
  int get unread;/// The first unread is built and below the view, so the pill points down.
- bool get unreadBelow;/// A pinned message is being fetched from further back than the chat has
-/// loaded.
- bool get seekingPin;/// Which search hit is shown.
+ bool get unreadBelow;/// The message being fetched from further back than the chat has loaded,
+/// as [ChatHistory.openMessage] was given it.
+ String? get seeking;/// Which search hit is shown.
  int get match;/// Hits the contact page's search handed to this chat (#256).
  ChatMatches? get found;/// Height of the controls under the timeline (composer, reply bar,
 /// drafts, panels). History scrolls on under them and eases out above
@@ -43,20 +43,20 @@ $ChatHistoryStateCopyWith<ChatHistoryState> get copyWith => _$ChatHistoryStateCo
 @override
 bool operator ==(Object other) {
   final _this = this as ChatHistoryState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatHistoryState&&(identical(other.paging, _this.paging) || other.paging == _this.paging)&&(identical(other.atStart, _this.atStart) || other.atStart == _this.atStart)&&(identical(other.unread, _this.unread) || other.unread == _this.unread)&&(identical(other.unreadBelow, _this.unreadBelow) || other.unreadBelow == _this.unreadBelow)&&(identical(other.seekingPin, _this.seekingPin) || other.seekingPin == _this.seekingPin)&&(identical(other.match, _this.match) || other.match == _this.match)&&(identical(other.found, _this.found) || other.found == _this.found)&&(identical(other.under, _this.under) || other.under == _this.under)&&(identical(other.barTop, _this.barTop) || other.barTop == _this.barTop));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatHistoryState&&(identical(other.paging, _this.paging) || other.paging == _this.paging)&&(identical(other.atStart, _this.atStart) || other.atStart == _this.atStart)&&(identical(other.unread, _this.unread) || other.unread == _this.unread)&&(identical(other.unreadBelow, _this.unreadBelow) || other.unreadBelow == _this.unreadBelow)&&(identical(other.seeking, _this.seeking) || other.seeking == _this.seeking)&&(identical(other.match, _this.match) || other.match == _this.match)&&(identical(other.found, _this.found) || other.found == _this.found)&&(identical(other.under, _this.under) || other.under == _this.under)&&(identical(other.barTop, _this.barTop) || other.barTop == _this.barTop));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ChatHistoryState;
-  return Object.hash(runtimeType,_this.paging,_this.atStart,_this.unread,_this.unreadBelow,_this.seekingPin,_this.match,_this.found,_this.under,_this.barTop);
+  return Object.hash(runtimeType,_this.paging,_this.atStart,_this.unread,_this.unreadBelow,_this.seeking,_this.match,_this.found,_this.under,_this.barTop);
 }
 
 @override
 String toString() {
   final _this = this as ChatHistoryState;
-  return 'ChatHistoryState(paging: ${_this.paging}, atStart: ${_this.atStart}, unread: ${_this.unread}, unreadBelow: ${_this.unreadBelow}, seekingPin: ${_this.seekingPin}, match: ${_this.match}, found: ${_this.found}, under: ${_this.under}, barTop: ${_this.barTop})';
+  return 'ChatHistoryState(paging: ${_this.paging}, atStart: ${_this.atStart}, unread: ${_this.unread}, unreadBelow: ${_this.unreadBelow}, seeking: ${_this.seeking}, match: ${_this.match}, found: ${_this.found}, under: ${_this.under}, barTop: ${_this.barTop})';
 }
 
 
@@ -67,7 +67,7 @@ abstract mixin class $ChatHistoryStateCopyWith<$Res>  {
   factory $ChatHistoryStateCopyWith(ChatHistoryState value, $Res Function(ChatHistoryState) _then) = _$ChatHistoryStateCopyWithImpl;
 @useResult
 $Res call({
- bool paging, bool atStart, int unread, bool unreadBelow, bool seekingPin, int match, ChatMatches? found, double under, double? barTop
+ bool paging, bool atStart, int unread, bool unreadBelow, String? seeking, int match, ChatMatches? found, double under, double? barTop
 });
 
 
@@ -84,14 +84,14 @@ class _$ChatHistoryStateCopyWithImpl<$Res>
 
 /// Create a copy of ChatHistoryState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? paging = null,Object? atStart = null,Object? unread = null,Object? unreadBelow = null,Object? seekingPin = null,Object? match = null,Object? found = freezed,Object? under = null,Object? barTop = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? paging = null,Object? atStart = null,Object? unread = null,Object? unreadBelow = null,Object? seeking = freezed,Object? match = null,Object? found = freezed,Object? under = null,Object? barTop = freezed,}) {
   return _then(ChatHistoryState(
 paging: null == paging ? _self.paging : paging // ignore: cast_nullable_to_non_nullable
 as bool,atStart: null == atStart ? _self.atStart : atStart // ignore: cast_nullable_to_non_nullable
 as bool,unread: null == unread ? _self.unread : unread // ignore: cast_nullable_to_non_nullable
 as int,unreadBelow: null == unreadBelow ? _self.unreadBelow : unreadBelow // ignore: cast_nullable_to_non_nullable
-as bool,seekingPin: null == seekingPin ? _self.seekingPin : seekingPin // ignore: cast_nullable_to_non_nullable
-as bool,match: null == match ? _self.match : match // ignore: cast_nullable_to_non_nullable
+as bool,seeking: freezed == seeking ? _self.seeking : seeking // ignore: cast_nullable_to_non_nullable
+as String?,match: null == match ? _self.match : match // ignore: cast_nullable_to_non_nullable
 as int,found: freezed == found ? _self.found : found // ignore: cast_nullable_to_non_nullable
 as ChatMatches?,under: null == under ? _self.under : under // ignore: cast_nullable_to_non_nullable
 as double,barTop: freezed == barTop ? _self.barTop : barTop // ignore: cast_nullable_to_non_nullable
@@ -180,10 +180,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  bool seekingPin,  int match,  ChatMatches? found,  double under,  double? barTop)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  String? seeking,  int match,  ChatMatches? found,  double under,  double? barTop)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ChatHistoryState() when $default != null:
-return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seekingPin,_that.match,_that.found,_that.under,_that.barTop);case _:
+return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seeking,_that.match,_that.found,_that.under,_that.barTop);case _:
   return orElse();
 
 }
@@ -201,10 +201,10 @@ return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  bool seekingPin,  int match,  ChatMatches? found,  double under,  double? barTop)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  String? seeking,  int match,  ChatMatches? found,  double under,  double? barTop)  $default,) {final _that = this;
 switch (_that) {
 case _ChatHistoryState():
-return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seekingPin,_that.match,_that.found,_that.under,_that.barTop);case _:
+return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seeking,_that.match,_that.found,_that.under,_that.barTop);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -221,10 +221,10 @@ return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  bool seekingPin,  int match,  ChatMatches? found,  double under,  double? barTop)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool paging,  bool atStart,  int unread,  bool unreadBelow,  String? seeking,  int match,  ChatMatches? found,  double under,  double? barTop)?  $default,) {final _that = this;
 switch (_that) {
 case _ChatHistoryState() when $default != null:
-return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seekingPin,_that.match,_that.found,_that.under,_that.barTop);case _:
+return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.seeking,_that.match,_that.found,_that.under,_that.barTop);case _:
   return null;
 
 }
@@ -236,7 +236,7 @@ return $default(_that.paging,_that.atStart,_that.unread,_that.unreadBelow,_that.
 
 
 class _ChatHistoryState extends ChatHistoryState {
-  const _ChatHistoryState({this.paging = false, this.atStart = false, this.unread = 0, this.unreadBelow = false, this.seekingPin = false, this.match = 0, this.found, this.under = 0, this.barTop}): super._();
+  const _ChatHistoryState({this.paging = false, this.atStart = false, this.unread = 0, this.unreadBelow = false, this.seeking, this.match = 0, this.found, this.under = 0, this.barTop}): super._();
   
 
 /// v3 sync hands the timeline only what arrived live, so history comes
@@ -249,9 +249,9 @@ class _ChatHistoryState extends ChatHistoryState {
 @override@JsonKey() final  int unread;
 /// The first unread is built and below the view, so the pill points down.
 @override@JsonKey() final  bool unreadBelow;
-/// A pinned message is being fetched from further back than the chat has
-/// loaded.
-@override@JsonKey() final  bool seekingPin;
+/// The message being fetched from further back than the chat has loaded,
+/// as [ChatHistory.openMessage] was given it.
+@override final  String? seeking;
 /// Which search hit is shown.
 @override@JsonKey() final  int match;
 /// Hits the contact page's search handed to this chat (#256).
@@ -275,18 +275,18 @@ _$ChatHistoryStateCopyWith<_ChatHistoryState> get copyWith => __$ChatHistoryStat
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatHistoryState&&(identical(other.paging, paging) || other.paging == paging)&&(identical(other.atStart, atStart) || other.atStart == atStart)&&(identical(other.unread, unread) || other.unread == unread)&&(identical(other.unreadBelow, unreadBelow) || other.unreadBelow == unreadBelow)&&(identical(other.seekingPin, seekingPin) || other.seekingPin == seekingPin)&&(identical(other.match, match) || other.match == match)&&(identical(other.found, found) || other.found == found)&&(identical(other.under, under) || other.under == under)&&(identical(other.barTop, barTop) || other.barTop == barTop));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatHistoryState&&(identical(other.paging, paging) || other.paging == paging)&&(identical(other.atStart, atStart) || other.atStart == atStart)&&(identical(other.unread, unread) || other.unread == unread)&&(identical(other.unreadBelow, unreadBelow) || other.unreadBelow == unreadBelow)&&(identical(other.seeking, seeking) || other.seeking == seeking)&&(identical(other.match, match) || other.match == match)&&(identical(other.found, found) || other.found == found)&&(identical(other.under, under) || other.under == under)&&(identical(other.barTop, barTop) || other.barTop == barTop));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,paging,atStart,unread,unreadBelow,seekingPin,match,found,under,barTop);
+    return Object.hash(runtimeType,paging,atStart,unread,unreadBelow,seeking,match,found,under,barTop);
 }
 
 @override
 String toString() {
-    return 'ChatHistoryState(paging: $paging, atStart: $atStart, unread: $unread, unreadBelow: $unreadBelow, seekingPin: $seekingPin, match: $match, found: $found, under: $under, barTop: $barTop)';
+    return 'ChatHistoryState(paging: $paging, atStart: $atStart, unread: $unread, unreadBelow: $unreadBelow, seeking: $seeking, match: $match, found: $found, under: $under, barTop: $barTop)';
 }
 
 
@@ -297,7 +297,7 @@ abstract mixin class _$ChatHistoryStateCopyWith<$Res> implements $ChatHistorySta
   factory _$ChatHistoryStateCopyWith(_ChatHistoryState value, $Res Function(_ChatHistoryState) _then) = __$ChatHistoryStateCopyWithImpl;
 @override @useResult
 $Res call({
- bool paging, bool atStart, int unread, bool unreadBelow, bool seekingPin, int match, ChatMatches? found, double under, double? barTop
+ bool paging, bool atStart, int unread, bool unreadBelow, String? seeking, int match, ChatMatches? found, double under, double? barTop
 });
 
 
@@ -314,14 +314,14 @@ class __$ChatHistoryStateCopyWithImpl<$Res>
 
 /// Create a copy of ChatHistoryState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? paging = null,Object? atStart = null,Object? unread = null,Object? unreadBelow = null,Object? seekingPin = null,Object? match = null,Object? found = freezed,Object? under = null,Object? barTop = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? paging = null,Object? atStart = null,Object? unread = null,Object? unreadBelow = null,Object? seeking = freezed,Object? match = null,Object? found = freezed,Object? under = null,Object? barTop = freezed,}) {
   return _then(_ChatHistoryState(
 paging: null == paging ? _self.paging : paging // ignore: cast_nullable_to_non_nullable
 as bool,atStart: null == atStart ? _self.atStart : atStart // ignore: cast_nullable_to_non_nullable
 as bool,unread: null == unread ? _self.unread : unread // ignore: cast_nullable_to_non_nullable
 as int,unreadBelow: null == unreadBelow ? _self.unreadBelow : unreadBelow // ignore: cast_nullable_to_non_nullable
-as bool,seekingPin: null == seekingPin ? _self.seekingPin : seekingPin // ignore: cast_nullable_to_non_nullable
-as bool,match: null == match ? _self.match : match // ignore: cast_nullable_to_non_nullable
+as bool,seeking: freezed == seeking ? _self.seeking : seeking // ignore: cast_nullable_to_non_nullable
+as String?,match: null == match ? _self.match : match // ignore: cast_nullable_to_non_nullable
 as int,found: freezed == found ? _self.found : found // ignore: cast_nullable_to_non_nullable
 as ChatMatches?,under: null == under ? _self.under : under // ignore: cast_nullable_to_non_nullable
 as double,barTop: freezed == barTop ? _self.barTop : barTop // ignore: cast_nullable_to_non_nullable

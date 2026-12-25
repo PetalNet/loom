@@ -249,31 +249,28 @@ class _MessageRow extends ConsumerWidget {
             : firstInRun || divider != null
             ? 8
             : 2,
-        buildRow: (bubbleKey) => AnimatedContainer(
-          duration: c.withTheme(const Duration(milliseconds: 300)),
-          decoration: BoxDecoration(
-            color: r.flash
-                ? Theme.of(c).colorScheme.primary.withValues(alpha: .16)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            crossAxisAlignment: own
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.start,
-            children: [
-              ?divider,
-              // A preview repeats the target only when it isn't right above.
-              if (e.reply case final q? when !r.originalAbove)
-                _QuotePill(
-                  q,
-                  r,
-                  face: r.groupRoom ? anchors.faces[key] ??= GlobalKey() : null,
-                ),
-              // A 1:1 header already says who it is.
-              if (face && firstInRun) SenderName(e),
+        buildRow: (bubbleKey) => Column(
+          crossAxisAlignment: own
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          children: [
+            ?divider,
+            // A preview repeats the target only when it isn't right above.
+            if (e.reply case final q? when !r.originalAbove)
+              _QuotePill(
+                q,
+                r,
+                face: r.groupRoom ? anchors.faces[key] ??= GlobalKey() : null,
+              ),
+            // A 1:1 header already says who it is.
+            if (face && firstInRun) SenderName(e),
+            // A lit bubble's highlight gets room of its own, or it would run
+            // over the bubbles 2 dp away.
+            AnimatedPadding(
+              duration: c.withTheme(_Lit.fade),
+              padding: EdgeInsets.symmetric(vertical: r.flash ? _Lit.pad : 0),
               // Its time waits past the edge for a sideways swipe (#400).
-              withFace(
+              child: withFace(
                 time: writtenClock(e),
                 status: status,
                 own: own,
@@ -324,42 +321,48 @@ class _MessageRow extends ConsumerWidget {
                             from: _onScreen(bubble),
                             at: d.globalPosition & Size.zero,
                           ),
-                          child: messageBubble(
-                            c,
-                            key: bubbleKey,
+                          child: _Lit(
+                            on: r.flash,
                             corners: corners,
-                            maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
-                            own: own,
-                            tile: isTile(e),
-                            flush: links.isNotEmpty,
-                            failed: e.delivery == Delivery.failed,
-                            mention: e.mentionsMe,
-                            child: stack == null
-                                ? MessageContent(
-                                    e,
-                                    links: links,
-                                    onMenu: (p) => dialogs.openMenu(
+                            child: messageBubble(
+                              c,
+                              key: bubbleKey,
+                              corners: corners,
+                              maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
+                              own: own,
+                              tile: isTile(e),
+                              flush: links.isNotEmpty,
+                              failed: e.delivery == Delivery.failed,
+                              mention: e.mentionsMe,
+                              child: stack == null
+                                  ? MessageContent(
                                       e,
-                                      from: _onScreen(bubble),
-                                      at: p & Size.zero,
-                                    ),
-                                  )
-                                : PhotoStack(
-                                    photos: stack.unlockView,
-                                    arrival: anchors.joins[key],
-                                    aim: aim,
-                                    onOpen: (photo) =>
-                                        unawaited(dialogs.openLightbox(photo)),
-                                    onMenu: (photo, cell, pointer) => unawaited(
-                                      dialogs.openMenu(
-                                        photo,
-                                        from: _onScreen(cell),
-                                        at: pointer == null
-                                            ? null
-                                            : pointer & Size.zero,
+                                      links: links,
+                                      onMenu: (p) => dialogs.openMenu(
+                                        e,
+                                        from: _onScreen(bubble),
+                                        at: p & Size.zero,
                                       ),
+                                    )
+                                  : PhotoStack(
+                                      photos: stack.unlockView,
+                                      arrival: anchors.joins[key],
+                                      aim: aim,
+                                      onOpen: (photo) => unawaited(
+                                        dialogs.openLightbox(photo),
+                                      ),
+                                      onMenu: (photo, cell, pointer) =>
+                                          unawaited(
+                                            dialogs.openMenu(
+                                              photo,
+                                              from: _onScreen(cell),
+                                              at: pointer == null
+                                                  ? null
+                                                  : pointer & Size.zero,
+                                            ),
+                                          ),
                                     ),
-                                  ),
+                            ),
                           ),
                         ),
                       ),
@@ -367,86 +370,86 @@ class _MessageRow extends ConsumerWidget {
                   ),
                 ),
               ),
-              // A stack shows each of its photos' reactions under it.
-              for (final (m, pills) in [
-                for (final m in stack ?? [e]) (m, tapbacksOf(m)),
-              ])
-                if (pills.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      own ? 15 : (face ? 51 : 15),
-                      4,
-                      own ? 4 : 15,
-                      0,
-                    ),
-                    child: ReactionPills(
-                      roomId: m.roomId,
-                      personId: personId,
-                      loadMembers: actions.chat(m.roomId).members,
-                      entries: pills,
-                      own: own,
-                      onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
-                      onToggle: actions.reacts(m)
-                          ? (k) => unawaited(actions.react(m, k))
-                          : null,
-                    ),
-                  ),
-              if (below.retry case final bad?)
-                TapbackRetry(
-                  bad: bad,
-                  onRetry: (k) => unawaited(actions.retry(e, reaction: k)),
-                ),
-              if (e.edited)
+            ),
+            // A stack shows each of its photos' reactions under it.
+            for (final (m, pills) in [
+              for (final m in stack ?? [e]) (m, tapbacksOf(m)),
+            ])
+              if (pills.isNotEmpty)
                 Padding(
                   padding: EdgeInsetsDirectional.fromSTEB(
-                    face ? 51 : 15,
-                    3,
-                    15,
+                    own ? 15 : (face ? 51 : 15),
+                    4,
+                    own ? 4 : 15,
                     0,
                   ),
-                  child: Text(
-                    "Edited",
-                    style: type(12, FontWeight.w500, c.muted),
+                  child: ReactionPills(
+                    roomId: m.roomId,
+                    personId: personId,
+                    loadMembers: actions.chat(m.roomId).members,
+                    entries: pills,
+                    own: own,
+                    onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
+                    onToggle: actions.reacts(m)
+                        ? (k) => unawaited(actions.react(m, k))
+                        : null,
                   ),
                 ),
-              if (below.delivery)
-                Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    own ? 15 : (face ? 47 : 11),
-                    0,
-                    own ? 0 : 15,
-                    0,
-                  ),
-                  child: DeliveryLine(
-                    // A stack is still sending while any photo in it is.
-                    event:
-                        stack
-                            ?.where((m) => m.delivery == Delivery.queued)
-                            .firstOrNull ??
-                        e,
-                    readers: [for (final x in r.readers) x.receipt],
-                    names: (id) => names[id]?.name ?? id,
-                    offline: offline,
-                    onSeenBy: () => unawaited(
-                      showSeenBy(
-                        c,
-                        readers: [for (final x in r.readers) x.receipt.userId],
-                        readAt: (id) => switch (names[id]?.receipt.ts) {
-                          null => null,
-                          final BigInt ts =>
-                            "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
-                        },
-                        room: actions.chat(e.roomId).members ? e.roomId : null,
-                        known: {
-                          for (final x in r.readers)
-                            x.receipt.userId: (name: x.name, avatar: x.avatar),
-                        },
-                      ),
+            if (below.retry case final bad?)
+              TapbackRetry(
+                bad: bad,
+                onRetry: (k) => unawaited(actions.retry(e, reaction: k)),
+              ),
+            if (e.edited)
+              Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  face ? 51 : 15,
+                  3,
+                  15,
+                  0,
+                ),
+                child: Text(
+                  "Edited",
+                  style: type(12, FontWeight.w500, c.muted),
+                ),
+              ),
+            if (below.delivery)
+              Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  own ? 15 : (face ? 47 : 11),
+                  0,
+                  own ? 0 : 15,
+                  0,
+                ),
+                child: DeliveryLine(
+                  // A stack is still sending while any photo in it is.
+                  event:
+                      stack
+                          ?.where((m) => m.delivery == Delivery.queued)
+                          .firstOrNull ??
+                      e,
+                  readers: [for (final x in r.readers) x.receipt],
+                  names: (id) => names[id]?.name ?? id,
+                  offline: offline,
+                  onSeenBy: () => unawaited(
+                    showSeenBy(
+                      c,
+                      readers: [for (final x in r.readers) x.receipt.userId],
+                      readAt: (id) => switch (names[id]?.receipt.ts) {
+                        null => null,
+                        final BigInt ts =>
+                          "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
+                      },
+                      room: actions.chat(e.roomId).members ? e.roomId : null,
+                      known: {
+                        for (final x in r.readers)
+                          x.receipt.userId: (name: x.name, avatar: x.avatar),
+                      },
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
@@ -576,6 +579,52 @@ class _Notice extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(DiagnosticsProperty<Event>("event", event));
+  }
+}
+
+/// The highlight around a bubble a jump went to, [pad] past its edges.
+class _Lit extends StatelessWidget {
+  const new({required this.on, required this.corners, required this.child});
+  final bool on;
+
+  /// The bubble's own, which the highlight's run parallel to.
+  final BorderRadius corners;
+  final Widget child;
+
+  static const double pad = 6;
+  static const fade = Duration(milliseconds: 300);
+
+  @override
+  Widget build(BuildContext c) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      Positioned.fill(
+        left: -pad,
+        top: -pad,
+        right: -pad,
+        bottom: -pad,
+        child: IgnorePointer(
+          child: AnimatedContainer(
+            duration: c.withTheme(fade),
+            decoration: BoxDecoration(
+              color: Theme.of(c).colorScheme.primary
+                  .withValues(alpha: on ? .32 : 0),
+              borderRadius:
+                  corners + const BorderRadius.all(Radius.circular(pad)),
+            ),
+          ),
+        ),
+      ),
+      child,
+    ],
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("on", value: on, ifTrue: "on"))
+      ..add(DiagnosticsProperty<BorderRadius>("corners", corners));
   }
 }
 

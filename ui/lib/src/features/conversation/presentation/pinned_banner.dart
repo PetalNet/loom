@@ -52,8 +52,8 @@ class PinnedBanner extends HookConsumerWidget {
   /// Brings the message into view.
   final Future<void> Function(RoomPin pin) onOpen;
 
-  /// The message tapped is being loaded from further back in the chat.
-  final bool seeking;
+  /// The event ID of a message being loaded from further back in the chat.
+  final String? seeking;
 
   static const double height = 56;
 
@@ -79,7 +79,7 @@ class PinnedBanner extends HookConsumerWidget {
               at: at,
               count: pins.length,
               older: older.value,
-              seeking: seeking,
+              seeking: pins.any((p) => p.message.eventId == seeking),
               onTap: () {
                 final prefix0.RoomPin pin = pins[at];
                 older.value = at > 0;
@@ -102,7 +102,7 @@ class PinnedBanner extends HookConsumerWidget {
           onOpen,
         ),
       )
-      ..add(FlagProperty("seeking", value: seeking, ifTrue: "seeking"));
+      ..add(StringProperty("seeking", seeking));
   }
 }
 

@@ -201,91 +201,100 @@ class ChatMessages extends HookConsumerWidget {
                               // Formatted on two lines to keep this change small beside others.
                               child: TimeReveal(
                                 onHeld: history.touch,
-                                child: CustomScrollView(
-                                  controller: scroll,
-                                  scrollBehavior: UnfadedScrollbar.none(c),
-                                  reverse: true,
-                                  physics: const BouncingScrollPhysics(),
-                                  center: center,
-                                  slivers: [
-                                    // The newest message sits clear of the controls and
-                                    // of the eased edge above them.
-                                    SliverToBoxAdapter(
-                                      child: SizedBox(height: under + _edge),
-                                    ),
-                                    // Typing is watched here, so it
-                                    // rebuilds this sliver alone.
-                                    Consumer(
-                                      builder: (_, ref, _) {
-                                        final List<Typer> typers = watchTyping(
-                                          ref,
-                                          p.routes,
-                                          chips,
-                                          shown,
-                                        ).typers;
-                                        return SliverPadding(
-                                          padding: edge,
-                                          sliver: SliverToBoxAdapter(
-                                            // It closes as the message
-                                            // it gave way to opens, one
-                                            // motion (#25).
-                                            child: ArrivalSlot(
-                                              child: typers.isEmpty
-                                                  ? null
-                                                  // Each typer's own face, even when
-                                                  // they sent the message above (Eli
-                                                  // 12-09: "I don't know who's typing").
-                                                  : TimeShift(
-                                                      child: TypingBubble(
-                                                        face: group
-                                                            ? TypingFaces(
-                                                                typers: typers,
-                                                              )
-                                                            : null,
-                                                      ),
-                                                    ),
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    SliverPadding(
-                                      padding: edge,
-                                      sliver: SliverList.builder(
-                                        itemCount: list.length - split - 1,
-                                        itemBuilder: (c, k) =>
-                                            row(split + 1 + k),
+                                // Bubbles and buttons take their own taps;
+                                // what is left is the background's.
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  excludeFromSemantics: true,
+                                  onTap: history.unlight,
+                                  child: CustomScrollView(
+                                    controller: scroll,
+                                    scrollBehavior: UnfadedScrollbar.none(c),
+                                    reverse: true,
+                                    physics: const BouncingScrollPhysics(),
+                                    center: center,
+                                    slivers: [
+                                      // The newest message sits clear of the controls and
+                                      // of the eased edge above them.
+                                      SliverToBoxAdapter(
+                                        child: SizedBox(height: under + _edge),
                                       ),
-                                    ),
-                                    SliverPadding(
-                                      key: center,
-                                      padding: edge,
-                                      // The oldest slot (top) shows history
-                                      // loading.
-                                      sliver: SliverList.builder(
-                                        itemCount:
-                                            split +
-                                            1 +
-                                            (paging || alone != null ? 1 : 0),
-                                        itemBuilder: (c, k) => k <= split
-                                            ? row(split - k)
-                                            : alone != null && !paging
-                                            ? TimelineDivider(start: alone)
-                                            : const Padding(
-                                                padding: EdgeInsets.all(12),
-                                                child: SizedBox.square(
-                                                  dimension: 32,
-                                                  child: FittedBox(
-                                                    child: KnotLoader(),
+                                      // Typing is watched here, so it
+                                      // rebuilds this sliver alone.
+                                      Consumer(
+                                        builder: (_, ref, _) {
+                                          final List<Typer> typers =
+                                              watchTyping(
+                                                ref,
+                                                p.routes,
+                                                chips,
+                                                shown,
+                                              ).typers;
+                                          return SliverPadding(
+                                            padding: edge,
+                                            sliver: SliverToBoxAdapter(
+                                              // It closes as the message
+                                              // it gave way to opens, one
+                                              // motion (#25).
+                                              child: ArrivalSlot(
+                                                child: typers.isEmpty
+                                                    ? null
+                                                    // Each typer's own face, even when
+                                                    // they sent the message above (Eli
+                                                    // 12-09: "I don't know who's typing").
+                                                    : TimeShift(
+                                                        child: TypingBubble(
+                                                          face: group
+                                                              ? TypingFaces(
+                                                                  typers:
+                                                                      typers,
+                                                                )
+                                                              : null,
+                                                        ),
+                                                      ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      SliverPadding(
+                                        padding: edge,
+                                        sliver: SliverList.builder(
+                                          itemCount: list.length - split - 1,
+                                          itemBuilder: (c, k) =>
+                                              row(split + 1 + k),
+                                        ),
+                                      ),
+                                      SliverPadding(
+                                        key: center,
+                                        padding: edge,
+                                        // The oldest slot (top) shows history
+                                        // loading.
+                                        sliver: SliverList.builder(
+                                          itemCount:
+                                              split +
+                                              1 +
+                                              (paging || alone != null ? 1 : 0),
+                                          itemBuilder: (c, k) => k <= split
+                                              ? row(split - k)
+                                              : alone != null && !paging
+                                              ? TimelineDivider(start: alone)
+                                              : const Padding(
+                                                  padding: EdgeInsets.all(12),
+                                                  child: SizedBox.square(
+                                                    dimension: 32,
+                                                    child: FittedBox(
+                                                      child: KnotLoader(),
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
+                                        ),
                                       ),
-                                    ),
-                                    const SliverToBoxAdapter(
-                                      child: SizedBox(height: 8),
-                                    ),
-                                  ],
+                                      const SliverToBoxAdapter(
+                                        child: SizedBox(height: 8),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             );

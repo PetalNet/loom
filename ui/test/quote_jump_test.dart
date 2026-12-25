@@ -6,6 +6,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:legacy_checks/legacy_checks.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/application/timeline_view.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -155,45 +156,102 @@ void main() {
     check(find.text("quoted text")).findsOne();
   });
 
-  testWidgets("retapping a quote renews its flash, then fades in place", (
-    t,
-  ) async {
-    await show(t, [event("original"), event("between"), reply]);
+  testWidgets(
+    "a jump lights up the bubble alone until the background is tapped",
+    (t) async {
+      await show(t, [
+        for (var i = 0; i < 40; i++) event("earlier $i"),
+        event("original"),
+        event("between"),
+        reply,
+      ]);
+      await t.pumpAndSettle();
+      final Finder bubble = find
+          .ancestor(
+            of: find.text("original", findRichText: true),
+            matching: find.byType(ClipRRect),
+          )
+          .first;
+      // The highlight is drawn beside the bubble, under it.
+      final Finder light = find.descendant(
+        of: find.ancestor(of: bubble, matching: find.byType(Stack)).first,
+        matching: find.byType(AnimatedContainer),
+      );
+      double alpha() =>
+          (t
+                      .widget<DecoratedBox>(
+                        find.descendant(
+                          of: light.first,
+                          matching: find.byType(DecoratedBox),
+                        ),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .color!
+              .a;
+      check(alpha()).equals(0);
+      final Rect before = t.getRect(bubble);
+      await t.tap(find.text("quoted text"));
+      await t.pumpAndSettle();
+      check(t.getSize(bubble)).equals(before.size);
+      check(alpha()).isGreaterThan(0);
+      final Rect lit = t.getRect(light.first);
+      final Rect at = t.getRect(bubble);
+      check(lit.width).isGreaterThan(at.width);
+      check(lit.width).isLessThan(at.width + 24);
+      check(lit.height).isGreaterThan(at.height);
+      check(lit.height).isLessThan(at.height + 24);
+
+      await t.pump(const Duration(minutes: 1));
+      await t.pumpAndSettle();
+      check(alpha()).isGreaterThan(0);
+
+      final ScrollController scroll = t
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      for (var i = 0; i < 8; i++) {
+        scroll.jumpTo(scroll.offset + 200);
+        await t.pump();
+      }
+      check(find.text("original", findRichText: true)).findsNothing();
+      scroll.jumpTo(scroll.position.minScrollExtent);
+      await t.pumpAndSettle();
+      check(alpha(), because: "scrolling away leaves it lit").isGreaterThan(0);
+      // Beside the bubble, in its own row.
+      await t.tapAt(t.getRect(bubble).centerRight + const Offset(200, 0));
+      await t.pumpAndSettle();
+      check(alpha()).equals(0);
+    },
+  );
+
+  testWidgets("sending puts a jump's highlight out", (t) async {
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          home: Conversation(person: person, initialRoom: room),
+        ),
+      ),
+    );
     await t.pumpAndSettle();
-    final Finder row = find
-        .ancestor(
-          of: find.text("original", findRichText: true),
-          matching: find.byType(AnimatedContainer),
-        )
-        .first;
-    double alpha() =>
-        (t
-                    .widget<DecoratedBox>(
-                      find
-                          .descendant(
-                            of: row,
-                            matching: find.byType(DecoratedBox),
-                          )
-                          .first,
-                    )
-                    .decoration
-                as BoxDecoration)
-            .color!
-            .a;
-    final Finder quote = find.text("quoted text");
-    await t.tap(quote);
+    final ProviderContainer scope = ProviderScope.containerOf(
+      t.element(find.byType(Conversation)),
+    );
+    final TimelineViewProvider view = timelineViewProvider(session, person.id);
+    final Event last = scope
+        .read(mergedConversationProvider(session, person.id))
+        .requireValue
+        .last;
+    scope.read(view.notifier).flash((last.roomId, last.id));
     await t.pumpAndSettle();
-    check(alpha()).isGreaterThan(0);
-    await t.pump(const Duration(milliseconds: 650));
-    await t.tap(quote);
+    check(scope.read(view).flash).isNotNull();
+    await t.enterText(find.byType(TextField), "on my way");
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
     await t.pumpAndSettle();
-    await t.pump(const Duration(milliseconds: 600));
-    check(alpha()).isGreaterThan(0);
-    await t.pump(const Duration(milliseconds: 650));
-    await t.pump(const Duration(milliseconds: 150));
-    check(alpha()).isGreaterThan(0); // Still fading, not a remounted row.
-    await t.pumpAndSettle();
-    check(alpha()).equals(0);
+    check(find.text("on my way", findRichText: true)).findsOne();
+    check(scope.read(view).flash).isNull();
   });
 
   testWidgets("tapping a tile opens it and shows nothing under it", (t) async {

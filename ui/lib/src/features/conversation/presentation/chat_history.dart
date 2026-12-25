@@ -39,9 +39,9 @@ abstract class ChatHistoryState with _$ChatHistoryState {
     /// The first unread is built and below the view, so the pill points down.
     @Default(false) bool unreadBelow,
 
-    /// A pinned message is being fetched from further back than the chat has
-    /// loaded.
-    @Default(false) bool seekingPin,
+    /// The message being fetched from further back than the chat has loaded,
+    /// as [ChatHistory.openMessage] was given it.
+    String? seeking,
 
     /// Which search hit is shown.
     @Default(0) int match,
@@ -105,12 +105,19 @@ class ChatHistory extends _$ChatHistory {
         : null;
     ref
       ..listen(shownTimelineProvider, _onTimeline)
+      ..listen(composerProvider, (was, next) {
+        // The bar above the field closed: a reply or an edit was cancelled,
+        // or sent.
+        if ((was?.editing ?? was?.reply) != null &&
+            (next.editing ?? next.reply) == null) {
+          unlight();
+        }
+      })
       ..listen(foundInChatProvider, (_, found) {
         if (ref.read(searchMatchesProvider).isEmpty) _takeFound(_mine(found));
       })
       ..onDispose(() {
         _scroll.removeListener(_onScroll);
-        _flashTimer?.cancel();
         // Hits belong to the chat they were handed to. A provider cannot
         // change while another is being disposed, hence the microtask.
         final ChatMatches? held = _held;
@@ -158,11 +165,18 @@ class ChatHistory extends _$ChatHistory {
 
   ScrollController get _scroll => _controls.scroll;
 
-  /// The open time, the jump flash and what was hidden here (#291).
+  /// The open time, the jump's highlight and what was hidden here (#291).
   TimelineView get _view {
     final LoomSession session = ref.read(currentSessionProvider);
     final (:Contact person, room: _) = ref.read(currentChatProvider);
     return ref.read(timelineViewProvider(session, person.id).notifier);
+  }
+
+  /// The row a jump lit up.
+  (String, String)? get _lit {
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    return ref.read(timelineViewProvider(session, person.id)).flash;
   }
 
   /// Newest event seen; only a newer one (not older history) lights the dot.
@@ -178,6 +192,16 @@ class ChatHistory extends _$ChatHistory {
     _openMatch();
     final String? newest = list.lastOrNull?.id;
     if (newest != _seen) {
+      if (list.lastOrNull case final last?
+          when _seen != null &&
+              last.delivery != Delivery.received &&
+              last.delivery != Delivery.system) {
+        // The snapshot can come while the page builds, when nothing may
+        // change.
+        scheduleMicrotask(() {
+          if (ref.mounted) unlight();
+        });
+      }
       final int? from = _seen == null
           ? null
           : list.lastIndexWhere((e) => e.id == _seen);
@@ -211,7 +235,9 @@ class ChatHistory extends _$ChatHistory {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _roomMoved = false;
       if (!ref.mounted) return;
-      _view.clearCount();
+      _view
+        ..clearCount()
+        ..flash(null);
       if (_scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.minScrollExtent);
       }
@@ -373,7 +399,7 @@ class ChatHistory extends _$ChatHistory {
     if (found == null && _held == null) return;
     _held = found;
     state = state.copyWith(found: found, match: found?.first ?? 0);
-    if (found == null) return;
+    if (found == null) return unlight();
     _openedMatch = false;
     final (String, String) key = found.keys[state.match];
     // A room moved to opens the hit once its timeline shows.
@@ -497,32 +523,30 @@ class ChatHistory extends _$ChatHistory {
     }
   }
 
-  int _pinSeq = 0;
+  int _openSeq = 0;
 
-  /// How many pages back the chat reads to reach a pinned message. One
-  /// pinned long ago is read from the banner's own copy instead.
-  static const _pinPages = 20;
+  /// How many pages back the chat reads to reach a message.
+  static const _openPages = 20;
 
   IList<Event> get _events => ref.read(shownTimelineProvider).events;
 
-  /// Brings a pinned message into view, loading older history up to it.
-  /// False when it is too far back for that, or nowhere in the chat.
-  Future<bool> openPinned({
-    required String room,
-    required String eventId,
-  }) async {
+  /// Brings a message into view, loading older history up to it. [id] is its
+  /// event ID, or its row's while it has none. False when it is too far back
+  /// for that, or nowhere in the chat.
+  Future<bool> openMessage({required String room, required String id}) async {
     Event? find() => _events
-        .where((e) => e.roomId == room && e.eventId == eventId)
+        .where((e) => e.roomId == room && (e.eventId == id || e.id == id))
         .firstOrNull;
-    final int seq = ++_pinSeq;
+    final int seq = ++_openSeq;
     final int version = _generation;
-    // Another pin was tapped, or another room shows: this one is dropped.
-    bool dropped() => !ref.mounted || seq != _pinSeq || version != _generation;
+    // Another message was asked for, or another room shows: this one is
+    // dropped.
+    bool dropped() => !ref.mounted || seq != _openSeq || version != _generation;
     Event? event = find();
     try {
-      for (var page = 0; event == null && page < _pinPages; page++) {
+      for (var page = 0; event == null && page < _openPages; page++) {
         if (state.atStart && !state.paging) break;
-        state = state.copyWith(seekingPin: true);
+        state = state.copyWith(seeking: id);
         final int had = _events.length;
         if (!state.paging) await _older();
         // The page reaches the list a moment after the request returns.
@@ -534,8 +558,8 @@ class ChatHistory extends _$ChatHistory {
         }
       }
     } finally {
-      if (ref.mounted && seq == _pinSeq) {
-        state = state.copyWith(seekingPin: false);
+      if (ref.mounted && seq == _openSeq) {
+        state = state.copyWith(seeking: null);
       }
     }
     if (dropped()) return true;
@@ -543,26 +567,38 @@ class ChatHistory extends _$ChatHistory {
         ? null
         : (event.roomId, event.id);
     if (event == null || !anchors.rows.containsKey(key)) return false;
-    // It may be on either side of what is on screen.
-    await jumpTo(event, older: true);
+    // It may be on either side of what is on screen. A row outside it can be
+    // built too, so the other way is tried when this one misses.
+    final Event? top = _events
+        .where((e) => anchors.rows[(e.roomId, e.id)]?.currentContext != null)
+        .firstOrNull;
+    final bool older =
+        top == null || _events.indexOf(event) < _events.indexOf(top);
+    await jumpTo(event, older: older);
     if (!dropped() && anchors.rows[key]?.currentContext == null) {
-      await jumpTo(event, older: false);
+      await jumpTo(event, older: !older);
     }
     return true;
   }
 
   int _jumpSeq = 0;
-  Timer? _flashTimer;
 
+  /// Puts out the message a jump lit up: the chat's background was tapped,
+  /// or what the jump was for (a reply, an edit, a search) is over.
+  void unlight() {
+    if (_lit != null) _view.flash(null);
+  }
+
+  /// Brings [e] into view and lights it up. It stays lit until the next jump
+  /// or an [unlight].
   /// The original may be on either side of the tapped row in a merged chat.
   Future<void> jumpTo(Event e, {required bool older}) async {
     if (!_scroll.hasClients) return;
-    _flashTimer?.cancel();
     final int seq = ++_jumpSeq;
     final (String, String) key = (e.roomId, e.id);
     final GlobalKey<State<StatefulWidget>> row = anchors.rows[key]!;
     final double start = _scroll.offset;
-    _view.flash(null);
+    if (_lit != key) _view.flash(null);
     for (
       var i = 0;
       i < 200 && row.currentContext == null && anchors.rows.containsKey(key);
@@ -592,9 +628,6 @@ class ChatHistory extends _$ChatHistory {
     );
     if (!ref.mounted || seq != _jumpSeq || !target.mounted) return;
     _view.flash(key);
-    _flashTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (ref.mounted && seq == _jumpSeq) _view.flash(null);
-    });
   }
 
   // Holding still.

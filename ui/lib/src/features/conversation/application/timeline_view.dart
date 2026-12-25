@@ -14,7 +14,7 @@ typedef RowKey = (String roomId, String id);
 /// `opens` is set when it was placed in a chat already on screen.
 typedef NewLine = ({RowKey above, bool shown, Arrival? opens});
 
-/// What the timeline shows besides the snapshot: the bubble flashing after a
+/// What the timeline shows besides the snapshot: the bubble lit up after a
 /// jump, those hidden here at once (the core drops them from later
 /// snapshots), and the line above what came in since the chat was last read.
 typedef TimelineViewState = ({
@@ -55,6 +55,7 @@ class TimelineView extends _$TimelineView {
     newLine: state.newLine,
   );
 
+  /// Lights up a row, or none.
   void flash(RowKey? key) => state = (
     jump: state.jump,
     flash: key,

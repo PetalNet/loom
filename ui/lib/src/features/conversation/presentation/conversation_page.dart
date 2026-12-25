@@ -294,7 +294,7 @@ class _RoomBanners extends ConsumerWidget {
       final PinnedMessage message = pin.message;
       final bool reached = await ref
           .read(chatHistoryProvider.notifier)
-          .openPinned(room: pin.room, eventId: message.eventId);
+          .openMessage(room: pin.room, id: message.eventId);
       if (reached || !c.mounted) return;
       if (message.text case final text?) {
         // Too far back to scroll to: what it says can still be read.
@@ -319,7 +319,7 @@ class _RoomBanners extends ConsumerWidget {
         PinnedBanner(
           rooms: rooms,
           onOpen: open,
-          seeking: ref.watch(chatHistoryProvider.select((s) => s.seekingPin)),
+          seeking: ref.watch(chatHistoryProvider.select((s) => s.seeking)),
         ),
       ],
     );

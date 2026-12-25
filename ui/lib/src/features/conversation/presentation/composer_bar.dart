@@ -47,6 +47,7 @@ import "../application/timeline.dart";
 import "../domain/sender_label.dart";
 import "body_text.dart";
 import "chat_controls.dart";
+import "chat_history.dart";
 import "chat_visuals.dart";
 import "composer_text.dart";
 import "mention_menu.dart";
@@ -64,6 +65,7 @@ import "voice_bar.dart";
   chatRooms,
   networkNames,
   Composer,
+  ChatHistory,
 ])
 class ComposerBar extends HookConsumerWidget {
   const new({
@@ -784,12 +786,26 @@ class _MentionPicker extends ConsumerWidget {
   }
 }
 
-/// The message being replied to or edited, above the field.
-@Dependencies([currentChat, chatRooms, Composer])
+/// The message being replied to or edited, above the field. Tapping
+/// it goes to that message.
+@Dependencies([currentChat, chatRooms, Composer, ChatHistory])
 class _ReplyBar extends ConsumerWidget {
   const new(this.r, {required this.editing});
   final Event r;
   final bool editing;
+
+  /// Its event ID; a message still being sent has only its row's.
+  String get _id => r.eventId ?? r.id;
+
+  Future<void> _open(BuildContext c, WidgetRef ref) async {
+    final bool reached = await ref
+        .read(chatHistoryProvider.notifier)
+        .openMessage(room: r.roomId, id: _id);
+    if (reached || !c.mounted) return;
+    ref
+        .read(composerProvider.notifier)
+        .report("That message is too far back to show here.");
+  }
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -799,69 +815,109 @@ class _ReplyBar extends ConsumerWidget {
     final Composer composer = ref.watch(composerProvider.notifier);
     final PreviewPresentation preview = eventPreview(r, previewOf);
     final bool thumb = r.media != null && QuoteThumb.shows(r.media!);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
-      child: Row(
-        spacing: 6,
-        children: [
-          Icon(
-            editing ? Symbols.edit_rounded : Symbols.reply_rounded,
-            size: 16,
-            color: c.muted,
-          ),
-          // A1: who wrote the message, in their
-          // hue, never the chat's name; without
-          // a sender, only the preview (Eli 12-05).
-          if (editing
-                  ? "Editing"
-                  : replyBarSenderName(r, groupRoom: group, peerName: name)
-              case final who?)
-            Text(
-              who,
-              style: type(
-                13,
-                FontWeight.w600,
-                !editing && r.delivery == Delivery.received
-                    ? nameHue(r.sender ?? who)
-                    : Theme.of(c).colorScheme.primary,
+    final bool seeking = ref.watch(
+      chatHistoryProvider.select((s) => s.seeking == _id),
+    );
+    // A click here counts as one in the field, which keeps its focus.
+    return TextFieldTapRegion(
+      child: Semantics(
+        container: true,
+        button: true,
+        hint: "Go to message",
+        // Its ink is drawn here, inside the message bar's rounded corners.
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => unawaited(_open(c, ref)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
+              child: Row(
+                spacing: 6,
+                children: [
+                  SizedBox.square(
+                    dimension: 16,
+                    child: AnimatedSwitcher(
+                      duration: c.motion,
+                      child: seeking
+                          ? CircularProgressIndicator(
+                              key: const ValueKey("seeking"),
+                              strokeWidth: 2,
+                              color: c.muted,
+                            )
+                          : Icon(
+                              editing
+                                  ? Symbols.edit_rounded
+                                  : Symbols.reply_rounded,
+                              size: 16,
+                              color: c.muted,
+                            ),
+                    ),
+                  ),
+                  // A1: who wrote the message, in their
+                  // hue, never the chat's name; without
+                  // a sender, only the preview (Eli 12-05).
+                  if (editing
+                          ? "Editing"
+                          : replyBarSenderName(
+                              r,
+                              groupRoom: group,
+                              peerName: name,
+                            )
+                      case final who?)
+                    Text(
+                      who,
+                      style: type(
+                        13,
+                        FontWeight.w600,
+                        !editing && r.delivery == Delivery.received
+                            ? nameHue(r.sender ?? who)
+                            : Theme.of(c).colorScheme.primary,
+                      ),
+                    ),
+                  if (thumb)
+                    QuoteThumb(
+                      media: r.media!,
+                      size: 28,
+                      fallback: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: Theme.of(c)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Icon(
+                          QuoteThumb.icon(r.media!),
+                          size: 16,
+                          color: c.muted,
+                        ),
+                      ),
+                    )
+                  else if (preview.icon case final icon?)
+                    Icon(icon, size: 16, color: c.muted),
+                  Expanded(
+                    child: Text(
+                      preview.text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(13, FontWeight.w400, c.muted),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: editing ? "Cancel edit" : "Cancel reply",
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    onPressed: editing
+                        ? composer.cancelEdit
+                        : composer.cancelReply,
+                    icon: const Icon(Symbols.close_rounded),
+                  ),
+                ],
               ),
             ),
-          if (thumb)
-            QuoteThumb(
-              media: r.media!,
-              size: 28,
-              fallback: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: Theme.of(c).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Icon(
-                  QuoteThumb.icon(r.media!),
-                  size: 16,
-                  color: c.muted,
-                ),
-              ),
-            )
-          else if (preview.icon case final icon?)
-            Icon(icon, size: 16, color: c.muted),
-          Expanded(
-            child: Text(
-              preview.text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type(13, FontWeight.w400, c.muted),
-            ),
           ),
-          IconButton(
-            tooltip: editing ? "Cancel edit" : "Cancel reply",
-            visualDensity: VisualDensity.compact,
-            iconSize: 18,
-            onPressed: editing ? composer.cancelEdit : composer.cancelReply,
-            icon: const Icon(Symbols.close_rounded),
-          ),
-        ],
+        ),
       ),
     );
   }

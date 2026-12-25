@@ -251,7 +251,6 @@ void main() {
       check(t.getRect(rules).bottom).isLessThan(600);
       check(find.byType(SelectTextPage).evaluate()).isEmpty();
       check(find.textContaining("too far back").evaluate()).isEmpty();
-      await t.pump(const Duration(seconds: 2));
     });
 
     testWidgets("a text pinned too far back opens to be read in full", (
