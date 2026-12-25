@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import dev.petalcat.loom.openbubbles.IMessageAlerts
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
@@ -34,6 +36,30 @@ class MainActivity : FlutterActivity() {
         // Before Flutter reads the intent: the callback is not a route.
         takeSignIn(intent)
         super.onCreate(savedInstanceState)
+        settleKeyboard()
+    }
+
+    /// Flutter can keep the keyboard's height after the keyboard is gone: an
+    /// animation that ends after coming back to the app hands it the insets
+    /// from before (flutter/flutter#197777). Asking for the current ones once
+    /// the animation is over puts the page back to full height.
+    private fun settleKeyboard() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val root = window.decorView
+        root.setWindowInsetsAnimationCallback(
+            object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(insets: WindowInsets, running: List<WindowInsetsAnimation>) = insets
+
+                override fun onEnd(animation: WindowInsetsAnimation) {
+                    if (animation.typeMask and WindowInsets.Type.ime() != 0) root.post { root.requestApplyInsets() }
+                }
+            },
+        )
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        window.decorView.requestApplyInsets()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -79,7 +105,7 @@ class MainActivity : FlutterActivity() {
         localAlerts = MethodChannel(messenger, "dev.petalnet.loom/imessage_alerts",
             StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method !in setOf("alertsSettings", "alertsConfigure", "alertsVisible")) {
+                if (call.method !in setOf("alertsSettings", "alertsConfigure", "alertsPeople", "alertsVisible")) {
                     result.notImplemented()
                 } else {
                     try {

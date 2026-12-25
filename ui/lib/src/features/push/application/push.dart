@@ -26,6 +26,7 @@ import "../../../components/small_image.dart";
 import "../../../shared/debug.dart";
 import "../../../shared/storage.dart";
 import "../../media/application/source_resolver.dart";
+import "../../openbubbles/application/alert_people.dart";
 import "../../people/application/address_book.dart"
     show addressKey, profilesKey;
 import "../../people/domain/app_profile.dart";
@@ -655,6 +656,7 @@ Future<({String? path, bool fetched})> _cache(
   LiveSession session,
   String? source, {
   int? size,
+  Uint8List? Function(String field)? photoField,
 }) async {
   if (source == null) return (path: null, fetched: false);
   try {
@@ -666,7 +668,9 @@ Future<({String? path, bool fetched})> _cache(
     var fetched = false;
     if (!file.existsSync()) {
       final String? field = contactPhotoField(source);
-      final List<int>? bytes = field != null
+      final List<int>? bytes = field != null && photoField != null
+          ? photoField(field)
+          : field != null
           ? savedPhoto(
               await SharedPreferences.getInstance(),
               session.userId(),
@@ -696,11 +700,13 @@ Future<({String? path, bool fetched})> _face(
   String? source, {
   required String id,
   required String name,
+  Uint8List? Function(String field)? photoField,
 }) async {
   final ({bool fetched, String? path}) photo = await _cache(
     session,
     source,
     size: 96,
+    photoField: photoField,
   );
   try {
     final int color = nameHue(id).toARGB32();
@@ -720,6 +726,22 @@ Future<({String? path, bool fetched})> _face(
     return photo;
   }
 }
+
+/// The file with [profile]'s round avatar, for a notification another process
+/// posts. [photoField] reads the open address book, so that drawing many does
+/// not decode the saved copy for each.
+Future<String?> contactFace(
+  LiveSession session,
+  AppProfile profile, {
+  required String id,
+  required Uint8List? Function(String field) photoField,
+}) async => (await _face(
+  session,
+  profile.avatar,
+  id: id,
+  name: profile.name,
+  photoField: photoField,
+)).path;
 
 // "Loom Test" (tool/build_apk.dart --test-app) has its own ID, and so its own
 // provider.
@@ -1131,6 +1153,14 @@ Future<void> clearAccountPush() async {
     throw StateError("Could not reset notification actions");
   }
   if (kIsWeb) closeAllNotices();
+  if (pushSupported) {
+    try {
+      // Whoever signs in next has their own contacts.
+      await sendIMessagePeople(const []);
+    } on Object {
+      trace("Could not clear iMessage contacts");
+    }
+  }
   if (pushSupported && _ready) {
     try {
       await _notes.cancelAll();

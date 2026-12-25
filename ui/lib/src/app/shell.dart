@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
@@ -11,13 +13,19 @@ import "../components/empty_state.dart";
 import "../features/conversation/presentation/conversation_page.dart";
 import "../features/inbox/application/inbox_rows.dart";
 import "../features/inbox/presentation/inbox_page.dart";
+import "../features/openbubbles/application/alert_people.dart";
 import "../features/openbubbles/application/alerts.dart";
 import "../features/openbubbles/application/network.dart"
     show localIMessageProvider;
+import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
+import "../features/people/domain/app_profile.dart";
+import "../features/push/application/push.dart";
 import "../features/session/application/account.dart";
+import "../features/session/data/live_session.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
+import "../shared/debug.dart";
 import "theme.dart";
 
 /// Exposes which contact is open in the wide 2-panel detail pane so the
@@ -63,6 +71,7 @@ class Shell extends HookConsumerWidget {
       ref.watch(controlProvider(session).select((c) => c)),
       local: ref.watch(localIMessageProvider),
     );
+    _useIMessagePeople(ref, session);
     final ValueNotifier<double> width = useState<double>(384);
     final GlobalKey<NavigatorState> sidebarNav = useMemoized(
       GlobalKey<NavigatorState>.new,
@@ -202,4 +211,57 @@ class Shell extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties.add(StringProperty("room", room));
   }
+}
+
+/// Keeps the names and pictures on iMessage notifications the contacts' own.
+void _useIMessagePeople(WidgetRef ref, LoomSession session) {
+  final bool local = ref.watch(localIMessageProvider);
+  useEffect(() {
+    if (!pushSupported || !local || session is! LiveSession) return null;
+    Profiles? next;
+    var busy = false;
+    var closed = false;
+    Future<void> send() async {
+      if (busy) return;
+      busy = true;
+      while (next != null && !closed) {
+        final Profiles profiles = next!;
+        next = null;
+        try {
+          final List<AlertPerson> people = await alertPeople(
+            profiles,
+            (handle, profile) => contactFace(
+              session,
+              profile,
+              id: handle,
+              photoField: (field) => closed
+                  ? null
+                  : ref.read(addressBookProvider(session)).photoField(field),
+            ),
+          );
+          // Newer names are already waiting, or the account is gone.
+          if (next == null && !closed) await sendIMessagePeople(people);
+        } on Object {
+          trace("iMessage contacts unavailable");
+        }
+      }
+      busy = false;
+    }
+
+    final ProviderSubscription<Profiles> names = ref.listenManual(
+      profilesProvider(session),
+      (_, profiles) {
+        // Until the address book has loaded there is no one to send, and the
+        // last list still holds.
+        if (profiles.byUser.isEmpty) return;
+        next = profiles;
+        unawaited(send());
+      },
+      fireImmediately: true,
+    );
+    return () {
+      closed = true;
+      names.close();
+    };
+  }, [ref, session, local]);
 }

@@ -5,9 +5,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
@@ -25,7 +28,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /** Local incoming messages only. No phone numbers, Apple IDs or message text
- * are written to preferences, notification keys or launch intents. */
+ * are written to preferences, notification keys or launch intents. The names
+ * and pictures of saved contacts are, each under a salted hash of its handle:
+ * this runs in the worker's process, which has no address book. */
 internal object IMessageAlerts {
     private const val ACTION = "dev.petalnet.loom.LOCAL_MESSAGE"
     private const val CHANNEL = "messages"
@@ -99,6 +104,15 @@ internal object IMessageAlerts {
                     return digest("route", local, peer)
                 }
 
+                val people = AtomicFile(File(root, "local-people.json"))
+                fun known(handle: String?): Pair<String, String?>? = try {
+                    val saved = JSONObject(String(people.readFully(), Charsets.UTF_8))
+                        .optJSONObject(digest("person", handleKey(requireNotNull(handle))))
+                    saved?.let { it.getString("name") to it.optString("face").ifEmpty { null } }
+                } catch (_: Exception) {
+                    null // Nothing saved yet: the handle itself is shown.
+                }
+
                 fun allowed() = manager.areNotificationsEnabled() &&
                     (Build.VERSION.SDK_INT < 33 ||
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -167,6 +181,25 @@ internal object IMessageAlerts {
                         persist()
                         after
                     }
+                    // Every contact with a phone number or email, replacing the last list.
+                    "alertsPeople" -> {
+                        val next = JSONObject()
+                        for (person in requireNotNull(call.argument<List<Map<String, String?>>>("people"))) {
+                            val entry = JSONObject().put("name", requireNotNull(person["name"]))
+                            person["face"]?.let { entry.put("face", it) }
+                            next.put(digest("person", handleKey(requireNotNull(person["handle"]))), entry)
+                        }
+                        persist() // The salt may be new.
+                        val output = people.startWrite()
+                        try {
+                            output.write(next.toString().toByteArray())
+                            people.finishWrite(output)
+                        } catch (e: Exception) {
+                            people.failWrite(output)
+                            throw e
+                        }
+                        null
+                    }
                     "alertsVisible" -> {
                         val foreground = call.argument<Boolean>("foreground") == true
                         val visible = if (foreground) route() else null
@@ -217,8 +250,11 @@ internal object IMessageAlerts {
                         if (notify) state.put("posted", route).put("postedRoom", room)
                         persist()
                         if (notify) {
-                            val (title, text) = content(state.optString("preview", "private"), call.argument("sender"), call.argument("text"))
-                            post(context, manager, title, text)
+                            val sender = call.argument<String>("sender")
+                            val person = known(sender)
+                            val preview = state.optString("preview", "private")
+                            val (title, text) = content(preview, person?.first ?: sender, call.argument("text"))
+                            post(context, manager, title, text, person?.second, named = preview != "private")
                         }
                         notify
                     }
@@ -230,6 +266,12 @@ internal object IMessageAlerts {
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") {
         (it.toInt() and 255).toString(16).padStart(2, '0')
+    }
+
+    /** The form the app's address book keys a handle by (mergeKey in Dart). */
+    internal fun handleKey(handle: String): String {
+        val key = handle.trim().lowercase()
+        return if (key.startsWith("tel:")) "tel:" + key.drop(4).filter { it in '0'..'9' || it == '+' } else key
     }
 
     internal fun foreground(now: Long, seenAt: Long) = seenAt >= 0 && now - seenAt in 0L..45_000L
@@ -249,7 +291,8 @@ internal object IMessageAlerts {
     }
 
     @Suppress("DEPRECATION")
-    private fun post(context: Context, manager: NotificationManager, title: String, text: String) {
+    private fun post(context: Context, manager: NotificationManager, title: String, text: String,
+                     face: String?, named: Boolean) {
         if (Build.VERSION.SDK_INT >= 26) {
             if (manager.getNotificationChannel(CHANNEL) == null) manager.createNotificationChannel(NotificationChannel(
                 CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH
@@ -268,7 +311,20 @@ internal object IMessageAlerts {
             .setContentIntent(tap)
         val redacted = builder().setContentTitle("Loom").setContentText("New message").build()
         val notification = builder().setContentTitle(title).setContentText(text)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(redacted).build()
-        manager.notify(TAG, ID, notification)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(redacted)
+        if (named) {
+            // Null when the system has cleared the cache; the name still shows.
+            val photo = face?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            if (photo != null) notification.setLargeIcon(photo)
+            if (Build.VERSION.SDK_INT >= 28) {
+                val sender = Person.Builder().setName(title)
+                    .apply { if (photo != null) setIcon(Icon.createWithBitmap(photo)) }.build()
+                notification.setStyle(
+                    Notification.MessagingStyle(Person.Builder().setName("You").build())
+                        .addMessage(text, System.currentTimeMillis(), sender),
+                )
+            }
+        }
+        manager.notify(TAG, ID, notification.build())
     }
 }
