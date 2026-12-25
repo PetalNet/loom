@@ -657,10 +657,7 @@ async fn finish_oauth(
         keeper.has(&tokens.access_token);
     }
     info!("logged in");
-    store.keep();
-    let mut loom = LoomClient::with_crypto_store(client, data_dir, Some(crypto_store));
-    loom.tokens = keeper;
-    loom.store = Some(store);
+    let loom = LoomClient::newly_signed_in(client, data_dir, crypto_store, keeper, store).await?;
     Ok((loom, record))
 }
 
@@ -1148,9 +1145,14 @@ mod tests {
 
         // That record restores as an OAuth session.
         let record = renewed.to_string();
+        let loom_holder = loom.store_holder.clone();
         loom.stop().await;
         drop(loom);
         let back = LoomClient::restore(&data, &record).await.unwrap();
+        // One process, one store: no lease to wait for (#333).
+        for only in [&loom_holder, &back.store_holder] {
+            assert!(only.is_none());
+        }
         assert!(back.client().oauth().client_id().is_some());
         assert_eq!(
             back.client()

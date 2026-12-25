@@ -674,6 +674,21 @@ pub const RECONNECTING: &str = "error: reconnecting";
 /// SDK would otherwise retry its errors for many minutes.
 pub(crate) const GOODBYE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Creates the SDK's lock on the crypto store, under this running copy's
+/// name for it; a no-op when it is there. The SDK then takes it by itself
+/// before it encrypts for a room, and reads the keys again whenever another
+/// copy has held it since.
+///
+/// Every tab has the lock from the moment its session is restored or begun
+/// (see [`LoomClient::signed_in`]); [`guarded_sync`] asks again only in case.
+async fn share_store(client: &Client, holder: &str) -> Result<()> {
+    client
+        .encryption()
+        .enable_cross_process_store_lock(holder.to_owned())
+        .await
+        .sdk()
+}
+
 /// One /sync of the loop, starting after `since`, the loop's last response.
 ///
 /// Where tabs share the crypto store (`holder` is this tab's name for its
@@ -714,13 +729,12 @@ async fn guarded_sync(
             .await
             .sdk()?;
     }
-    let encryption = client.encryption();
-    // Creates the lock once; a no-op afterwards.
-    encryption
-        .enable_cross_process_store_lock(holder.to_owned())
+    share_store(client, holder).await?;
+    let _lease = client
+        .encryption()
+        .spin_lock_store(Some(60_000))
         .await
         .sdk()?;
-    let _lease = encryption.spin_lock_store(Some(60_000)).await.sdk()?;
     sync_once(client, from, members, settings.timeout(Duration::ZERO))
         .await
         .sdk()
@@ -1401,19 +1415,11 @@ impl LoomClient {
                 }
             });
         }
-        // Only the browser shares a store between running copies of Loom.
-        #[cfg(target_family = "wasm")]
-        let store_holder = client
-            .cross_process_lock_config()
-            .holder_name()
-            .map(str::to_owned);
-        #[cfg(not(target_family = "wasm"))]
-        let store_holder = None;
         let queue_updates = client.send_queue().subscribe();
         let loom = Self {
             client,
             data_dir,
-            store_holder,
+            store_holder: None,
             changes: tokio::sync::broadcast::channel(128).0,
             syncing: Default::default(),
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
@@ -1523,10 +1529,60 @@ impl LoomClient {
             tokio::task::spawn_blocking(move || disk::sweep(&dir));
         }
         outbox::Outbox::date_left(&client).await;
-        let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
-        loom.tokens = keeper;
+        let mut loom = Self::signed_in(client, data_dir, crypto_store, keeper).await?;
         loom.store = Some(store);
         Ok(loom)
+    }
+
+    /// The client of a session just restored or begun: the one way to it, for
+    /// every kind of sign-in. Where running copies of Loom share a store it
+    /// has the store's lock from here on, before anything can be sent.
+    /// Sending uses this device's keys as reading does, and a copy that sent
+    /// before its first sync could write its old keys over the ones another
+    /// tab had made since (#333). So without the lock there is no client.
+    async fn signed_in(
+        client: Client,
+        data_dir: PathBuf,
+        crypto_store: Arc<matrix_sdk_base::crypto::store::DynCryptoStore>,
+        tokens: signin::TokenKeeper,
+    ) -> Result<Self> {
+        // Only the browser shares a store between running copies of Loom:
+        // elsewhere `build_client` gives it to one process, with no name.
+        let holder = client
+            .cross_process_lock_config()
+            .holder_name()
+            .map(str::to_owned);
+        if let Some(holder) = &holder {
+            share_store(&client, holder).await?;
+        }
+        let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
+        loom.store_holder = holder;
+        loom.tokens = tokens;
+        Ok(loom)
+    }
+
+    /// [`Self::signed_in`] for a new sign-in, whose store is kept from here
+    /// on. One that fails is ended on the server too, if that can be done
+    /// soon: nobody is given its record.
+    async fn newly_signed_in(
+        client: Client,
+        data_dir: PathBuf,
+        crypto_store: Arc<matrix_sdk_base::crypto::store::DynCryptoStore>,
+        tokens: signin::TokenKeeper,
+        store: disk::OpenStore,
+    ) -> Result<Self> {
+        let session = client.clone();
+        match Self::signed_in(client, data_dir, crypto_store, tokens).await {
+            Ok(mut loom) => {
+                store.keep();
+                loom.store = Some(store);
+                Ok(loom)
+            }
+            Err(e) => {
+                let _ = matrix_sdk_common::timeout::timeout(session.logout(), GOODBYE).await;
+                Err(e)
+            }
+        }
     }
 
     /// Logs in with a JWT (Beeper's `org.matrix.login.jwt`) as a new device.
@@ -1608,9 +1664,14 @@ impl LoomClient {
         };
         let record = serde_json::to_string(&stored)?;
         info!(user = %stored.user_id, device = %stored.device_id, "logged in");
-        store.keep();
-        let mut loom = Self::with_crypto_store(client, data_dir.to_path_buf(), Some(crypto_store));
-        loom.store = Some(store);
+        let loom = Self::newly_signed_in(
+            client,
+            data_dir.to_path_buf(),
+            crypto_store,
+            Default::default(),
+            store,
+        )
+        .await?;
         Ok((loom, record))
     }
 
@@ -11701,5 +11762,244 @@ mod tests {
             assert_eq!(text, expected);
             assert!(text.is_ascii(), "expected plain ASCII label, got {text:?}");
         }
+    }
+}
+
+/// Running copies of Loom that share a store, as a browser's tabs do (#333).
+#[cfg(all(test, not(target_family = "wasm")))]
+mod shared_store_tests {
+    use super::*;
+    use matrix_sdk::{
+        SqliteCryptoStore, SqliteStateStore,
+        config::StoreConfig,
+        ruma::{device_id, room_id, user_id},
+        test_utils::mocks::MatrixMockServer,
+    };
+    use matrix_sdk_base::crypto::store::IntoCryptoStore;
+    use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
+    use serde_json::json;
+    use std::time::Duration;
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    /// A store directory of one test, deleted with it.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new() -> Self {
+            let id = matrix_sdk::ruma::TransactionId::new();
+            let dir = std::env::temp_dir().join(format!("loom-shared-{id}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// One copy of Loom on the store in `dir`, signed in as the same device
+    /// as every other, as a restore or a sign-in hands it to the app.
+    async fn tab(server: &MatrixMockServer, dir: &Dir, holder: Option<&str>) -> LoomClient {
+        let lock = match holder {
+            Some(name) => CrossProcessLockConfig::multi_process(name),
+            None => CrossProcessLockConfig::SingleProcess,
+        };
+        let state = SqliteStateStore::open(&dir.0, None).await.unwrap();
+        let keys = SqliteCryptoStore::open(&dir.0, None).await.unwrap();
+        let keys = keys.into_crypto_store();
+        let stores = StoreConfig::new(lock.clone())
+            .state_store(state)
+            .crypto_store(keys.clone());
+        let client = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@mira:loom.test"),
+                device_id!("SHAREDDEVICE"),
+            )
+            .on_builder(|b| b.cross_process_store_config(lock).store_config(stores))
+            .build()
+            .await;
+        LoomClient::signed_in(client, dir.0.clone(), keys, Default::default())
+            .await
+            .unwrap()
+    }
+
+    /// One sync of a tab's loop, in which the server says it has few of the
+    /// device's one-time keys left, so the tab makes and uploads more.
+    async fn sync(server: &MatrixMockServer, tab: &LoomClient) {
+        static BATCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let batch = BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let member = |user: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+                "event_id": format!("$join-{user}"), "origin_server_ts": 1,
+                "content": {"membership": "join"}})
+        };
+        let _scope = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": format!("shared{batch}"),
+                    "device_one_time_keys_count": {"signed_curve25519": 10},
+                    "rooms": {"join": {"!walks:loom.test": {"state": {"events": [
+                        member("@mira:loom.test"), member("@theo:loom.test"),
+                        {"type": "m.room.encryption", "state_key": "",
+                         "sender": "@mira:loom.test", "event_id": "$encryption",
+                         "origin_server_ts": 1,
+                         "content": {"algorithm": "m.megolm.v1.aes-sha2"}},
+                    ]}}}},
+                }),
+            )
+            .mount_as_scoped()
+            .await;
+        guarded_sync(
+            &tab.client,
+            tab.store_holder.as_deref(),
+            None,
+            &tab.sync_from,
+            &tab.members,
+            SyncSettings::default(),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// A store that knows an encrypted chat with Theo, whose device is new
+    /// to this one, and a server that takes what is sent there.
+    async fn with_a_chat() -> (MatrixMockServer, Dir) {
+        let server = crate::tests::own_server().await;
+        server.mock_crypto_endpoints_preset().await;
+        let theo = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@theo:loom.test"),
+                device_id!("THEODEVICE"),
+            )
+            .build()
+            .await;
+        server.mock_sync().ok_and_run(&theo, |_| {}).await;
+        // The server has enough of Mira's one-time keys once she has uploaded
+        // some. What says who her device is goes to the key server.
+        Mock::given(method("POST"))
+            .and(path_regex("/keys/upload$"))
+            .and(|req: &wiremock::Request| {
+                let body: serde_json::Value = req.body_json().unwrap();
+                body["device_keys"].is_null()
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "one_time_key_counts": {"signed_curve25519": 50}
+            })))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        let members = ["@mira:loom.test", "@theo:loom.test"].map(|user| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+                "room_id": "!walks:loom.test", "event_id": format!("$join-{user}"),
+                "origin_server_ts": 1, "content": {"membership": "join"}})
+        });
+        for (verb, call, answer) in [
+            ("PUT", "/sendToDevice/", json!({})),
+            ("PUT", "/send/", json!({"event_id": "$sent"})),
+            ("GET", "/members$", json!({"chunk": members})),
+        ] {
+            Mock::given(method(verb))
+                .and(path_regex(call))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(server.server())
+                .await;
+        }
+        let dir = Dir::new();
+        let first = tab(&server, &dir, Some("tab-zero")).await;
+        // The second sends the question for Theo's devices the first raised.
+        sync(&server, &first).await;
+        sync(&server, &first).await;
+        first.stop().await;
+        (server, dir)
+    }
+
+    async fn send(tab: &LoomClient) -> matrix_sdk::Result<()> {
+        let room = tab.client.get_room(room_id!("!walks:loom.test")).unwrap();
+        assert!(room.encryption_state().is_encrypted());
+        room.send(RoomMessageEventContent::text_plain("Saturday?"))
+            .await
+            .map(drop)
+    }
+
+    /// The bodies of the requests to `call` the server has had.
+    async fn sent(server: &MatrixMockServer, call: &str) -> Vec<serde_json::Value> {
+        let all = server.server().received_requests().await.unwrap();
+        all.iter()
+            .filter(|r| r.url.path().contains(call))
+            .map(|r| r.body_json().unwrap_or_default())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_before_the_first_sync_waits_for_the_store() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        let two = tab(&server, &dir, Some("tab-two")).await;
+        // The first is in the middle of a sync.
+        share_store(&one.client, "tab-one").await.unwrap();
+        let encryption = one.client.encryption();
+        let held = encryption.spin_lock_store(Some(60_000)).await.unwrap();
+        assert!(held.is_some());
+
+        let mut sending = std::pin::pin!(send(&two));
+        let early = tokio::time::timeout(Duration::from_millis(700), &mut sending).await;
+        assert!(early.is_err(), "it did not wait");
+        // Nothing left the device made with keys another tab was changing.
+        for call in ["/keys/claim", "/sendToDevice/", "/send/"] {
+            assert!(sent(&server, call).await.is_empty(), "{call}");
+        }
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(10), sending)
+            .await
+            .expect("the store was let go")
+            .unwrap();
+        assert_eq!(sent(&server, "/send/m.room.encrypted").await.len(), 1);
+        assert_eq!(sent(&server, "/keys/claim").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_sent_before_its_first_sync_uploads_no_key_twice() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        let two = tab(&server, &dir, Some("tab-two")).await;
+        send(&two).await.unwrap();
+        let before = sent(&server, "/keys/upload").await.len();
+        sync(&server, &one).await;
+        let between = sent(&server, "/keys/upload").await.len();
+        assert!(between > before, "the first tab made keys");
+        // Until its lease is over. A tab that finds the store held reads
+        // the keys again whatever it knew, and most often finds it free.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        sync(&server, &two).await;
+        let uploads = sent(&server, "/keys/upload").await;
+        assert!(uploads.len() > between, "and so did the second");
+
+        let mut keys = HashMap::new();
+        for upload in &uploads {
+            for (id, key) in upload["one_time_keys"].as_object().into_iter().flatten() {
+                // Theo's device counts its keys the same way.
+                if key["signatures"]["@mira:loom.test"].is_null() {
+                    continue;
+                }
+                let other = keys.insert(id.clone(), key["key"].clone());
+                assert!(other.is_none_or(|k| k == key["key"]), "{id} was forked");
+            }
+        }
+        assert!(!keys.is_empty());
+    }
+
+    /// Off the web one process opens a store, so nothing waits for a lease.
+    #[tokio::test]
+    async fn a_store_of_one_process_has_no_lock() {
+        let (server, dir) = with_a_chat().await;
+        let only = tab(&server, &dir, None).await;
+        assert!(only.store_holder.is_none());
+        let lease = only.client.encryption().try_lock_store_once().await;
+        assert!(lease.unwrap().is_none());
     }
 }
