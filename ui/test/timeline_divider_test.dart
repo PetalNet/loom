@@ -15,6 +15,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/timeline_di
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/clock.dart";
 import "package:material_ui/material_ui.dart";
 
 Event _event(
@@ -50,6 +51,16 @@ class _Events extends Notifier<List<Event>> {
   void show(List<Event> next) => state = next;
 }
 
+class _Today extends Notifier<DateTime> {
+  @override
+  DateTime build() => DateTime.now();
+  // A method, as a notifier's only public state is [state].
+  // ignore: use_setters_to_change_properties
+  void turn(DateTime next) => state = next;
+}
+
+final _today = NotifierProvider<_Today, DateTime>(_Today.new);
+
 final _events = NotifierProvider<_Events, List<Event>>(_Events.new);
 
 void main() {
@@ -78,6 +89,7 @@ void main() {
     final container = ProviderContainer.test(
       overrides: [
         ...previewOverrides(session),
+        nowProvider(Tick.day).overrideWith((ref) => ref.watch(_today)),
         mergedConversationProvider(
           session,
           person.id,
@@ -255,6 +267,26 @@ void main() {
       "two",
       "three",
     ]);
+  });
+
+  testWidgets("a chat left open past midnight stops saying Today", (t) async {
+    final ({
+      ProviderContainer container,
+      Contact person,
+      List<String> rooms,
+      _Session session,
+    })
+    chat = await open(t);
+    final _Today today = chat.container.read(_today.notifier)..turn(monday);
+    chat.container.read(_events.notifier).show([
+      _event("one", chat.rooms.first, monday),
+    ]);
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    check(read(t, {"one"})).deepEquals(["- Google Chat · Today", "one"]);
+    today.turn(tuesday);
+    await t.pump();
+    check(read(t, {"one"})).deepEquals(["- Google Chat · Monday", "one"]);
   });
 
   test("a chat on one network names only the start and the day", () {

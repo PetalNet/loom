@@ -18,6 +18,7 @@ import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/identity.dart";
 import "../../../shared/browser_menu.dart";
+import "../../../shared/clock.dart";
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -490,13 +491,13 @@ Widget? _dividerAbove(TimelineRow r, HistoryStart? start) {
 }
 
 /// The divider above a row (see [gapAbove]).
-class _RowDivider extends StatelessWidget {
+class _RowDivider extends ConsumerWidget {
   const new(this.row, this.gap);
   final TimelineRow row;
   final TimelineGap gap;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     final Control? controls = currentControls(c);
     return TimelineDivider(
       start: gap.start,
@@ -508,7 +509,9 @@ class _RowDivider extends StatelessWidget {
                   row.network.label,
             )
           : null,
-      day: gap.day ? dayLabel(row.event.time, DateTime.now()) : null,
+      day: gap.day
+          ? dayLabel(row.event.time, ref.watch(nowProvider(Tick.day)))
+          : null,
       fresh: gap.fresh,
     );
   }
