@@ -230,6 +230,32 @@ void main() {
     }
   });
 
+  testWidgets("a phone: Contacts leads to a person and their chat", (t) async {
+    t.view
+      ..physicalSize = const Size(384, 832)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await open(t);
+    await t.tap(find.byTooltip("Search"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Contacts"));
+    await t.pumpAndSettle();
+    await t.tap(
+      find.descendant(
+        of: find.byType(DirectoryPage),
+        matching: find.text("Milo Reyes"),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(profile).findsOne();
+    await tapChat(t);
+    // The chat is on top, with nothing of the way there over it.
+    check(chat.hitTestable()).findsOne();
+    check(t.widget<Conversation>(chat).person.name).equals("Milo Reyes");
+    check(profile).findsNothing();
+    check(find.byType(DirectoryPage)).findsNothing();
+  });
+
   testWidgets("a wide window: Contacts leads to a person and their chat", (
     t,
   ) async {
