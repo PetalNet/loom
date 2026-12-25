@@ -129,13 +129,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.rust-target
-      # flutter test builds the core through core/hook/build.dart, always as a
-      # release, but the tests never call it: build it fast.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: 0
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,43 +158,6 @@ jobs:
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
           dart test tool/fdroid
-
-      # The hook runner skips the hook while its recorded inputs, environment
-      # and output are unchanged. Runner images change the environment, so it is
-      # part of the key.
-      - name: Hash the hook's environment
-        id: env
-        run: echo "hash=$(env | grep -E '^(ANDROID|CARGO|DOTNET|NUGET|RUSTUP|CONAN)_|^(GOPATH|HOME|PATH)=' | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the core's test library
-        id: core
-        uses: actions/cache@v4
-        with:
-          path: |
-            .dart_tool/hooks_runner
-            .rust-target/x86_64-unknown-linux-gnu/release/librust_lib_loom_spike.so
-          key: core-test-${{ env.FLUTTER_VERSION }}-${{ steps.env.outputs.hash }}-${{ hashFiles('pubspec.lock', 'Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/**') }}
-
-      - name: Restore the core's test dependencies
-        id: deps
-        if: steps.core.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            .rust-target
-          key: test-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml') }}
-          restore-keys: test-deps-
-
-      - name: Date vendor/ back
-        if: steps.deps.outputs.cache-hit == 'true'
-        run: find vendor -type f -exec touch -d 2000-01-01 {} +
-
-      - name: Prepare Rust
-        if: steps.core.outputs.cache-hit != 'true'
-        run: (cd core/rust && rustup show active-toolchain)
 
       - name: Test the UI
         working-directory: ui

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Prepares an Amp orb to analyze, test and serve ui/: the Flutter SDK that CI
-# pins, the Rust toolchain core/rust pins, pub packages, and first builds of the
-# core, which take minutes cold: native for `flutter test`, wasm for the web app
-# in .amp/services.yaml.
+# pins, the Rust toolchain core/rust pins, pub packages, and a first build of the
+# core for the web app in .amp/services.yaml, which takes minutes cold.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,8 +47,8 @@ if [[ $(wasm-pack --version 2>/dev/null) != "wasm-pack $wasm_pack_version" ]]; t
 fi
 wasm-pack --version
 
-# The web core needs neither the packages nor the native core, so it builds
-# while they do. Its output follows the native build's.
+# The web core does not need the packages, so it builds while they download. Its
+# output follows the test's.
 step "Web core build starts"
 web_log=$(mktemp)
 dart ui/tool/build_web_core.dart >"$web_log" 2>&1 &
@@ -59,9 +58,8 @@ step "pub get"
 flutter config --no-analytics >/dev/null
 (cd ui && flutter pub get --enforce-lockfile)
 
-# The build hook skips the native build when its inputs are unchanged, so a
-# warm run takes seconds.
-step "Native core build"
+# Fetches and builds what the first `flutter test` needs.
+step "First test"
 (cd ui && flutter test test/pin_label_test.dart)
 
 step "Web core build"
