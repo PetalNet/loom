@@ -66,7 +66,11 @@ class ContactStore {
     while (true) {
       final Object? parent = get("parent/$id");
       if (parent is! String) break;
-      if (!seen.add(id)) return (seen.toList()..sort()).first;
+      if (!seen.add(id)) {
+        // Two devices linked a pair in opposite directions. Only the pair
+        // itself, not what leads to it, names the owner everyone agrees on.
+        return (seen.skipWhile((s) => s != id).toList()..sort()).first;
+      }
       id = parent;
     }
     return id;

@@ -208,6 +208,23 @@ void main() {
     },
   );
   test(
+    "contacts linked both ways on two devices stay one with their third",
+    () {
+      var now = 100;
+      // "a" sorts before the pair it is linked to.
+      final first = ContactStore(clock: () => ++now)..link("m", "a");
+      final second = ContactStore(clock: () => ++now)..merge(first.encode());
+      first.link("n", "m");
+      second.link("m", "n");
+      final String snapshot = first.encode();
+      first.merge(second.encode());
+      second.merge(snapshot);
+      for (final store in [first, second]) {
+        check({"a", "m", "n"}.map(store.root).toSet()).deepEquals({"m"});
+      }
+    },
+  );
+  test(
     "shared numbers and matching display names do not merge phone contacts",
     () {
       final book = AddressBook(MockLoom(), null, noLinks);
