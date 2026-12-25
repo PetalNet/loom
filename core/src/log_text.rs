@@ -43,10 +43,18 @@ pub fn without_keywords(text: &str) -> String {
 /// `text` without the pictures and files it names. One that failed to load
 /// is named by its address in the HTTP client's logs, server and all (#118).
 fn without_media(text: &str) -> String {
-    let text = cut_after(text, "/media/thumbnail/", "");
-    let text = cut_after(&text, "/media/download/", "");
-    let text = cut_after(&text, "/media/v3/thumbnail/", "");
-    cut_after(&text, "/media/v3/download/", "")
+    // The version comes before `media` where signing in is asked for, and
+    // after it elsewhere; r0 is for old servers.
+    [
+        "/media/thumbnail/",
+        "/media/download/",
+        "/media/v3/thumbnail/",
+        "/media/v3/download/",
+        "/media/r0/thumbnail/",
+        "/media/r0/download/",
+    ]
+    .iter()
+    .fold(text.to_owned(), |text, place| cut_after(&text, place, ""))
 }
 
 /// `text` with "…" for what follows each `place` in an address, up to one of
@@ -140,6 +148,14 @@ mod tests {
             (
                 "GET https://loom.test/_matrix/media/v3/download/far.test/face failed",
                 "GET https://loom.test/_matrix/media/v3/download/… failed",
+            ),
+            (
+                "GET https://loom.test/_matrix/media/r0/thumbnail/far.test/face?width=96 failed",
+                "GET https://loom.test/_matrix/media/r0/thumbnail/…?width=96 failed",
+            ),
+            (
+                "GET https://loom.test/_matrix/media/r0/download/far.test/face failed",
+                "GET https://loom.test/_matrix/media/r0/download/… failed",
             ),
             (
                 "https://loom.test/_matrix/client/v1/media/config stays",
