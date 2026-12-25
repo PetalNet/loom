@@ -703,13 +703,13 @@ mod tests {
     async fn editing_a_photo_changes_its_caption_and_keeps_the_photo() {
         let home = Homeserver::new().await;
         let loom = home.open().await;
-        let photo = async |name: &str| {
+        let photo = async |name: &str, caption: Option<&str>| {
             loom.send_media(
                 ROOM,
                 vec![1; 100],
                 name,
                 "image/jpeg",
-                None,
+                caption.map(ToOwned::to_owned),
                 None,
                 None,
                 None,
@@ -720,7 +720,7 @@ mod tests {
             .unwrap();
         };
         home.online.store(true, Ordering::SeqCst);
-        photo("sent.jpg").await;
+        photo("sent.jpg", None).await;
         let sent = home.accepted(1).await[0].clone();
         act(&loom, "sent.jpg", ItemAction::Edit("**sunset**".into())).await;
         let edit = home.accepted(2).await[1]["m.new_content"].clone();
@@ -731,13 +731,24 @@ mod tests {
         assert_eq!(edit["formatted_body"], "<strong>sunset</strong>");
 
         home.online.store(false, Ordering::SeqCst);
-        photo("waiting.jpg").await;
+        photo("waiting.jpg", None).await;
         act(&loom, "waiting.jpg", ItemAction::Edit("sunrise".into())).await;
         home.reconnect(&loom).await;
         let late = home.accepted(3).await[2].clone();
         assert_eq!(late["msgtype"], "m.image");
         assert_eq!(late["filename"], "waiting.jpg");
         assert_eq!(late["body"], "sunrise");
+
+        // A caption mentions people as a message does.
+        photo(
+            "ann.jpg",
+            Some("[Ann](https://matrix.to/#/@ann:loom.test) look"),
+        )
+        .await;
+        let mention = home.accepted(4).await[3].clone();
+        assert_eq!(mention["msgtype"], "m.image");
+        assert_eq!(mention["body"], "Ann look");
+        assert_eq!(mention["m.mentions"]["user_ids"], json!(["@ann:loom.test"]));
     }
 
     #[tokio::test]

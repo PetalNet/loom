@@ -10,8 +10,10 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
+import "package:loom_ui_shell/src/features/composer/presentation/mentions.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/chat_controls.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -52,7 +54,7 @@ final Uint8List _png = base64Decode(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
 );
 
-@Dependencies([Composer])
+@Dependencies([Composer, chatControls])
 void main() {
   testWidgets("three picks stage in the composer; one dropped, two sent", (
     t,
@@ -313,6 +315,29 @@ void main() {
     await t.tap(find.byTooltip("Remove b.pdf"));
     await t.pumpAndSettle();
     check(bar(t)).equals("trip");
+  });
+
+  testWidgets("a mention in a caption goes out as a link to the person", (
+    t,
+  ) async {
+    final session = _Sends();
+    await open(t, session);
+    final ProviderContainer chat = chatContainer(t);
+    chat.read(composerProvider.notifier).addPhotos([pdf("a.pdf")]);
+    await t.pumpAndSettle();
+    final MentionController draft = chat.read(chatControlsProvider).text.draft;
+    final String pill = draft.add((
+      userId: "@ann:example.org",
+      label: "Ann",
+      avatar: null,
+    ));
+    await t.enterText(find.byType(TextField), "$pill look");
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals([
+      ("a.pdf", "[Ann](https://matrix.to/#/@ann:example.org) look"),
+    ]);
   });
 
   testWidgets("editing a photo edits its caption, not its file name", (

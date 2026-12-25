@@ -1032,7 +1032,10 @@ class Composer extends _$Composer {
       for (final item in batch)
         // A failed read is reported at its turn below.
         loadAttachment(
-          item,
+          (
+            file: item.file,
+            caption: _controls.text.draft.toMarkdown(item.caption),
+          ),
           voiceMs: native ? audio?.durationMs : null,
           // The same levels the recording bar drew, so both agree.
           waveform: native ? audio?.bars : null,

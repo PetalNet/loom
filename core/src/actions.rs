@@ -204,13 +204,11 @@ impl LoomClient {
                         | MessageType::Audio(_)
                         | MessageType::File(_),
                     ) => {
-                        let MessageType::Text(caption) = new.msgtype else {
-                            anyhow::bail!("a caption is text");
-                        };
+                        let (caption, mentions) = caption_of(new)?;
                         EditedContent::MediaCaption {
                             caption: Some(caption.body),
                             formatted_caption: caption.formatted,
-                            mentions: new.mentions,
+                            mentions,
                         }
                     }
                     Some(MessageType::Location(_)) => {
@@ -916,18 +914,21 @@ impl LoomClient {
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
         };
-        use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
-        // A caption is formatted only where the network carries it (#402).
-        let formatting = self.formatting(room_id).await;
+        // Written like any message: formatted only where the network carries
+        // it (#402), its mentions notified (#140).
+        let (caption, mentions) = match caption.filter(|c| !c.trim().is_empty()) {
+            Some(c) => {
+                let formatting = self.formatting(room_id).await;
+                let call_room = self.may_call_room(room_id, &c).await;
+                let (text, mentions) = caption_of(crate::text_message(&c, formatting, call_room))?;
+                (Some(text), mentions)
+            }
+            None => (None, None),
+        };
         let config = AttachmentConfig {
             info: Some(info),
-            caption: caption.filter(|c| !c.trim().is_empty()).map(|c| {
-                if formatting {
-                    TextMessageEventContent::markdown(c)
-                } else {
-                    TextMessageEventContent::plain(c)
-                }
-            }),
+            caption,
+            mentions,
             thumbnail: attachment_thumbnail(&mime, thumbnail),
             ..Default::default()
         };
@@ -2330,6 +2331,20 @@ fn audio_metadata(
         AttachmentInfo::Voice(info)
     } else {
         AttachmentInfo::Audio(info)
+    }
+}
+
+/// A file's caption and whom it mentions, from the text written for it.
+fn caption_of(
+    text: matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation,
+) -> Result<(
+    matrix_sdk::ruma::events::room::message::TextMessageEventContent,
+    Option<matrix_sdk::ruma::events::Mentions>,
+)> {
+    use matrix_sdk::ruma::events::room::message::MessageType;
+    match text.msgtype {
+        MessageType::Text(caption) => Ok((caption, text.mentions)),
+        _ => anyhow::bail!("a caption is text"),
     }
 }
 
