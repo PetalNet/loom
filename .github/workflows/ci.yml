@@ -3,7 +3,8 @@ name: CI
 # One workflow for every push and pull request (Eli 2026-12-09): each check
 # runs once, in parallel jobs.
 #   analyze  the Dart analyzer with the riverpod and hooks plugins
-#   test     the UI's tests, the F-Droid importer's and the service worker's
+#   test     the UI's tests, the F-Droid importer's, the service worker's, and
+#            those of the saved attachments on the web and on Android
 #   rust     clippy for every crate, and the core's tests
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
@@ -139,8 +140,26 @@ jobs:
         with:
           node-version: 22
 
-      - name: Test the service worker and the load report
-        run: node --test tool/test_loom_sw.mjs tool/test_load_report.mjs
+      - name: Test the service worker, the load report and the web's drafts
+        run: node --test tool/test_loom_sw.mjs tool/test_load_report.mjs tool/test_media_drafts.mjs
+
+      # The parts of the Android shell that need no phone, with the runner's
+      # own Kotlin. org.json is a stub in the SDK, so the real one goes first.
+      - name: Test Android's drafts and what sign-out erases
+        run: |
+          json="$RUNNER_TEMP/json.jar"
+          curl -fsSL -o "$json" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+          echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $json" | sha256sum -c -
+          sdk=$(printf '%s\n' "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+          main=ui/android/app/src/main/kotlin/dev
+          tests=tool/openbubbles_private/test
+          shared=("$main"/petalnet/loom_ui_shell/{AppleFiles,LiveHistory}.kt "$main/petalcat/loom/openbubbles/EngineKeyAliases.kt")
+          kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/drafts.jar" \
+            "${shared[@]}" "$main/petalnet/loom_ui_shell/DraftFiles.kt" "$tests"/{AtomicFileStub,DraftFilesTest}.kt
+          java -cp "$RUNNER_TEMP/drafts.jar:$json:$sdk" dev.petalnet.loom_ui_shell.DraftFilesTestKt
+          kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/erase.jar" \
+            "${shared[@]}" "$tests/SignOutEraseTest.kt"
+          java -cp "$RUNNER_TEMP/erase.jar:$json:$sdk" dev.petalnet.loom_ui_shell.SignOutEraseTestKt
 
       - uses: actions/cache@v4
         with:
