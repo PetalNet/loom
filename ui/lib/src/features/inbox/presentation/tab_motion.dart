@@ -27,6 +27,9 @@ class _TabMotion {
   late int Function() shown;
   late ValueChanged<int> onChange;
 
+  /// Where the marker goes once no finger has it.
+  late ValueChanged<int> onHead;
+
   /// Reduced motion: tabs change at once, and only a finger moves the marker.
   late bool still;
 
@@ -73,6 +76,9 @@ class _TabMotion {
   /// A pull is changing the page, and has the marker.
   bool _pulled = false;
   bool _dragging = false;
+
+  /// A finger has the marker, and may yet take it to another tab.
+  bool get dragging => _dragging;
 
   /// A still finger has brought its page in, on [reveal]. The page stays until
   /// the marker comes to a tab, or is [_clear] of it and [_leaving] is over.
@@ -234,7 +240,7 @@ class _TabMotion {
     if (still) {
       place(to);
       if (shown() != to) onChange(to);
-      return;
+      return onHead(to);
     }
     final int from = near;
     if (to == 1 && _passing && from == 1) _bringIn();
@@ -252,6 +258,7 @@ class _TabMotion {
     position.animateWith(
       speed == 0 ? spring : _Carried(spring, ahead: ahead / speed),
     );
+    onHead(to);
   }
 
   /// Puts the marker on [to] with no motion. The page is the caller's.

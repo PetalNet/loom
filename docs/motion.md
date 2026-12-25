@@ -120,6 +120,8 @@ bar stays where it is while the page changes.
 - Changing the tab clears the ticked chats, scrolls to the top and gives a
   tick. A finger that goes to another tab and back finds Chats in the view it
   left. Search starts afresh each time.
+- Search's keyboard opens when the finger lets go there, not as the page passes
+  under it. A tap opens it as the page comes in.
 
 **Holding still.** A finger may stop at the halfway point, and the screen does
 not stay empty under it. Once it has been still for 80 ms (within 4 dp), the

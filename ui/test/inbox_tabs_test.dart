@@ -636,6 +636,64 @@ void main() {
     check(channels).findsOne();
   });
 
+  testWidgets("a finger that brings Search in opens its keyboard on letting "
+      "go", (t) async {
+    await open(t);
+    bool keyboard() => t.testTextInput.hasAnyClients;
+    Future<TestGesture> hold(String from, double dx) async {
+      final TestGesture finger = await t.startGesture(
+        t.getCenter(find.byTooltip(from)),
+      );
+      await finger.moveBy(Offset(20 * dx.sign, 0));
+      for (var i = 0; i < 8; i++) {
+        await finger.moveBy(Offset(dx / 8, 0));
+        await t.pump(frame);
+      }
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      return finger;
+    }
+
+    // Held over Search, then let go there.
+    TestGesture finger = await hold("Chats", -64);
+    check(field).findsOne();
+    check(keyboard()).isFalse();
+    await finger.up();
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Search");
+    check(keyboard()).isTrue();
+
+    // Held over Search, then taken back to Chats.
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
+    check(keyboard()).isFalse();
+    finger = await hold("Chats", -64);
+    check(field).findsOne();
+    for (var i = 0; i < 8; i++) {
+      await finger.moveBy(const Offset(8, 0));
+      await t.pump(frame);
+      check(keyboard()).isFalse();
+    }
+    await finger.up();
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Chats");
+    check(keyboard()).isFalse();
+
+    // Flicked: the page comes in after the finger has gone.
+    await flick(t, "Chats", -5);
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Search");
+    check(keyboard()).isTrue();
+
+    // A tap opens it as before.
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+    check(keyboard()).isFalse();
+    await t.tap(find.byTooltip("Search"));
+    await t.pumpAndSettle();
+    check(keyboard()).isTrue();
+  });
+
   testWidgets("with reduced motion a tab changes at once", (t) async {
     await open(t, still: true);
     await t.tap(find.byTooltip("Channels"));

@@ -8,8 +8,16 @@ const _searchHint = "Search conversations";
 /// buttons: it has no page to go back to, and the rail has the others.
 @Dependencies([inboxView, InboxFilters])
 class _SearchBar extends ConsumerWidget {
-  const new({required this.focus, required this.onQuery, this.onBack});
+  const new({
+    required this.focus,
+    required this.onQuery,
+    this.autofocus = true,
+    this.onBack,
+  });
   final FocusNode focus;
+
+  /// Whether the field takes the focus, and so the keyboard, as it appears.
+  final bool autofocus;
   final ValueChanged<String> onQuery;
   final VoidCallback? onBack;
 
@@ -39,7 +47,7 @@ class _SearchBar extends ConsumerWidget {
             Expanded(
               child: TextField(
                 focusNode: focus,
-                autofocus: true,
+                autofocus: autofocus,
                 onChanged: (v) => onQuery(v.trim()),
                 // Enter opens the best match, as it does in any finder.
                 onSubmitted: !c.canHover
@@ -96,6 +104,7 @@ class _SearchBar extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<FocusNode>("focus", focus))
+      ..add(DiagnosticsProperty<bool>("autofocus", autofocus))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onQuery", onQuery))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onBack", onBack));
   }

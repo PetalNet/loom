@@ -211,6 +211,13 @@ class _InboxPage extends HookConsumerWidget {
         if (current().chats && kept.value != null) {
           ref.read(inboxFiltersProvider.notifier).show(kept.value!);
         }
+      }
+      // A finger brought Search in without its keyboard. Letting go there
+      // opens it.
+      ..onHead = (tab) {
+        if (_Toolbar.tabs[tab] == "Search" && current().searching) {
+          field.requestFocus();
+        }
       };
 
     // Swaps the Chats view the way a tab changes: the list fades out, the
@@ -384,6 +391,7 @@ class _InboxPage extends HookConsumerWidget {
                               pull: pull,
                               child: _SearchBar(
                                 focus: field,
+                                autofocus: !tabs.dragging,
                                 onQuery: ref
                                     .read(inboxFiltersProvider.notifier)
                                     .query,
