@@ -217,6 +217,7 @@ impl LoomClient {
         let tl = room
             .timeline_builder()
             .with_focus(TimelineFocus::PinnedEvents)
+            .event_filter(crate::timeline_event_filter)
             .build()
             .await
             .sdk()?;
@@ -244,7 +245,7 @@ impl LoomClient {
                 }
                 // A poll is named by what it asks now, as in the chat.
                 for ev in items.iter().filter_map(|i| i.as_event()) {
-                    if ev.content().is_poll()
+                    if crate::is_poll(ev.content())
                         && let Some(id) = ev.event_id()
                         && let Some(m) = messages.iter_mut().find(|m| m.event_id == id.as_str())
                         && let Some(now) = crate::poll_preview_now(&room, id).await
@@ -738,10 +739,18 @@ mod tests {
     /// edits. A pinned poll reads as the poll does in the chat all the same.
     #[tokio::test]
     async fn a_pinned_poll_is_named_by_what_it_asks_now() {
+        pinned_poll(|event| event).await;
+        pinned_poll(crate::polls::as_stable).await;
+    }
+
+    /// With the poll's events as `types` has them.
+    async fn pinned_poll(types: fn(Value) -> Value) {
         let (server, client, loom) = joined(vec![]).await;
         let poll = |kind: &str, id: &str, sender: &str, ts: u64, content: Value| {
-            json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "event_id": id,
-                "sender": sender, "room_id": ROOM, "origin_server_ts": ts, "content": content})
+            types(
+                json!({"type": format!("org.matrix.msc3381.poll.{kind}"), "event_id": id,
+                "sender": sender, "room_id": ROOM, "origin_server_ts": ts, "content": content}),
+            )
         };
         let asks = |question: &str| {
             json!({"org.matrix.msc1767.text": question, "org.matrix.msc3381.poll.start": {

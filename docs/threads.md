@@ -67,7 +67,7 @@ Not confirmed:
 - **Answering in a thread reads nothing in the chat.** Someone who replies
   there may not have seen the chat, so they stay where they had read to.
 
-Three limits:
+Four limits:
 
 - After Loom restarts, what is left of a deleted reply shows in the chat
   again, as deleting it took away the thread it was in.
@@ -78,6 +78,8 @@ Three limits:
   brings them, and so does scrolling the chat back over them. Until then
   nothing tells the device that they exist. Opened from its original in the
   chat, a thread has them all.
+- A poll of the final `m.poll.*` types is in its thread once the chat has
+  loaded back to it: the SDK leaves it out of a thread's own history.
 
 Left out for now: following threads, the Unread Threads list and Also send to
 chat. `send_poll` starts a poll in a thread when it is given one, which no

@@ -256,7 +256,10 @@ impl LoomClient {
             }
             ItemAction::React(key) => Ok(tl.toggle_reaction(&id, &key).await.sdk()?),
             ItemAction::Vote(answers) => {
-                use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent as Response;
+                use matrix_sdk::ruma::events::poll::{
+                    response::PollResponseEventContent,
+                    unstable_response::UnstablePollResponseEventContent as Response,
+                };
                 // An end nobody had the right to send closes no poll.
                 let room = self.room(room_id)?;
                 let polls = crate::polls_of(&room, &self.held_events(view).await?).await;
@@ -287,17 +290,33 @@ impl LoomClient {
                 if chosen == answers.len() && answers.iter().all(mine) {
                     return Ok(true);
                 }
+                // A poll is voted in with the types it was started with. The
+                // SDK draws nothing of these on their way, so nothing would
+                // say that a queued one failed.
+                if poll.stable {
+                    room.send(PollResponseEventContent::new(answers.into(), remote()?))
+                        .with_request_config(matrix_sdk::config::RequestConfig::short_retry())
+                        .await
+                        .sdk()?;
+                    return Ok(true);
+                }
                 tl.send(Response::new(answers, remote()?).into())
                     .await
                     .sdk()?;
                 Ok(true)
             }
             ItemAction::EndPoll => {
-                use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent as End;
+                use matrix_sdk::{
+                    config::RequestConfig,
+                    ruma::events::poll::{
+                        end::PollEndEventContent, unstable_end::UnstablePollEndEventContent as End,
+                    },
+                };
+                const TEXT: &str = "The poll has ended";
                 let room = self.room(room_id)?;
                 let polls = crate::polls_of(&room, &self.held_events(view).await?).await;
                 let me = self.client.user_id();
-                let (_, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
+                let (asked, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
                 ensure!(!tally.ended, "this poll has ended");
                 ensure!(
                     event.is_own() || self.room_powers(room_id).await?.can_delete_others,
@@ -306,10 +325,14 @@ impl LoomClient {
                 // Not queued: a queued end has no row to say that it failed,
                 // and the poll would go on without anyone knowing.
                 let poll = event.event_id().context("not sent yet")?;
-                room.send(End::new("The poll has ended", poll.to_owned()))
-                    .with_request_config(matrix_sdk::config::RequestConfig::short_retry())
-                    .await
-                    .sdk()?;
+                let retry = RequestConfig::short_retry();
+                if asked.stable {
+                    let end = PollEndEventContent::with_plain_text(TEXT, poll.to_owned());
+                    room.send(end).with_request_config(retry).await.sdk()?;
+                } else {
+                    let end = End::new(TEXT, poll.to_owned());
+                    room.send(end).with_request_config(retry).await.sdk()?;
+                }
                 Ok(true)
             }
             ItemAction::Read { private } => Ok(view_tl
@@ -334,7 +357,7 @@ impl LoomClient {
                 let target = remote()?;
                 let content = event.content();
                 ensure!(
-                    content.as_message().is_some() || content.is_poll(),
+                    content.as_message().is_some() || crate::is_poll(content),
                     "only messages can be re-sent"
                 );
                 // The copy keeps the original content (reply relation,
@@ -1530,6 +1553,15 @@ pub(crate) async fn push_result(
             ) => Some(crate::poll_preview(&p.poll_start.question.text)),
             _ => return PushResult::Filtered,
         },
+        T::MessageLike(M::PollStart(p)) => {
+            use matrix_sdk::ruma::events::room::message::Relation;
+            match p.as_original().map(|p| &p.content) {
+                Some(p) if !matches!(p.relates_to, Some(Relation::Replacement(_))) => Some(
+                    crate::poll_preview(p.poll.question.text.find_plain().unwrap_or_default()),
+                ),
+                _ => return PushResult::Filtered,
+            }
+        }
         T::MessageLike(M::Reaction(r)) => r
             .as_original()
             .map(|r| format!("Reacted {}", r.content.relates_to.key)),
@@ -3784,6 +3816,43 @@ mod read_tests {
             super::push_result(&room, &vote).await,
             super::PushResult::Filtered
         ));
+        // The same of the specification's own types.
+        let asks = json!({"m.text": [{"body": "Where for lunch?"}], "m.poll": {
+            "question": {"m.text": [{"body": "Where for lunch?"}]},
+            "answers": [{"m.id": "a", "m.text": [{"body": "Noodles"}]}]}});
+        let mut edit = asks.clone();
+        edit["m.new_content"] = asks.clone();
+        edit["m.relates_to"] = json!({"rel_type": "m.replace", "event_id": "$p"});
+        let to_poll = json!({"rel_type": "m.reference", "event_id": "$p"});
+        for (kind, content, expected) in [
+            ("start", asks, Some("Poll: Where for lunch?")),
+            ("start", edit, None),
+            (
+                "response",
+                json!({"m.relates_to": to_poll, "m.selections": ["a"]}),
+                None,
+            ),
+            (
+                "end",
+                json!({"m.relates_to": to_poll, "m.text": [{"body": "over"}]}),
+                None,
+            ),
+        ] {
+            let parsed: matrix_sdk::ruma::events::AnySyncTimelineEvent =
+                serde_json::from_value(json!({
+                    "type": format!("m.poll.{kind}"),
+                    "sender": "@bob:loom.test",
+                    "event_id": "$p",
+                    "origin_server_ts": 100,
+                    "content": content,
+                }))
+                .unwrap();
+            let body = match super::push_result(&room, &parsed).await {
+                super::PushResult::Message { body, .. } => body,
+                _ => None,
+            };
+            assert_eq!(body.as_deref(), expected, "{kind}");
+        }
         // #241: a room change is never a notification, whoever makes it and
         // whether or not the timeline shows it.
         let changes = [

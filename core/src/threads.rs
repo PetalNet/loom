@@ -142,14 +142,19 @@ pub(crate) fn focused(builder: TimelineBuilder, root: OwnedEventId) -> TimelineB
         .with_internal_id_prefix(format!("{OWN}{built}-"))
 }
 
-fn relation(event: &TimelineEvent) -> Value {
-    let content = event.raw().get_field::<Value>("content").ok().flatten();
+fn relation(
+    event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+) -> Value {
+    let content = event.get_field::<Value>("content").ok().flatten();
     content.map_or(Value::Null, |mut c| c["m.relates_to"].take())
 }
 
 /// The root of the thread `event` is in.
 pub(crate) fn root_in(event: &TimelineEvent) -> Option<OwnedEventId> {
-    let relation = relation(event);
+    root_of_relation(&relation(event.raw()))
+}
+
+fn root_of_relation(relation: &Value) -> Option<OwnedEventId> {
     (relation["rel_type"] == "m.thread")
         .then(|| relation["event_id"].as_str()?.try_into().ok())
         .flatten()
@@ -193,9 +198,26 @@ pub(crate) async fn with_thread(
     older
 }
 
+/// The root of the thread a timeline item is in. The SDK reads it only of the
+/// types it draws, so that of an `m.poll.*` poll is read from its event.
+pub(crate) fn root_of_item(event: &EventTimelineItem) -> Option<OwnedEventId> {
+    let content = event.content();
+    content.thread_root().or_else(|| {
+        if !unread_poll(event) {
+            return None;
+        }
+        root_of_relation(&relation(event.original_json()?))
+    })
+}
+
+/// Whether this is a poll of the `m.poll.*` types, which the SDK only names.
+fn unread_poll(event: &EventTimelineItem) -> bool {
+    event.content().as_poll().is_none() && crate::is_poll(event.content())
+}
+
 /// Whether `event` is `root` or a reply in its thread.
 fn belongs(event: &EventTimelineItem, root: &EventId) -> bool {
-    event.event_id() == Some(root) || event.content().thread_root().as_deref() == Some(root)
+    event.event_id() == Some(root) || root_of_item(event).as_deref() == Some(root)
 }
 
 /// Whether `chat`, the timeline of the room, goes back to the root of a
@@ -436,7 +458,7 @@ pub(crate) fn fold(
         let falls_back = |id: &Option<String>| {
             let mut events = events.iter().rev();
             let event = events.find(|e| e.event_id().map(|id| id.as_str()) == id.as_deref());
-            event.is_some_and(|e| relation(e)["is_falling_back"] == true)
+            event.is_some_and(|e| relation(e.raw())["is_falling_back"] == true)
         };
         for e in &mut entries {
             e.thread = None;
@@ -470,7 +492,7 @@ pub(crate) fn fold(
         let Some(id) = ev.event_id() else { continue };
         let sent = (at, ev.timestamp().0.into());
         sent_at.insert(id.as_str(), sent);
-        let root = ev.content().thread_root().map(|r| r.to_string());
+        let root = root_of_item(ev).map(|r| r.to_string());
         if let Some(root) = root.or_else(|| roots.get(id.as_str()).cloned()) {
             threads.entry(root).or_default().0.push(sent);
         }
@@ -506,8 +528,16 @@ pub(crate) fn fold(
         let last = latest
             .as_ref()
             .and_then(|(id, _)| sent_at.get(id.as_deref()?));
+        // The SDK counts a poll it cannot read, and does not take it for the
+        // latest reply.
+        let polls_after = |last: usize| {
+            let after = held.iter().map(|(at, _)| *at).filter(|at| *at > last);
+            let unread = |at: &usize| items[*at].as_event().is_some_and(unread_poll);
+            after.take_while(unread).last().unwrap_or(last)
+        };
+        let last = last.map(|(at, _)| polls_after(*at));
         let covered = |(at, ts): &(usize, u64)| match (last, &latest) {
-            (Some((last, _)), _) => at <= last,
+            (Some(last), _) => *at <= last,
             (None, Some((_, last))) => ts <= last,
             (None, None) => true,
         };
@@ -843,7 +873,7 @@ pub(crate) async fn folding(
     let hide = hidden && crate::features(room).await.threads;
     let mut read_to = HashMap::new();
     let replies = items.iter().filter_map(|i| i.as_event());
-    let replies = replies.filter(|e| hide && e.content().thread_root().is_some());
+    let replies = replies.filter(|e| hide && root_of_item(e).is_some());
     let senders: HashSet<_> = replies.map(|e| e.sender()).collect();
     for who in senders {
         let threads = [ReceiptThread::Unthreaded, ReceiptThread::Main];
@@ -1507,6 +1537,50 @@ mod tests {
         let all = thread.until(|all| all.len() == 42).await;
         assert_eq!(bodies(&all)[..2], ["lunch?", "r0"]);
         assert_eq!(bodies(&all)[41], "last");
+    }
+
+    /// The SDK reads no thread of a poll of the `m.poll.*` types (#237).
+    #[tokio::test]
+    async fn a_poll_of_the_final_types_is_in_its_thread() {
+        let home = Home::with_thread().await;
+        let mut poll = json!({
+            "type": "m.poll.start", "event_id": "$poll", "sender": BOB, "origin_server_ts": 500,
+            "content": {
+                "m.text": [{"body": "Where?"}], "m.relates_to": in_thread(),
+                "m.poll": {"question": {"m.text": [{"body": "Where?"}]}, "answers": [
+                    {"m.id": "n", "m.text": [{"body": "Noodles"}]}
+                ]}
+            }
+        });
+        home.receive(vec![poll.clone()]).await;
+        let mut chat = home.view(None).await;
+        let all = chat
+            .bodies(&["hello", "lunch?", "yes", "noon then", "Where?"])
+            .await;
+        assert_eq!(by(&all, "Where?").thread_root.as_deref(), Some("$root"));
+        assert_eq!(count(&all), 3);
+        let latest = summary(&all).unwrap().latest.as_ref().unwrap();
+        assert_eq!(latest.body, "Poll: Where?");
+        home.loom.set_thread_replies_hidden(true);
+        chat.bodies(&["hello", "lunch?"]).await;
+
+        // It is voted in there, and no other thread has it.
+        let mut thread = home.view(Some("$root")).await;
+        let all = thread
+            .bodies(&["lunch?", "yes", "noon then", "Where?"])
+            .await;
+        let vote = ItemAction::Vote(vec!["n".into()]);
+        let id = &by(&all, "Where?").id;
+        home.loom.item_action(THREAD, id, vote).await.unwrap();
+        assert_eq!(home.sent(1).await[0]["m.selections"], json!(["n"]));
+        poll["event_id"] = json!("$plain");
+        poll["content"]
+            .as_object_mut()
+            .unwrap()
+            .remove("m.relates_to");
+        home.receive(vec![poll]).await;
+        let all = chat.bodies(&["hello", "lunch?", "Where?"]).await;
+        assert_eq!(by(&all, "Where?").thread_root, None);
     }
 
     /// What is said about a reply that only its thread's history has: the

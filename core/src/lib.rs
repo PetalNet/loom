@@ -3586,12 +3586,27 @@ pub(crate) fn timeline_event_filter(
     event: &matrix_sdk::ruma::events::AnySyncTimelineEvent,
     rules: &matrix_sdk::ruma::room_version_rules::RoomVersionRules,
 ) -> bool {
-    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T};
-    if let T::MessageLike(M::RoomMessage(m)) = event
-        && let Some(m) = m.as_original()
-        && matches!(m.content.msgtype, MessageType::VerificationRequest(_))
-    {
-        return false;
+    use matrix_sdk::ruma::events::{
+        AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T, room::message::Relation,
+    };
+    match event {
+        T::MessageLike(M::RoomMessage(m)) => {
+            if let Some(m) = m.as_original()
+                && matches!(m.content.msgtype, MessageType::VerificationRequest(_))
+            {
+                return false;
+            }
+        }
+        // The SDK leaves out polls of the specification's own types, which
+        // `polls` counts for it (#237). An edit is no poll of its own.
+        T::MessageLike(M::PollStart(p)) => {
+            if let Some(p) = p.as_original() {
+                return !matches!(p.content.relates_to, Some(Relation::Replacement(_)));
+            }
+        }
+        // Votes and ends show in their poll, and one taken back nowhere.
+        T::MessageLike(M::PollResponse(_) | M::PollEnd(_)) => return false,
+        _ => {}
     }
     matrix_sdk_ui::timeline::default_event_filter(event, rules)
 }
@@ -3815,6 +3830,8 @@ fn content_text(c: &TimelineItemContent) -> (String, String) {
             MsgLikeKind::Redacted => ("redacted".into(), "(deleted)".into()),
             MsgLikeKind::Sticker(s) => ("sticker".into(), s.content().body.clone()),
             MsgLikeKind::Poll(p) => ("poll".into(), clipped(&p.results().question, POLL_QUESTION)),
+            // Its words are not in the SDK's item: `poll_tally` reads them.
+            _ if is_poll(c) => ("poll".into(), String::new()),
             _ => ("other".into(), "(unsupported message)".into()),
         },
         // A few words for where there is no sender to name; `state_text`
@@ -4105,6 +4122,20 @@ fn clipped(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether the SDK's item is a poll: one of MSC3381's types, which it reads,
+/// or of the specification's `m.poll.*`, which it only names.
+pub(crate) fn is_poll(content: &TimelineItemContent) -> bool {
+    use matrix_sdk::ruma::events::MessageLikeEventType::PollStart;
+    let TimelineItemContent::MsgLike(m) = content else {
+        return false;
+    };
+    match &m.kind {
+        MsgLikeKind::Poll(_) => true,
+        MsgLikeKind::Other(other) => *other.event_type() == PollStart,
+        _ => false,
+    }
+}
+
 /// What a poll asks and its count, both from the room's own events
 /// (`polls`): the SDK takes anybody's end and the time each vote claims, so
 /// its end, its count and the words it stops at are not used.
@@ -4113,7 +4144,11 @@ pub(crate) fn poll_tally(
     me: Option<&matrix_sdk::ruma::UserId>,
     polls: &Polls,
 ) -> Option<(polls::Asked, polls::Tally)> {
-    let mut sdk = polls::Asked::from(ev.content().as_poll()?.results());
+    let mut sdk = match ev.content().as_poll() {
+        Some(poll) => polls::Asked::from(poll.results()),
+        None if is_poll(ev.content()) => polls::Asked::stable(ev.original_json()?)?,
+        None => return None,
+    };
     sdk.encrypted = ev.encryption_info().is_some();
     let id = ev.event_id().map(|id| id.as_str());
     Some(polls.tally(id, ev.sender(), me, &sdk))
@@ -4445,9 +4480,8 @@ fn quote_text(
     id: Option<&matrix_sdk::ruma::EventId>,
     polls: &Polls,
 ) -> String {
-    content
-        .as_poll()
-        .and_then(|_| polls.question(id?.as_str()))
+    id.filter(|_| is_poll(content))
+        .and_then(|id| polls.question(id.as_str()))
         .map(poll_preview)
         .unwrap_or_else(|| strip_reply_fallback(&preview_text(content)).to_owned())
 }
@@ -4627,7 +4661,7 @@ fn entry(
             .collect(),
         media: media_info(ev.content()),
         reply,
-        thread_root: ev.content().thread_root().map(|e| e.to_string()),
+        thread_root: threads::root_of_item(ev).map(|e| e.to_string()),
         thread: threads::declared(ev, polls),
         geo_uri: ev.content().as_message().and_then(|m| match m.msgtype() {
             MessageType::Location(l) => Some(l.geo_uri.clone()),
@@ -5567,7 +5601,7 @@ fn fallback_heard(
 
 fn is_poll_start(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
     let kind = e.raw().get_field::<&str>("type").ok().flatten();
-    kind == Some("org.matrix.msc3381.poll.start")
+    matches!(kind, Some("org.matrix.msc3381.poll.start" | "m.poll.start"))
 }
 
 /// Preview of a cached event. Callers scan newest first.
@@ -5621,6 +5655,21 @@ fn fallback(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Fal
             poll_preview(
                 c["org.matrix.msc3381.poll.start"]["question"]["org.matrix.msc1767.text"]
                     .as_str()
+                    .unwrap_or_default(),
+            )
+        }
+        // A deleted one has nothing left to name.
+        "m.poll.start"
+            if c["m.poll"].is_object()
+                && c["m.relates_to"]["rel_type"].as_str() != Some("m.replace") =>
+        {
+            poll_preview(
+                c["m.poll"]["question"]["m.text"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| t["mimetype"].as_str().is_none_or(|m| m == "text/plain"))
+                    .and_then(|t| t["body"].as_str())
                     .unwrap_or_default(),
             )
         }
@@ -6014,7 +6063,7 @@ async fn summarize_in(
     // event. The timestamp guard below drops the order if a sync replaced the
     // latest event while the preview loaded.
     let raw_latest = (**room).latest_event();
-    let latest_id = raw_latest.event_id();
+    let mut latest_id = raw_latest.event_id();
     let deleted = latest_deleted_for_me(&raw_latest, hidden);
     let mut names_poll = false;
     let (mut last_sender, mut last_message, mut last_ts) = match RoomExt::latest_event(room).await {
@@ -6040,7 +6089,7 @@ async fn summarize_in(
             content,
             ..
         } => {
-            names_poll = content.is_poll();
+            names_poll = is_poll(&content);
             (
                 Some(sender.to_string()),
                 Some(preview_text(&content)),
@@ -6081,6 +6130,32 @@ async fn summarize_in(
             .await
     {
         poll_id = id;
+        (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
+    }
+    // The SDK's latest event passes over a poll of the `m.poll.*` types, so
+    // the row would keep the message before it (#237). One this account has
+    // just sent is newer than any here, and not here itself yet.
+    else if let matrix_sdk::latest_events::LatestEventValue::Remote(_) = &raw_latest
+        && let Some(latest) = latest_id.clone()
+        && let Some(ec) = room.client().event_cache()
+        && let Ok((cache, _keep)) = ec.room(room.room_id()).await
+        && let Ok(Some(Some(((sender, text, ts, seq), id)))) = cache
+            .rfind_map_event_in_memory_by(|e| {
+                let id = e.event_id()?;
+                if id == latest {
+                    return Some(None);
+                }
+                let kind = e.raw().get_field::<&str>("type").ok().flatten();
+                if kind != Some("m.poll.start") {
+                    return None;
+                }
+                let found = fallback_heard(e, muted, hidden)?;
+                Some(Some((found, id.to_owned())))
+            })
+            .await
+    {
+        latest_id = Some(id.clone());
+        poll_id = Some(id);
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }
     if let Some(id) = poll_id
