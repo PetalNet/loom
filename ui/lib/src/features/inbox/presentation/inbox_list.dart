@@ -227,8 +227,10 @@ class _AccountChips extends ConsumerWidget {
           controlProvider(session).select((p) {
             final owners = <String, Network>{
               for (final r in rooms.values)
+                // A bridge bot's chat sits in the Matrix account whatever
+                // it bridges.
                 if (p.account(r.id) case final String owner)
-                  owner: networkOf(r.network),
+                  owner: p.scopeNetwork(owner) ?? networkOf(r.network),
             };
             return [
               for (final MapEntry(:key, :value) in owners.entries)

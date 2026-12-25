@@ -42,6 +42,7 @@ RoomSummary _room(
   String? avatar,
   bool isDirect = true,
   bool replies = true,
+  bool bot = false,
   List<Typer> faces = const [],
 }) => RoomSummary(
   id: id,
@@ -64,7 +65,7 @@ RoomSummary _room(
   invite: false,
   isSpace: false,
   isChannel: false,
-  isBridgeBot: false,
+  isBridgeBot: bot,
   favourite: false,
   lowPriority: false,
   muted: false,
@@ -398,6 +399,20 @@ void main() {
       );
       check(find.text("Pager chats")).findsOne();
       check(find.text("Every Pager chat already has an account.")).findsOne();
+    });
+
+    // A bridge bot's chat is in the Matrix account, whatever it bridges.
+    testWidgets("search calls the Matrix account Matrix", (t) async {
+      await _pump(
+        t,
+        _Session([
+          _room("!m:x", "matrix"),
+          _room("!bot:x", "gmessages", name: "Bot", host: "self", bot: true),
+        ]),
+        const Inbox(search: true),
+      );
+      check(find.widgetWithText(FilterChip, "Matrix")).findsOne();
+      check(find.widgetWithText(FilterChip, "Google Messages")).findsNothing();
     });
 
     testWidgets("and search's chips agree", (t) async {
