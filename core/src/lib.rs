@@ -1018,6 +1018,8 @@ pub struct LoomClient {
     /// How each verification this device followed ended, by flow ID; None
     /// while it runs. The SDK forgets a flow on the sync after it ends.
     pub(crate) verification_ends: Arc<Mutex<HashMap<String, Option<actions::FlowEnd>>>>,
+    /// This account's votes on their way in polls of the final types.
+    pub(crate) choices: Arc<polls::Choices>,
     /// Chats done and total while history is decrypted from the backup
     /// after recovery; None when idle.
     history: Arc<Mutex<Option<(u32, u32)>>>,
@@ -1616,6 +1618,7 @@ impl LoomClient {
             incoming_verification: incoming,
             verification_peers: peers,
             verification_ends: Default::default(),
+            choices: Default::default(),
             contact_store: Mutex::new(None),
             crypto_store,
             contacts_updates,
@@ -2773,6 +2776,8 @@ impl LoomClient {
         let mut ignored_changes = self.ignored.subscribe();
         let ignored = self.ignored.clone();
         let mut hiding_changes = self.thread_replies_hidden.subscribe();
+        let choices = self.choices.clone();
+        let mut choice_changes = choices.changes();
         let hiding = self.thread_replies_hidden.clone();
         let threads_seen = self.threads_seen.clone();
         // MSS events are not timeline items; the room's event cache has them
@@ -2793,7 +2798,7 @@ impl LoomClient {
             .with_receipts(author_receipts(&room, &all, me.as_deref(), root.as_ref()).await);
         // Answers and hangups are not timeline items either.
         let calls = Calls::new(&events);
-        let polls = polls_of(&room, &events).await;
+        let polls = choices.on(polls_of(&room, &events).await, &events);
         let snapshot = shown(
             all.iter()
                 .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
@@ -2887,6 +2892,7 @@ impl LoomClient {
                         result = hidden_changes.changed() => if result.is_err() { return; },
                         result = ignored_changes.changed() => if result.is_err() { return; },
                         result = hiding_changes.changed() => if result.is_err() { return; },
+                        result = choice_changes.changed() => if result.is_err() { return; },
                         Some(_) = chat_stream.next() => {}
                         _ = opening.next(), if !opening.is_empty() => continue,
                         _ = replies.next(), if !replies.is_empty() => continue,
@@ -2907,7 +2913,7 @@ impl LoomClient {
                     author_receipts(&room, &all, me.as_deref(), root.as_ref()).await,
                 );
                 let calls = Calls::new(&events);
-                let polls = polls_of(&room, &events).await;
+                let polls = choices.on(polls_of(&room, &events).await, &events);
                 let snapshot = shown(
                     all.iter()
                         .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
@@ -6129,6 +6135,13 @@ async fn summarize_in(
         LatestEventValue::None => (None, None, None),
     };
     let mut poll_id = latest_id.clone().filter(|_| names_poll);
+    // The thread it is in, and what it edits.
+    let (mut latest_root, edited) = match &raw_latest {
+        matrix_sdk::latest_events::LatestEventValue::Remote(e) => {
+            (threads::root_in(e), threads::edited_by(e))
+        }
+        _ => (None, None),
+    };
     let mut order = match &raw_latest {
         matrix_sdk::latest_events::LatestEventValue::Remote(e)
             if last_ts.is_some()
@@ -6161,12 +6174,13 @@ async fn summarize_in(
     }
     // The SDK's latest event passes over a poll of the `m.poll.*` types, so
     // the row would keep the message before it (#237). One this account has
-    // just sent is newer than any here, and not here itself yet.
+    // just sent is newer than any here, and not here itself yet. An edit has
+    // the place of the message it edits, wherever it came itself.
     else if let matrix_sdk::latest_events::LatestEventValue::Remote(_) = &raw_latest
-        && let Some(latest) = latest_id.clone()
+        && let Some(latest) = edited.or_else(|| latest_id.clone())
         && let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
-        && let Ok(Some(Some(((sender, text, ts, seq), id)))) = cache
+        && let Ok(Some(Some(((sender, text, ts, seq), id, thread)))) = cache
             .rfind_map_event_in_memory_by(|e| {
                 let id = e.event_id()?;
                 if id == latest {
@@ -6177,12 +6191,13 @@ async fn summarize_in(
                     return None;
                 }
                 let found = fallback_heard(e, muted, hidden)?;
-                Some(Some((found, id.to_owned())))
+                Some(Some((found, id.to_owned(), threads::root_in(e))))
             })
             .await
     {
         latest_id = Some(id.clone());
         poll_id = Some(id);
+        latest_root = thread;
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }
     if let Some(id) = poll_id
@@ -6255,11 +6270,7 @@ async fn summarize_in(
     };
     let last_read = match (latest_id, room.client().user_id()) {
         (Some(id), Some(me)) if last_sender.as_deref() == Some(me.as_str()) => {
-            let thread = match &raw_latest {
-                matrix_sdk::latest_events::LatestEventValue::Remote(e) => threads::root_in(e),
-                _ => None,
-            };
-            read_by_others(room, &id, me, &bridge.excluded, muted, thread).await
+            read_by_others(room, &id, me, &bridge.excluded, muted, latest_root).await
         }
         _ => false,
     };

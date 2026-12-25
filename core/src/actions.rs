@@ -262,7 +262,11 @@ impl LoomClient {
                 };
                 // An end nobody had the right to send closes no poll.
                 let room = self.room(room_id)?;
-                let polls = crate::polls_of(&room, &self.held_events(view).await?).await;
+                // One tap at a time, so each builds on the one before it.
+                let tap = self.choices.tap().await;
+                let events = self.held_events(view).await?;
+                let polls = crate::polls_of(&room, &events).await;
+                let polls = self.choices.on(polls, &events);
                 let me = self.client.user_id();
                 let (poll, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
                 ensure!(!tally.ended, "this poll has ended");
@@ -292,12 +296,18 @@ impl LoomClient {
                 }
                 // A poll is voted in with the types it was started with. The
                 // SDK draws nothing of these on their way, so nothing would
-                // say that a queued one failed.
+                // say that a queued one failed: `choices` has them instead.
                 if poll.stable {
-                    room.send(PollResponseEventContent::new(answers.into(), remote()?))
-                        .with_request_config(matrix_sdk::config::RequestConfig::short_retry())
-                        .await
-                        .sdk()?;
+                    let id = remote()?;
+                    self.choices.note(id.as_str(), answers);
+                    drop(tap);
+                    let send = |answers: Vec<String>| {
+                        let vote = PollResponseEventContent::new(answers.into(), id.clone());
+                        let retry = matrix_sdk::config::RequestConfig::short_retry();
+                        let sent = room.send(vote).with_request_config(retry);
+                        async { Ok(sent.await.sdk()?.response.event_id) }
+                    };
+                    self.choices.send(id.as_str(), send).await?;
                     return Ok(true);
                 }
                 tl.send(Response::new(answers, remote()?).into())

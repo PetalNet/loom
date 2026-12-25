@@ -154,6 +154,14 @@ pub(crate) fn root_in(event: &TimelineEvent) -> Option<OwnedEventId> {
     root_of_relation(&relation(event.raw()))
 }
 
+/// The event that this one is an edit of.
+pub(crate) fn edited_by(event: &TimelineEvent) -> Option<OwnedEventId> {
+    let relation = relation(event.raw());
+    (relation["rel_type"] == "m.replace")
+        .then(|| relation["event_id"].as_str()?.try_into().ok())
+        .flatten()
+}
+
 fn root_of_relation(relation: &Value) -> Option<OwnedEventId> {
     (relation["rel_type"] == "m.thread")
         .then(|| relation["event_id"].as_str()?.try_into().ok())

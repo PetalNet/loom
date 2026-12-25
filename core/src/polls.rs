@@ -25,7 +25,10 @@
 //! types it was started with. An act of the other family is none of its own:
 //! no other client would count it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use anyhow::{Result, ensure};
 use matrix_sdk::{
@@ -33,7 +36,7 @@ use matrix_sdk::{
         TimelineEvent, TimelineEventKind, VerificationLevel, VerificationState,
     },
     ruma::{
-        OwnedUserId, UserId,
+        OwnedEventId, OwnedUserId, UserId,
         events::{
             AnySyncMessageLikeEvent as M, AnySyncStateEvent as S, AnySyncTimelineEvent as T,
             message::TextContentBlock,
@@ -54,6 +57,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::PollResult;
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 /// A new poll. Text is trimmed and an answer with none is left out; what is
 /// left must be a poll someone can vote in, and one that the chat's network
@@ -214,6 +218,9 @@ pub struct Polls {
     /// Every change of the room's power levels here, oldest first.
     levels: Vec<SyncRoomPowerLevelsEvent>,
     rights: Option<Rights>,
+    /// What this account chose in a poll and the room does not have yet, by
+    /// the poll's event ID. See [`Choices`].
+    choices: HashMap<String, Vec<String>>,
 }
 
 /// What decides who may redact in a room.
@@ -402,6 +409,7 @@ impl Polls {
             logs,
             levels,
             rights: None,
+            choices: HashMap::new(),
         }
     }
 
@@ -520,7 +528,8 @@ impl Polls {
     ///
     /// A vote this account (`me`) has just sent is in the SDK's count before
     /// it is in the room's events, and counts from there until it arrives.
-    /// Not in an `m.poll.*` poll, whose votes the SDK never counts.
+    /// The SDK never counts those in an `m.poll.*` poll, so there it is what
+    /// [`Choices`] has.
     pub fn tally(
         &self,
         id: Option<&str>,
@@ -594,6 +603,11 @@ impl Polls {
                 latest.insert(me, Some(in_sdk.into_iter().filter(known).collect()));
             }
         }
+        if let Some(me) = me.filter(|_| !ended && sdk.stable)
+            && let Some(answers) = id.and_then(|id| self.choices.get(id))
+        {
+            latest.insert(me, fit(&asked, answers));
+        }
         let mut votes = HashMap::<String, BTreeSet<OwnedUserId>>::new();
         for (who, answers) in latest {
             for answer in answers.into_iter().flatten() {
@@ -610,6 +624,105 @@ impl Polls {
             revealed,
         };
         (asked, tally)
+    }
+}
+
+/// This account's votes in `m.poll.*` polls, from the tap until the room has
+/// them. The SDK sends those without drawing them, so until then the card
+/// would show the choice before, and the next tap would build on that (#237).
+#[derive(Default)]
+pub(crate) struct Choices {
+    /// By the poll's event ID.
+    open: watch::Sender<HashMap<String, Choice>>,
+    tap: Mutex<()>,
+    turn: Mutex<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct Choice {
+    /// The last tap, until the server takes it or refuses it.
+    wanted: Option<Arc<[String]>>,
+    /// The last vote the server took, until the room has it.
+    taken: Option<(OwnedEventId, Arc<[String]>)>,
+}
+
+impl Choices {
+    pub fn changes(&self) -> watch::Receiver<HashMap<String, Choice>> {
+        self.open.subscribe()
+    }
+
+    /// Held while a tap is checked and noted.
+    pub async fn tap(&self) -> MutexGuard<'_, ()> {
+        self.tap.lock().await
+    }
+
+    /// Shows `answers` as this account's choice in `poll` from now on.
+    pub fn note(&self, poll: &str, answers: Vec<String>) {
+        self.open.send_modify(|open| {
+            open.entry(poll.to_owned()).or_default().wanted = Some(answers.into());
+        });
+    }
+
+    /// Sends the choice noted for `poll` with `send`, after any vote on its
+    /// way. One that a newer tap replaced meanwhile is left to that one, whose
+    /// vote has all of it. When the last one fails, the choice is what the
+    /// server has again.
+    pub async fn send<F>(&self, poll: &str, send: impl FnOnce(Vec<String>) -> F) -> Result<()>
+    where
+        F: Future<Output = Result<OwnedEventId>>,
+    {
+        let _turn = self.turn.lock().await;
+        let wanted = self.open.borrow().get(poll).and_then(|c| c.wanted.clone());
+        let Some(answers) = wanted else {
+            return Ok(());
+        };
+        let sent = send(answers.to_vec()).await;
+        let mut replaced = false;
+        self.open.send_modify(|open| {
+            let choice = open.entry(poll.to_owned()).or_default();
+            replaced = choice
+                .wanted
+                .as_ref()
+                .is_some_and(|now| !Arc::ptr_eq(now, &answers));
+            if !replaced {
+                choice.wanted = None;
+            }
+            if let Ok(id) = &sent {
+                choice.taken = Some((id.clone(), answers));
+            }
+        });
+        match sent {
+            Err(e) if !replaced => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// `polls` with these choices, less those that `events`, the room's own,
+    /// have by now: from there on the room's order counts.
+    pub fn on(&self, mut polls: Polls, events: &[TimelineEvent]) -> Polls {
+        self.open.send_if_modified(|open| {
+            let mut came = false;
+            open.retain(|_, choice| {
+                let here = |id: &OwnedEventId| events.iter().any(|e| e.event_id() == Some(id));
+                if choice.taken.as_ref().is_some_and(|(id, _)| here(id)) {
+                    choice.taken = None;
+                    came = true;
+                }
+                choice.wanted.is_some() || choice.taken.is_some()
+            });
+            came
+        });
+        polls.choices = self
+            .open
+            .borrow()
+            .iter()
+            .filter_map(|(poll, choice)| {
+                let taken = choice.taken.as_ref().map(|(_, answers)| answers);
+                let answers = choice.wanted.as_ref().or(taken)?;
+                Some((poll.clone(), answers.to_vec()))
+            })
+            .collect();
+        polls
     }
 }
 
@@ -1478,7 +1591,7 @@ mod sending {
     use std::{
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, AtomicU32, Ordering},
+            atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         },
         time::Duration,
     };
@@ -1548,6 +1661,8 @@ mod sending {
         sent: Arc<Mutex<Vec<(String, Value)>>>,
         /// The server turns down whatever is sent.
         refuse: Arc<AtomicBool>,
+        /// How long the server takes over an event, in milliseconds.
+        slow: Arc<AtomicU64>,
         batch: AtomicU32,
     }
 
@@ -1557,7 +1672,8 @@ mod sending {
             server.mock_room_state_encryption().plain().mount().await;
             let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
             let refuse = Arc::new(AtomicBool::new(false));
-            let (log, no) = (sent.clone(), refuse.clone());
+            let slow = Arc::new(AtomicU64::new(0));
+            let (log, no, wait) = (sent.clone(), refuse.clone(), slow.clone());
             Mock::given(method("PUT"))
                 .and(path_regex(r"/rooms/.*/send/"))
                 .respond_with(move |request: &Request| {
@@ -1570,6 +1686,7 @@ mod sending {
                     log.push((kind, request.body_json().unwrap()));
                     ResponseTemplate::new(200)
                         .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
+                        .set_delay(Duration::from_millis(wait.load(Ordering::SeqCst)))
                 })
                 .mount(server.server())
                 .await;
@@ -1581,6 +1698,7 @@ mod sending {
                 loom,
                 sent,
                 refuse,
+                slow,
                 batch: AtomicU32::new(0),
             };
             let levels = json!({"users": {HOST: 100, ME: level}, "redact": 50});
@@ -2083,6 +2201,144 @@ mod sending {
         group.receive(vec![features(6, 2)]).await;
         send(&twice("Yes", "Yes")).await.unwrap();
         group.sent(6).await;
+        group.loom.stop().await;
+    }
+
+    /// This account's own choice, as the card has it.
+    fn mine(item: &TimelineEntry) -> Vec<&str> {
+        let answers = of(item).answers.iter().filter(|a| a.mine);
+        answers.map(|a| a.id.as_str()).collect()
+    }
+
+    /// The SDK draws nothing of a vote of the final types on its way, so the
+    /// card would keep the choice before it, and a second tap would send
+    /// that one plus the new answer.
+    #[tokio::test]
+    async fn quick_votes_in_a_poll_of_the_final_types_add_up() {
+        let group = Group::new(0).await;
+        let mut chat = group.open().await;
+        let mut lunch = super::as_stable(poll("$lunch", HOST, 10, true));
+        lunch["content"]["m.poll"]["max_selections"] = json!(2);
+        group.receive(vec![lunch]).await;
+        let card = chat.poll("poll", |_| true).await;
+        let choose =
+            |answers: &[&str]| ItemAction::Vote(answers.iter().map(ToString::to_string).collect());
+
+        // The second tap comes while the server still has the first.
+        group.slow.store(400, Ordering::SeqCst);
+        let (first, second) = tokio::join!(group.act(&card, choose(&["noodles"])), async {
+            let card = chat
+                .poll("first tap shows", |e| mine(e) == ["noodles"])
+                .await;
+            assert_eq!(group.sent.lock().unwrap().len(), 1);
+            group.act(&card, choose(&["noodles", "soup"])).await
+        });
+        assert!(first.unwrap() && second.unwrap());
+        let sent = group.sent(2).await;
+        assert_eq!(sent[0].1["m.selections"], json!(["noodles"]));
+        assert_eq!(sent[1].1["m.selections"], json!(["noodles", "soup"]));
+        group.slow.store(0, Ordering::SeqCst);
+
+        // One that fails leaves what the server took, synced or not.
+        let both = |e: &TimelineEntry| mine(e) == ["noodles", "soup"];
+        let card = group.open().await.poll("both", both).await;
+        group.refuse.store(true, Ordering::SeqCst);
+        assert!(group.act(&card, choose(&[])).await.is_err());
+        let mut chat = group.open().await;
+        chat.poll("both again", both).await;
+        let back = |id: &str, ts: u64, answers: Value| {
+            let content = json!({"m.relates_to": {"rel_type": "m.reference", "event_id": "$lunch"},
+                "m.selections": answers});
+            event("m.poll.response", id, ME, ts, content)
+        };
+        group
+            .receive(vec![
+                back("$sent1", 20, json!(["noodles"])),
+                back("$sent2", 21, json!(["noodles", "soup"])),
+            ])
+            .await;
+        assert!(group.act(&card, choose(&["soup"])).await.is_err());
+        group.open().await.poll("still both", both).await;
+
+        // Once they are back, a later vote from another device counts.
+        group
+            .receive(vec![back("$elsewhere", 22, json!(["soup"]))])
+            .await;
+        chat.poll("elsewhere", |e| mine(e) == ["soup"]).await;
+        group.loom.stop().await;
+    }
+
+    /// An edit is in the place of what it edits, not the newest thing said.
+    #[tokio::test]
+    async fn an_edit_of_an_older_message_leaves_the_poll_naming_the_chat() {
+        let group = Group::new(0).await;
+        let _chat = group.open().await;
+        let said = |id: &str, ts: u64, body: &str| {
+            let content = json!({"msgtype": "m.text", "body": body});
+            event("m.room.message", id, DANA, ts, content)
+        };
+        let edit = |id: &str, ts: u64, of: &str, body: &str| {
+            let content = json!({"msgtype": "m.text", "body": format!("* {body}"),
+                "m.new_content": {"msgtype": "m.text", "body": body},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": of}});
+            event("m.room.message", id, DANA, ts, content)
+        };
+        group
+            .receive(vec![
+                said("$before", 5, "hungry"),
+                super::as_stable(poll("$lunch", HOST, 10, true)),
+                edit("$edit", 15, "$before", "very hungry"),
+            ])
+            .await;
+        let room = group.client.get_room(ROOM.try_into().unwrap()).unwrap();
+        let named = async || {
+            let row = Box::pin(crate::summarize(&room, &Value::Null)).await;
+            row.last_message
+        };
+        assert_eq!(named().await.as_deref(), Some("Poll: Lunch?"));
+        group
+            .receive(vec![
+                said("$after", 20, "noodles"),
+                edit("$edit2", 21, "$after", "noodles then"),
+            ])
+            .await;
+        assert_eq!(named().await.as_deref(), Some("noodles then"));
+        group.loom.stop().await;
+    }
+
+    /// Who read a poll in a thread is told by that thread's receipts.
+    #[tokio::test]
+    async fn a_poll_of_the_final_types_in_a_thread_is_read_there() {
+        let group = Group::new(0).await;
+        let _chat = group.open().await;
+        let mut asked = super::as_stable(poll("$mine", ME, 10, true));
+        asked["content"]["m.relates_to"] = json!({"rel_type": "m.thread", "event_id": "$before"});
+        let said = json!({"msgtype": "m.text", "body": "hungry"});
+        group
+            .receive(vec![
+                event("m.room.message", "$before", DANA, 5, said),
+                asked,
+            ])
+            .await;
+        let room = group.client.get_room(ROOM.try_into().unwrap()).unwrap();
+        let row = Box::pin(crate::summarize(&room, &Value::Null)).await;
+        assert_eq!(row.last_message.as_deref(), Some("Poll: Lunch?"));
+        assert!(!row.last_read);
+        let read = json!({"type": "m.receipt", "content": {"$mine": {"m.read":
+            {DANA: {"ts": 11, "thread_id": "$before"}}}}});
+        let _sync = group
+            .server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "read", "rooms": {"join": {ROOM:
+                    {"ephemeral": {"events": [read]}}}}}),
+            )
+            .mount_as_scoped()
+            .await;
+        group.client.sync_once(Default::default()).await.unwrap();
+        let row = Box::pin(crate::summarize(&room, &Value::Null)).await;
+        assert!(row.last_read);
         group.loom.stop().await;
     }
 }
