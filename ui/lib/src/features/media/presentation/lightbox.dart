@@ -1096,12 +1096,19 @@ class _Player extends HookWidget {
       [bytes, media],
     );
     final VideoPlayerController ctrl = player.$1;
+    final ValueNotifier<VideoPlayerController?> failed =
+        useState<VideoPlayerController?>(null);
     useEffect(() {
       unawaited(
-        ctrl.initialize().then((_) async {
-          await ctrl.setVolume(0);
-          await ctrl.play();
-        }),
+        ctrl.initialize().then(
+          (_) async {
+            await ctrl.setVolume(0);
+            await ctrl.play();
+          },
+          onError: (Object _) {
+            if (c.mounted) failed.value = ctrl;
+          },
+        ),
       );
       return () {
         unawaited(ctrl.dispose());
@@ -1178,6 +1185,11 @@ class _Player extends HookWidget {
                             size: 32,
                           ),
                         ),
+                      )
+                    else if (failed.value == ctrl)
+                      Text(
+                        "Could not play this video.",
+                        style: type(14, FontWeight.w400, white),
                       )
                     else
                       const CircularProgressIndicator(color: white),

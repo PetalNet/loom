@@ -1,8 +1,9 @@
 import "dart:async";
 import "dart:convert";
-import "dart:typed_data";
 
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/screens.dart";
@@ -12,6 +13,9 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+import "package:video_player_platform_interface/video_player_platform_interface.dart";
+
+import "player_fake.dart";
 
 /// A 1×1 PNG.
 final Uint8List _png = base64Decode(
@@ -50,7 +54,72 @@ final Event _photo = Event(
   tapbacks: {},
 );
 
+/// A button that opens the viewer on [item].
+Widget _opener(Event item) => MaterialApp(
+  home: Builder(
+    builder: (c) => Center(
+      child: TextButton(
+        onPressed: () => unawaited(
+          openLightbox(
+            c,
+            items: [item],
+            at: item,
+            sender: (_) => "Fixture",
+            avatar: (_) => const SizedBox(),
+            network: (_) => Network.matrix,
+            reacts: (_) => true,
+            replies: (_) => true,
+            onReply: (_) {},
+            onReact: (_) {},
+          ),
+        ),
+        child: const Text("Photo"),
+      ),
+    ),
+  ),
+);
+
+/// A player that can't make sense of what it is given.
+class _Undecodable extends FakePlayer {
+  @override
+  Widget buildView(int playerId) => const SizedBox();
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => Stream.error(
+    PlatformException(code: "VideoError", message: "Source error"),
+  );
+}
+
 void main() {
+  testWidgets("a video that can't be played says so", (t) async {
+    final session = _Bytes();
+    _Undecodable();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => session)],
+        child: _opener(
+          _photo.copyWith(
+            media: const MediaInfo(
+              source: "undecodable",
+              filename: "tide.mp4",
+              mimetype: "video/mp4",
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text("Photo"));
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    check(find.text("Could not play this video.")).findsOne();
+    check(find.byType(CircularProgressIndicator)).findsNothing();
+    await t.pumpWidget(const SizedBox());
+  });
+
   // #73: the viewer's page opens on the tap, downloaded or not, so tapping
   // again while it downloads lands on that page and cannot stack a second.
   testWidgets("tapping a photo twice opens one viewer", (t) async {
@@ -58,29 +127,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [accountProvider.overrideWithBuild((_, _) => session)],
-        child: MaterialApp(
-          home: Builder(
-            builder: (c) => Center(
-              child: TextButton(
-                onPressed: () => unawaited(
-                  openLightbox(
-                    c,
-                    items: [_photo],
-                    at: _photo,
-                    sender: (_) => "Fixture",
-                    avatar: (_) => const SizedBox(),
-                    network: (_) => Network.matrix,
-                    reacts: (_) => true,
-                    replies: (_) => true,
-                    onReply: (_) {},
-                    onReact: (_) {},
-                  ),
-                ),
-                child: const Text("Photo"),
-              ),
-            ),
-          ),
-        ),
+        child: _opener(_photo),
       ),
     );
     final Offset at = t.getCenter(find.text("Photo"));
