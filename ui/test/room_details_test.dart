@@ -30,6 +30,8 @@ class _Account extends MockLoom implements RoomTrustSource {
     this.topic,
     this.trust,
     this.unjoined = false,
+    this.canEncrypt = false,
+    this.cutTopic,
   });
 
   /// What the core says of every room's people, or null for no answer.
@@ -51,8 +53,19 @@ class _Account extends MockLoom implements RoomTrustSource {
   /// Rooms that are not encrypted.
   final Set<String> plain;
 
+  /// Whether this account's power level allows turning encryption on. The
+  /// core only says so of a room that is not encrypted.
+  final bool canEncrypt;
+
+  /// Every topic that was sent, and every room encryption was asked for in.
+  final sentTopics = <String>[];
+  final encrypting = <String>[];
+
   /// A topic for every room, in place of the preview's own.
   String? topic;
+
+  /// What the page is given to show of a topic too long to show whole.
+  String? cutTopic;
 
   /// Takes the topic away, as an admin clearing it would.
   bool noTopic = false;
@@ -64,8 +77,13 @@ class _Account extends MockLoom implements RoomTrustSource {
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
     final RoomDetails own = await super.roomDetails(roomId: roomId);
+    final String? whole = noTopic ? null : topic ?? own.topic;
+    final bool mayTopic = allowed && own.canSetTopic;
     return RoomDetails(
-      topic: noTopic ? null : topic ?? own.topic,
+      topic: whole == null ? null : cutTopic ?? whole,
+      topicText: mayTopic ? whole : null,
+      canSetTopic: mayTopic,
+      canEncrypt: canEncrypt && plain.contains(roomId),
       canRename: allowed && own.canRename,
       canSetAvatar: false,
       canInvite: allowed && own.canInvite,
@@ -80,6 +98,31 @@ class _Account extends MockLoom implements RoomTrustSource {
     if (refuse) throw StateError("refused");
     renamed.add(name);
     await super.setRoomName(roomId: roomId, name: name);
+  }
+
+  @override
+  Future<void> setRoomTopic({
+    required String roomId,
+    required String topic,
+  }) async {
+    if (refuse) throw StateError("refused");
+    sentTopics.add(topic);
+    this.topic = null;
+    cutTopic = null;
+    await super.setRoomTopic(roomId: roomId, topic: topic);
+  }
+
+  @override
+  Future<void> enableEncryption({required String roomId}) async {
+    if (refuse) throw StateError("refused");
+    encrypting.add(roomId);
+  }
+
+  /// The room's encryption event has come back from the server.
+  void encrypted(String roomId) {
+    plain.remove(roomId);
+    // Moves the row, as any sync does.
+    unawaited(super.setRoomTopic(roomId: "!none:example.org", topic: ""));
   }
 
   @override
@@ -431,6 +474,156 @@ void main() {
     check(_count(_topic)).equals(1);
     await tester.pumpAndSettle();
     check(find.text(_topic).hitTestable().evaluate()).isEmpty();
+  });
+
+  testWidgets("a topic is edited whole, with its line breaks, and a refusal "
+      "is said in the dialog", (tester) async {
+    final long =
+        "Saturday loops.\n\n${List.filled(60, "Bring water and a hat.").join(" ")}";
+    final session = _Account(
+      topic: long,
+      cutTopic: "${long.substring(0, 1000)}…",
+    );
+    await _open(tester, session, _walks);
+    await tester.tap(find.byTooltip("Edit topic"));
+    await tester.pumpAndSettle();
+    final Finder field = find.byType(TextField);
+    // More than the page shows: saving must not lose the rest.
+    check(tester.widget<TextField>(field).controller!.text).equals(long);
+
+    // Unchanged is nothing to send.
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(session.sentTopics).isEmpty();
+    check(field.evaluate()).isEmpty();
+
+    await tester.tap(find.byTooltip("Edit topic"));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, "x" * 17000);
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(_count("That topic is too long")).equals(1);
+
+    session.refuse = true;
+    await tester.enterText(field, "Sunday loops\nBring a hat");
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(_count("Could not change the topic. Try again.")).equals(1);
+    check(session.sentTopics).isEmpty();
+
+    session.refuse = false;
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(session.sentTopics).deepEquals(["Sunday loops\nBring a hat"]);
+    check(field.evaluate()).isEmpty();
+    // The page follows the room, with nothing else having moved its row.
+    check(_count("Sunday loops\nBring a hat")).equals(1);
+  });
+
+  testWidgets("a topic is taken away with an empty one, and one can be added", (
+    tester,
+  ) async {
+    final session = _Account();
+    await _open(tester, session, _walks);
+    await tester.tap(find.byTooltip("Edit topic"));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), "  \n ");
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(session.sentTopics).deepEquals([""]);
+    check(find.text(_topic).hitTestable().evaluate()).isEmpty();
+    check(find.byTooltip("Edit topic").evaluate()).isEmpty();
+
+    await tester.tap(find.text("Add a topic"));
+    await tester.pumpAndSettle();
+    check(tester.widget<TextField>(find.byType(TextField)).controller!.text)
+        .isEmpty();
+    await tester.enterText(find.byType(TextField), "New loops");
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    check(_count("New loops")).equals(1);
+    check(find.text("Add a topic").hitTestable().evaluate()).isEmpty();
+  });
+
+  testWidgets("the topic is read-only without the power, and in a bridged "
+      "group", (tester) async {
+    await _open(tester, _Account(allowed: false), _walks);
+    check(_count(_topic)).equals(1);
+    check(find.byTooltip("Edit topic").evaluate()).isEmpty();
+    check(_count("Add a topic")).equals(0);
+
+    // Whatever the core said, a bridged group is run on its own network.
+    await tester.pumpWidget(const SizedBox());
+    await _open(
+      tester,
+      _Account(topic: "Test strips", plain: {_darkroom}, canEncrypt: true),
+      _darkroom,
+    );
+    check(_count("Test strips")).equals(1);
+    check(find.byTooltip("Edit topic").evaluate()).isEmpty();
+    check(_count("Turn on encryption")).equals(0);
+  });
+
+  testWidgets("encryption is turned on only after a yes that says it can't be "
+      "undone, and the page waits for the room to say it is", (tester) async {
+    final session = _Account(plain: {_walks}, canEncrypt: true);
+    await _open(tester, session, _walks);
+    check(_count("Not encrypted")).equals(1);
+
+    await tester.tap(find.text("Turn on encryption"));
+    await tester.pumpAndSettle();
+    check(_count("Turn on encryption?")).equals(1);
+    check(find.textContaining("can't be undone").evaluate()).length.equals(1);
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+    check(session.encrypting).isEmpty();
+
+    // A refusal is said in the card, and it can be tried again.
+    session.refuse = true;
+    await tester.tap(find.text("Turn on encryption"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Turn on"));
+    await tester.pumpAndSettle();
+    check(_count("Encryption was not turned on. Try again.")).equals(1);
+    check(session.encrypting).isEmpty();
+
+    session.refuse = false;
+    await tester.tap(find.text("Turn on encryption"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Turn on"));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    check(session.encrypting).deepEquals([_walks]);
+    // Sent is not encrypted yet, and is not said to be; nor asked twice.
+    check(_count("Not encrypted")).equals(1);
+    await tester.tap(find.text("Turn on encryption"));
+    await tester.pump(const Duration(seconds: 1));
+    check(_count("Turn on encryption?")).equals(0);
+
+    session.encrypted(_walks);
+    await tester.pumpAndSettle();
+    check(_count("Not encrypted")).equals(0);
+    check(_count("Encrypted, not checked")).equals(1);
+    check(_count("Turn on encryption")).equals(0);
+    check(session.encrypting).deepEquals([_walks]);
+  });
+
+  testWidgets("encryption is not offered without the power or once it is on", (
+    tester,
+  ) async {
+    await _open(tester, _Account(plain: {_walks}), _walks);
+    check(_count("Not encrypted")).equals(1);
+    check(_count("Turn on encryption")).equals(0);
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _Account(canEncrypt: true), _walks);
+    check(_count("Turn on encryption")).equals(0);
+  });
+
+  testWidgets("a person's chat can be encrypted, but is not asked for a "
+      "topic", (tester) async {
+    await _open(tester, _Account(plain: {_theo}, canEncrypt: true), _theo);
+    check(_count("Turn on encryption")).equals(1);
+    check(_count("Add a topic")).equals(0);
   });
 
   testWidgets("renaming sends the name and reports a refusal in the dialog", (

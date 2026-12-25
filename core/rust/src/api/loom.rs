@@ -155,9 +155,17 @@ pub struct Typer {
 /// level allows the change, so the page leaves out what would be refused.
 pub struct RoomDetails {
     pub topic: Option<String>,
+    /// All of the topic, for editing it: `topic` is cut when it is long.
+    /// Only given with the power to change it.
+    pub topic_text: Option<String>,
     pub can_rename: bool,
     pub can_set_avatar: bool,
     pub can_invite: bool,
+    /// Never in a bridged room.
+    pub can_set_topic: bool,
+    /// The room is not encrypted and this account may change that. Never
+    /// in a room that may be bridged.
+    pub can_encrypt: bool,
 }
 
 /// One of a room's pinned messages (#247), as the conversation's banner
@@ -1787,12 +1795,47 @@ impl LoomSession {
             let d = c.room_details(&room_id).await?;
             Ok(RoomDetails {
                 topic: d.topic,
+                topic_text: d.topic_text,
                 can_rename: d.can_rename,
                 can_set_avatar: d.can_set_avatar,
                 can_invite: d.can_invite,
+                can_set_topic: d.can_set_topic,
+                can_encrypt: d.can_encrypt,
             })
         })
         .await
+    }
+
+    /// Emits once it is listening, then whenever the room's people, power
+    /// levels, topic or encryption change: ask `room_details` and
+    /// `moderated_people` again.
+    pub async fn room_changes(
+        &self,
+        room_id: String,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<bool>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_room_changes_until(&room_id, stop, move || sink.add(true).is_ok())
+                .await
+        })
+        .await
+    }
+
+    /// Sets the room's topic for everyone in it, or takes it away with an
+    /// empty one.
+    pub async fn set_room_topic(&self, room_id: String, topic: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_room_topic(&room_id, &topic).await }).await
+    }
+
+    /// Turns on end-to-end encryption in the room, for everyone and for
+    /// good. The room's row says so once sync does.
+    pub async fn enable_encryption(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.enable_encryption(&room_id).await }).await
     }
 
     /// Renames the room for everyone in it.

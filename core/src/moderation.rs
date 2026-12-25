@@ -17,6 +17,7 @@ use matrix_sdk::{
     RoomMemberships, RoomState,
     ruma::{
         Int, OwnedRoomAliasId, OwnedRoomId, RoomAliasId, RoomId, UserId,
+        api::client::state::get_state_event_for_key,
         events::{
             MessageLikeEventType, StateEventType,
             room::{
@@ -30,10 +31,10 @@ use matrix_sdk::{
 };
 
 use crate::{
-    LoomClient, SdkResult, avatar_source, bridge_accounts, bridge_bot, from_own_bridge,
-    made_by_own_local,
+    LoomClient, SdkResult, avatar_source, bridge_accounts, bridge_bot, bridge_people,
+    from_own_bridge, made_by_own_local,
     pins::{clean_line, clean_name, name_beside_id, shown_id},
-    raw_state,
+    raw_state, sourced_state,
 };
 
 /// The levels the three roles are granted at, as every client does.
@@ -251,9 +252,37 @@ async fn bridged(
     false
 }
 
+/// Whether nothing at all says that a bridge has to do with this room, for a
+/// change that can never be undone. [`bridged`] settles doubt toward Matrix,
+/// since the server refuses what a wrong guess offers; no server refuses an
+/// admin who encrypts a room its bridge then can't read. So here any claim
+/// of a bridge counts, whoever made it, and so does a chat with one of this
+/// account's own bridges' bots. What can't be read is an error, not a no.
+pub(crate) async fn never_bridged(room: &matrix_sdk::Room) -> Result<bool> {
+    for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
+        let claims = sourced_state(room, kind).await?;
+        if claims
+            .iter()
+            .any(|(e, _)| e["content"].as_object().is_some_and(|c| !c.is_empty()))
+        {
+            return Ok(false);
+        }
+    }
+    let joined = room
+        .client()
+        .state_store()
+        .get_user_ids(room.room_id(), RoomMemberships::JOIN)
+        .await
+        .sdk()?;
+    let bridge = bridge_people(room, &joined).await?;
+    Ok(!joined
+        .iter()
+        .any(|user| user != room.own_user_id() && bridge.has(user)))
+}
+
 impl LoomClient {
     /// A room and whether it is Matrix's own: not a bridge's portal.
-    async fn room_kind(&self, room_id: &str) -> Result<(matrix_sdk::Room, bool)> {
+    pub(crate) async fn room_kind(&self, room_id: &str) -> Result<(matrix_sdk::Room, bool)> {
         let room = self.room(room_id)?;
         let accounts = bridge_accounts(&self.client).await;
         let levels = room.power_levels_or_default().await;
@@ -264,7 +293,10 @@ impl LoomClient {
     /// A Matrix room to change, with its power levels as they are now: read
     /// again for every change, so a level given or taken since the screen
     /// was drawn decides.
-    async fn moderated(&self, room_id: &str) -> Result<(matrix_sdk::Room, RoomPowerLevels)> {
+    pub(crate) async fn moderated(
+        &self,
+        room_id: &str,
+    ) -> Result<(matrix_sdk::Room, RoomPowerLevels)> {
         let (room, native) = self.room_kind(room_id).await?;
         ensure!(native, "a bridged room is run on its own network");
         // An invite's state is whatever the inviter's server sent.
@@ -700,6 +732,31 @@ impl LoomClient {
         );
         room.update_power_levels(vec![(&them, level)]).await.sdk()?;
         Ok(())
+    }
+
+    /// The content of one of the room's state events as its server has it
+    /// now; null when it has none.
+    pub(crate) async fn server_state(
+        &self,
+        room: &matrix_sdk::Room,
+        kind: StateEventType,
+        key: &str,
+    ) -> Result<serde_json::Value> {
+        let request = get_state_event_for_key::v3::Request::new(
+            room.room_id().to_owned(),
+            kind,
+            key.to_owned(),
+        );
+        match self.client.send(request).await {
+            Ok(response) => Ok(response.into_content().deserialize_as_unchecked()?),
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|e| e.status_code.as_u16() == 404) =>
+            {
+                Ok(serde_json::Value::Null)
+            }
+            Err(e) => Err(e).sdk(),
+        }
     }
 
     /// Removes someone who is in the room or invited to it; they can come
@@ -1273,6 +1330,36 @@ mod tests {
         assert_eq!(powers.native, powers.can_set_history);
         assert_eq!(powers.native, powers.can_unban);
         powers
+    }
+
+    /// A chat with a bridge's bot has no bridge event, and the bot could not
+    /// read it once it were encrypted.
+    #[tokio::test]
+    async fn a_chat_with_this_accounts_own_bridge_bot_counts_as_bridged_for_good() {
+        for (other, plain) in [("@examplechatbot:beeper.local", false), (CLEO, true)] {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let me = client.user_id().unwrap().to_string();
+            let events = [member(&me, "Me", "join"), member(other, "Other", "join")];
+            server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({
+                        "next_batch": "s1",
+                        "account_data": {"events": [{
+                            "type": "com.beeper.bridge_state",
+                            "content": {"bridges": {"examplechat": {"bridgeState": {}}}},
+                        }]},
+                        "rooms": {"join": {ROOM: {"state": {"events": events}}}},
+                    }),
+                )
+                .mount()
+                .await;
+            client.sync_once(Default::default()).await.unwrap();
+            let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+            assert_eq!(never_bridged(&room).await.unwrap(), plain, "{other}");
+        }
     }
 
     #[tokio::test]

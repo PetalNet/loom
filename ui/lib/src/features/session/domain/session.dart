@@ -72,6 +72,21 @@ abstract interface class RoomControl {
     required List<int> bytes,
   });
 
+  /// Emits when who is in the room, its power levels, its topic or its
+  /// encryption change: [roomDetails] and
+  /// [RoomModerator.moderatedPeople] may answer differently. Also emits
+  /// once as soon as it is listening.
+  Stream<void> roomChanges({required String roomId});
+
+  /// Sets the room's topic for everyone in it, or takes it away with an
+  /// empty one.
+  Future<void> setRoomTopic({required String roomId, required String topic});
+
+  /// Turns on end-to-end encryption in the room, for everyone and for good:
+  /// only ever for the user's own yes. The room is encrypted once its row
+  /// says so, which can be a little after this completes.
+  Future<void> enableEncryption({required String roomId});
+
   /// Invites the Matrix account [userId] to the room.
   Future<void> inviteToRoom({required String roomId, required String userId});
 

@@ -1,8 +1,25 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:hooks_riverpod/misc.dart" show FutureProviderFamily;
+import "package:hooks_riverpod/misc.dart"
+    show FutureProviderFamily, StreamProviderFamily;
 
 import "../../session/domain/session.dart";
+
+/// Counts the times a room's people, power levels, topic or encryption
+/// changed while something listens: what was read from them has to be read
+/// again. A session without room controls tells of none, and neither does a
+/// room the homeserver doesn't hold.
+final StreamProviderFamily<int, (LoomSession, String)> roomChangesProvider =
+    StreamProvider.autoDispose.family<int, (LoomSession, String)>((ref, key) {
+      final (session, room) = key;
+      final Object control = session;
+      if (control is! RoomControl) return const Stream.empty();
+      var changes = 0;
+      return control
+          .roomChanges(roomId: room)
+          .handleError((Object _) {})
+          .map((_) => ++changes);
+    });
 
 /// What this account may do in a room, from the room's power levels (#245).
 /// Null for a session that can't change rooms (the offline preview) and

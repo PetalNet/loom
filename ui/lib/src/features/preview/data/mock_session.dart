@@ -1529,23 +1529,50 @@ echo "$sheets sheets written to $out"''';
         "Saturday loops around the reservoir. Bring water.",
   };
 
+  /// The topics as they are now; one taken away is empty.
+  final _topics = <String, String>{...topics};
+
   /// Who was invited where, for tests: `(room, user)`.
   final invited = <(String, String)>[];
 
-  /// A group can be renamed and invited to. The preview's photos are
-  /// bundled pictures, so it has no room photo to change.
+  /// A group can be renamed, given a topic and invited to. The preview's
+  /// photos are bundled pictures, so it has no room photo to change, and
+  /// all its chats are encrypted already.
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
     final bool group = _people.any(
       (p) => p.kind != Kind.chats && p.routes.any((r) => r.roomId == roomId),
     );
+    final String? topic = switch (_topics[roomId]) {
+      null || "" => null,
+      final String text => text,
+    };
     return RoomDetails(
-      topic: topics[roomId],
+      topic: topic,
+      topicText: group ? topic : null,
       canRename: group,
       canSetAvatar: false,
       canInvite: group,
+      canSetTopic: group,
+      canEncrypt: false,
     );
   }
+
+  @override
+  Stream<void> roomChanges({required String roomId}) => _watch(() {});
+
+  @override
+  Future<void> setRoomTopic({
+    required String roomId,
+    required String topic,
+  }) async {
+    _topics[roomId] = topic;
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> enableEncryption({required String roomId}) =>
+      throw UnsupportedError("The preview's chats are encrypted already");
 
   @override
   Future<void> setRoomName({

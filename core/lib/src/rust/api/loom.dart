@@ -174,6 +174,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<E2eeStatus> e2EeStatus();
 
+  /// Turns on end-to-end encryption in the room, for everyone and for
+  /// good. The room's row says so once sync does.
+  Future<void> enableEncryption({required String roomId});
+
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
   Future<void> fillPreviews();
@@ -340,6 +344,14 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? session,
     String? password,
     required bool dummy,
+  });
+
+  /// Emits once it is listening, then whenever the room's people, power
+  /// levels, topic or encryption change: ask `room_details` and
+  /// `moderated_people` again.
+  Stream<bool> roomChanges({
+    required String roomId,
+    required SubscriptionCancellation cancellation,
   });
 
   /// The room's topic and what this account may change in it (#244).
@@ -521,6 +533,10 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Renames the room for everyone in it.
   Future<void> setRoomName({required String roomId, required String name});
+
+  /// Sets the room's topic for everyone in it, or takes it away with an
+  /// empty one.
+  Future<void> setRoomTopic({required String roomId, required String topic});
 
   /// Leaves the replies in threads out of the chats they are in (#236), or
   /// puts them back; open chats follow. Off until this is called: only an
@@ -1333,23 +1349,40 @@ class ReplyQuote {
 /// level allows the change, so the page leaves out what would be refused.
 class RoomDetails {
   final String? topic;
+
+  /// All of the topic, for editing it: `topic` is cut when it is long.
+  /// Only given with the power to change it.
+  final String? topicText;
   final bool canRename;
   final bool canSetAvatar;
   final bool canInvite;
 
+  /// Never in a bridged room.
+  final bool canSetTopic;
+
+  /// The room is not encrypted and this account may change that. Never
+  /// in a room that may be bridged.
+  final bool canEncrypt;
+
   const RoomDetails({
     this.topic,
+    this.topicText,
     required this.canRename,
     required this.canSetAvatar,
     required this.canInvite,
+    required this.canSetTopic,
+    required this.canEncrypt,
   });
 
   @override
   int get hashCode =>
       topic.hashCode ^
+      topicText.hashCode ^
       canRename.hashCode ^
       canSetAvatar.hashCode ^
-      canInvite.hashCode;
+      canInvite.hashCode ^
+      canSetTopic.hashCode ^
+      canEncrypt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1357,9 +1390,12 @@ class RoomDetails {
       other is RoomDetails &&
           runtimeType == other.runtimeType &&
           topic == other.topic &&
+          topicText == other.topicText &&
           canRename == other.canRename &&
           canSetAvatar == other.canSetAvatar &&
-          canInvite == other.canInvite;
+          canInvite == other.canInvite &&
+          canSetTopic == other.canSetTopic &&
+          canEncrypt == other.canEncrypt;
 }
 
 /// Where a chat went when its room was upgraded (#246): the room that

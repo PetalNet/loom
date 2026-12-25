@@ -987,6 +987,26 @@ class LiveSession
   }) => ready.then((h) => h.setRoomAvatar(roomId: roomId, bytes: bytes));
 
   @override
+  Stream<void> roomChanges({required String roomId}) async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.roomChanges(roomId: roomId, cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
+  Future<void> setRoomTopic({required String roomId, required String topic}) =>
+      ready.then((h) => h.setRoomTopic(roomId: roomId, topic: topic));
+
+  @override
+  Future<void> enableEncryption({required String roomId}) =>
+      ready.then((h) => h.enableEncryption(roomId: roomId));
+
+  @override
   Future<void> inviteToRoom({required String roomId, required String userId}) =>
       ready.then((h) => h.inviteToRoom(roomId: roomId, userId: userId));
 

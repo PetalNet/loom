@@ -2,6 +2,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show FutureProviderFamily;
 
 import "../../networks/registry.dart";
+import "../../people/application/room_admin.dart";
 import "../../session/domain/session.dart";
 
 /// What a room's details page shows beyond its row (#244): the topic and
@@ -10,8 +11,8 @@ import "../../session/domain/session.dart";
 /// room controls) and when they could not be read, so the page then offers
 /// nothing that would be refused.
 ///
-/// Read again whenever the room's row changes: a new topic, name or photo
-/// arrives as an event, which moves the row.
+/// Read again whenever the room's row changes, as a new name or photo does,
+/// or the room itself: its topic, power levels or encryption.
 final FutureProviderFamily<RoomDetails?, (LoomSession, String)>
 roomDetailsProvider = FutureProvider.autoDispose
     .family<RoomDetails?, (LoomSession, String)>((ref, key) async {
@@ -28,6 +29,7 @@ roomDetailsProvider = FutureProvider.autoDispose
         roomMapProvider(session).select((rooms) => rooms.value?[roomId]),
       );
       if (row == null || row.invite) return null;
+      ref.listen(roomChangesProvider(key), (_, _) => ref.invalidateSelf());
       try {
         return await control.roomDetails(roomId: roomId);
       } on Object {

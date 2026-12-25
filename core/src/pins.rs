@@ -17,7 +17,6 @@ use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use matrix_sdk::ruma::{
     EventId, OwnedEventId, UserId,
-    api::client::state::get_state_event_for_key,
     events::{StateEventType, room::pinned_events::RoomPinnedEventsEventContent},
 };
 use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm};
@@ -329,24 +328,9 @@ impl LoomClient {
     /// The room's pinned list as its server has it now; empty when it has
     /// none. Entries that are not event IDs are dropped.
     async fn server_pins(&self, room: &matrix_sdk::Room) -> Result<Vec<OwnedEventId>> {
-        let request = get_state_event_for_key::v3::Request::new(
-            room.room_id().to_owned(),
-            StateEventType::RoomPinnedEvents,
-            String::new(),
-        );
-        let content = match self.client.send(request).await {
-            Ok(response) => response
-                .into_content()
-                .deserialize_as_unchecked::<serde_json::Value>()
-                .unwrap_or_default(),
-            Err(e)
-                if e.as_client_api_error()
-                    .is_some_and(|e| e.status_code.as_u16() == 404) =>
-            {
-                serde_json::Value::Null
-            }
-            Err(e) => return Err::<Vec<OwnedEventId>, _>(e).sdk(),
-        };
+        let content = self
+            .server_state(room, StateEventType::RoomPinnedEvents, "")
+            .await?;
         let mut list = Vec::new();
         for id in content["pinned"].as_array().into_iter().flatten() {
             if let Some(id) = id.as_str().and_then(|id| EventId::parse(id).ok())

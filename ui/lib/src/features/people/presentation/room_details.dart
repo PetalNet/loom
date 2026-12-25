@@ -1,7 +1,8 @@
 // The Matrix room items of a chat's details page (#244): whether it is
-// encrypted, its topic, and renaming it, changing its photo and inviting
-// someone. The page itself is the contact profile.
+// encrypted, its topic, and renaming it, changing its topic or photo, turning
+// on encryption and inviting someone. The page itself is the contact profile.
 import "dart:async";
+import "dart:convert" show utf8;
 import "dart:typed_data";
 
 import "package:flutter/foundation.dart"
@@ -9,6 +10,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         FlagProperty,
+        IntProperty,
         ObjectFlagProperty,
         StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -41,6 +43,9 @@ import "../application/new_chat.dart";
 /// the room wrote, so it is drawn as plain text: no links, no formatting.
 /// With nothing to show the card takes no room, and a topic that arrives
 /// opens it rather than popping in.
+///
+/// Whoever has the power also changes both here, in a room on Matrix itself:
+/// the topic, and encryption where it is not on yet. Anyone else only reads.
 class RoomAboutCard extends HookConsumerWidget {
   const new({
     required this.roomId,
@@ -69,10 +74,36 @@ class RoomAboutCard extends HookConsumerWidget {
             cached: ref.watch(roomsFromCacheProvider(session)),
           )
         : null;
-    final String? topic = ref
+    final RoomDetails? details = ref
         .watch(roomDetailsProvider((session, roomId)))
-        .value
-        ?.topic;
+        .value;
+    final String? topic = details?.topic;
+    final Object live = session;
+    final RoomControl? control = encryption && live is RoomControl
+        ? live
+        : null;
+    final RoomSummary? room = encryption ? ref.watch(row) : null;
+    final bool canSetTopic =
+        control != null && room != null && (details?.canSetTopic ?? false);
+    // A chat between two people is not asked for a topic it doesn't have.
+    final bool canAddTopic = canSetTopic && topic == null && !room.isDirect;
+    final bool canEncrypt =
+        control != null &&
+        room != null &&
+        !room.encrypted &&
+        (details?.canEncrypt ?? false);
+    void editTopic() {
+      if (control == null) return;
+      unawaited(
+        showEditTopic(
+          context,
+          control: control,
+          roomId: roomId,
+          current: details?.topicText ?? "",
+        ),
+      );
+    }
+
     // What each part showed stays drawn while it folds away, except that
     // nothing is claimed any more for a room that is gone.
     final ObjectRef<String?> keptTopic = useRef<String?>(null);
@@ -81,7 +112,7 @@ class RoomAboutCard extends HookConsumerWidget {
     if (known) drawn.value = true;
     final ChatTrust? lock = drawn.value ? trust : null;
     return Unfold(
-      open: known || topic != null,
+      open: known || topic != null || canAddTopic,
       child: Padding(
         padding: padding,
         child: Material(
@@ -93,8 +124,24 @@ class RoomAboutCard extends HookConsumerWidget {
             children: [
               if (lock != null) _Encryption(lock),
               Unfold(
+                open: canEncrypt,
+                child: _TurnOnEncryption(
+                  onConfirmed: () async =>
+                      await control?.enableEncryption(roomId: roomId),
+                ),
+              ),
+              Unfold(
                 open: topic != null,
-                child: _Topic(keptTopic.value ?? "", divided: lock != null),
+                child: _Topic(
+                  keptTopic.value ?? "",
+                  divided: lock != null,
+                  onEdit: canSetTopic ? editTopic : null,
+                ),
+              ),
+              // Trades places with the topic, on the same frames.
+              Unfold(
+                open: canAddTopic,
+                child: _AddTopic(divided: lock != null, onTap: editTopic),
               ),
             ],
           ),
@@ -171,10 +218,150 @@ class _Encryption extends StatelessWidget {
   }
 }
 
+/// Turns on the room's encryption, after a yes that says there is no way
+/// back. Nothing here claims the room is encrypted: the row above does once
+/// the room does, and this folds away on the same frames.
+class _TurnOnEncryption extends HookWidget {
+  const new({required this.onConfirmed});
+  final Future<void> Function() onConfirmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    // From the yes until the room says it is encrypted.
+    final ValueNotifier<bool> sending = useState(false);
+    final ValueNotifier<bool> failed = useState(false);
+    Future<void> turnOn() async {
+      if (sending.value) return;
+      final bool sure = await context.confirm(
+        title: "Turn on encryption?",
+        action: "Turn on",
+        icon: Symbols.lock_rounded,
+        network: Network.matrix,
+        note:
+            "This can't be undone. Messages sent from now on are end-to-end "
+            "encrypted. Earlier ones stay as they are, and bots in this "
+            "chat may stop working.",
+        destructive: false,
+      );
+      if (!sure || !context.mounted || sending.value) return;
+      sending.value = true;
+      failed.value = false;
+      try {
+        await onConfirmed();
+      } on Object {
+        if (!context.mounted) return;
+        sending.value = false;
+        failed.value = true;
+      }
+    }
+
+    return Padding(
+      // In line with the words above it.
+      padding: const EdgeInsetsDirectional.fromSTEB(68, 0, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FilledButton.tonalIcon(
+            // Stays as it is while it is sent: a second tap does nothing.
+            onPressed: () => unawaited(turnOn()),
+            icon: SizedBox.square(
+              dimension: 18,
+              child: sending.value
+                  ? CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: cs.onSecondaryContainer,
+                    )
+                  : const Icon(Symbols.lock_rounded, size: 18),
+            ),
+            label: const Text("Turn on encryption"),
+          ),
+          Unfold(
+            open: failed.value,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                "Encryption was not turned on. Try again.",
+                style: type(13, FontWeight.w400, cs.error),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(ObjectFlagProperty<Object>.has("onConfirmed", onConfirmed));
+  }
+}
+
+/// The line that sets the topic off from the encryption row above it.
+class _TopicDivider extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) => Divider(
+    height: 1,
+    indent: 16,
+    endIndent: 16,
+    color: Theme.of(context).colorScheme.outlineVariant,
+  );
+}
+
+/// Where the topic would be, for whoever may give the room one.
+class _AddTopic extends StatelessWidget {
+  const new({required this.divided, required this.onTap});
+  final bool divided;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (divided) const _TopicDivider(),
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              spacing: 10,
+              children: [
+                Icon(Symbols.edit_rounded, size: 20, color: cs.primary),
+                Expanded(
+                  child: Text(
+                    "Add a topic",
+                    style: type(14, FontWeight.w600, cs.primary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("divided", value: divided, ifTrue: "divided"))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}
+
 /// A topic, cut to a few lines until it is tapped.
 class _Topic extends StatefulWidget {
-  const new(this.topic, {required this.divided});
+  const new(this.topic, {required this.divided, required this.onEdit});
   final String topic;
+
+  /// Changes the topic; null for someone who may only read it.
+  final VoidCallback? onEdit;
 
   /// Whether a line above it sets it off from the encryption row.
   final bool divided;
@@ -187,7 +374,8 @@ class _Topic extends StatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("topic", topic))
-      ..add(FlagProperty("divided", value: divided, ifTrue: "divided"));
+      ..add(FlagProperty("divided", value: divided, ifTrue: "divided"))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onEdit", onEdit));
   }
 }
 
@@ -209,64 +397,110 @@ class _TopicState extends State<_Topic> {
       FontWeight.w400,
       cs.onSurface,
     ).copyWith(height: 1.4);
+    final VoidCallback? onEdit = widget.onEdit;
+    final double end = onEdit == null ? 16 : 4;
+    final words = LayoutBuilder(
+      builder: (context, box) {
+        final measure = TextPainter(
+          text: TextSpan(text: widget.topic, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: _lines,
+        )..layout(maxWidth: box.maxWidth - 16 - end);
+        final bool long = measure.didExceedMaxLines;
+        measure.dispose();
+        final body = Padding(
+          padding: EdgeInsetsDirectional.fromSTEB(16, 12, end, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 4,
+            children: [
+              Text("Topic", style: type(12.5, FontWeight.w600, cs.primary)),
+              // The words and the card's height change together.
+              AnimatedSize(
+                duration: context.motion,
+                curve: Unfold.curve,
+                alignment: Alignment.topLeft,
+                child: Text(
+                  widget.topic,
+                  maxLines: _open ? null : _lines,
+                  overflow: _open ? null : TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+              if (long)
+                Text(
+                  _open ? "Show less" : "Show more",
+                  style: type(12.5, FontWeight.w600, cs.primary),
+                ),
+            ],
+          ),
+        );
+        if (!long) return body;
+        return InkWell(
+          onTap: () => setState(() => _open = !_open),
+          child: body,
+        );
+      },
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.divided)
-          Divider(
-            height: 1,
-            indent: 16,
-            endIndent: 16,
-            color: cs.outlineVariant,
-          ),
-        LayoutBuilder(
-          builder: (context, box) {
-            final measure = TextPainter(
-              text: TextSpan(text: widget.topic, style: style),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: _lines,
-            )..layout(maxWidth: box.maxWidth - 32);
-            final bool long = measure.didExceedMaxLines;
-            measure.dispose();
-            final body = Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 4,
-                children: [
-                  Text("Topic", style: type(12.5, FontWeight.w600, cs.primary)),
-                  // The words and the card's height change together.
-                  AnimatedSize(
-                    duration: context.motion,
-                    curve: Unfold.curve,
-                    alignment: Alignment.topLeft,
-                    child: Text(
-                      widget.topic,
-                      maxLines: _open ? null : _lines,
-                      overflow: _open ? null : TextOverflow.ellipsis,
-                      style: style,
-                    ),
-                  ),
-                  if (long)
-                    Text(
-                      _open ? "Show less" : "Show more",
-                      style: type(12.5, FontWeight.w600, cs.primary),
-                    ),
-                ],
+        if (widget.divided) const _TopicDivider(),
+        if (onEdit == null)
+          words
+        else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: words),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(top: 2, end: 6),
+                child: IconButton(
+                  tooltip: "Edit topic",
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Symbols.edit_rounded, size: 20),
+                  onPressed: onEdit,
+                ),
               ),
-            );
-            if (!long) return body;
-            return InkWell(
-              onTap: () => setState(() => _open = !_open),
-              child: body,
-            );
-          },
-        ),
+            ],
+          ),
       ],
     );
   }
 }
+
+/// The longest topic that is sent, in bytes; the core refuses a longer one.
+const int _topicMax = 16 * 1024;
+
+/// Asks for the room's topic, starting from [current], and sets it; an empty
+/// one takes the topic away. The dialog stays open until the server has
+/// taken it, and says so when it has not.
+Future<void> showEditTopic(
+  BuildContext context, {
+  required RoomControl control,
+  required String roomId,
+  required String current,
+}) => showLoomDialog<void>(
+  context: context,
+  builder: (_) => _EntryDialog(
+    title: current.isEmpty ? "Add a topic" : "Edit topic",
+    label: "Topic",
+    initial: current,
+    lines: 6,
+    action: "Save",
+    note: current.isEmpty
+        ? "Everyone in the chat sees it."
+        : "Everyone in the chat sees it. Leave it empty to remove it.",
+    failed: "Could not change the topic. Try again.",
+    check: (topic) =>
+        utf8.encode(topic).length > _topicMax ? "That topic is too long" : null,
+    submit: (topic) async {
+      if (topic == current.trim()) return;
+      await control.setRoomTopic(roomId: roomId, topic: topic);
+    },
+  ),
+);
 
 /// Asks for the room's new name and renames it. The dialog stays open until
 /// the server has taken the name, and says so when it has not.
@@ -361,7 +595,7 @@ Future<String?> changeRoomPhoto(
   }
 }
 
-/// One line of text and the action it is for. It closes once [submit] has
+/// One line of text, or a few, and the action it is for. It closes once [submit] has
 /// finished; a refusal stays on screen under the field.
 class _EntryDialog extends StatefulWidget {
   const new({
@@ -375,6 +609,7 @@ class _EntryDialog extends StatefulWidget {
     required this.submit,
     this.hint,
     this.sure,
+    this.lines = 1,
   });
 
   final String title;
@@ -383,6 +618,10 @@ class _EntryDialog extends StatefulWidget {
   final String initial;
   final String action;
   final String note;
+
+  /// How many lines the field grows to. With more than one, Enter starts a
+  /// new line and only the button submits.
+  final int lines;
 
   /// Said when [submit] throws.
   final String failed;
@@ -408,6 +647,7 @@ class _EntryDialog extends StatefulWidget {
       ..add(StringProperty("initial", initial))
       ..add(StringProperty("action", action))
       ..add(StringProperty("note", note))
+      ..add(IntProperty("lines", lines))
       ..add(StringProperty("failed", failed))
       ..add(ObjectFlagProperty<Object>.has("check", check))
       ..add(ObjectFlagProperty<Object>.has("sure", sure))
@@ -418,7 +658,8 @@ class _EntryDialog extends StatefulWidget {
 class _EntryDialogState extends State<_EntryDialog> {
   late final _text = TextEditingController(text: widget.initial)
     ..selection = TextSelection(
-      baseOffset: 0,
+      // A name is mostly replaced, a longer text mostly added to.
+      baseOffset: widget.lines == 1 ? 0 : widget.initial.length,
       extentOffset: widget.initial.length,
     );
   bool _busy = false;
@@ -461,66 +702,78 @@ class _EntryDialogState extends State<_EntryDialog> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool several = widget.lines > 1;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LoomDialogHeader(title: widget.title),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _text,
-                autofocus: true,
-                autocorrect: false,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => unawaited(_submit()),
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                decoration: InputDecoration(
-                  labelText: widget.label,
-                  hintText: widget.hint,
-                  errorText: _error,
-                  errorMaxLines: 2,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                widget.note,
-                style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 18),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: FilledButton(
-                  // Stays as it is while the change is sent: a second tap
-                  // does nothing, and the label keeps the button's width.
-                  onPressed: () => unawaited(_submit()),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Opacity(
-                        opacity: _busy ? 0 : 1,
-                        child: Text(widget.action),
-                      ),
-                      if (_busy)
-                        SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: cs.onPrimary,
-                          ),
-                        ),
-                    ],
+        // Over a keyboard on a small phone there is not room for all of it.
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _text,
+                  autofocus: true,
+                  autocorrect: several,
+                  minLines: several ? 3 : null,
+                  maxLines: widget.lines,
+                  keyboardType: several ? TextInputType.multiline : null,
+                  textCapitalization: several
+                      ? TextCapitalization.sentences
+                      : TextCapitalization.none,
+                  textInputAction: several
+                      ? TextInputAction.newline
+                      : TextInputAction.done,
+                  onSubmitted: several ? null : (_) => unawaited(_submit()),
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: widget.label,
+                    hintText: widget.hint,
+                    errorText: _error,
+                    errorMaxLines: 2,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                Text(
+                  widget.note,
+                  style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 18),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FilledButton(
+                    // Stays as it is while the change is sent: a second tap
+                    // does nothing, and the label keeps the button's width.
+                    onPressed: () => unawaited(_submit()),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Opacity(
+                          opacity: _busy ? 0 : 1,
+                          child: Text(widget.action),
+                        ),
+                        if (_busy)
+                          SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: cs.onPrimary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],

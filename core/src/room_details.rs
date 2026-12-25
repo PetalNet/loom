@@ -1,24 +1,33 @@
 //! A room's details page (#244): its topic, what this account may change in
-//! it, and renaming it, setting its photo, inviting someone and leaving.
+//! it, and renaming it, setting its topic or photo, turning on encryption,
+//! inviting someone and leaving.
 //!
 //! Everything read here is room state, which other people write. The topic
 //! is cleaned before it leaves the core, and nothing in a room's state is
 //! followed anywhere: leaving a room leaves that room and no other.
-use crate::{LoomClient, SdkResult, Stale};
+use crate::{LoomClient, SdkResult, Stale, SubscriptionStop, moderation::never_bridged, raw_state};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
     Room, RoomState,
     ruma::{
-        UserId,
         api::{client::membership::leave_room, error::ErrorKind},
-        events::{StateEventType, room::power_levels::RoomPowerLevels},
+        events::{StateEventType, room::member::SyncRoomMemberEvent},
     },
 };
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
+use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm, sleep::sleep};
 
 /// The longest topic the details page is given, in characters. A topic is
 /// free text from whoever may set it and can run to the event size limit.
 const TOPIC_LIMIT: usize = 1000;
+
+/// The longest topic Loom sends, in bytes. An event may be 64 KiB, and the
+/// topic is in it twice.
+const TOPIC_MAX: usize = 16 * 1024;
+
+/// How long a page is left to read a room again before it is told of the
+/// next change, so a crowd joining is a few reads and not hundreds.
+const CHANGES_APART: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The longest room name Loom sends or shows, in characters.
 pub(crate) const NAME_LIMIT: usize = 255;
@@ -32,12 +41,23 @@ const LEFT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 pub struct RoomDetails {
     /// `m.room.topic`, cleaned by [`clean_topic`]; None when there is none.
     pub topic: Option<String>,
+    /// All of the topic, cleaned the same way but not cut, for editing it:
+    /// a change made to the cut one would lose the rest. Only given with
+    /// the power to change it.
+    pub topic_text: Option<String>,
     /// This account's power level lets it send `m.room.name`.
     pub can_rename: bool,
     /// This account's power level lets it send `m.room.avatar`.
     pub can_set_avatar: bool,
     /// This account's power level lets it invite.
     pub can_invite: bool,
+    /// This account's power level lets it send `m.room.topic`. Never in a
+    /// bridged room.
+    pub can_set_topic: bool,
+    /// The room is not encrypted, and this account's power level lets it
+    /// change that for good. Never in a room anything calls bridged, or
+    /// while it is not known whether the room is encrypted.
+    pub can_encrypt: bool,
 }
 
 /// A topic as plain text that is safe to draw: [`clean_text`], at most
@@ -134,32 +154,156 @@ pub fn invitee(typed: &str) -> Result<matrix_sdk::ruma::OwnedUserId> {
     crate::rooms::full_user_id(typed).context("Not a Matrix user ID")
 }
 
-fn permissions(levels: &RoomPowerLevels, me: &UserId) -> (bool, bool, bool) {
-    (
-        levels.user_can_send_state(me, StateEventType::RoomName),
-        levels.user_can_send_state(me, StateEventType::RoomAvatar),
-        levels.user_can_invite(me),
-    )
-}
-
 impl LoomClient {
     /// The room's topic and what this account may change in it. Only a
     /// joined room can be changed; a failure to read the power levels allows
     /// nothing, so the page offers no control that would be refused.
     pub async fn room_details(&self, room_id: &str) -> Result<RoomDetails> {
-        let room = self.room(room_id)?;
-        let topic = room.topic().as_deref().and_then(clean_topic);
-        let joined = room.state() == RoomState::Joined;
-        let (can_rename, can_set_avatar, can_invite) = match room.power_levels().await {
-            Ok(levels) if joined => permissions(&levels, room.own_user_id()),
-            _ => (false, false, false),
+        let (room, native) = self.room_kind(room_id).await?;
+        let raw = room.topic();
+        let mut details = RoomDetails {
+            topic: raw.as_deref().and_then(clean_topic),
+            ..Default::default()
         };
-        Ok(RoomDetails {
-            topic,
-            can_rename,
-            can_set_avatar,
-            can_invite,
-        })
+        if room.state() != RoomState::Joined {
+            return Ok(details);
+        }
+        let Ok(levels) = room.power_levels().await else {
+            return Ok(details);
+        };
+        let me = room.own_user_id();
+        let may = |kind| levels.user_can_send_state(me, kind);
+        details.can_rename = may(StateEventType::RoomName);
+        details.can_set_avatar = may(StateEventType::RoomAvatar);
+        details.can_invite = levels.user_can_invite(me);
+        details.can_set_topic = native && may(StateEventType::RoomTopic);
+        if details.can_set_topic {
+            details.topic_text = raw.as_deref().and_then(|t| clean_text(t, usize::MAX));
+        }
+        if !native || !may(StateEventType::RoomEncryption) {
+            return Ok(details);
+        }
+        let encryption = room.encryption_state();
+        if encryption.is_unknown() {
+            // Sync says nothing of encryption in a room without it, so the
+            // server is asked. Nothing here waits for that: the answer is a
+            // change to the room, which `subscribe_room_changes_until`
+            // tells of.
+            self.spawn(async move {
+                if let Err(e) = room.request_encryption_state().await {
+                    tracing::debug!("not known whether a room is encrypted: {e}");
+                }
+            });
+        } else if !encryption.is_encrypted() {
+            details.can_encrypt = never_bridged(&room).await.unwrap_or(false);
+        }
+        Ok(details)
+    }
+
+    /// Calls `on_change` once it is listening, then whenever the room's
+    /// people, power levels, topic or encryption change, until it returns
+    /// false or `stop` is cancelled: what [`Self::room_details`] and
+    /// [`Self::moderated_people`] say may have changed.
+    pub async fn subscribe_room_changes_until(
+        &self,
+        room_id: &str,
+        stop: SubscriptionStop,
+        on_change: impl Fn() -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
+    ) -> Result<()> {
+        let room = self.room(room_id)?;
+        let moved = std::sync::Arc::new(tokio::sync::Notify::new());
+        let handler = self.client.add_room_event_handler(room.room_id(), {
+            let moved = moved.clone();
+            move |_: SyncRoomMemberEvent| {
+                // One stored permit: a sync full of joins is one change.
+                moved.notify_one();
+                async {}
+            }
+        });
+        let handler = self.client.event_handler_drop_guard(handler);
+        // The rest is told by the room's info, which also changes with every
+        // message. A gap in the timeline shows as members to be read again.
+        let read = async |room: &Room| {
+            let encryption = room.encryption_state();
+            (
+                (
+                    room.are_members_synced(),
+                    room.joined_members_count(),
+                    room.invited_members_count(),
+                ),
+                room.topic(),
+                (encryption.is_encrypted(), encryption.is_unknown()),
+                raw_state(room, "m.room.power_levels").await,
+            )
+        };
+        let mut info = room.subscribe_info();
+        self.spawn_subscription(stop, async move {
+            let _handler = handler;
+            let mut known = read(&room).await;
+            while on_change() {
+                sleep(CHANGES_APART).await;
+                loop {
+                    tokio::select! {
+                        () = moved.notified() => break,
+                        changed = info.next() => if changed.is_none() { return },
+                    }
+                    let now = read(&room).await;
+                    if now != known {
+                        known = now;
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Sets the room's topic for everyone in it (`m.room.topic`), or takes
+    /// it away with an empty one. It is sent as plain text, cleaned as a
+    /// topic is shown. Only in a Matrix room, with the power as it is now.
+    pub async fn set_room_topic(&self, room_id: &str, topic: &str) -> Result<()> {
+        let (room, levels) = self.moderated(room_id).await?;
+        ensure!(
+            levels.user_can_send_state(room.own_user_id(), StateEventType::RoomTopic),
+            "You can't change this chat's topic"
+        );
+        let clean = clean_text(topic, usize::MAX).unwrap_or_default();
+        // Something was typed, so taking the topic away was not asked for.
+        ensure!(
+            !clean.is_empty() || topic.trim().is_empty(),
+            "There is nothing to see in that topic"
+        );
+        ensure!(clean.len() <= TOPIC_MAX, "That topic is too long");
+        room.set_room_topic(&clean).await.sdk()?;
+        Ok(())
+    }
+
+    /// Turns on end-to-end encryption in a Matrix room, for everyone and
+    /// for good: Matrix has no way back. Only for the user's own yes. Does
+    /// nothing in a room the server says is encrypted already, so what
+    /// another admin just set is not replaced.
+    ///
+    /// The room is encrypted once sync says so, which can be a little after
+    /// this returns.
+    pub async fn enable_encryption(&self, room_id: &str) -> Result<()> {
+        let (room, levels) = self.moderated(room_id).await?;
+        ensure!(
+            levels.user_can_send_state(room.own_user_id(), StateEventType::RoomEncryption),
+            "You can't turn on encryption in this chat"
+        );
+        // Everyone here, to know that no one is a bridge's bot.
+        room.sync_members().await.sdk()?;
+        ensure!(
+            never_bridged(&room).await?,
+            "A bridge could not read this chat if it were encrypted"
+        );
+        let now = self
+            .server_state(&room, StateEventType::RoomEncryption, "")
+            .await?;
+        if now["algorithm"].is_string() {
+            return Ok(());
+        }
+        room.enable_encryption().await.sdk()
     }
 
     /// Renames the room for everyone in it (`m.room.name`).
@@ -426,9 +570,13 @@ pub(crate) mod tests {
             loom.room_details(ROOM).await.unwrap(),
             RoomDetails {
                 topic: Some("Saturday loops\n\nBring water".into()),
+                topic_text: Some("Saturday loops\n\nBring water".into()),
                 can_rename: true,
                 can_set_avatar: false,
                 can_invite: true,
+                can_set_topic: true,
+                // The server has not said that it isn't on already.
+                can_encrypt: false,
             }
         );
         // An ordinary member of a room that keeps all three for moderators.
@@ -438,6 +586,207 @@ pub(crate) mod tests {
             RoomDetails::default()
         );
         assert!(loom.room_details("!nowhere:loom.test").await.is_err());
+    }
+
+    /// The mock server's account.
+    const ME: &str = "@example:localhost";
+
+    fn topic(text: &str) -> Value {
+        json!({"type": "m.room.topic", "state_key": "", "content": {"topic": text}})
+    }
+
+    fn encryption() -> Value {
+        json!({"type": "m.room.encryption", "state_key": "",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"}})
+    }
+
+    /// Bridge state from Noor, who runs the room.
+    fn bridge() -> Value {
+        json!({"type": "m.bridge", "state_key": "net.example.chat",
+            "content": {"protocol": {"id": "examplechat"},
+                "bridgebot": "@chatbot:loom.test"}})
+    }
+
+    /// Keeps what is sent as the room's `kind` state.
+    async fn state_sent(
+        server: &MatrixMockServer,
+        kind: &str,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<Value>>> {
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        Mock::given(method("PUT"))
+            .and(path_regex(format!(r".*/rooms/.*/state/{kind}/.*")))
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({"event_id": "$sent"}))
+            })
+            .mount(server.server())
+            .await;
+        sent
+    }
+
+    /// Has the device know that the room is not encrypted.
+    async fn known_plain(client: &matrix_sdk::Client) {
+        let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+        let state = room.latest_encryption_state().await.unwrap();
+        assert!(!state.is_encrypted() && !state.is_unknown());
+    }
+
+    /// The server's list of members, and whether it has the room encrypted.
+    async fn asked_before_encrypting(server: &MatrixMockServer, encrypted: bool) {
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/members$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": []})))
+            .mount(server.server())
+            .await;
+        let answer = if encrypted {
+            ResponseTemplate::new(200).set_body_json(encryption()["content"].clone())
+        } else {
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"}))
+        };
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/state/m\.room\.encryption.*"))
+            .respond_with(answer)
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_topic_is_set_as_plain_text_and_taken_away_with_an_empty_one() {
+        let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
+        let sent = state_sent(&server, r"m\.room\.topic").await;
+        loom.set_room_topic(ROOM, "  Saturday\u{202e} loops\n\n\nBring water ")
+            .await
+            .unwrap();
+        loom.set_room_topic(ROOM, " \n ").await.unwrap();
+        // Something that shows nothing is not a wish for no topic.
+        assert!(loom.set_room_topic(ROOM, "\u{200b}").await.is_err());
+        assert!(
+            loom.set_room_topic(ROOM, &"t".repeat(super::TOPIC_MAX + 1))
+                .await
+                .is_err()
+        );
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[0]["topic"], "Saturday loops\n\nBring water");
+        assert_eq!(sent[1]["topic"], "");
+    }
+
+    #[tokio::test]
+    async fn a_long_topic_is_given_whole_to_whoever_may_edit_it() {
+        let long = "word ".repeat(400).trim_end().to_owned();
+        let (_server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic(&long)]).await;
+        let details = loom.room_details(ROOM).await.unwrap();
+        assert_eq!(details.topic_text.as_deref(), Some(long.as_str()));
+        assert!(details.topic.unwrap().chars().count() < long.chars().count());
+        // Anyone else reads it, and is given nothing to edit.
+        let (_server, _client, loom) = joined(vec![levels(ME, 0, 50, 50), topic(&long)]).await;
+        let details = loom.room_details(ROOM).await.unwrap();
+        assert!(details.topic.is_some());
+        assert_eq!((details.topic_text, details.can_set_topic), (None, false));
+    }
+
+    #[tokio::test]
+    async fn encryption_is_turned_on_once_and_the_lock_follows_the_synced_event() {
+        let (server, client, loom) = joined(vec![levels(ME, 50, 50, 50)]).await;
+        asked_before_encrypting(&server, false).await;
+        let sent = state_sent(&server, r"m\.room\.encryption").await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms_until(Default::default(), move |rooms| tx.send(rooms).is_ok())
+            .await
+            .unwrap();
+        let wait = std::time::Duration::from_secs(10);
+        let first = tokio::time::timeout(wait, rx.recv()).await.unwrap();
+        assert!(!first.unwrap()[0].encrypted);
+        // Sync did not say, so it is only offered once the server has: a
+        // page that is told of changes reads it again then.
+        let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_room_changes_until(ROOM, Default::default(), move || {
+            changed.send(()).is_ok()
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(wait, async {
+            while !loom.room_details(ROOM).await.unwrap().can_encrypt {
+                changes.recv().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+
+        let (result, ()) = tokio::join!(loom.enable_encryption(ROOM), async {
+            while sent.lock().unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let mut event = encryption();
+            event["sender"] = json!(ME);
+            event["event_id"] = json!("$encrypted");
+            event["origin_server_ts"] = json!(500);
+            sync(
+                &server,
+                &client,
+                json!({"join": {ROOM: {"timeline": {"events": [event]}}}}),
+            )
+            .await;
+        });
+        result.unwrap();
+        assert_eq!(
+            sent.lock().unwrap().clone(),
+            [json!({"algorithm": "m.megolm.v1.aes-sha2"})]
+        );
+        tokio::time::timeout(wait, async {
+            while !rx.recv().await.unwrap()[0].encrypted {}
+        })
+        .await
+        .unwrap();
+        // Nothing is left to turn on.
+        assert!(!loom.room_details(ROOM).await.unwrap().can_encrypt);
+    }
+
+    #[tokio::test]
+    async fn encryption_someone_else_just_turned_on_is_not_replaced() {
+        let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50)]).await;
+        asked_before_encrypting(&server, true).await;
+        let sent = state_sent(&server, r"m\.room\.encryption").await;
+        loom.enable_encryption(ROOM).await.unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn topic_and_encryption_are_refused_without_the_power_and_in_a_bridged_room() {
+        for state in [
+            vec![levels(ME, 0, 50, 50)],
+            // Noor outranks this account, so her word on a bridge counts.
+            vec![levels(ME, 50, 50, 50), bridge()],
+        ] {
+            let (server, client, loom) = joined(state).await;
+            asked_before_encrypting(&server, false).await;
+            known_plain(&client).await;
+            let topics = state_sent(&server, r"m\.room\.topic").await;
+            let encryptions = state_sent(&server, r"m\.room\.encryption").await;
+            let details = loom.room_details(ROOM).await.unwrap();
+            assert!(!details.can_set_topic && !details.can_encrypt);
+            assert!(loom.set_room_topic(ROOM, "Mine now").await.is_err());
+            assert!(loom.enable_encryption(ROOM).await.is_err());
+            assert!(topics.lock().unwrap().is_empty());
+            assert!(encryptions.lock().unwrap().is_empty());
+        }
+    }
+
+    /// An admin at a bridge's own level could encrypt its room for good,
+    /// and the server would let them. A claim nobody has to believe is
+    /// enough to leave that alone; a topic can be changed back.
+    #[tokio::test]
+    async fn a_room_that_may_be_bridged_is_not_offered_encryption() {
+        let (server, client, loom) = joined(vec![levels(ME, 100, 50, 50), bridge()]).await;
+        asked_before_encrypting(&server, false).await;
+        known_plain(&client).await;
+        let sent = state_sent(&server, r"m\.room\.encryption").await;
+        let details = loom.room_details(ROOM).await.unwrap();
+        assert!(details.can_set_topic && !details.can_encrypt);
+        assert!(loom.enable_encryption(ROOM).await.is_err());
+        assert!(sent.lock().unwrap().is_empty());
     }
 
     /// Whoever may name the room could make the name turn the words after
