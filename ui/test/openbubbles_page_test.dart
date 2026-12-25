@@ -341,6 +341,58 @@ void main() {
       check(row).findsNothing();
     });
 
+    testWidgets("says transcripts go even while they are off", (t) async {
+      final FakeSpeech speech = await FakeSpeech.create(
+        on: false,
+        saved: {"a" * 64: "saved"},
+      );
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      check(find.textContaining("including those of your Matrix chats"))
+          .findsOne();
+    });
+
+    testWidgets("says nothing of transcripts when there are none", (t) async {
+      final FakeSpeech speech = await FakeSpeech.create();
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      check(find.textContaining("ranscripts")).findsNothing();
+    });
+
+    testWidgets("keeps transcripts when the erase fails", (t) async {
+      final FakeSpeech speech = await FakeSpeech.create(
+        saved: {"a" * 64: "saved"},
+      );
+      addTearDown(speech.transcripts.dispose);
+      erases = false;
+      await page(t, transcripts: speech.transcripts);
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(find.textContaining(stuck)).findsOne();
+      check(speech.saved).isNotEmpty();
+    });
+
+    testWidgets("says so when only the transcripts are left", (t) async {
+      final FakeSpeech speech =
+          await FakeSpeech.create(saved: {"a" * 64: "saved"})
+            ..stuck = true;
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(find.textContaining("transcripts are still on this phone"))
+          .findsOne();
+      speech.stuck = false;
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(speech.saved).isEmpty();
+      check(row).findsNothing();
+    });
+
     testWidgets("slides its messages in and out", (t) async {
       erases = false;
       await page(t);

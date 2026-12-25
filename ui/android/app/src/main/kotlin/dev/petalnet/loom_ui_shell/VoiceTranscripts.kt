@@ -64,6 +64,7 @@ class VoiceTranscripts(private val context: Context, messenger: BinaryMessenger)
                             save(args[0] as String, args[1] as String)
                             result.success(null)
                         }
+                        "any" -> result.success(!folder.list().isNullOrEmpty())
                         "clear" -> {
                             check(!folder.exists() || folder.deleteRecursively())
                             keyStore().deleteEntry(alias)

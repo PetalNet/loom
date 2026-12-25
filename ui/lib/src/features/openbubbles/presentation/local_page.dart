@@ -239,7 +239,7 @@ class _SignOut extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
     final ValueNotifier<bool> saved = useState(false);
-    final ValueNotifier<bool> failed = useState(false);
+    final ValueNotifier<String?> failed = useState(null);
     final ValueNotifier<bool> leaving = useState(false);
     // What is in memory for certain. Setup can be under way with nothing
     // signed in yet, and after a restart there may be a login nothing here
@@ -257,13 +257,16 @@ class _SignOut extends HookConsumerWidget {
       );
       return () => current = false;
     }, [n, n.signingOut, stage, known]);
-    final bool here = known || saved.value || failed.value || n.signingOut;
+    final bool here =
+        known || saved.value || failed.value != null || n.signingOut;
 
     Future<void> signOut() async {
       final Transcripts? transcripts = ref.read(transcriptsProvider);
-      final words = transcripts?.on ?? false
-          ? " Voice note transcripts are removed too. Loom makes them again for Matrix chats."
+      // Saved under hashes, so iMessage's can't be told from the others.
+      final words = await transcripts?.any() ?? false
+          ? " Voice note transcripts are removed too, including those of your Matrix chats."
           : "";
+      if (!c.mounted) return;
       if (!await c.confirm(
         title: "Sign out of iMessage?",
         action: "Sign out",
@@ -275,17 +278,18 @@ class _SignOut extends HookConsumerWidget {
         return;
       }
       if (c.mounted) {
-        failed.value = false;
+        failed.value = null;
         leaving.value = true;
       }
+      var left = "iMessage is";
       try {
-        // Saved under hashes, so iMessage's can't be told from the others.
-        // First, as the row stays until all of it is gone.
-        await transcripts?.clear();
         await n.signOut();
         if (c.mounted) saved.value = false;
+        // Only now, so that a failed sign-out costs no Matrix chat anything.
+        left = "Voice note transcripts are";
+        await transcripts?.clear();
       } on Object {
-        if (c.mounted) failed.value = true;
+        if (c.mounted) failed.value = left;
       } finally {
         if (c.mounted) leaving.value = false;
       }
@@ -304,13 +308,13 @@ class _SignOut extends HookConsumerWidget {
         ),
       ),
       SettingsReveal(
-        show: failed.value,
+        show: failed.value != null,
         child: Semantics(
           liveRegion: true,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              "Couldn’t finish signing out. iMessage is still on this phone. Try again.",
+              "Couldn’t finish signing out. ${failed.value ?? "iMessage is"} still on this phone. Try again.",
               style: type(14, FontWeight.w500, Theme.of(c).colorScheme.error),
             ),
           ),

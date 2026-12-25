@@ -104,5 +104,13 @@ class FakeSpeech implements SpeechEngine, ModelFiles, TranscriptStore {
   @override
   Future<void> save(String key, String json) async => saved[key] = json;
   @override
-  Future<void> clear() async => saved.clear();
+  Future<bool> any() async => saved.isNotEmpty;
+  @override
+  Future<void> clear() async {
+    if (stuck) throw StateError("stuck");
+    saved.clear();
+  }
+
+  /// While set, nothing saved can be deleted.
+  bool stuck = false;
 }

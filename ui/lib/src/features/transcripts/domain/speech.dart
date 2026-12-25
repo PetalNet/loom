@@ -49,6 +49,9 @@ extension DeviceRoom on DeviceState {
 abstract interface class TranscriptStore {
   Future<String?> load(String key);
   Future<void> save(String key, String json);
+
+  /// Whether any are kept, readable or not.
+  Future<bool> any();
   Future<void> clear();
 }
 

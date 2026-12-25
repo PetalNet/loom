@@ -46,5 +46,8 @@ class _Store implements TranscriptStore {
   Future<void> save(String key, String json) =>
       voiceChannel.invokeMethod<void>("save", [key, json]);
   @override
+  Future<bool> any() async =>
+      await voiceChannel.invokeMethod<bool>("any") ?? false;
+  @override
   Future<void> clear() => voiceChannel.invokeMethod<void>("clear");
 }

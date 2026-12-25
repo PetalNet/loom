@@ -41,8 +41,8 @@ stays, so the next account does not have to import it again. Sign-out is
 local: it does not contact Apple, whose servers drop the registration when
 it lapses. **Sign out of iMessage** on the iMessage page erases the same and
 leaves the Matrix account signed in. Transcripts of voice notes go too, those of
-Matrix chats included, as they are saved without saying whose they are; Loom
-makes them again. **Stop connection** remains the way to pause iMessage without
+Matrix chats included, as they are saved without saying whose they are. The
+confirmation says so when there are any, and they stay if the erase fails. **Stop connection** remains the way to pause iMessage without
 signing out.
 
 ## Android delivery

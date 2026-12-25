@@ -225,6 +225,17 @@ class Transcripts extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether there is any transcript on this device to forget, also while
+  /// this is off. It says so if it can't tell.
+  Future<bool> any() async {
+    if (_current != null) return true;
+    try {
+      return await _platform.store.any();
+    } on Object {
+      return true;
+    }
+  }
+
   /// Forgets every transcript, as on sign-out.
   Future<void> clear() async {
     _stop();
