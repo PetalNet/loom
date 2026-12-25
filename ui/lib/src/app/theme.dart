@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart";
+import "package:flutter/physics.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/session/domain/session.dart";
@@ -25,6 +26,46 @@ const springy = Cubic(.34, 1.56, .64, 1);
 /// The design spec's `--ease-swift`: a quick ease-out that settles without
 /// going past the end. For changes of colour and small moves.
 const swift = Cubic(.22, 1, .36, 1);
+
+// The motion values docs/motion.md specifies, with where each comes from.
+
+/// Moves a small part between two places, such as the bottom bar's marker:
+/// M3's default spatial spring, damped so that only the speed a finger gave it
+/// ever takes it past the end.
+final moveSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 700);
+
+/// Moves a whole page, such as Search under a pull: M3's slow spatial spring,
+/// damped the same way.
+final pageSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 300);
+
+/// Fades and recolours where a spring fits better than a duration. It never
+/// goes past the end.
+const SpringDescription fadeSpring = Springs.standardDefaultEffects;
+
+/// When a spring from 0 to 1 is over: too near the end for the last step to
+/// show. All it moves then lands on that frame.
+const springRest = Tolerance(distance: .002, velocity: .05);
+
+/// [spring] from [from] to exactly [to], starting at [speed] a second.
+SpringSimulation springTo(
+  SpringDescription spring,
+  double from,
+  double to, {
+  double speed = 0,
+}) => SpringSimulation(
+  spring,
+  from,
+  to,
+  speed,
+  snapToEnd: true,
+  tolerance: springRest,
+);
+
+/// The curves of a fade through nothing: what goes speeds up, over
+/// [LoomContext.leaveMotion], and what comes slows down, over
+/// [LoomContext.enterMotion].
+const Curve easeLeave = Curves.easeIn;
+const Curve easeEnter = Curves.easeOutCubic;
 
 /// M3's expanded width class: from here on the inbox and the conversation sit
 /// side by side. It decides layout only: what a mouse and keyboard can do goes
@@ -96,6 +137,10 @@ extension LoomContext on BuildContext {
 
   /// For [springy] changes of shape, which need time to settle.
   Duration get springMotion => motion * 2;
+
+  /// The two halves of a fade through nothing. See [easeLeave].
+  Duration get leaveMotion => motion * .5;
+  Duration get enterMotion => motion * 1.2;
 
   /// At least [wide]: the inbox and the conversation side by side.
   bool get isWide => MediaQuery.sizeOf(this).width >= wide;

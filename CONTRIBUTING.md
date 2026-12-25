@@ -15,7 +15,8 @@ These apply to every change, whoever or whatever writes it.
 - **One way in.** No duplicate entry points to the same page or action.
 - **Every animation is frame perfect.** Elements that change together move
   together, nothing pops or jumps, and reduced motion is respected. Model chat
-  interactions on OpenBubbles, then make them livelier.
+  interactions on OpenBubbles, then make them livelier. [`docs/motion.md`](docs/motion.md)
+  says what that means, with the springs, durations and curves to use.
 - **Material 3 on Android and the web.** Apple platforms get native Liquid
   Glass later.
 - **No snackbars or toasts.** Report a result where it happened.
@@ -41,7 +42,7 @@ lands on one platform only names the issue that tracks the other.
 | [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
-| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) works, and the original [architecture spike report](docs/spike-report.md). |
+| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) works, how [things move](docs/motion.md), and the original [architecture spike report](docs/spike-report.md). |
 
 ## Building from source
 

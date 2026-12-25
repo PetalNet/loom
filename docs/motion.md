@@ -1,0 +1,196 @@
+# Motion
+
+How things move in Loom, on the web and on Android: the values, the rule that
+every animation is frame perfect, and what each kind of change does. Written
+for #386, #390 and #56, December 2026.
+
+It is a fresh spec. No earlier preset was recovered, and this one replaces the
+provisional tab transition. It is grounded in two sources:
+
+- **Material 3 Expressive** for the springs and for how a page changes.
+  Flutter's `Springs`, `Durations` and `Easing` in `material_ui` are generated
+  from the Material token database, so the numbers below come from there.
+- **[OpenBubbles](https://github.com/OpenBubbles/openbubbles-app/tree/eed1b6332efbb17adbf5ebfa2263ad770169f75e)**
+  for how a chat behaves under a finger. Paths below are inside its
+  `lib/app/layouts/`.
+
+The numbers are engineering defaults, open to change by whoever looks at them
+on a phone. Change the value here and in
+[`theme.dart`](../ui/lib/src/app/theme.dart) together.
+
+## The rule: frame perfect
+
+1. **One driver per change.** One value (a finger, a spring or a clock) runs
+   the change, and everything that moves, fades or recolours is worked out
+   from it on the same frame. Two animations started together with the same
+   duration are not one driver: catching or reversing one leaves the other
+   behind.
+2. **No steps.** From one frame to the next a value moves only as far as its
+   driver's speed takes it. A change that is caught, reversed or let go starts
+   from the place, brightness and speed on screen, not from an end.
+3. **Parts land together.** Every part reaches its final value on the same
+   frame.
+4. **Only places go past their end.** A position or size may overshoot.
+   Opacity and colour never do. When a finger's speed carries something past
+   its place, what goes with it is complete from the first time it gets there.
+5. **Nothing pops.** What leaves stays built until it has gone. What arrives
+   is built before it shows.
+6. **Reduced motion goes to the end.** With `MediaQuery.disableAnimations` on,
+   the next frame is the final one and nothing keeps ticking. The one thing
+   that still moves is what is directly under a finger.
+
+To test it, pump 8 ms frames and record each part. Check that no two frames
+differ by more than the driver's speed allows, that the parts' last changes are
+on one frame, and that with reduced motion one `pump()` reaches the end with
+`hasRunningAnimations` false. `ui/test/inbox_tabs_test.dart` is the model.
+
+## Values
+
+All are in `ui/lib/src/app/theme.dart`. `c` is a `BuildContext`; its durations
+are zero under reduced motion.
+
+| Name | Value | Use | Source |
+|---|---|---|---|
+| `moveSpring` | stiffness 700, damping ratio 1 | A small part between two places: the bar's marker | M3 standard default spatial (700, 0.9), damped to 1 |
+| `pageSpring` | stiffness 300, damping ratio 1 | A whole page under a pull | M3 standard slow spatial (300, 0.9), damped to 1 |
+| `fadeSpring` | stiffness 1600, damping ratio 1 | Opacity and colour where a spring fits | M3 default effects, the same in both schemes |
+| `springTo`, `springRest` | ends within 0.002 of a whole change, at under 0.05 a second, then exactly there | Every spring | Loom |
+| `c.motion` | 180 ms | Small changes in place: menus, folds, fades | Between OpenBubbles' 150 ms (`message_popup.dart`, `select_checkbox.dart`) and 250 ms (`message_holder.dart`) |
+| `c.leaveMotion` with `easeLeave` | 90 ms, `Curves.easeIn` | The half of a fade through nothing that leaves | M3 fade through |
+| `c.enterMotion` with `easeEnter` | 216 ms, `Curves.easeOutCubic` | The half that arrives | M3 fade through |
+| `c.springMotion` with `springy` | 360 ms, `Cubic(.34, 1.56, .64, 1)` | A shape that should feel lively | OpenBubbles' `easeOutBack`, 250 to 500 ms (`message_popup.dart`) |
+| `swift` | `Cubic(.22, 1, .36, 1)` | Colour and small moves over `c.motion` | Loom's design spec, near M3 emphasized decelerate |
+| `arrivalMotion` (`message_arrival.dart`) | 280 ms, `Easing.standard` | A message arriving | M3 standard easing; OpenBubbles' insertion opens and slides on one animation (`messages_view.dart`) |
+| Page open (`openPage`) | 220 ms in, 180 ms back | A page over another | M3 short4 to medium1 |
+
+**Why a damping ratio of 1.** M3's spatial springs overshoot a little. A marker
+that was tapped has no speed of its own to spend, so it should not double back,
+and what goes with it could not land on one frame if it did. The life comes
+from the finger: a flick carries its speed in, and that can take the marker
+past its place and back.
+
+**Which to use.** If a finger can start, catch or reverse it, use a spring and
+hand it the finger's speed. If it only opens and closes, use a duration and a
+curve.
+
+## What each change does
+
+"At once" under reduced motion means on the next frame.
+
+| Change | Driver | Values | With reduced motion |
+|---|---|---|---|
+| **Tab change** | The marker's position | `moveSpring`. [Below](#the-bottom-bar) | At once; a finger still moves the marker |
+| **View of Chats** | One fade | `c.leaveMotion`, the swap, `c.enterMotion`; nothing slides, since the marker does not move | At once |
+| **Row swipe** | The row's offset | Follows the finger to 80 dp. The action's strip, icon, colour and scale come from the offset and are full at 48 dp, where it is armed. Goes back over `c.motion`, `easeEnter`. Both directions are the same | The offset follows the finger and goes back at once |
+| **Menu** | The route's animation | The menu fades over `c.motion`, and one that opens out of a label also grows from 0.96 with `swift`. The item that was held is in place from the first frame | At once |
+| **Fold** (`Unfold`) | One value, 0 to 1 | `c.motion`, `easeEnter`, for height and opacity together. The content stays until it has closed | At once |
+| **Message arrival** | One value, 0 to 1 | `arrivalMotion`. The row opens on `Easing.standard` while the bubble fades in over the first 70% on `Easing.standardDecelerate`. A typing bubble leaves on the same value. More than three at once is a catch-up and shows at once | At once |
+| **List entry** | One value for each row | Opens and fades like a fold | At once |
+| **List exit** | The same value, reversed | Closes and fades like a fold. A row that was swiped away closes from where the finger left it | At once |
+| **List reorder** | One value for the whole move | Every row that changes place slides from its old one over `c.motion`, `swift`, and they land together. A row coming from off screen starts at the edge | At once |
+| **Message bar panels** (emoji, attachments, reply, recording) | The panel's height | `c.motion`, `easeEnter`. The bar and the chat above ride the height. When the keyboard gives way to a panel, the total height does not dip. Based on OpenBubbles' 250 ms `AnimatedSize` (`conversation_text_field.dart`) | At once |
+| **Reaction pills** | One value for each pill | A new pill grows from 0.6 over `c.springMotion`, `springy`, and is opaque by halfway. One that leaves shrinks and fades over `c.leaveMotion`, `easeLeave`. The line opens and closes like a fold on the same value. Your own tint changes over `c.motion` | At once |
+| **Pin drag** | The finger, then one value | The tile lifts to 1.05 over `c.motion`, `swift`, and follows the finger exactly. The others slide aside as in a reorder. Let go, it travels from the finger to its slot on `moveSpring` with the finger's speed while it shrinks back | It follows the finger; lift, slots and drop are at once |
+| **Pane change** (another chat in a wide window) | One fade | The two chats cross over `c.motion`: `easeEnter` in, `easeLeave` out. The sidebar does not move | At once |
+| **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
+
+Pressing something is not a change of this kind: ink ripples and M3's own state
+layers keep their Material timing.
+
+## The bottom bar
+
+The bar holds Search, Chats and Channels. Its marker's position, counted in
+tabs from 0 to 2, is the one driver. The slots, icons, labels and page are all
+functions of it, whoever moves it. The code is
+[`tab_motion.dart`](../ui/lib/src/features/inbox/presentation/tab_motion.dart).
+
+**The finger.** 64 dp of travel is one tab. The marker follows from where the
+drag begins, after the touch slop. A mouse clicks a tab and does not drag. The
+bar stays where it is while the page changes.
+
+**The page.** One page is on screen at a time.
+
+- The tab nearest the marker is the one that shows, so the page changes when
+  the marker is halfway.
+- Its opacity is `1 − 2 × distance`, where distance is how far the marker is
+  from that tab, in tabs. It is full on the tab and nothing at the halfway
+  point, which is the only place the screen is empty.
+- It moves 30 dp as it fades: out toward the side the marker leaves, and in
+  from the side it comes to (M3 shared axis).
+- Changing the tab clears the ticked chats, scrolls to the top and gives a
+  tick. A finger that goes to another tab and back finds Chats in the view it
+  left. Search starts afresh each time.
+
+**Letting go.** Below 300 dp a second the marker goes to the nearest tab, so
+the halfway point is the threshold. From 300 dp a second it goes on to the next
+tab in the direction of the flick, and never more than one from where the
+finger left it.
+
+**Carry-over.** The marker leaves the finger at the finger's speed, on
+`moveSpring`. A spring's first frame shows its starting place, which the finger
+has already shown, so the settle starts one frame in; otherwise the marker
+would stand still for a frame. At 8 ms a frame and up to 1000 dp a second, the
+first frame after release is within 15% of the finger's speed, and no later
+frame changes the speed by more than a quarter of it.
+
+**Past the end.** A flick may take the marker past its tab, and a finger may
+pull it past Search or Channels. It slows down smoothly over the last tenth of
+a tab (about 5 dp), which stays inside the bar's 7 dp edge. Only the marker
+goes past. The slots, labels and page are complete from the first time it
+reaches the tab.
+
+**Marker, slots, icons and labels.** How selected a slot is runs from 0 to 1 as
+the marker comes within a tab of it. From that value:
+
+- the slot's width goes from 38 dp to its label's width;
+- the icon fills, takes its selected colour and moves from the middle of the
+  slot to 14 dp in;
+- the label fades in over the second half, when there is room for it;
+- the divider beside Search is gone while the marker is halfway across it.
+
+The marker itself runs straight between the resting places of two slots, so it
+never doubles back while they change width.
+
+**Tapping a tab.** The marker springs there with no speed of its own and does
+not go past. Picking another tab on the way turns it round from where it is, at
+the speed it has. Tapping the tab you are on rolls its list to the top over
+`c.springMotion`, `easeEnter`.
+
+**Catching it.** A finger that starts a drag during a change stops the marker
+where it is seen, with the page as bright as it is, and moves both from there.
+Letting go settles on a tab as usual, with the page fully shown.
+
+**Search to Channels, and back.** A tap takes the marker over Chats, and Chats
+never shows: Search is gone by the time the marker is halfway to Chats, and
+Channels comes in from halfway past it. A finger dragged across does show
+Chats. If the marker is caught, or Chats is tapped, while it is passing over,
+Chats fades in where it is on `fadeSpring`. That is the one time the page has a
+clock of its own, because the finger may be still and the page would otherwise
+stay empty.
+
+**A pull or Back, to and from Search.** The pull drives the page, and the
+marker goes with it.
+
+- While the finger pulls, the marker stays on its tab, because the pull may yet
+  be let go.
+- Once it is let go far or fast enough, the pull springs the rest of the way on
+  `pageSpring`. The marker covers its own distance in the same proportion and
+  lands on the same frame. From Channels it passes over Chats, which does not
+  show.
+- Back, and the arrow in Search, are the same change with no finger.
+- Back while a tab is still coming in turns the marker round, back to the
+  window Search was opened from.
+
+**Reduced motion.** A tap, a release, a pull and Back all change the tab at
+once. A finger on the bar still moves the marker, and the page changes when it
+lets go. The droplet still follows a pull, and changes size and colour at once.
+
+## What does not conform yet
+
+#390 is the standing issue for animations that break the rule. When this was
+written these were still open there: chat rows entering, leaving and
+reordering; the pins grid expanding; a pin's lift and drop; the server mark's
+colour in Channels; the chips in Search swapping the list; the More chevron in
+the chat menu; the open conversation changing in a wide window; swipe to reply;
+and reaction pills, which appear without a motion of their own. The table above
+is what each should become.
