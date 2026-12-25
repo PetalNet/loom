@@ -641,6 +641,28 @@ void main() {
     check(find.textContaining("1 people")).findsNothing();
   });
 
+  testWidgets("a namesake is suggested in any script", (t) async {
+    final session = _FixtureSession([
+      _room("!one", "Иван Петров", handles: const ["tel:+15552348910"]),
+      _room("!two", "Иван П", network: "instagram", handles: const ["@ivan"]),
+      _room("!three", "Анна Котова", network: "discord"),
+    ]);
+    await show(
+      t,
+      session,
+      "Иван Петров",
+      (context, card) => Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => ContactLinkPage(contact: card)),
+      ),
+    );
+    final double suggested = t.getTopLeft(find.text("Suggested")).dy;
+    final double others = t.getTopLeft(find.text("From chats")).dy;
+    final double namesake = t.getTopLeft(find.text("Иван П")).dy;
+    check(namesake > suggested && namesake < others).isTrue();
+    check(t.getTopLeft(find.text("Анна Котова")).dy).isGreaterThan(others);
+  });
+
   testWidgets(
     "Combine with in the chat menu opens the linking page, phone contacts included",
     (t) async {

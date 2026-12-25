@@ -177,7 +177,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
 
   static Set<String> _nameTokens(String name) => name
       .toLowerCase()
-      .split(RegExp("[^a-z0-9]+"))
+      .split(RegExp(r"[^\p{L}\p{N}]+", unicode: true))
       .where((w) => w.length >= 3)
       .toSet();
 
