@@ -1632,8 +1632,9 @@ class RoomSummary {
   /// Archived in Beeper, with no activity since.
   final bool archived;
 
-  /// A Beeper on-device bridge's network: its messages are on another device.
-  final String? localBridge;
+  /// A Beeper on-device bridge's room, to `network`: its messages are on
+  /// another device.
+  final bool localBridge;
 
   /// The room's (or DM partner's) avatar, a source for `media_bytes`.
   final String? avatar;
@@ -1690,7 +1691,7 @@ class RoomSummary {
     required this.lowPriority,
     required this.muted,
     required this.archived,
-    this.localBridge,
+    this.localBridge = false,
     this.avatar,
     required this.faces,
     required this.reactions,

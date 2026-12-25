@@ -137,7 +137,7 @@ class PeopleBook {
             body: switch ((r.lastMessage, r.localBridge)) {
               _ when r.invite => invitedTo(r),
               (final String text?, _) => plain(text),
-              (null, final String local?) => onAnotherDevice(local),
+              (null, true) => onAnotherDevice(r.network),
               _ => "",
             },
             time: DateTime.fromMillisecondsSinceEpoch(r.lastTs?.toInt() ?? 0),

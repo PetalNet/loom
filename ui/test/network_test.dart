@@ -197,7 +197,7 @@ void main() {
       lowPriority: false,
       muted: false,
       archived: false,
-      localBridge: local,
+      localBridge: local != null,
     );
     final List<ThreadRow> rows = inboxOf("@me:x", [
       room("!a:ba_1.local-gvoice.localhost", local: "gvoice"),

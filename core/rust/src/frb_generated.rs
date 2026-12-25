@@ -8062,7 +8062,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_lowPriority = <bool>::sse_decode(deserializer);
         let mut var_muted = <bool>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
-        let mut var_localBridge = <Option<String>>::sse_decode(deserializer);
+        let mut var_localBridge = <bool>::sse_decode(deserializer);
         let mut var_avatar = <Option<String>>::sse_decode(deserializer);
         let mut var_faces = <Vec<crate::api::loom::Typer>>::sse_decode(deserializer);
         let mut var_reactions = <bool>::sse_decode(deserializer);
@@ -11129,7 +11129,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <bool>::sse_encode(self.low_priority, serializer);
         <bool>::sse_encode(self.muted, serializer);
         <bool>::sse_encode(self.archived, serializer);
-        <Option<String>>::sse_encode(self.local_bridge, serializer);
+        <bool>::sse_encode(self.local_bridge, serializer);
         <Option<String>>::sse_encode(self.avatar, serializer);
         <Vec<crate::api::loom::Typer>>::sse_encode(self.faces, serializer);
         <bool>::sse_encode(self.reactions, serializer);

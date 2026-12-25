@@ -952,7 +952,15 @@ class _PinTile extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              pinLabel(person.name, direct: direct),
+              pinLabel(
+                person.name,
+                // The network's name is not a person's, to be cut short.
+                direct:
+                    direct &&
+                    !person.routes.any(
+                      (r) => person.name == namelessChat(r.network),
+                    ),
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type(

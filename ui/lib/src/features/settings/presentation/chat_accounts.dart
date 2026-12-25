@@ -233,7 +233,7 @@ class AssignChats extends HookConsumerWidget {
     ].where((r) => selected.value.contains(r.id)).toList();
     List<RoomSummary> found(List<RoomSummary> rooms) => [
       for (final r in rooms)
-        if (r.name.toLowerCase().contains(needle)) r,
+        if (chatName(r).toLowerCase().contains(needle)) r,
     ];
     final List<(String, List<RoomSummary>)> groups = [
       ("No account", found(loose)),
@@ -537,7 +537,7 @@ class _ChatTile extends StatelessWidget {
     final avatar = Avatar(
       Contact(
         id: room.id,
-        name: room.name,
+        name: chatName(room),
         kind: room.isChannel ? Kind.channels : Kind.chats,
         routes: [
           Endpoint(
@@ -551,7 +551,7 @@ class _ChatTile extends StatelessWidget {
       badges: false,
     );
     final title = Text(
-      room.name,
+      chatName(room),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: theme.textTheme.bodyLarge?.copyWith(
@@ -900,7 +900,7 @@ class _AccountPage extends HookConsumerWidget {
     final String original = originalAccount(scope, network);
     final matrix = network == Network.matrix;
     final bool bridged = !apple && !matrix;
-    final bool remote = rooms.any((r) => r.localBridge != null);
+    final bool remote = rooms.any((r) => r.localBridge);
     final String? activity = last > 0
         ? DateFormat.yMMMd().add_jm().format(
             DateTime.fromMillisecondsSinceEpoch(last),

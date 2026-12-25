@@ -77,6 +77,7 @@ RoomSummary _room(
   String handle, {
   bool favourite = false,
   bool channel = false,
+  bool onDevice = false,
 }) => RoomSummary(
   faces: const [],
   reactions: true,
@@ -86,8 +87,9 @@ RoomSummary _room(
   previewSettled: true,
   lastRead: false,
   encrypted: true,
-  network: "matrix",
-  dmIdentifiers: [handle],
+  network: onDevice ? "gvoice" : "matrix",
+  localBridge: onDevice,
+  dmIdentifiers: [if (!onDevice) handle],
   isDirect: !channel,
   markedUnread: false,
   invite: false,
@@ -412,6 +414,21 @@ void main() {
     first.merge(second.encode());
     check(first.get("channel/a")).equals(false);
     check(first.encode()).equals(second.encode());
+  });
+  test("an on-device bridge's chat with no name goes by its network", () {
+    final book = AddressBook(MockLoom(), null, noLinks);
+    addTearDown(book.dispose);
+    RoomSummary room(String name) => _room("!voice", name, "", onDevice: true);
+    // A name kept from when the room was called this.
+    book.update([room("Empty Room")]);
+    final String id = book.sources["!voice"]!;
+    check(book.store.get("profile/$id")).equals("Empty Room");
+    book.update([room("")]);
+    check(book.cards.single.name).equals("Google Voice chat");
+    // The person's own name for it stays.
+    book.store.put("name/$id", "Robin");
+    book.update([room("")]);
+    check(book.cards.single.name).equals("Robin");
   });
   test(
     "a chat goes to Channels by hand, and back, whatever its rooms",

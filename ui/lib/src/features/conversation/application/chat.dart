@@ -117,7 +117,8 @@ bool chatFailing(Ref ref) =>
 
 /// What the chat reads from its own rooms.
 typedef ChatRooms = ({
-  /// The on-device bridge that keeps this route's messages elsewhere (#146).
+  /// This route's network, when an on-device bridge keeps its messages
+  /// elsewhere (#146).
   String? local,
 
   /// More than one other reader is possible.
@@ -147,7 +148,10 @@ ChatRooms chatRooms(Ref ref) {
   return ref.watch(
     roomMapProvider(session).select(
       (all) => (
-        local: all.value?[room]?.localBridge,
+        local: switch (all.value?[room]) {
+          RoomSummary(localBridge: true, :final String network) => network,
+          _ => null,
+        },
         group: routes.any((r) => all.value?[r.roomId]?.isDirect == false),
         direct: routes.every((r) => all.value?[r.roomId]?.isDirect == true),
         inGroup: all.value?[room]?.isDirect == false,

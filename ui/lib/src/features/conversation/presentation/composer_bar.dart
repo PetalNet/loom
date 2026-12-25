@@ -126,6 +126,10 @@ class ComposerBar extends HookConsumerWidget {
         title: Text("Read-only history"),
       );
     }
+    // Nothing can be sent from here, and the chat above says why (#146).
+    if (ref.watch(chatRoomsProvider.select((r) => r.local != null))) {
+      return const SizedBox.shrink();
+    }
     final MutationState<void> command = ref.watch(
       sendMessage((session, route.roomId)),
     );

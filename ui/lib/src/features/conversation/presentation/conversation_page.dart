@@ -192,6 +192,7 @@ class ChatPage extends HookConsumerWidget {
         accepts: (point) {
           final ComposerState state = ref.read(composerProvider);
           if (ref.read(chatAdapterProvider).readOnly ||
+              ref.read(chatRoomsProvider).local != null ||
               state.busy ||
               state.voice != null ||
               state.editing != null ||

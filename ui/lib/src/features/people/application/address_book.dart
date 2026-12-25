@@ -623,7 +623,12 @@ class AddressBook extends ChangeNotifier {
       sources[r.id] = id;
       if (!r.isDirect) continue;
       direct.add(r.id);
-      if (!store.has("profile/$id") || store.get("profile/$id") == "") {
+      if (!store.has("profile/$id") ||
+          store.get("profile/$id") == "" ||
+          // What such a room was once called for want of a name.
+          (r.localBridge &&
+              r.name.isEmpty &&
+              store.get("profile/$id") == "Empty Room")) {
         store.put("profile/$id", r.name);
       }
       if (!store.has("handles/$id") && r.dmIdentifiers.isNotEmpty) {
@@ -738,7 +743,7 @@ class AddressBook extends ChangeNotifier {
                 if (!store.handles(source).any((h) => h.endsWith(":$name")))
                   name,
             store.get("profile/$id"),
-            group.firstOrNull?.name,
+            if (group.firstOrNull case final r?) chatName(r),
           ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull ??
           unnamed;
       for (final r in group) {

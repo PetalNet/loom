@@ -325,7 +325,7 @@ class _LocalChat extends _EmptyChat {
               archived: false,
               faces: const [],
               reactions: true,
-              localBridge: "gvoice",
+              localBridge: true,
             ),
       ],
     );
@@ -877,6 +877,8 @@ void main() {
           .widget<Mark>(find.descendant(of: state, matching: find.byType(Mark)))
           .net,
     ).equals(Network.voice);
+    // Nothing sent from here would reach the device that runs the bridge.
+    check(find.byType(TextField)).findsNothing();
   });
   // Eli 12-08: most of Homelab showed "Couldn't show this message". Rows
   // that arrived after the chat opened were cached with the newer-rows

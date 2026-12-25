@@ -98,8 +98,10 @@ pub struct RoomSummary {
     pub muted: bool,
     /// Archived in Beeper, with no activity since.
     pub archived: bool,
-    /// A Beeper on-device bridge's network: its messages are on another device.
-    pub local_bridge: Option<String>,
+    /// A Beeper on-device bridge's room, to `network`: its messages are on
+    /// another device.
+    #[frb(default = false)]
+    pub local_bridge: bool,
     /// The room's (or DM partner's) avatar, a source for `media_bytes`.
     pub avatar: Option<String>,
     /// A group without an avatar: up to two of its people, most recently

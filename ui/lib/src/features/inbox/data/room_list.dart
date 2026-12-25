@@ -151,7 +151,8 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   pinOrder: (m["po"] as num?)?.toDouble(),
   muted: m["mute"] as bool? ?? false,
   archived: m["arch"] as bool? ?? false,
-  localBridge: m["local"] as String?,
+  // Older caches have the bridge's network here.
+  localBridge: m["local"] == true || m["local"] is String,
   reactions: m["react"] as bool? ?? true,
   // Caches from before #402 lack these; the live list corrects them.
   formatting: m["fmt"] as bool? ?? true,

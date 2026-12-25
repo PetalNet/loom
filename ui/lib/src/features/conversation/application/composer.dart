@@ -103,6 +103,10 @@ class Composer extends _$Composer {
   late ChatControls _controls;
   late NetworkRegistry _registry;
   late Endpoint _route;
+
+  /// The rooms of on-device bridges. Kept here because the draft is saved
+  /// while the chat closes, when no provider can be read.
+  late ISet<String> _onDevice;
   late RoomDrafts _drafts;
   late bool _persistMedia;
   late ProviderSubscription<Control> _policy;
@@ -125,6 +129,16 @@ class Composer extends _$Composer {
         chatRouteProvider,
         fireImmediately: true,
         (_, next) => _route = next,
+      )
+      ..listen(
+        roomMapProvider(_session).select(
+          (rooms) => ISet({
+            for (final r in rooms.value?.values ?? const <RoomSummary>[])
+              if (r.localBridge) r.id,
+          }),
+        ),
+        fireImmediately: true,
+        (_, next) => _onDevice = next,
       );
     // Opened again on another room, or the person's routes changed. Providers
     // can't change while widgets build.
@@ -202,7 +216,12 @@ class Composer extends _$Composer {
   TextEditingController get _draft => _controls.text.draft;
   FocusNode get _field => _controls.text.field;
   ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
-  bool get _readOnly => _chat(_route.roomId).readOnly;
+  bool get _readOnly => _cannotSend(_route.roomId);
+
+  /// Imported history, or an on-device bridge's room: that bridge's messages
+  /// never pass through the server, so nothing can be sent from here (#146).
+  bool _cannotSend(String room) =>
+      _chat(room).readOnly || _onDevice.contains(room);
   void _tick() => ref.read(preferencesProvider.notifier).tick();
 
   bool _carries(String room, bool Function(RoomSummary) feature) =>
@@ -283,7 +302,7 @@ class Composer extends _$Composer {
       if (!untouched()) return;
       final String room = candidate.roomId;
       final ChatAdapter adapter = _chat(room);
-      if (adapter.readOnly) continue;
+      if (_cannotSend(room)) continue;
       try {
         final ChatDraft saved = await adapter.load(_drafts, room);
         if (!untouched()) return;
@@ -317,7 +336,7 @@ class Composer extends _$Composer {
     _draftTimer?.cancel();
     if (_now.editing != null || _now.uploading) return;
     final String room = _route.roomId;
-    if (_chat(room).readOnly) return;
+    if (_cannotSend(room)) return;
     if (!_loadingDraft || _draft.text.isNotEmpty || _now.reply != null) {
       _loadingDraft = false;
       unawaited(_saveText(room, _now.hasMedia ? "" : _draft.text, _now.reply));
@@ -390,7 +409,7 @@ class Composer extends _$Composer {
     _loadingDraft = false;
     final Event? pending = ref.read(pendingRepliesProvider).remove(room);
     final ChatAdapter adapter = _chat(room);
-    if (adapter.readOnly) {
+    if (_cannotSend(room)) {
       _draft.clear();
       return pending;
     }
@@ -819,7 +838,7 @@ class Composer extends _$Composer {
   String _words(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
 
   void edit(Event e) {
-    if (_now.hasMedia || _now.busy || _chat(e.roomId).readOnly) return;
+    if (_now.hasMedia || _now.busy || _cannotSend(e.roomId)) return;
     if (_route.roomId != e.roomId) {
       final Endpoint? next = ref
           .read(currentChatProvider)

@@ -6230,7 +6230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lowPriority: dco_decode_bool(arr[28]),
       muted: dco_decode_bool(arr[29]),
       archived: dco_decode_bool(arr[30]),
-      localBridge: dco_decode_opt_String(arr[31]),
+      localBridge: dco_decode_bool(arr[31]),
       avatar: dco_decode_opt_String(arr[32]),
       faces: dco_decode_list_typer(arr[33]),
       reactions: dco_decode_bool(arr[34]),
@@ -7889,7 +7889,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lowPriority = sse_decode_bool(deserializer);
     var var_muted = sse_decode_bool(deserializer);
     var var_archived = sse_decode_bool(deserializer);
-    var var_localBridge = sse_decode_opt_String(deserializer);
+    var var_localBridge = sse_decode_bool(deserializer);
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_faces = sse_decode_list_typer(deserializer);
     var var_reactions = sse_decode_bool(deserializer);
@@ -9622,7 +9622,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.lowPriority, serializer);
     sse_encode_bool(self.muted, serializer);
     sse_encode_bool(self.archived, serializer);
-    sse_encode_opt_String(self.localBridge, serializer);
+    sse_encode_bool(self.localBridge, serializer);
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_list_typer(self.faces, serializer);
     sse_encode_bool(self.reactions, serializer);

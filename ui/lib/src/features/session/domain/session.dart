@@ -809,6 +809,15 @@ Set<Network> sharedNetworks(Iterable<RoomSummary> rooms, {bool bots = false}) {
   };
 }
 
+/// [r]'s name. The server has nobody but this account in an on-device
+/// bridge's room and no name for it, so it goes by its network (#146).
+String chatName(RoomSummary r) => r.localBridge && r.name.isEmpty
+    ? namelessChat(networkOf(r.network))
+    : r.name;
+
+/// What a chat with no name is called.
+String namelessChat(Network network) => "${network.label} chat";
+
 /// A Beeper on-device bridge's room: the server has no timeline (#146).
 String onAnotherDevice(String network) =>
     "${networkOf(network).label} messages are on another device";
